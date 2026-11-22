@@ -18,7 +18,7 @@
 
 ## Tramo 3 — CLI, `estado_datos` y corrida local
 
-- [ ] 3.1 Crear `ingest/cli.py` y `ingest/__main__.py` (design 3, 9): `--mode`, `--from`, `--to`, `--out`, selección del Store (`--out` > `INGEST_OUT` > `data/`) y `resolve_range` con `today` inyectable. Tests de `resolve_range` (incremental, backfill, rango inválido) y de la selección de destino. Sin `AWS_PROFILE` implícito: en local solo se usa S3 con `s3://`.
+- [x] 3.1 Crear `ingest/cli.py` y `ingest/__main__.py` (design 3, 9): `--mode`, `--from`, `--to`, `--out`, selección del Store (`--out` > `INGEST_OUT` > `data/`) y `resolve_range` con `today` inyectable. Tests de `resolve_range` (incremental, backfill, rango inválido) y de la selección de destino. Sin `AWS_PROFILE` implícito: en local solo se usa S3 con `s3://`.
 - [ ] 3.2 Orquestación en `cli.py`: scrape → raw → validar → validated/quarantine → compuertas → `RESULTADO exit=<n>`. Tests de punta a punta con scrapers falsos y Store local: corrida OK (exit 0), alerta de completitud (persiste, exit 1), oportunidad solo en incremental y tope de cuarentena (sin `validated/`, exit 1).
 - [ ] 3.3 Crear `scripts/estado_datos.py` (design 11): por serie, primera y última fecha con dato, filas, cuarentenas y motivos; acepta `--out`. Test con un Store local sembrado.
 - [ ] 3.4 Corrida local de humo a `data/` (confirmar antes que `.env` no define `INGEST_OUT`). Repetir la primera corrida y comprobar que `estado_datos` no cambia. Anotar en el traspaso los exit codes y lo visto en cuarentena. `make test` en verde.
