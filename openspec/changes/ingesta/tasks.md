@@ -37,12 +37,12 @@
   docker build -f docker/ingest.Dockerfile -t sinca-scraper:dev .
   docker run --rm sinca-scraper:dev --help
   ```
-- [ ] 4.2 Crear `infra/variables.tf` (`schedule_expression` con default `cron(0 1 * * ? *)`, `schedule_timezone` con default `America/Santiago`) e `infra/ingest.tf` (VPC y subnets por defecto, cluster, log group 14 días, SG solo egress, task definition, design 12).
-- [ ] 4.3 Crear `infra/iam-ingest.tf`: rol de tarea y rol de ejecución (design 12).
-- [ ] 4.4 Crear `infra/schedule.tf`: DLQ con retención 14 días, rol del scheduler (`RunTask` sobre `${arn_without_revision}:*`, `PassRole`, `SendMessage`) y schedule con `dead_letter_config`. Agregar a `infra/outputs.tf`: cluster, subnets, SG y URL de la DLQ.
-- [ ] 4.5 Correr `terraform fmt -check`, `validate` y `plan` en `infra/`. Revisar: 12 recursos nuevos y ningún cambio ni destrucción; sin `*FullAccess` ni `AdministratorAccess`; sin `DeleteObject`; el único `Resource: "*"` es `ecr:GetAuthorizationToken`; `ListBucket` con `s3:prefix`; la política del scheduler termina en `:*`. `make test` en verde.
+- [x] 4.2 Crear `infra/variables.tf` (`schedule_expression` con default `cron(0 1 * * ? *)`, `schedule_timezone` con default `America/Santiago`) e `infra/ingest.tf` (VPC y subnets por defecto, cluster, log group 14 días, SG solo egress, task definition, design 12).
+- [x] 4.3 Crear `infra/iam-ingest.tf`: rol de tarea y rol de ejecución (design 12).
+- [x] 4.4 Crear `infra/schedule.tf`: DLQ con retención 14 días, rol del scheduler (`RunTask` sobre `${arn_without_revision}:*`, `PassRole`, `SendMessage`) y schedule con `dead_letter_config`. Agregar a `infra/outputs.tf`: cluster, subnets, SG y URL de la DLQ.
+- [x] 4.5 Correr `terraform fmt -check`, `validate` y `plan` en `infra/`. Revisar: 12 recursos nuevos y ningún cambio ni destrucción; sin `*FullAccess` ni `AdministratorAccess`; sin `DeleteObject`; el único `Resource: "*"` es `ecr:GetAuthorizationToken`; `ListBucket` con `s3:prefix`; la política del scheduler termina en `:*`. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 4 completo (70 tests en verde). Imagen `sinca-scraper:dev` construida y `--help` responde; `terraform plan` da 12 recursos nuevos, 0 cambios y 0 destrucciones. Las políticas de ejecución y del scheduler quedan como `(known after apply)` en el plan (dependen de ARNs de roles nuevos): re-revisarlas tras el apply de 5.1. Sigue el Tramo 5 (`[OPERADOR]`: apply, push, corrida manual y one-shot).
 
 ## Tramo 5 — [OPERADOR] Apply, imagen, corrida manual y prueba one-shot
 
@@ -141,3 +141,6 @@ Esperar 2 crons reales (01:00 de D+1 y D+2, con D = fecha del apply de 5.6). Des
 - Tramo 2: `evaluate_gates(raw, validated, quarantine, mode, now, rate)` recibe las tres tablas para aplicar cada compuerta al marco correcto (completitud sobre raw, oportunidad sobre validated).
 - Tramo 3: el CLI imprime `RESULTADO exit=<n>` también ante rango inválido (exit 2) y ante error no capturado (exit 1).
 - Tramo 3: el incremental del humo salió 1 por un hueco real de SINCA en Nielol (`pm10`, 20 h), no por un fallo del código; la cuarentena del backfill (9 filas `rhum`) no aparece en `estado_datos` porque no es una serie target.
+- Tramo 4: `terraform plan` no puede mostrar el JSON de `aws_iam_role_policy.scraper_execution` ni `.scraper_scheduler` (usan ARNs desconocidos antes del apply). Se revisan los permisos en el código y, tras 5.1, en `terraform plan`/consola.
+- Tramo 4: el `Resource: "*"` de `ecr:GetAuthorizationToken` es el único de los archivos nuevos; el rol `sinca-training` de 002 ya tenía `cloudwatch:PutMetricData` en `*` y no se tocó.
+- Tramo 4 (host): `terraform plan -out=<archivo>` desde `-chdir=infra` da "Too many command line arguments"; con `Set-Location infra` y `'-out=...'` entrecomillado funciona.
