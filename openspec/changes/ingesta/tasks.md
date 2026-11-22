@@ -77,21 +77,21 @@ SINCA bloquea las IPs de AWS (ver notas). Se destruye lo que el tramo 4 creó; e
 
 ## Tramo 7 - [OPERADOR] Backfill desde local
 
-- [ ] 7.1 [OPERADOR] Confirmar que `.env` no define `INGEST_OUT` y lanzar el backfill desde 2021-01-01 hacia S3. Confirmar el `RESULTADO exit=` final. Si falla, relanzar por años (`--from 2021-01-01 --to 2021-12-31`, y así cada año); es idempotente:
+- [x] 7.1 [OPERADOR] Confirmar que `.env` no define `INGEST_OUT` y lanzar el backfill desde 2021-01-01 hacia S3. Confirmar el `RESULTADO exit=` final. Si falla, relanzar por años (`--from 2021-01-01 --to 2021-12-31`, y así cada año); es idempotente:
   ```powershell
   docker compose run --rm dev python -m sinca.ingest --mode backfill --from 2021-01-01 --out s3://sinca-data
   ```
-- [ ] 7.2 Correr `estado_datos` y comprobar que las 6 series parten en 2021-01 y que `duplicados` es 0 (si una parte después, detenerse y consultar):
+- [x] 7.2 Correr `estado_datos` y comprobar que las 6 series parten en 2021-01 y que `duplicados` es 0 (si una parte después, detenerse y consultar):
   ```powershell
   docker compose run --rm dev python scripts/estado_datos.py --out s3://sinca-data
   ```
-- [ ] 7.3 Revisar los `reason.json` de cuarentena y resumir en el traspaso, por estación y motivo, cuántas filas hay y a qué parecen deberse:
+- [x] 7.3 Revisar los `reason.json` de cuarentena y resumir en el traspaso, por estación y motivo, cuántas filas hay y a qué parecen deberse:
   ```powershell
   docker compose run --rm dev aws s3 sync s3://sinca-data/quarantine data/quarantine --exclude "*" --include "*reason.json"
   ```
-- [ ] 7.4 [OPERADOR] Confirmar los criterios 1 y 2 (backfill completo y cuarentenas explicables). `make test` en verde.
+- [x] 7.4 [OPERADOR] Confirmar los criterios 1 y 2 (backfill completo y cuarentenas explicables). `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 7 completo (82 tests en verde). Backfill 2021-01-01→2026-11-22 a `s3://sinca-data` en una corrida, `RESULTADO exit=0`; `estado_datos` muestra las 6 series desde 2021-01-01, `duplicados` 0 y cuarentena 2.085 filas en 6 motivos, todas `fuera_de_rango` de covariables salvo 2 picos aislados de Las Encinas (pm10 1.203 y pm25 2.000); el operador validó los criterios 1 y 2. Sigue el Tramo 8 (`[OPERADOR]`: incremental y cierre).
 
 ## Tramo 8 - [OPERADOR] Incremental y cierre
 
@@ -126,3 +126,4 @@ Conviene correrlo uno o más días después del backfill, para que haya datos nu
 - El modo incremental ya no usa la ventana fija hoy-2: retoma desde la última fecha en `validated/` (tramo 6).
 - Tramo 6: `last_validated_date` devuelve el mínimo de las estaciones que tienen datos; `None` solo si ninguna tiene. Una estación sin datos no fuerza un backfill en el incremental.
 - Tramo 6: el `--from` explícito desactiva la lectura de `validated/` (no se paga ese `list`), y `main` sigue imprimiendo `RESULTADO exit=2` cuando no hay datos y no hay `--from`.
+- Tramo 7: todas las cuarentenas son `fuera_de_rango` y explicables: `rhum` 100,001–104,98 (saturación), `pres` 800–888 (Temuco ~1.000), `temp` −39,9 a −30,6 (falla de sensor) y 2 picos de pm en Las Encinas; el operador aceptó los rangos actuales sin cambios.
