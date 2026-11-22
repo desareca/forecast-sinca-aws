@@ -7,8 +7,8 @@
   aws s3api put-public-access-block --bucket desareca-tfstate --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true --profile desareca_dev
   ```
 - [x] 1.2 Crear `infra/backend.tf` y `infra/providers.tf` según design.md (decisión 2): backend S3 con `use_lockfile`, provider `aws ~> 6.0` con profile `desareca_dev`, `aws_caller_identity` y `aws_region`.
-- [ ] 1.3 Correr `terraform init` en `infra/` (host) y commitear `.terraform.lock.hcl`.
-- [ ] 1.4 Correr `terraform fmt -check`, `validate` y `plan` (debe dar "No changes" con configuración vacía).
+- [x] 1.3 Correr `terraform init` en `infra/` (host) y commitear `.terraform.lock.hcl`.
+- [x] 1.4 Correr `terraform fmt -check`, `validate` y `plan` (debe dar "No changes" con configuración vacía).
 
 > Traspaso:
 
