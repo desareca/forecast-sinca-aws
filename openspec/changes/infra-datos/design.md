@@ -18,13 +18,14 @@ La cuenta (us-east-1) está vacía: sin buckets, ECR ni roles `sinca-*`. `desare
    - S3 `sinca-data`: `GetObject`, `PutObject`, `ListBucket`. Sin `DeleteObject` (borrar es `[OPERADOR]`).
    - SageMaker sobre `training-job/sinca-*`: `CreateTrainingJob`, `DescribeTrainingJob`, `StopTrainingJob`, `AddTags`; `ListTrainingJobs` sobre `*` (no admite recurso).
    - `iam:PassRole` solo del rol de training, con condición `iam:PassedToService = sagemaker.amazonaws.com`.
-   - Logs: `GetLogEvents` y `DescribeLogStreams` sobre `/aws/sagemaker/TrainingJobs`.
+   - Logs: `GetLogEvents` y `DescribeLogStreams` sobre `log-group:/aws/sagemaker/TrainingJobs:*`.
    - Sin ECR ni ECS. Step Functions se agrega en su change.
 6. **Llaves de `sinca-local` fuera de Terraform.** El operador corre `aws iam create-access-key` y las pega en `.env`. El secreto no entra al state ni a outputs.
 7. **Rol de training (`sinca-training`):** asume `sagemaker.amazonaws.com`.
    - S3: leer `validated/*` y escribir/leer `training/*` en `sinca-data`; `ListBucket` acotado con `s3:prefix`.
    - ECR: pull solo de `sinca-train`, más `GetAuthorizationToken` (no admite recurso).
-   - Logs: crear y escribir en `/aws/sagemaker/*`.
+   - Logs: crear y escribir sobre `log-group:/aws/sagemaker/*:*`.
+   - Métricas: `cloudwatch:PutMetricData` (no admite recurso, va sobre `*`).
    - Sin permisos IAM ni managed policies.
 8. **ARNs sin Account ID escrito:** se arman con `aws_caller_identity` y `aws_region`.
 9. **`awscli` en el extra `dev` de `pyproject.toml`.** La imagen se reconstruye con `make build`.

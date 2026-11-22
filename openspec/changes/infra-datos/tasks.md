@@ -21,7 +21,7 @@
   ```powershell
   cd infra; terraform apply
   ```
-- [ ] 2.5 Verificar con `aws s3 ls` y `aws ecr describe-repositories --profile desareca_dev` que existen `sinca-data`, `sinca-scraper` y `sinca-train`.
+- [ ] 2.5 Verificar con `aws s3 ls --profile desareca_dev` y `aws ecr describe-repositories --profile desareca_dev` que existen `sinca-data`, `sinca-scraper` y `sinca-train`.
 
 > Traspaso:
 
@@ -30,7 +30,7 @@
 - [ ] 3.1 Crear `infra/iam-training.tf`: rol `sinca-training` y su política inline (design.md, decisión 7).
 - [ ] 3.2 Crear `infra/iam-local.tf`: usuario `sinca-local` y su política inline (design.md, decisión 5). Sin recurso `aws_iam_access_key`.
 - [ ] 3.3 Agregar a `infra/outputs.tf` el ARN del rol de training y el nombre del usuario.
-- [ ] 3.4 Correr `terraform fmt`, `validate` y `plan`. Revisar que no haya `*FullAccess` ni `AdministratorAccess`, y que los únicos `Resource: "*"` sean `ecr:GetAuthorizationToken` y `sagemaker:ListTrainingJobs`.
+- [ ] 3.4 Correr `terraform fmt`, `validate` y `plan`. Revisar que no haya `*FullAccess` ni `AdministratorAccess`, y que los únicos `Resource: "*"` sean `ecr:GetAuthorizationToken`, `sagemaker:ListTrainingJobs` y `cloudwatch:PutMetricData`. Los ARN de logs terminan en `:*`.
 - [ ] 3.5 [OPERADOR] Aplicar. Confirmar al terminar:
   ```powershell
   cd infra; terraform apply

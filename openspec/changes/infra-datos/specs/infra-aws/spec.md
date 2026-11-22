@@ -33,7 +33,7 @@ El usuario `sinca-local` SHALL tener solo acceso de lectura, escritura y listado
 - **THEN** no hay llaves de acceso de `sinca-local`
 
 ### Requirement: Rol de Training Job acotado
-El rol `sinca-training` SHALL ser asumible solo por SageMaker, leer únicamente `validated/*`, leer y escribir únicamente `training/*` en `sinca-data`, bajar imágenes solo de `sinca-train` y escribir logs en `/aws/sagemaker/*`.
+El rol `sinca-training` SHALL ser asumible solo por SageMaker, leer únicamente `validated/*`, leer y escribir únicamente `training/*` en `sinca-data`, bajar imágenes solo de `sinca-train`, escribir logs en `/aws/sagemaker/*` y publicar métricas en CloudWatch.
 
 #### Scenario: Plan revisado
 - **WHEN** se revisa el plan de Terraform del rol
