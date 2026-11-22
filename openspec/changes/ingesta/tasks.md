@@ -12,9 +12,9 @@
 - [x] 2.1 Crear `ingest/validate.py` (design 6): schema pandera por fila (rango por variable, hora alineada), traducción de fallas a `motivo`, y separación `validated`/`quarantine` (target → cuarentena; covariable → NaN + copia). Incluye Open-Meteo y feriados. Tests por cada regla.
 - [x] 2.2 Agregar a `validate.py` las compuertas (design 7): completitud (> 5 %), oportunidad (48 h, solo incremental, con `now` inyectable) y tope de cuarentena por estación. Tests por cada una, incluida la salida esperada (persiste o no persiste).
 - [x] 2.3 Crear `ingest/store.py` con el backend de carpeta (design 3-5, 8): `get`/`put`/`list`, layout `raw|validated|quarantine`, upsert por partición (último valor no nulo por columna) y `reason.json` regenerado. Tests con `tmp_path`: layout, idempotencia, corrida de 3 días que no pisa el mes, NaN nuevo que no borra, clave de cuarentena con `motivo`, resumen de motivos tras dos corridas y partición inexistente.
-- [ ] 2.4 Agregar el backend S3 al `Store`: `get` chequea existencia con `list_objects_v2(Prefix=clave)` (clave exacta) antes del `get`; `list` usa paginación. Tests con un cliente stub (sin moto): clave inexistente → `None` sin llamar a `get_object`, clave existente → bytes, y que el destino sin `s3://` no crea cliente. `make test` en verde.
+- [x] 2.4 Agregar el backend S3 al `Store`: `get` chequea existencia con `list_objects_v2(Prefix=clave)` (clave exacta) antes del `get`; `list` usa paginación. Tests con un cliente stub (sin moto): clave inexistente → `None` sin llamar a `get_object`, clave existente → bytes, y que el destino sin `s3://` no crea cliente. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 2 completo (51 tests en verde). `validate.py` separa validated/cuarentena con motivo y trae las compuertas (`evaluate_gates`); `store.py` hace upsert por partición en carpeta y S3. Sigue el Tramo 3 (CLI, `estado_datos.py` y corrida local).
 
 ## Tramo 3 — CLI, `estado_datos` y corrida local
 
@@ -137,3 +137,5 @@ Esperar 2 crons reales (01:00 de D+1 y D+2, con D = fecha del apply de 5.6). Des
 - No hay `make` en el PowerShell del host: build y tests se corren con `docker compose build dev` y `docker compose run --rm dev pytest -q` (equivalentes a `make build` / `make test`).
 - Las cotas del extra `ingest` resolvieron sin cambios con `awscli` (boto3/botocore 1.44.9).
 - El formato de link de SINCA se verificó contra la página real: `macropath` primero y `macro=<code>.horario.horario`; el scraper construye `macro=./<macropath>/<macro>.ic` y el CGI responde el CSV.
+- Tramo 2: la validación de feriados es solo por fila; los duplicados de `fecha` los resuelve el upsert del `Store` (clave `fecha`), así que no hay motivo `fecha:duplicada`.
+- Tramo 2: `evaluate_gates(raw, validated, quarantine, mode, now, rate)` recibe las tres tablas para aplicar cada compuerta al marco correcto (completitud sobre raw, oportunidad sobre validated).

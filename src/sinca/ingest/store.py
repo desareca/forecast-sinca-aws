@@ -18,6 +18,7 @@ import logging
 import re
 from pathlib import Path
 
+import boto3
 import pandas as pd
 
 from .config import STATIONS
@@ -96,16 +97,36 @@ class Store:
 
     # --- S3 (design 3) ------------------------------------------------------
     def _s3_client(self):
-        raise NotImplementedError("backend S3 pendiente")
+        if self._client is None:
+            self._client = boto3.client("s3")
+        return self._client
 
     def _s3_get(self, key: str) -> bytes | None:
-        return self._s3_client().get_object(Bucket=self.bucket, Key=key)["Body"].read()
+        # Con `ListBucket` condicionado por `s3:prefix`, un `GetObject` de una
+        # clave inexistente da 403 y no 404: se chequea la clave exacta antes.
+        client = self._s3_client()
+        listing = client.list_objects_v2(Bucket=self.bucket, Prefix=key)
+        keys = {obj["Key"] for obj in listing.get("Contents") or []}
+        if key not in keys:
+            return None
+        return client.get_object(Bucket=self.bucket, Key=key)["Body"].read()
 
     def _s3_put(self, key: str, data: bytes) -> None:
         self._s3_client().put_object(Bucket=self.bucket, Key=key, Body=data)
 
     def _s3_list(self, prefix: str) -> list[str]:
-        raise NotImplementedError("backend S3 pendiente")
+        client = self._s3_client()
+        keys: list[str] = []
+        token = None
+        while True:
+            kwargs = {"Bucket": self.bucket, "Prefix": prefix}
+            if token:
+                kwargs["ContinuationToken"] = token
+            page = client.list_objects_v2(**kwargs)
+            keys.extend(obj["Key"] for obj in page.get("Contents") or [])
+            if not page.get("IsTruncated"):
+                return sorted(keys)
+            token = page.get("NextContinuationToken")
 
     # --- Parquet y JSON -----------------------------------------------------
     def read_parquet(self, key: str) -> pd.DataFrame:
