@@ -73,7 +73,7 @@ SINCA bloquea las IPs de AWS (ver notas). Se destruye lo que el tramo 4 creó; e
 - [x] 6.4 Test de punta a punta de "sin duplicar" (Store local, scrapers falsos): backfill de un rango; incremental que retoma desde la última fecha (2 días de solape y un valor corregido en el solape); repetir el incremental. Debe haber una sola fila por `(estacion, timestamp)`, el valor corregido gana y las filas fuera del solape no cambian.
 - [x] 6.5 Agregar la columna `duplicados` a `scripts/estado_datos.py` (design 11) con su test (Store sembrado con una clave repetida → 1; sin repetidos → 0). `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 6 completo (82 tests en verde). `last_validated_date` (mínimo entre estaciones, salta particiones sin targets) y el incremental sin `--from` retoma 2 días antes de esa fecha; `validated/` vacío da exit 2 con "validated/ vacío: corre backfill". `estado_datos` agrega `duplicados` (0). Sigue el Tramo 7 (`[OPERADOR]`: backfill a S3 desde 2021-01-01).
 
 ## Tramo 7 - [OPERADOR] Backfill desde local
 
@@ -124,3 +124,5 @@ Conviene correrlo uno o más días después del backfill, para que haya datos nu
 - Tramo 5 original: la corrida manual (5.3) falla con 403 de SINCA en la página de estación. No es UA: desde CloudShell (us-east-1) `curl` con UA propio y con `Mozilla/5.0` da 403 en ambos; desde el host local (IP chilena) los mismos dos UA dan 200. Es bloqueo por IP de origen (rango AWS). Bloqueado hasta que el arquitecto/operador decida cómo sale el scraper a internet.
 - Cambio de rumbo (2026-11-22): SINCA bloquea IPs de AWS, así que la ingesta es manual desde local. Los tramos 4 y 5 originales (imagen, Terraform de ECS/schedule/DLQ, apply y push de la imagen) ya se ejecutaron; el apply se revierte en el nuevo tramo 5. Tramo 4 queda como historia; no se reabre.
 - El modo incremental ya no usa la ventana fija hoy-2: retoma desde la última fecha en `validated/` (tramo 6).
+- Tramo 6: `last_validated_date` devuelve el mínimo de las estaciones que tienen datos; `None` solo si ninguna tiene. Una estación sin datos no fuerza un backfill en el incremental.
+- Tramo 6: el `--from` explícito desactiva la lectura de `validated/` (no se paga ese `list`), y `main` sigue imprimiendo `RESULTADO exit=2` cuando no hay datos y no hay `--from`.
