@@ -7,6 +7,7 @@ import pytest
 from sinca.ingest.store import (
     Store,
     feriados_key,
+    last_validated_date,
     open_meteo_key,
     sinca_key,
     write_feriados,
@@ -175,3 +176,52 @@ def test_particion_inexistente_devuelve_vacio(tmp_path):
     assert df.empty
     assert store.get("validated/no/existe.parquet") is None
     assert store.list("validated/") == []
+
+
+# --- last_validated_date (design 9) ---------------------------------------
+def _month(
+    station: str,
+    start: str,
+    hours: int = 24,
+    pm25: float = 10.0,
+    pm10: float = 20.0,
+) -> pd.DataFrame:
+    ts = pd.date_range(start, periods=hours, freq="h", tz=TZ)
+    return pd.DataFrame(
+        {"estacion": station, "timestamp": ts, "pm25": pm25, "pm10": pm10}
+    )
+
+
+def test_ultima_fecha_sin_datos_es_none(tmp_path):
+    assert last_validated_date(Store(str(tmp_path))) is None
+
+
+def test_ultima_fecha_toma_la_estacion_mas_atrasada(tmp_path):
+    store = Store(str(tmp_path))
+    write_sinca(store, "validated", _month("Padre Las Casas II", "2024-09-10"))
+    write_sinca(store, "validated", _month("Nielol", "2024-09-20"))
+    write_sinca(store, "validated", _month("Las Encinas", "2024-09-15"))
+
+    assert last_validated_date(store).isoformat() == "2024-09-10"
+
+
+def test_ultima_fecha_ignora_filas_sin_targets(tmp_path):
+    store = Store(str(tmp_path))
+    df = _month("Nielol", "2024-09-01", hours=48)
+    df.loc[df.index[-5:], ["pm25", "pm10"]] = float("nan")
+
+    write_sinca(store, "validated", df)
+
+    assert last_validated_date(store).isoformat() == "2024-09-02"
+
+
+def test_ultima_fecha_salta_particion_sin_targets(tmp_path):
+    store = Store(str(tmp_path))
+    write_sinca(store, "validated", _month("Nielol", "2024-09-25"))
+    write_sinca(
+        store,
+        "validated",
+        _month("Nielol", "2024-10-01", hours=48, pm25=float("nan"), pm10=float("nan")),
+    )
+
+    assert last_validated_date(store).isoformat() == "2024-09-25"

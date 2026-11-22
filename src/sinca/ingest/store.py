@@ -16,12 +16,13 @@ import io
 import json
 import logging
 import re
+from datetime import date
 from pathlib import Path
 
 import boto3
 import pandas as pd
 
-from .config import STATIONS
+from .config import STATIONS, TARGET_VARS
 
 log = logging.getLogger(__name__)
 
@@ -146,6 +147,36 @@ class Store:
 
     def write_json(self, key: str, payload: dict) -> None:
         self.put(key, json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"))
+
+
+# --- Ultima fecha validada (design 9) --------------------------------------
+def _validated_partitions(store: Store, estacion: str) -> list[str]:
+    """Claves de `validated/` de la estacion, de la particion mas nueva a la mas vieja."""
+    prefix = f"validated/{SINCA_HEADER}/estacion={_slug(estacion)}/"
+    keys = [key for key in store.list(prefix) if key.endswith(DATA_FILE)]
+    return sorted(keys, reverse=True)
+
+
+def last_validated_date(store: Store) -> date | None:
+    """Ultima fecha con `pm25` o `pm10` no nulo en `validated/`.
+
+    Por estacion toma el maximo `timestamp` con algun target, recorriendo las
+    particiones de la mas nueva a la mas vieja. Devuelve el minimo entre las
+    estaciones (para no dejar hueco en la mas atrasada) o `None` si no hay datos.
+    """
+    dates: list[date] = []
+    for estacion in STATIONS:
+        for key in _validated_partitions(store, estacion):
+            part = store.read_parquet(key)
+            targets = [var for var in TARGET_VARS if var in part.columns]
+            if part.empty or "timestamp" not in part.columns or not targets:
+                continue
+            mask = part[targets].notna().any(axis=1)
+            if mask.any():
+                latest = pd.Timestamp(part.loc[mask, "timestamp"].max())
+                dates.append(latest.date())
+                break
+    return min(dates) if dates else None
 
 
 # --- Upsert ----------------------------------------------------------------
