@@ -10,7 +10,7 @@
 - [x] 1.3 Correr `terraform init` en `infra/` (host) y commitear `.terraform.lock.hcl`.
 - [x] 1.4 Correr `terraform fmt -check`, `validate` y `plan` (debe dar "No changes" con configuración vacía).
 
-> Traspaso:
+> Traspaso: bucket `desareca-tfstate` creado y backend S3 (`use_lockfile`) funcionando; `infra/backend.tf`, `providers.tf` y lock commiteados. `fmt`, `validate` y `plan` dan "No changes"; tests verdes. Sigue Tramo 2: `buckets.tf`, `ecr.tf`, `outputs.tf` y parada `[OPERADOR]` en 2.4. Desvío: no hay `make` en el host, los tests se corren con `docker compose run --rm dev pytest -q`.
 
 ## Tramo 2 - `sinca-data` y ECR
 
