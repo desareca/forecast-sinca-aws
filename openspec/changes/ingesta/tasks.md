@@ -9,7 +9,7 @@
 
 ## Tramo 2 — Validación y Store
 
-- [ ] 2.1 Crear `ingest/validate.py` (design 6): schema pandera por fila (rango por variable, hora alineada), traducción de fallas a `motivo`, y separación `validated`/`quarantine` (target → cuarentena; covariable → NaN + copia). Incluye Open-Meteo y feriados. Tests por cada regla.
+- [x] 2.1 Crear `ingest/validate.py` (design 6): schema pandera por fila (rango por variable, hora alineada), traducción de fallas a `motivo`, y separación `validated`/`quarantine` (target → cuarentena; covariable → NaN + copia). Incluye Open-Meteo y feriados. Tests por cada regla.
 - [ ] 2.2 Agregar a `validate.py` las compuertas (design 7): completitud (> 5 %), oportunidad (48 h, solo incremental, con `now` inyectable) y tope de cuarentena por estación. Tests por cada una, incluida la salida esperada (persiste o no persiste).
 - [ ] 2.3 Crear `ingest/store.py` con el backend de carpeta (design 3-5, 8): `get`/`put`/`list`, layout `raw|validated|quarantine`, upsert por partición (último valor no nulo por columna) y `reason.json` regenerado. Tests con `tmp_path`: layout, idempotencia, corrida de 3 días que no pisa el mes, NaN nuevo que no borra, clave de cuarentena con `motivo`, resumen de motivos tras dos corridas y partición inexistente.
 - [ ] 2.4 Agregar el backend S3 al `Store`: `get` chequea existencia con `list_objects_v2(Prefix=clave)` (clave exacta) antes del `get`; `list` usa paginación. Tests con un cliente stub (sin moto): clave inexistente → `None` sin llamar a `get_object`, clave existente → bytes, y que el destino sin `s3://` no crea cliente. `make test` en verde.
