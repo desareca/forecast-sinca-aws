@@ -44,7 +44,7 @@
 
 ## Tramo 4 - Cliente AWS en dev y cierre
 
-- [ ] 4.1 Agregar `awscli` al extra `dev` de `pyproject.toml`; correr `make build` y `make test`. Verificar `docker compose run --rm dev aws --version`.
+- [x] 4.1 Agregar `awscli` al extra `dev` de `pyproject.toml`; correr `make build` y `make test`. Verificar `docker compose run --rm dev aws --version`.
 - [ ] 4.2 Correr `terraform plan` con el directorio de trabajo en `infra/`: debe dar "No changes".
 - [ ] 4.3 Verificar el criterio de cierre desde el contenedor dev con las llaves de `.env`:
   ```powershell
