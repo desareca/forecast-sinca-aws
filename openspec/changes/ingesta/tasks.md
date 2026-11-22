@@ -50,7 +50,7 @@
   ```powershell
   cd infra; terraform apply
   ```
-- [ ] 5.2 [OPERADOR] Build y push de la imagen (`:latest`). Confirmar al terminar:
+- [x] 5.2 [OPERADOR] Build y push de la imagen (`:latest`). Confirmar al terminar:
   ```powershell
   $repo = terraform -chdir=infra output -raw ecr_scraper_url
   aws ecr get-login-password --region us-east-1 --profile desareca_dev | docker login --username AWS --password-stdin $repo.Split('/')[0]
