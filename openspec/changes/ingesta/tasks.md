@@ -5,7 +5,7 @@
 - [x] 1.3 Crear `ingest/open_meteo.py` (parámetro `today`, hora de Santiago) y `ingest/feriados.py`. Tests: corte Archive/Forecast (rango antiguo, reciente y que cruza; sin horas repetidas) y filtro de feriados por `counties` (global, `CL-AR`, otra región).
 - [x] 1.4 Crear `ingest/icap.py` portado, sin `add_calendar_features` (design 5). Tests: anclas (MP10 150→100 y 330→500; MP2.5 50→100 y 170→500), clamp 0 y 500, regla de 18 h (17 valores → NaN, 18 → valor) e `icap_zona` (máximo entre estaciones y contaminantes). `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 1 completo con 21 tests en verde (`docker compose run --rm dev pytest -q`). Sigue Tramo 2 (validación y Store). Las cotas del extra `ingest` resolvieron sin cambios; verificado contra SINCA real que `macropath`+`macro` y el corte Archive/Forecast son como los porta el código.
 
 ## Tramo 2 — Validación y Store
 
@@ -133,3 +133,7 @@ Esperar 2 crons reales (01:00 de D+1 y D+2, con D = fecha del apply de 5.6). Des
 > Traspaso:
 
 ## Notas de implementación
+
+- No hay `make` en el PowerShell del host: build y tests se corren con `docker compose build dev` y `docker compose run --rm dev pytest -q` (equivalentes a `make build` / `make test`).
+- Las cotas del extra `ingest` resolvieron sin cambios con `awscli` (boto3/botocore 1.44.9).
+- El formato de link de SINCA se verificó contra la página real: `macropath` primero y `macro=<code>.horario.horario`; el scraper construye `macro=./<macropath>/<macro>.ic` y el CGI responde el CSV.
