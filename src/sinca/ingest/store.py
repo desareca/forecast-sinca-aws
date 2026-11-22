@@ -1,0 +1,205 @@
+"""Store de la ingesta: carpeta local o S3, Parquet por particion.
+
+Layout (design 3-5):
+- `{layer}/sinca/estacion=<slug>/year=<yyyy>/month=<mm>/data.parquet`
+- `{layer}/open_meteo/year=<yyyy>/month=<mm>/data.parquet`
+- `{layer}/feriados/year=<yyyy>/data.parquet`
+- en `quarantine/` va ademas `reason.json` por particion.
+
+Escritura idempotente: se lee la particion, se mezcla con lo nuevo tomando el
+ultimo valor no nulo por columna y se reescribe. Un NaN nuevo no borra un dato
+existente (design 4).
+"""
+from __future__ import annotations
+
+import io
+import json
+import logging
+import re
+from pathlib import Path
+
+import pandas as pd
+
+from .config import STATIONS
+
+log = logging.getLogger(__name__)
+
+S3_SCHEME = "s3://"
+DATA_FILE = "data.parquet"
+REASON_FILE = "reason.json"
+
+SINCA_HEADER = "sinca"
+
+
+def is_s3(target: str) -> bool:
+    return str(target).startswith(S3_SCHEME)
+
+
+def _slug(estacion: str) -> str:
+    known = STATIONS.get(estacion, {}).get("slug")
+    if known:
+        return known
+    return re.sub(r"[^a-z0-9]+", "_", str(estacion).lower()).strip("_")
+
+
+def sinca_key(layer: str, estacion: str, year: int, month: int) -> str:
+    return (
+        f"{layer}/{SINCA_HEADER}/estacion={_slug(estacion)}"
+        f"/year={int(year):04d}/month={int(month):02d}/{DATA_FILE}"
+    )
+
+
+def open_meteo_key(layer: str, year: int, month: int) -> str:
+    return f"{layer}/open_meteo/year={int(year):04d}/month={int(month):02d}/{DATA_FILE}"
+
+
+def feriados_key(layer: str, year: int) -> str:
+    return f"{layer}/feriados/year={int(year):04d}/{DATA_FILE}"
+
+
+class Store:
+    """Acceso `get`/`put`/`list` sobre una carpeta local o un bucket S3."""
+
+    def __init__(self, target: str, client=None):
+        self.target = str(target)
+        self._client = client
+        if is_s3(self.target):
+            self.bucket = self.target[len(S3_SCHEME):].strip("/")
+            self._root: Path | None = None
+        else:
+            self.bucket = None
+            self._root = Path(self.target)
+
+    # --- bajo nivel ---------------------------------------------------------
+    def get(self, key: str) -> bytes | None:
+        if self._root is not None:
+            path = self._root / key
+            return path.read_bytes() if path.is_file() else None
+        return self._s3_get(key)
+
+    def put(self, key: str, data: bytes) -> None:
+        if self._root is not None:
+            path = self._root / key
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            return
+        self._s3_put(key, data)
+
+    def list(self, prefix: str = "") -> list[str]:
+        if self._root is not None:
+            base = self._root
+            if not base.exists():
+                return []
+            keys = [p.relative_to(base).as_posix() for p in base.rglob("*") if p.is_file()]
+            return sorted(key for key in keys if key.startswith(prefix))
+        return self._s3_list(prefix)
+
+    # --- S3 (design 3) ------------------------------------------------------
+    def _s3_client(self):
+        raise NotImplementedError("backend S3 pendiente")
+
+    def _s3_get(self, key: str) -> bytes | None:
+        return self._s3_client().get_object(Bucket=self.bucket, Key=key)["Body"].read()
+
+    def _s3_put(self, key: str, data: bytes) -> None:
+        self._s3_client().put_object(Bucket=self.bucket, Key=key, Body=data)
+
+    def _s3_list(self, prefix: str) -> list[str]:
+        raise NotImplementedError("backend S3 pendiente")
+
+    # --- Parquet y JSON -----------------------------------------------------
+    def read_parquet(self, key: str) -> pd.DataFrame:
+        data = self.get(key)
+        if data is None:
+            return pd.DataFrame()
+        return pd.read_parquet(io.BytesIO(data))
+
+    def write_parquet(self, key: str, df: pd.DataFrame) -> None:
+        buffer = io.BytesIO()
+        df.to_parquet(buffer, index=False)
+        self.put(key, buffer.getvalue())
+
+    def read_json(self, key: str) -> dict | None:
+        data = self.get(key)
+        return json.loads(data.decode("utf-8")) if data is not None else None
+
+    def write_json(self, key: str, payload: dict) -> None:
+        self.put(key, json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"))
+
+
+# --- Upsert ----------------------------------------------------------------
+def upsert(existing: pd.DataFrame, new: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
+    """Mezcla por `keys` tomando el ultimo valor no nulo por columna."""
+    if new.empty:
+        return existing
+    combined = pd.concat([existing, new], ignore_index=True, sort=False)
+    combined["_seq"] = range(len(combined))
+    merged = combined.groupby(keys, dropna=False, sort=True).last()
+    merged = merged.drop(columns=["_seq"]).reset_index()
+    return merged.sort_values(keys).reset_index(drop=True)
+
+
+def _reason(layer: str, df: pd.DataFrame) -> dict:
+    counts: dict[str, int] = {}
+    if "motivo" in df.columns:
+        counts = {str(k): int(v) for k, v in df["motivo"].value_counts().sort_index().items()}
+    return {"layer": layer, "filas": int(len(df)), "motivos": counts}
+
+
+def _write_partition(store: Store, layer: str, key: str, part: pd.DataFrame, keys: list[str]) -> None:
+    existing = store.read_parquet(key)
+    merged = upsert(existing, part, keys)
+    store.write_parquet(key, merged)
+    if layer == "quarantine":
+        store.write_json(key.replace(DATA_FILE, REASON_FILE), _reason(layer, merged))
+
+
+def _keys(base: list[str], part: pd.DataFrame, layer: str) -> list[str]:
+    keys = list(base)
+    if layer == "quarantine" and "motivo" in part.columns:
+        keys.append("motivo")
+    return keys
+
+
+def write_sinca(store: Store, layer: str, df: pd.DataFrame) -> list[str]:
+    if df.empty:
+        return []
+    work = df.copy()
+    work["_year"] = work["timestamp"].dt.year
+    work["_month"] = work["timestamp"].dt.month
+    written: list[str] = []
+    for (estacion, year, month), part in work.groupby(["estacion", "_year", "_month"], sort=True):
+        part = part.drop(columns=["_year", "_month"])
+        key = sinca_key(layer, estacion, year, month)
+        _write_partition(store, layer, key, part, _keys(["estacion", "timestamp"], part, layer))
+        written.append(key)
+    return written
+
+
+def write_open_meteo(store: Store, layer: str, df: pd.DataFrame) -> list[str]:
+    if df.empty:
+        return []
+    work = df.copy()
+    work["_year"] = work["timestamp"].dt.year
+    work["_month"] = work["timestamp"].dt.month
+    written: list[str] = []
+    for (year, month), part in work.groupby(["_year", "_month"], sort=True):
+        part = part.drop(columns=["_year", "_month"])
+        key = open_meteo_key(layer, year, month)
+        _write_partition(store, layer, key, part, _keys(["timestamp"], part, layer))
+        written.append(key)
+    return written
+
+
+def write_feriados(store: Store, layer: str, df: pd.DataFrame) -> list[str]:
+    if df.empty:
+        return []
+    work = df.copy()
+    work["_year"] = pd.to_datetime(work["fecha"]).dt.year
+    written: list[str] = []
+    for year, part in work.groupby("_year", sort=True):
+        part = part.drop(columns=["_year"])
+        key = feriados_key(layer, year)
+        _write_partition(store, layer, key, part, _keys(["fecha"], part, layer))
+        written.append(key)
+    return written
