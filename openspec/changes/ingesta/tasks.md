@@ -50,7 +50,7 @@ SINCA bloquea las IPs de AWS (ver notas). Se destruye lo que el tramo 4 creó; e
 
 - [x] 5.1 Borrar `infra/ingest.tf`, `infra/iam-ingest.tf`, `infra/schedule.tf` e `infra/variables.tf`, y quitar de `infra/outputs.tf` `scraper_cluster_name`, `scraper_subnet_ids`, `scraper_security_group_id` y `scraper_dlq_url` (queda `ecr_scraper_url`). No tocar `ecr.tf`, `buckets.tf`, `iam-local.tf` ni `iam-training.tf` (design 12).
 - [x] 5.2 En `infra/`: `terraform fmt -check`, `validate` y `plan` (con `Set-Location infra`; ver notas). Revisar: **12 a destruir, 0 a crear, 0 a cambiar**; los 12 son cluster, task definition, log group, security group, 2 roles de tarea con sus políticas, DLQ, rol del scheduler con su política y schedule. Dejar el resumen del plan en el traspaso y detenerse.
-- [ ] 5.3 [OPERADOR] Aplicar. Confirmar al terminar (el segundo plan debe decir "No changes"):
+- [x] 5.3 [OPERADOR] Aplicar. Confirmar al terminar (el segundo plan debe decir "No changes"):
   ```powershell
   cd infra; terraform apply
   terraform plan
