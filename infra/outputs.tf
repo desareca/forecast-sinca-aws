@@ -17,19 +17,3 @@ output "training_role_arn" {
 output "local_user_name" {
   value = aws_iam_user.local.name
 }
-
-output "scraper_cluster_name" {
-  value = aws_ecs_cluster.scraper.name
-}
-
-output "scraper_subnet_ids" {
-  value = data.aws_subnets.default.ids
-}
-
-output "scraper_security_group_id" {
-  value = aws_security_group.scraper.id
-}
-
-output "scraper_dlq_url" {
-  value = aws_sqs_queue.scraper_dlq.url
-}
