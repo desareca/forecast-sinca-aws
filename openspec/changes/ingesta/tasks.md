@@ -55,7 +55,7 @@ SINCA bloquea las IPs de AWS (ver notas). Se destruye lo que el tramo 4 creó; e
   cd infra; terraform apply
   terraform plan
   ```
-- [ ] 5.4 Verificar en solo lectura que no quedan recursos de ingesta y que el ECR sigue con la imagen. `make test` en verde:
+- [x] 5.4 Verificar en solo lectura que no quedan recursos de ingesta y que el ECR sigue con la imagen. `make test` en verde:
   ```powershell
   aws ecs list-clusters --profile desareca_dev --region us-east-1
   aws scheduler list-schedules --profile desareca_dev --region us-east-1
@@ -63,7 +63,7 @@ SINCA bloquea las IPs de AWS (ver notas). Se destruye lo que el tramo 4 creó; e
   aws ecr describe-images --repository-name sinca-scraper --profile desareca_dev --region us-east-1 --query 'imageDetails[].imageTags'
   ```
 
-> Traspaso:
+> Traspaso: Tramo 5 completo (70 tests en verde). Plan verificado: 0 add, 0 change, 12 destroy (cluster, task def, log group, SG, roles `scraper_task`/`scraper_execution` con políticas, DLQ, rol del scheduler con política, schedule); el operador aplicó y el segundo plan dio "No changes". Verificación en solo lectura: sin clusters, schedules, colas ni log groups `/sinca`; ECR `sinca-scraper` conserva la imagen `latest`. Sigue el Tramo 6 (incremental desde `validated/`).
 
 ## Tramo 6 - Incremental desde `validated/`
 
