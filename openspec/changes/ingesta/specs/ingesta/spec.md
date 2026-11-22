@@ -86,31 +86,66 @@ Cada fila de cuarentena SHALL llevar una columna `motivo` (`<variable>:<regla>`)
 - **THEN** `reason.json` cuenta 2 y 1 por motivo, y 3 filas en total
 
 ### Requirement: CLI de ingesta
-`python -m sinca.ingest` SHALL aceptar `--mode incremental|backfill`, `--from`, `--to` y `--out`. El modo incremental SHALL cubrir los últimos 3 días (hoy y 2 atrás, hora de Santiago); el backfill SHALL ir de `--from` (por defecto 2021-01-01) a hoy. El destino SHALL ser `--out`, si no `INGEST_OUT`, si no `data/`; solo `s3://<bucket>` activa S3. El CLI SHALL terminar con código 0 solo si no hubo alertas ni tope excedido, y registrar una línea final con el código.
+`python -m sinca.ingest` SHALL aceptar `--mode incremental|backfill`, `--from`, `--to` y `--out`. El backfill SHALL ir de `--from` (por defecto 2021-01-01) a `--to` (por defecto hoy, hora de Santiago). El destino SHALL ser `--out`, si no `INGEST_OUT`, si no `data/`; solo `s3://<bucket>` activa S3. El CLI SHALL terminar con código 0 solo si no hubo alertas ni tope excedido, y registrar una línea final `RESULTADO exit=<n>`.
 
 #### Scenario: Destino por defecto
 - **WHEN** se corre sin `--out` ni `INGEST_OUT`
 - **THEN** escribe bajo `data/` y no usa S3
 
-#### Scenario: Rango incremental
-- **GIVEN** hoy es 2026-11-22
-- **WHEN** se resuelve el rango sin argumentos
-- **THEN** es 2026-11-20 a 2026-11-22
-
 #### Scenario: Rango inválido
 - **WHEN** `--from` es posterior a `--to`
-- **THEN** el CLI termina con error y sin escribir
+- **THEN** el CLI termina con error (exit 2) y sin escribir
+
+### Requirement: Incremental desde la última fecha en validated
+El modo incremental sin `--from` SHALL partir 2 días antes de la última fecha con algún target (`pm25` o `pm10`) válido en `validated/`, tomando el mínimo entre las 3 estaciones, y terminar en `--to` o en hoy. Con `--from` explícito SHALL mandar `--from`. Si `validated/` no tiene datos y no hay `--from`, SHALL terminar con error (exit 2) indicando que se corra el backfill, sin escribir. Repetir o solapar corridas NO SHALL duplicar filas.
+
+#### Scenario: Retoma desde la última fecha
+- **GIVEN** `validated/` con última fecha 2026-11-15 en la estación más atrasada y hoy es 2026-11-22
+- **WHEN** se resuelve el rango incremental sin argumentos
+- **THEN** es 2026-11-13 a 2026-11-22
+
+#### Scenario: Estación atrasada
+- **GIVEN** una estación con última fecha 2026-11-10 y otras con 2026-11-20
+- **WHEN** se resuelve el rango incremental
+- **THEN** parte el 2026-11-08
+
+#### Scenario: Fecha explícita
+- **GIVEN** `validated/` con datos y `--from 2026-11-01`
+- **WHEN** se resuelve el rango incremental
+- **THEN** parte el 2026-11-01
+
+#### Scenario: Validated vacío
+- **GIVEN** `validated/` sin datos y sin `--from`
+- **WHEN** se corre el incremental
+- **THEN** el CLI termina con exit 2, sugiere el backfill y no escribe
+
+#### Scenario: Sin duplicar
+- **GIVEN** un backfill ya persistido y un incremental que solapa 2 días con un valor corregido
+- **WHEN** se corre el incremental dos veces seguidas
+- **THEN** hay una sola fila por `(estacion, timestamp)`, el valor corregido gana y las filas fuera del solape no cambian
+
+### Requirement: Corrida manual desde local
+La ingesta SHALL poder correrse desde el contenedor dev con las llaves de `sinca-local`, escribiendo en `s3://sinca-data` con `--out`: el backfill una vez y el incremental antes de entrenar. La ingesta NO SHALL requerir recursos de cómputo en AWS, porque SINCA bloquea las IPs de AWS.
+
+#### Scenario: Backfill local
+- **WHEN** se corre `python -m sinca.ingest --mode backfill --from 2021-01-01 --out s3://sinca-data` en el contenedor dev
+- **THEN** las 6 series quedan en `validated/` desde 2021-01 y el CLI imprime `RESULTADO exit=<n>`
 
 ### Requirement: Estado de datos
-`scripts/estado_datos.py` SHALL mostrar, por cada una de las 6 series, la primera y la última fecha con dato, la cantidad de filas, la cantidad de cuarentenas y los motivos agregados. SHALL aceptar `--out` igual que el CLI y funcionar con las llaves de `sinca-local`.
+`scripts/estado_datos.py` SHALL mostrar, por cada una de las 6 series, la primera y la última fecha con dato, la cantidad de filas, los duplicados (filas con `(estacion, timestamp)` repetido en `validated/`), la cantidad de cuarentenas y los motivos agregados. SHALL aceptar `--out` igual que el CLI y funcionar con las llaves de `sinca-local`.
 
 #### Scenario: Datos locales
 - **GIVEN** un `Store` local con datos de una estación
 - **WHEN** se corre el script con `--out`
-- **THEN** imprime una línea por serie con fechas, filas, cuarentenas y motivos
+- **THEN** imprime una línea por serie con fechas, filas, duplicados, cuarentenas y motivos
+
+#### Scenario: Duplicados
+- **GIVEN** un `Store` sembrado con una clave `(estacion, timestamp)` repetida
+- **WHEN** se corre el script
+- **THEN** la serie muestra 1 duplicado; sin repetidos, muestra 0
 
 ### Requirement: Imagen de ingesta
-`docker/ingest.Dockerfile` SHALL construir una imagen `python:3.12-slim` con el extra `ingest` y entrypoint `python -m sinca.ingest`.
+`docker/ingest.Dockerfile` SHALL construir una imagen `python:3.12-slim` con el extra `ingest` y entrypoint `python -m sinca.ingest`. La imagen publicada en el ECR `sinca-scraper` se conserva; el flujo actual no la usa (se corre desde el contenedor dev).
 
 #### Scenario: Imagen responde
 - **WHEN** se corre la imagen con `--help`

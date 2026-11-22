@@ -20,14 +20,16 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
   - Open-Meteo: meteorología.
   - Nager.Date: feriados.
 - **Bucket `sinca-data`:** `raw/`, `validated/` (pandera) y `quarantine/` (con `reason.json`), en Parquet particionado.
-- **Ingesta diaria** a las 01:00 America/Santiago, para capturar el día anterior completo.
-- **Backfill** desde 2021-01.
+- **Ingesta manual desde local** (SINCA bloquea las IPs de AWS, ver D10):
+  - **Backfill** desde 2021-01, una sola vez.
+  - **Incremental** desde la última fecha en `validated/`, antes de entrenar.
+  - Sin ejecución diaria automática hasta resolver la ingesta de producción (O1).
 
 ## 3. Arquitectura
 
 | Pieza | Dónde | Cómo |
 |---|---|---|
-| Ingesta | AWS | Tarea Fargate a pedido, sin servicio, disparada por EventBridge Scheduler. DLQ en SQS |
+| Ingesta | Local | Contenedor dev: `python -m sinca.ingest --out s3://sinca-data`, a mano. Escribe en `sinca-data` con las llaves de `sinca-local`. Producción: decisión abierta (O1) |
 | Entrenamiento | AWS | SageMaker Training Job (solo eso), lanzado con `boto3`, sin el SDK de SageMaker. Imagen ECR `sinca-train` con el código adentro y tag = SHA del commit |
 | Resultados de entrenamiento | S3 → local | El job escribe métricas, parámetros y diagnósticos en `sinca-data/training/<run>/`. `scripts/import_run.py` los registra en el MLflow local |
 | Campañas de experimentos | AWS | Step Functions: lista de configuraciones → `Map` con `createTrainingJob.sync` → resumen en S3. Lambda solo para lo que Step Functions no hace sola (p. ej., consolidar resultados). Diseño simple, con `MaxConcurrency` y timeouts. Se crea en el change que la necesite |
@@ -37,6 +39,7 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 | Producción | AWS | Inferencia diaria y reentrenamiento periódico. Se diseña cuando haya un modelo que lo justifique |
 
 **No se usa:**
+- ECS/Fargate, EventBridge Scheduler ni SQS para la ingesta (SINCA bloquea AWS; el ECR `sinca-scraper` se mantiene);
 - SageMaker Studio ni Spaces;
 - un servidor MLflow en AWS;
 - OIDC ni CI/CD (hasta que haga falta).
@@ -62,17 +65,24 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 | D2 | Estado de Terraform en `desareca-tfstate`, key `forecast-sinca-aws/`, sin DynamoDB | 2026-11-22 |
 | D3 | Backfill desde cero (no hay datos previos) | 2026-11-22 |
 | D4 | Lanzar un Training Job o una ejecución de Step Functions es una parada `[OPERADOR]` | 2026-11-22 |
-| D5 | La falla de ingesta se detecta con la DLQ más `scripts/estado_datos.py`. El aviso por email (SNS) es opcional | 2026-11-22 |
+| D5 | La falla de ingesta se detecta con el código de salida (`RESULTADO exit=<n>`), las alertas de completitud y oportunidad, y `scripts/estado_datos.py`. Sin DLQ ni aviso por email mientras la ingesta sea manual (ajustada: antes DLQ + `estado_datos`) | 2026-11-22 |
 | D6 | Modelos: arquitecto `claude-sonnet-5-5`, implementador `claude-haiku-5-5` (opencode v2.2.4) | 2026-11-22 |
 | D7 | Código en `src/sinca/` | 2026-11-22 |
 | D8 | El baseline cierra con un RMSE ponderado a ±2 % de la referencia (LightGBM 28.17, persistencia 31.09, test 2026-07-01 → 2026-10-04), o con una explicación si SINCA cambió los datos | 2026-11-22 |
 | D9 | Campañas de experimentos con Step Functions (+ Lambda mínima), para dejar corridas largas en AWS | 2026-11-22 |
+| D10 | Ingesta manual desde local (contenedor dev → `s3://sinca-data`): SINCA responde 403 a las IPs de AWS (verificado desde Fargate y CloudShell; desde IP local, 200). Se quitan de Terraform ECS, task definition, roles de tarea, schedule, DLQ y log group; se mantiene el ECR `sinca-scraper` | 2026-11-22 |
 
-## 7. Plan de changes
+## 7. Decisiones abiertas
+
+| # | Tema | Opciones | Decide |
+|---|---|---|---|
+| O1 | Ingesta en producción | (a) GitHub Actions programado; (b) tarea local programada; (c) reintentar AWS (otra región o IP fija). Ojo: los runners de GitHub también son rangos de nube y podrían estar bloqueados; probar antes | Operador, cuando haya un modelo que lo justifique |
+
+## 8. Plan de changes
 
 1. `001-bootstrap`: documentos, agentes y entorno Docker local.
 2. `002-infra-datos`: backend Terraform, S3, ECR e IAM (`sinca-local` y rol de Training Job).
-3. `003-ingesta`: ECS, schedule, DLQ, scraper, validación, backfill y corrida diaria.
+3. `003-ingesta`: scraper, validación, backfill e incremental desde local; se quita de AWS la ingesta de la primera versión.
 4. `004-baseline`: persistencia y LightGBM; Training Job e importación a MLflow.
 5. `005-analisis-baseline`: si hace falta.
 6. Después: fase 4 (AE + DMD/Koopman) y producción.

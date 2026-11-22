@@ -44,91 +44,68 @@
 
 > Traspaso: Tramo 4 completo (70 tests en verde). Imagen `sinca-scraper:dev` construida y `--help` responde; `terraform plan` da 12 recursos nuevos, 0 cambios y 0 destrucciones. Las políticas de ejecución y del scheduler quedan como `(known after apply)` en el plan (dependen de ARNs de roles nuevos): re-revisarlas tras el apply de 5.1. Sigue el Tramo 5 (`[OPERADOR]`: apply, push, corrida manual y one-shot).
 
-## Tramo 5 — [OPERADOR] Apply, imagen, corrida manual y prueba one-shot
+## Tramo 5 - Quitar la ingesta de AWS
 
-- [x] 5.1 [OPERADOR] Aplicar. Confirmar al terminar:
-  ```powershell
-  cd infra; terraform apply
-  ```
-- [x] 5.2 [OPERADOR] Build y push de la imagen (`:latest`). Confirmar al terminar:
-  ```powershell
-  $repo = terraform -chdir=infra output -raw ecr_scraper_url
-  aws ecr get-login-password --region us-east-1 --profile desareca_dev | docker login --username AWS --password-stdin $repo.Split('/')[0]
-  docker build --platform linux/amd64 -f docker/ingest.Dockerfile -t "${repo}:latest" .
-  docker push "${repo}:latest"
-  ```
-- [ ] 5.3 [OPERADOR] Corrida incremental manual (bucket vacío). Confirmar el código de salida:
-  ```powershell
-  $subnets = (terraform -chdir=infra output -json scraper_subnet_ids | ConvertFrom-Json) -join ','
-  $sg = terraform -chdir=infra output -raw scraper_security_group_id
-  $net = "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$sg],assignPublicIp=ENABLED}"
-  $task = aws ecs run-task --cluster sinca-scraper --task-definition sinca-scraper --launch-type FARGATE --network-configuration $net --profile desareca_dev --region us-east-1 --query 'tasks[0].taskArn' --output text
-  aws ecs wait tasks-stopped --cluster sinca-scraper --tasks $task --profile desareca_dev --region us-east-1
-  aws ecs describe-tasks --cluster sinca-scraper --tasks $task --profile desareca_dev --region us-east-1 --query 'tasks[0].containers[0].[exitCode,reason]'
-  ```
-- [ ] 5.4 Verificar la corrida (solo lectura). Debe verse `RESULTADO exit=` y 3 días de datos por serie.
-  ```powershell
-  aws logs tail /ecs/sinca-scraper --since 1h --profile desareca_dev --region us-east-1
-  docker compose run --rm dev python scripts/estado_datos.py --out s3://sinca-data
-  ```
-- [ ] 5.5 [OPERADOR] Prueba one-shot del schedule: poner una hora de 5 a 10 minutos más adelante (hora de Santiago), aplicar, esperar y verificar que se lanzó una tarea (stream de log nuevo) y que la DLQ está vacía:
-  ```powershell
-  cd infra; terraform apply -var 'schedule_expression=at(<AAAA-MM-DDTHH:MM:SS>)'
-  aws logs describe-log-streams --log-group-name /ecs/sinca-scraper --order-by LastEventTime --descending --max-items 3 --profile desareca_dev --region us-east-1
-  aws sqs get-queue-attributes --queue-url (terraform output -raw scraper_dlq_url) --attribute-names ApproximateNumberOfMessages --profile desareca_dev --region us-east-1
-  ```
-- [ ] 5.6 [OPERADOR] Volver al cron y confirmar que el plan queda limpio. Anotar fecha y hora de este apply (marca el inicio del conteo del Tramo 7). Después, `make test` en verde:
+SINCA bloquea las IPs de AWS (ver notas). Se destruye lo que el tramo 4 creó; el ECR `sinca-scraper` se mantiene.
+
+- [ ] 5.1 Borrar `infra/ingest.tf`, `infra/iam-ingest.tf`, `infra/schedule.tf` e `infra/variables.tf`, y quitar de `infra/outputs.tf` `scraper_cluster_name`, `scraper_subnet_ids`, `scraper_security_group_id` y `scraper_dlq_url` (queda `ecr_scraper_url`). No tocar `ecr.tf`, `buckets.tf`, `iam-local.tf` ni `iam-training.tf` (design 12).
+- [ ] 5.2 En `infra/`: `terraform fmt -check`, `validate` y `plan` (con `Set-Location infra`; ver notas). Revisar: **12 a destruir, 0 a crear, 0 a cambiar**; los 12 son cluster, task definition, log group, security group, 2 roles de tarea con sus políticas, DLQ, rol del scheduler con su política y schedule. Dejar el resumen del plan en el traspaso y detenerse.
+- [ ] 5.3 [OPERADOR] Aplicar. Confirmar al terminar (el segundo plan debe decir "No changes"):
   ```powershell
   cd infra; terraform apply
   terraform plan
   ```
+- [ ] 5.4 Verificar en solo lectura que no quedan recursos de ingesta y que el ECR sigue con la imagen. `make test` en verde:
+  ```powershell
+  aws ecs list-clusters --profile desareca_dev --region us-east-1
+  aws scheduler list-schedules --profile desareca_dev --region us-east-1
+  aws sqs list-queues --profile desareca_dev --region us-east-1
+  aws ecr describe-images --repository-name sinca-scraper --profile desareca_dev --region us-east-1 --query 'imageDetails[].imageTags'
+  ```
 
 > Traspaso:
 
-## Tramo 6 — [OPERADOR] Backfill
+## Tramo 6 - Incremental desde `validated/`
 
-- [ ] 6.1 [OPERADOR] Lanzar el backfill desde 2021-01-01 en una sola tarea:
+- [ ] 6.1 Agregar `last_validated_date(store)` a `ingest/store.py` (design 9): por estación, de la partición más nueva a la más vieja, máximo `timestamp` con `pm25` o `pm10` no nulo; devuelve el **mínimo entre las 3 estaciones**, o `None` si no hay datos. Tests con Store local: sin datos → `None`; una estación más atrasada → toma la menor; ignora filas con ambos targets en NaN; salta a la partición anterior si la última no tiene targets.
+- [ ] 6.2 Cambiar `resolve_range` en `ingest/cli.py` (design 9): recibe `last_validated` (inyectable). Incremental sin `--from` → `last_validated − INCREMENTAL_OVERLAP_DAYS (2)` hasta `--to` o hoy; con `--from` manda `--from`; sin `last_validated` y sin `--from` → `ValueError` con "validated/ vacío: corre backfill" (exit 2). Backfill sin cambios. Reemplazar `INCREMENTAL_DAYS` y actualizar el docstring y el `--help`. Tests: retoma y solape, `--from` explícito, `validated/` vacío, backfill intacto, rango inválido.
+- [ ] 6.3 En `main`, calcular `last_validated_date(store)` solo en modo incremental sin `--from` y pasarlo a `resolve_range`; el log ya muestra el rango resuelto. Ajustar los tests de `main` y de punta a punta que usaban la ventana hoy-2.
+- [ ] 6.4 Test de punta a punta de "sin duplicar" (Store local, scrapers falsos): backfill de un rango; incremental que retoma desde la última fecha (2 días de solape y un valor corregido en el solape); repetir el incremental. Debe haber una sola fila por `(estacion, timestamp)`, el valor corregido gana y las filas fuera del solape no cambian.
+- [ ] 6.5 Agregar la columna `duplicados` a `scripts/estado_datos.py` (design 11) con su test (Store sembrado con una clave repetida → 1; sin repetidos → 0). `make test` en verde.
+
+> Traspaso:
+
+## Tramo 7 - [OPERADOR] Backfill desde local
+
+- [ ] 7.1 [OPERADOR] Confirmar que `.env` no define `INGEST_OUT` y lanzar el backfill desde 2021-01-01 hacia S3. Confirmar el `RESULTADO exit=` final. Si falla, relanzar por años (`--from 2021-01-01 --to 2021-12-31`, y así cada año); es idempotente:
   ```powershell
-  '{"containerOverrides":[{"name":"scraper","command":["--mode","backfill","--from","2021-01-01"]}]}' | Set-Content -Encoding ascii "$env:TEMP\backfill.json"
-  $subnets = (terraform -chdir=infra output -json scraper_subnet_ids | ConvertFrom-Json) -join ','
-  $sg = terraform -chdir=infra output -raw scraper_security_group_id
-  $net = "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$sg],assignPublicIp=ENABLED}"
-  $task = aws ecs run-task --cluster sinca-scraper --task-definition sinca-scraper --launch-type FARGATE --network-configuration $net --overrides "file://$env:TEMP/backfill.json" --profile desareca_dev --region us-east-1 --query 'tasks[0].taskArn' --output text
+  docker compose run --rm dev python -m sinca.ingest --mode backfill --from 2021-01-01 --out s3://sinca-data
   ```
-- [ ] 6.2 [OPERADOR] Esperar y confirmar el resultado. Si `wait` expira (10 min), repetirlo. Si falla, relanzar por años cambiando `command` a `["--mode","backfill","--from","2021-01-01","--to","2021-12-31"]` (y así cada año):
-  ```powershell
-  aws ecs wait tasks-stopped --cluster sinca-scraper --tasks $task --profile desareca_dev --region us-east-1
-  aws ecs describe-tasks --cluster sinca-scraper --tasks $task --profile desareca_dev --region us-east-1 --query 'tasks[0].containers[0].[exitCode,reason]'
-  aws logs tail /ecs/sinca-scraper --since 3h --filter-pattern RESULTADO --profile desareca_dev --region us-east-1
-  ```
-- [ ] 6.3 Correr `estado_datos` y comprobar que las 6 series parten en 2021-01 (si una parte después, detenerse y consultar):
+- [ ] 7.2 Correr `estado_datos` y comprobar que las 6 series parten en 2021-01 y que `duplicados` es 0 (si una parte después, detenerse y consultar):
   ```powershell
   docker compose run --rm dev python scripts/estado_datos.py --out s3://sinca-data
   ```
-- [ ] 6.4 Revisar los `reason.json` de cuarentena y resumir en el traspaso, por estación y motivo, cuántas filas hay y a qué parecen deberse:
+- [ ] 7.3 Revisar los `reason.json` de cuarentena y resumir en el traspaso, por estación y motivo, cuántas filas hay y a qué parecen deberse:
   ```powershell
   docker compose run --rm dev aws s3 sync s3://sinca-data/quarantine data/quarantine --exclude "*" --include "*reason.json"
   ```
-- [ ] 6.5 [OPERADOR] Confirmar los criterios 1 y 2 (backfill completo y cuarentenas explicables). `make test` en verde.
+- [ ] 7.4 [OPERADOR] Confirmar los criterios 1 y 2 (backfill completo y cuarentenas explicables). `make test` en verde.
 
 > Traspaso:
 
-## Tramo 7 — Verificación de cierre (sesión separada, sin cambios de código)
+## Tramo 8 - [OPERADOR] Incremental y cierre
 
-Esperar 2 crons reales (01:00 de D+1 y D+2, con D = fecha del apply de 5.6). Después del cierre, el arquitecto actualiza `decisions.md` y `README.md`.
+Conviene correrlo uno o más días después del backfill, para que haya datos nuevos que retomar. Si el operador acepta menos evidencia, se acepta.
 
-- [ ] 7.1 Verificar la corrida de D+1: stream de log con `RESULTADO exit=` y última fecha de las 6 series posterior a la del traspaso del Tramo 6:
+- [ ] 8.1 [OPERADOR] Correr el incremental sin `--from` y anotar la última fecha por serie antes y después, y el rango del log (`Rango:`, debe partir 2 días antes de la última fecha). `RESULTADO exit=` puede ser 1 si hay una alerta real de SINCA: anotar cuál.
   ```powershell
-  aws logs tail /ecs/sinca-scraper --since 3d --filter-pattern RESULTADO --profile desareca_dev --region us-east-1
+  docker compose run --rm dev python scripts/estado_datos.py --out s3://sinca-data
+  docker compose run --rm dev python -m sinca.ingest --mode incremental --out s3://sinca-data
   docker compose run --rm dev python scripts/estado_datos.py --out s3://sinca-data
   ```
-- [ ] 7.2 Verificar la corrida de D+2 con los mismos comandos: la última fecha de cada serie avanzó respecto de 7.1 (si una no avanzó, anotar la causa).
-- [ ] 7.3 Verificar la DLQ vacía y el plan limpio. `make test` en verde:
-  ```powershell
-  aws sqs get-queue-attributes --queue-url (terraform -chdir=infra output -raw scraper_dlq_url) --attribute-names ApproximateNumberOfMessages --profile desareca_dev --region us-east-1
-  terraform -chdir=infra plan
-  ```
-- [ ] 7.4 Verificar el criterio de cierre completo y dejarlo escrito en el traspaso: (1) 6 series en `validated/` desde 2021-01; (2) cuarentenas explicables; (3) 2 corridas diarias seguidas del schedule con datos nuevos; (4) DLQ vacía.
+- [ ] 8.2 [OPERADOR] Repetir el incremental de inmediato y correr `estado_datos`: `duplicados` = 0, la primera fecha no cambia y las filas no bajan (solo suben por horas nuevas publicadas).
+- [ ] 8.3 Dejar escrito en el traspaso el criterio de cierre: (1) 6 series en `validated/` desde 2021-01; (2) cuarentenas explicables; (3) el incremental retoma desde la última fecha sin duplicar. `make test` en verde.
+- [ ] 8.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto revisa las notas y actualiza `README.md`; el implementador corre `/opsx-archive` y crea el tag `003-ingesta`.
 
 > Traspaso:
 
@@ -144,4 +121,6 @@ Esperar 2 crons reales (01:00 de D+1 y D+2, con D = fecha del apply de 5.6). Des
 - Tramo 4: `terraform plan` no puede mostrar el JSON de `aws_iam_role_policy.scraper_execution` ni `.scraper_scheduler` (usan ARNs desconocidos antes del apply). Se revisan los permisos en el código y, tras 5.1, en `terraform plan`/consola.
 - Tramo 4: el `Resource: "*"` de `ecr:GetAuthorizationToken` es el único de los archivos nuevos; el rol `sinca-training` de 002 ya tenía `cloudwatch:PutMetricData` en `*` y no se tocó.
 - Tramo 4 (host): `terraform plan -out=<archivo>` desde `-chdir=infra` da "Too many command line arguments"; con `Set-Location infra` y `'-out=...'` entrecomillado funciona.
-- Tramo 5: la corrida manual (5.3) falla con 403 de SINCA en la página de estación. No es UA: desde CloudShell (us-east-1) `curl` con UA propio y con `Mozilla/5.0` da 403 en ambos; desde el host local (IP chilena) los mismos dos UA dan 200. Es bloqueo por IP de origen (rango AWS). Bloqueado hasta que el arquitecto/operador decida cómo sale el scraper a internet.
+- Tramo 5 original: la corrida manual (5.3) falla con 403 de SINCA en la página de estación. No es UA: desde CloudShell (us-east-1) `curl` con UA propio y con `Mozilla/5.0` da 403 en ambos; desde el host local (IP chilena) los mismos dos UA dan 200. Es bloqueo por IP de origen (rango AWS). Bloqueado hasta que el arquitecto/operador decida cómo sale el scraper a internet.
+- Cambio de rumbo (2026-11-22): SINCA bloquea IPs de AWS, así que la ingesta es manual desde local. Los tramos 4 y 5 originales (imagen, Terraform de ECS/schedule/DLQ, apply y push de la imagen) ya se ejecutaron; el apply se revierte en el nuevo tramo 5. Tramo 4 queda como historia; no se reabre.
+- El modo incremental ya no usa la ventana fija hoy-2: retoma desde la última fecha en `validated/` (tramo 6).
