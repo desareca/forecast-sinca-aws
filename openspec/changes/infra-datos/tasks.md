@@ -1,12 +1,12 @@
 ## Tramo 1 - Backend y esqueleto de `infra/`
 
-- [ ] 1.1 [OPERADOR] Crear el bucket de estado. Confirmar al terminar:
+- [x] 1.1 [OPERADOR] Crear el bucket de estado. Confirmar al terminar:
   ```powershell
   aws s3api create-bucket --bucket desareca-tfstate --region us-east-1 --profile desareca_dev
   aws s3api put-bucket-versioning --bucket desareca-tfstate --versioning-configuration Status=Enabled --profile desareca_dev
   aws s3api put-public-access-block --bucket desareca-tfstate --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true --profile desareca_dev
   ```
-- [ ] 1.2 Crear `infra/backend.tf` y `infra/providers.tf` según design.md (decisión 2): backend S3 con `use_lockfile`, provider `aws ~> 6.0` con profile `desareca_dev`, `aws_caller_identity` y `aws_region`.
+- [x] 1.2 Crear `infra/backend.tf` y `infra/providers.tf` según design.md (decisión 2): backend S3 con `use_lockfile`, provider `aws ~> 6.0` con profile `desareca_dev`, `aws_caller_identity` y `aws_region`.
 - [ ] 1.3 Correr `terraform init` en `infra/` (host) y commitear `.terraform.lock.hcl`.
 - [ ] 1.4 Correr `terraform fmt -check`, `validate` y `plan` (debe dar "No changes" con configuración vacía).
 
