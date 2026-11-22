@@ -1,0 +1,28 @@
+schema: spec-driven
+
+context: |
+  Proyecto: pronostico 24h de MP2.5/MP10 (6 series, 3 estaciones) e ICAP_zona, zona Temuco/PLC.
+  Leer AGENTS.md (roles, tramos, paradas) y decisions.md (arquitectura y decisiones cerradas).
+  Stack: Python (src/sinca), Docker local, Terraform, AWS us-east-1 (S3, ECR, Fargate, EventBridge Scheduler, SageMaker Training Jobs, Step Functions + Lambda para campanas), MLflow local.
+  Idioma: espanol. Estilo: laconico, lenguaje simple. Sin sobreingenieria.
+
+rules:
+  proposal:
+    - Maximo 300 palabras.
+    - Incluir "Criterio de cierre" concreto y verificable (cifra o estado), aprobado por el operador.
+    - Incluir "Fuera de alcance".
+    - No proponer servicios AWS ni herramientas fuera de decisions.md; si hace falta uno, plantearlo como decision abierta.
+  specs:
+    - Breves: solo requisitos verificables que este change agrega o modifica.
+    - Cada requisito con al menos un escenario concreto (dado/cuando/entonces).
+    - Nada de detalles de implementacion (van en design.md).
+  design:
+    - Solo las decisiones que el change necesita; sin alternativas largas.
+    - Si cambia algo de decisions.md, decirlo explicitamente.
+  tasks:
+    - Agrupar en "## Tramo N — <objetivo>", de 3 a 6 tareas; cada tramo cabe en una sesion y termina con make test en verde.
+    - Terminar cada tramo con una linea "> Traspaso:" vacia, que llena el implementador.
+    - Marcar con [OPERADOR] las tareas de terraform apply/destroy, docker push/deploy, Training Job, ejecucion de Step Functions y borrado o sobrescritura de datos en S3; incluir el comando exacto.
+    - Tareas de escritura primero; ejecucion real en AWS al final.
+    - La ultima tarea del change verifica el criterio de cierre.
+    - Agregar al final la seccion "## Notas de implementación" vacia.
