@@ -1,6 +1,7 @@
 """CLI de la ingesta (`python -m sinca.ingest`, design 3 y 9).
 
-- `--mode incremental`: hoy y 2 dias atras (hora de Santiago).
+- `--mode incremental`: desde la ultima fecha en `validated/` menos 2 dias
+  (solape) hasta hoy, hora de Santiago.
 - `--mode backfill`: `--from` (por defecto 2021-01-01) a `--to` (hoy).
 - Destino: `--out` > `INGEST_OUT` > `data/`. Solo `s3://<bucket>` activa S3.
 
@@ -33,7 +34,7 @@ log = logging.getLogger("sinca.ingest")
 
 DEFAULT_TARGET = "data/"
 BACKFILL_START = date(2021, 1, 1)
-INCREMENTAL_DAYS = 2
+INCREMENTAL_OVERLAP_DAYS = 2
 
 _TZ = ZoneInfo(TIMEZONE)
 
@@ -48,15 +49,27 @@ def resolve_range(
     start: date | None = None,
     end: date | None = None,
     today: date | None = None,
+    last_validated: date | None = None,
 ) -> tuple[date, date]:
-    """Rango [start, end] segun el modo. `today` se puede inyectar."""
+    """Rango [start, end] segun el modo. `today` y `last_validated` inyectables.
+
+    Incremental sin `--from` retoma desde `last_validated` menos
+    `INCREMENTAL_OVERLAP_DAYS`; con `--from` manda `--from`. Si no hay fecha
+    validada y no se pasa `--from`, es error (no se arranca un backfill en
+    silencio).
+    """
     today = today or today_santiago()
     if mode == "backfill":
         first = start or BACKFILL_START
         last = end or today
-    else:
+    elif start is not None:
+        first = start
         last = end or today
-        first = start or (last - timedelta(days=INCREMENTAL_DAYS))
+    else:
+        if last_validated is None:
+            raise ValueError("validated/ vacío: corre backfill")
+        first = last_validated - timedelta(days=INCREMENTAL_OVERLAP_DAYS)
+        last = end or today
     if first > last:
         raise ValueError(f"Rango invalido: {first} > {last}")
     return first, last
@@ -168,14 +181,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--mode",
         choices=["incremental", "backfill"],
         default="incremental",
-        help="incremental: hoy y 2 dias atras; backfill: --from a --to.",
+        help=(
+            "incremental: desde la ultima fecha en validated/ menos 2 dias; "
+            "backfill: --from a --to."
+        ),
     )
     parser.add_argument(
         "--from",
         dest="start",
         type=date.fromisoformat,
         default=None,
-        help="Fecha inicial YYYY-MM-DD (backfill).",
+        help="Fecha inicial YYYY-MM-DD (backfill; en incremental tiene prioridad).",
     )
     parser.add_argument(
         "--to",

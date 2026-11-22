@@ -15,8 +15,24 @@ from sinca.ingest.cli import (
 TODAY = date(2026, 11, 22)
 
 
-def test_rango_incremental_por_defecto():
-    assert resolve_range("incremental", today=TODAY) == (date(2026, 11, 20), TODAY)
+def test_rango_incremental_retoma_desde_la_ultima_fecha():
+    assert resolve_range(
+        "incremental", today=TODAY, last_validated=date(2026, 11, 20)
+    ) == (date(2026, 11, 18), TODAY)
+
+
+def test_rango_incremental_con_from_explicito():
+    assert resolve_range(
+        "incremental",
+        start=date(2026, 11, 1),
+        today=TODAY,
+        last_validated=date(2026, 11, 20),
+    ) == (date(2026, 11, 1), TODAY)
+
+
+def test_rango_incremental_sin_validated_es_error():
+    with pytest.raises(ValueError, match="validated/ vacío: corre backfill"):
+        resolve_range("incremental", today=TODAY)
 
 
 def test_rango_backfill_por_defecto():
@@ -30,10 +46,12 @@ def test_rango_backfill_con_extremos():
 
 
 def test_rango_incremental_respeta_to():
-    assert resolve_range("incremental", end=date(2026, 11, 10), today=TODAY) == (
-        date(2026, 11, 8),
-        date(2026, 11, 10),
-    )
+    assert resolve_range(
+        "incremental",
+        end=date(2026, 11, 10),
+        today=TODAY,
+        last_validated=date(2026, 11, 8),
+    ) == (date(2026, 11, 6), date(2026, 11, 10))
 
 
 def test_rango_invalido():
