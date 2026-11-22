@@ -46,7 +46,7 @@
 
 ## Tramo 5 — [OPERADOR] Apply, imagen, corrida manual y prueba one-shot
 
-- [ ] 5.1 [OPERADOR] Aplicar. Confirmar al terminar:
+- [x] 5.1 [OPERADOR] Aplicar. Confirmar al terminar:
   ```powershell
   cd infra; terraform apply
   ```
