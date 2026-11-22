@@ -40,7 +40,7 @@
   aws iam create-access-key --user-name sinca-local --profile desareca_dev
   ```
 
-> Traspaso:
+> Traspaso: rol `sinca-training` (S3 `validated/*` lectura y `training/*` lectura/escritura, ListBucket con `s3:prefix`, pull de `sinca-train`, logs `/aws/sagemaker/*:*`, `cloudwatch:PutMetricData`) y usuario `sinca-local` (S3 sin `DeleteObject`, Training Jobs `sinca-*`, `iam:PassRole` con condición, logs de TrainingJobs) aplicados; llaves activas en `.env`. `fmt`/`validate` OK, `plan` en "No changes" y tests verdes. Sigue Tramo 4: `awscli` en el extra `dev`, rebuild y verificación de cierre. Sin desvíos nuevos.
 
 ## Tramo 4 - Cliente AWS en dev y cierre
 
