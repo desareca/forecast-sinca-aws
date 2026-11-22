@@ -1,0 +1,8 @@
+.git
+.env
+data
+mlruns
+.opencode/node_modules
+**/__pycache__
+.pytest_cache
+infra/.terraform
