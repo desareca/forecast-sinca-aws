@@ -16,7 +16,7 @@
 
 - [x] 2.1 Crear `infra/buckets.tf`: `sinca-data` con bloqueo de acceso público, versioning y expiración de versiones no vigentes a 30 días.
 - [x] 2.2 Crear `infra/ecr.tf`: repos `sinca-scraper` y `sinca-train` (tags mutables, `scan_on_push`) con política que conserva las últimas 10 imágenes. Crear `infra/outputs.tf` con nombre del bucket y URLs de los repos.
-- [ ] 2.3 Correr `terraform fmt`, `validate` y `plan`. Revisar que el plan solo cree bucket, sus 3 configuraciones, 2 repos y 2 políticas.
+- [x] 2.3 Correr `terraform fmt`, `validate` y `plan`. Revisar que el plan solo cree bucket, sus 3 configuraciones, 2 repos y 2 políticas.
 - [ ] 2.4 [OPERADOR] Aplicar. Confirmar al terminar:
   ```powershell
   cd infra; terraform apply
