@@ -21,14 +21,14 @@
 - [x] 3.1 Crear `ingest/cli.py` y `ingest/__main__.py` (design 3, 9): `--mode`, `--from`, `--to`, `--out`, selección del Store (`--out` > `INGEST_OUT` > `data/`) y `resolve_range` con `today` inyectable. Tests de `resolve_range` (incremental, backfill, rango inválido) y de la selección de destino. Sin `AWS_PROFILE` implícito: en local solo se usa S3 con `s3://`.
 - [x] 3.2 Orquestación en `cli.py`: scrape → raw → validar → validated/quarantine → compuertas → `RESULTADO exit=<n>`. Tests de punta a punta con scrapers falsos y Store local: corrida OK (exit 0), alerta de completitud (persiste, exit 1), oportunidad solo en incremental y tope de cuarentena (sin `validated/`, exit 1).
 - [x] 3.3 Crear `scripts/estado_datos.py` (design 11): por serie, primera y última fecha con dato, filas, cuarentenas y motivos; acepta `--out`. Test con un Store local sembrado.
-- [ ] 3.4 Corrida local de humo a `data/` (confirmar antes que `.env` no define `INGEST_OUT`). Repetir la primera corrida y comprobar que `estado_datos` no cambia. Anotar en el traspaso los exit codes y lo visto en cuarentena. `make test` en verde.
+- [x] 3.4 Corrida local de humo a `data/` (confirmar antes que `.env` no define `INGEST_OUT`). Repetir la primera corrida y comprobar que `estado_datos` no cambia. Anotar en el traspaso los exit codes y lo visto en cuarentena. `make test` en verde.
   ```powershell
   docker compose run --rm dev python -m sinca.ingest --mode backfill --from 2026-09-01 --to 2026-10-31
   docker compose run --rm dev python -m sinca.ingest --mode incremental
   docker compose run --rm dev python scripts/estado_datos.py
   ```
 
-> Traspaso:
+> Traspaso: Tramo 3 completo (70 tests en verde). Humo local a `data/`: backfill 2026-09-01→10-31 exit 0 (solo 9 filas `rhum` en cuarentena, Nielol), incremental exit 1 por alerta real de completitud (`Nielol pm10` 45 % nulos: hueco SINCA 20-nov 20:00 a 21-nov 15:00); repetir el backfill deja `estado_datos` idéntico. Sigue el Tramo 4 (imagen y Terraform).
 
 ## Tramo 4 — Imagen y Terraform
 
@@ -139,3 +139,5 @@ Esperar 2 crons reales (01:00 de D+1 y D+2, con D = fecha del apply de 5.6). Des
 - El formato de link de SINCA se verificó contra la página real: `macropath` primero y `macro=<code>.horario.horario`; el scraper construye `macro=./<macropath>/<macro>.ic` y el CGI responde el CSV.
 - Tramo 2: la validación de feriados es solo por fila; los duplicados de `fecha` los resuelve el upsert del `Store` (clave `fecha`), así que no hay motivo `fecha:duplicada`.
 - Tramo 2: `evaluate_gates(raw, validated, quarantine, mode, now, rate)` recibe las tres tablas para aplicar cada compuerta al marco correcto (completitud sobre raw, oportunidad sobre validated).
+- Tramo 3: el CLI imprime `RESULTADO exit=<n>` también ante rango inválido (exit 2) y ante error no capturado (exit 1).
+- Tramo 3: el incremental del humo salió 1 por un hueco real de SINCA en Nielol (`pm10`, 20 h), no por un fallo del código; la cuarentena del backfill (9 filas `rhum`) no aparece en `estado_datos` porque no es una serie target.
