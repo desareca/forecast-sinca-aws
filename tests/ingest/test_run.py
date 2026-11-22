@@ -8,7 +8,7 @@ import pytest
 
 from sinca.ingest import cli
 from sinca.ingest.cli import run
-from sinca.ingest.store import Store, sinca_key
+from sinca.ingest.store import Store, sinca_key, write_sinca
 
 TZ = "America/Santiago"
 START = date(2024, 9, 1)
@@ -103,6 +103,63 @@ def test_main_registra_resultado(tmp_path, monkeypatch, capsys):
 
     assert code == 1
     assert "RESULTADO exit=1" in capsys.readouterr().out
+
+
+def test_main_incremental_retoma_desde_validated(tmp_path, monkeypatch):
+    write_sinca(Store(str(tmp_path)), "validated", _station(rows=72))
+    captured = {}
+
+    def fake_run(start, end, mode, store, **kwargs):
+        captured.update(start=start, end=end, mode=mode)
+        return 0
+
+    monkeypatch.setattr(cli, "run", fake_run)
+
+    code = cli.main(
+        ["--mode", "incremental", "--to", "2024-09-04", "--out", str(tmp_path)]
+    )
+
+    assert code == 0
+    assert captured == {
+        "start": date(2024, 9, 1),
+        "end": date(2024, 9, 4),
+        "mode": "incremental",
+    }
+
+
+def test_main_incremental_sin_validated_sale_2(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "run", lambda *args, **kwargs: pytest.fail("no debe correr"))
+
+    code = cli.main(["--mode", "incremental", "--out", str(tmp_path)])
+
+    assert code == 2
+    out = capsys.readouterr().out
+    assert "RESULTADO exit=2" in out
+
+
+def test_main_incremental_con_from_no_lee_validated(tmp_path, monkeypatch):
+    captured = {}
+    monkeypatch.setattr(
+        cli,
+        "run",
+        lambda start, end, mode, store, **kwargs: captured.update(start=start) or 0,
+    )
+
+    code = cli.main(
+        [
+            "--mode",
+            "incremental",
+            "--from",
+            "2024-01-01",
+            "--to",
+            "2024-09-04",
+            "--out",
+            str(tmp_path),
+        ]
+    )
+
+    assert code == 0
+    assert captured["start"] == date(2024, 1, 1)
 
 
 def test_run_acepta_estacion_sin_targets(tmp_path):

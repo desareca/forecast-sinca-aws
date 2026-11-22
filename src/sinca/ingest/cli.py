@@ -22,7 +22,13 @@ from .config import TARGET_VARS, TIMEZONE
 from .feriados import fetch_holidays, years_in_range
 from .open_meteo import fetch_boundary_layer_height
 from .sinca import new_session, scrape_all
-from .store import Store, write_feriados, write_open_meteo, write_sinca
+from .store import (
+    Store,
+    last_validated_date,
+    write_feriados,
+    write_open_meteo,
+    write_sinca,
+)
 from .validate import (
     evaluate_gates,
     validate_feriados,
@@ -219,14 +225,19 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     args = parse_args(argv)
+    target = resolve_target(args.out)
+    store = build_store(target)
     try:
-        start, end = resolve_range(args.mode, args.start, args.end)
+        last_validated = None
+        if args.mode == "incremental" and args.start is None:
+            last_validated = last_validated_date(store)
+        start, end = resolve_range(
+            args.mode, args.start, args.end, last_validated=last_validated
+        )
     except ValueError as exc:
         log.error("%s", exc)
         return _finish(2)
 
-    target = resolve_target(args.out)
-    store = build_store(target)
     try:
         code = run(start, end, args.mode, store)
     except Exception:  # noqa: BLE001 - un fallo de red deja exit 1 en vez de traza
