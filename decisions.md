@@ -46,7 +46,8 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 - **Cuenta personal**, región `us-east-1`.
 - **Host:** usa el profile `desareca_dev` (Terraform y CLI).
 - **Contenedores:** usan las llaves del usuario IAM `sinca-local` (mínimo privilegio), guardadas en `.env`.
-- **Estado de Terraform:** bucket `desareca-tfstate`, key `forecast-sinca-aws/`, con `use_lockfile` nativo de S3. Sin tabla de locks.
+- **Estado de Terraform:** bucket `desareca-tfstate`, key `forecast-sinca-aws/terraform.tfstate`, con `use_lockfile` nativo de S3. Sin tabla de locks. El bucket de estado y las llaves de `sinca-local` se crean fuera de Terraform.
+- **IAM (002):** `sinca-local` sin `DeleteObject` y sin ECR/ECS; `iam:PassRole` solo del rol `sinca-training`. El rol `sinca-training` lee `validated/*` y lee/escribe `training/*`. Sus permisos se ajustan en 004 si hace falta.
 
 ## 5. Código
 
