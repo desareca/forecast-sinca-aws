@@ -1,7 +1,8 @@
 """Estado de los datos por serie (design 11).
 
 Por cada una de las 6 series (3 estaciones x MP2.5/MP10) muestra la primera y
-la ultima fecha con dato, las filas con dato, las cuarentenas y los motivos
+la ultima fecha con dato, las filas con dato, los duplicados de
+`(estacion, timestamp)` en `validated/`, las cuarentenas y los motivos
 agregados. Informativo: sale con 0.
 
 Uso:
@@ -41,6 +42,13 @@ def _quarantine_for(quarantine: pd.DataFrame, variable: str) -> pd.DataFrame:
     return quarantine[mask]
 
 
+def _duplicates(validated: pd.DataFrame) -> int:
+    """Filas con `(estacion, timestamp)` repetido en `validated/` (esperado 0)."""
+    if validated.empty or not {"estacion", "timestamp"}.issubset(validated.columns):
+        return 0
+    return int(validated.duplicated(subset=["estacion", "timestamp"]).sum())
+
+
 def serie_estado(store: Store, estacion: str, variable: str) -> str:
     validated = _partitions(store, "validated", estacion)
     if validated.empty or variable not in validated.columns:
@@ -49,6 +57,7 @@ def serie_estado(store: Store, estacion: str, variable: str) -> str:
         with_data = validated[validated[variable].notna()]
 
     quarantine = _quarantine_for(_partitions(store, "quarantine", estacion), variable)
+    duplicates = _duplicates(validated)
 
     if with_data.empty:
         span = "sin datos"
@@ -65,6 +74,7 @@ def serie_estado(store: Store, estacion: str, variable: str) -> str:
 
     return (
         f"{estacion} {variable}: {span} | {len(with_data)} filas"
+        f" | duplicados {duplicates}"
         f" | cuarentena {len(quarantine)} ({motives})"
     )
 

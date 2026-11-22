@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from sinca.ingest.store import Store, write_sinca
+from sinca.ingest.store import Store, sinca_key, write_sinca
 
 ROOT = Path(__file__).resolve().parents[2]
 TZ = "America/Santiago"
@@ -81,3 +81,30 @@ def test_main_imprime_y_sale_0(tmp_path, capsys):
     assert code == 0
     assert "Las Encinas pm25: 2024-09-01 a 2024-09-01 | 24 filas" in out
     assert out.count("cuarentena 0 (sin motivos)") == 6
+
+
+def test_duplicados_se_reportan(tmp_path):
+    estado = _load_script()
+    store = Store(str(tmp_path))
+    df = _validated("Nielol", days=1)
+    store.write_parquet(
+        sinca_key("validated", "Nielol", 2024, 9),
+        pd.concat([df, df.iloc[[0]]], ignore_index=True),
+    )
+
+    pm25 = next(
+        line for line in estado.report(store) if line.startswith("Nielol pm25:")
+    )
+
+    assert "| duplicados 1 |" in pm25
+
+
+def test_sin_duplicados_reporta_0(tmp_path):
+    estado = _load_script()
+    write_sinca(Store(str(tmp_path)), "validated", _validated("Nielol", days=1))
+
+    pm25 = next(
+        line for line in estado.report(Store(str(tmp_path))) if line.startswith("Nielol pm25:")
+    )
+
+    assert "| duplicados 0 |" in pm25
