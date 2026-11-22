@@ -21,9 +21,9 @@
   ```powershell
   cd infra; terraform apply
   ```
-- [ ] 2.5 Verificar con `aws s3 ls --profile desareca_dev` y `aws ecr describe-repositories --profile desareca_dev` que existen `sinca-data`, `sinca-scraper` y `sinca-train`.
+- [x] 2.5 Verificar con `aws s3 ls --profile desareca_dev` y `aws ecr describe-repositories --profile desareca_dev` que existen `sinca-data`, `sinca-scraper` y `sinca-train`.
 
-> Traspaso:
+> Traspaso: `sinca-data` (bloqueo público, versioning, expiración 30 días), `sinca-scraper` y `sinca-train` (scan_on_push, últimas 10 imágenes) aplicados y verificados por CLI. `fmt`/`validate` OK y tests verdes; el plan quedó en 8 recursos antes del apply. Sigue Tramo 3: `iam-training.tf`, `iam-local.tf` y outputs IAM, con paradas `[OPERADOR]` en 3.5 y 3.6. Sin desvíos nuevos.
 
 ## Tramo 3 - IAM y llaves
 
