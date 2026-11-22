@@ -5,6 +5,10 @@ import pandas as pd
 import pytest
 
 from sinca.ingest.validate import (
+    completeness_alerts,
+    evaluate_gates,
+    freshness_alerts,
+    quarantine_cap,
     validate_feriados,
     validate_open_meteo,
     validate_sinca,
@@ -159,3 +163,91 @@ def test_feriados_validos_pasan_intactos():
     assert len(result.validated) == 2
     assert len(result.quarantine) == 0
     assert result.motivos == {}
+
+
+# --- Compuertas (design 7) ---------------------------------------------------
+def _run(
+    rows: int = 100,
+    nulls: int = 0,
+    station: str = "Nielol",
+    start: str = "2024-09-01",
+) -> pd.DataFrame:
+    ts = pd.date_range(start, periods=rows, freq="h", tz=TZ)
+    df = pd.DataFrame(
+        {
+            "estacion": station,
+            "timestamp": ts,
+            "pm25": [10.0] * rows,
+            "pm10": [20.0] * rows,
+        }
+    )
+    if nulls:
+        df.loc[df.index[:nulls], "pm10"] = float("nan")
+    return df
+
+
+def test_completitud_alerta_y_persiste():
+    raw = _run(nulls=10)
+
+    result = validate_sinca(raw)
+    gates = evaluate_gates(raw, result.validated, result.quarantine, mode="backfill")
+
+    assert len(result.validated) == 100  # se persiste igual
+    assert gates.alerts and not gates.ok
+    assert "pm10" in gates.alerts[0]
+
+
+def test_completitud_bajo_el_umbral_no_alerta():
+    raw = _run(nulls=3)
+
+    assert completeness_alerts(raw) == []
+
+
+def test_oportunidad_solo_en_incremental():
+    raw = _run(rows=24)
+    now = pd.Timestamp("2024-09-04 00:00", tz=TZ).to_pydatetime()
+    result = validate_sinca(raw)
+
+    incremental = evaluate_gates(raw, result.validated, result.quarantine, mode="incremental", now=now)
+    backfill = evaluate_gates(raw, result.validated, result.quarantine, mode="backfill", now=now)
+
+    assert any("oportunidad" in alert for alert in incremental.alerts)
+    assert not incremental.ok
+    assert backfill.alerts == []
+
+
+def test_oportunidad_dentro_de_48h_no_alerta():
+    raw = _run(rows=24)
+    now = pd.Timestamp("2024-09-02 00:00", tz=TZ).to_pydatetime()
+
+    assert freshness_alerts(raw, now=now) == []
+
+
+def test_tope_de_cuarentena_bloquea_la_estacion():
+    raw = _run()
+    raw.loc[raw.index[:30], "pm25"] = 5000.0
+
+    result = validate_sinca(raw)
+    gates = evaluate_gates(raw, result.validated, result.quarantine, mode="backfill")
+
+    assert len(result.validated) == 70
+    assert gates.blocked == {"Nielol"}
+    assert not gates.ok
+
+
+def test_tope_bajo_no_bloquea():
+    raw = _run()
+    raw.loc[raw.index[:10], "pm25"] = 5000.0
+
+    result = validate_sinca(raw)
+
+    assert quarantine_cap(raw, result.quarantine) == set()
+
+
+def test_tope_respeta_MAX_QUARANTINE_RATE(monkeypatch):
+    raw = _run()
+    raw.loc[raw.index[:10], "pm25"] = 5000.0
+    result = validate_sinca(raw)
+    monkeypatch.setenv("MAX_QUARANTINE_RATE", "0.05")
+
+    assert quarantine_cap(raw, result.quarantine) == {"Nielol"}
