@@ -1,0 +1,25 @@
+# credenciales
+.env
+
+# datos y tracking locales
+data/
+mlruns/
+mlartifacts/
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# terraform
+infra/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+infra/terraform.tfvars
+
+# opencode
+.opencode/node_modules/
