@@ -46,13 +46,12 @@
 
 - [x] 4.1 Agregar `awscli` al extra `dev` de `pyproject.toml`; correr `make build` y `make test`. Verificar `docker compose run --rm dev aws --version`.
 - [x] 4.2 Correr `terraform plan` con el directorio de trabajo en `infra/`: debe dar "No changes".
-- [ ] 4.3 Verificar el criterio de cierre desde el contenedor dev con las llaves de `.env`:
+- [x] 4.3 Verificar el criterio de cierre desde el contenedor dev con las llaves de `.env`:
   ```powershell
   docker compose run --rm dev aws sts get-caller-identity
   docker compose run --rm dev aws s3 ls s3://sinca-data/
   ```
   El primero debe mostrar el usuario `sinca-local`; el segundo termina sin error.
-
-> Traspaso:
+> Traspaso: `awscli` agregado al extra `dev`, imagen reconstruida (`aws-cli/1.46.3`) y tests verdes; `terraform plan` en "No changes" y verificación de cierre OK (`get-caller-identity` = `sinca-local`, `s3 ls s3://sinca-data/` sin error). Tramo 4 completo; el change queda listo para `/opsx-archive` y tag `002-infra-datos`. Desvío: sin `make` en el host, se usó `docker compose build dev` y `docker compose run --rm dev pytest -q`.
 
 ## Notas de implementación
