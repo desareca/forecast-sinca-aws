@@ -1,0 +1,58 @@
+## Tramo 1 - Backend y esqueleto de `infra/`
+
+- [ ] 1.1 [OPERADOR] Crear el bucket de estado. Confirmar al terminar:
+  ```powershell
+  aws s3api create-bucket --bucket desareca-tfstate --region us-east-1 --profile desareca_dev
+  aws s3api put-bucket-versioning --bucket desareca-tfstate --versioning-configuration Status=Enabled --profile desareca_dev
+  aws s3api put-public-access-block --bucket desareca-tfstate --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true --profile desareca_dev
+  ```
+- [ ] 1.2 Crear `infra/backend.tf` y `infra/providers.tf` según design.md (decisión 2): backend S3 con `use_lockfile`, provider `aws ~> 6.0` con profile `desareca_dev`, `aws_caller_identity` y `aws_region`.
+- [ ] 1.3 Correr `terraform init` en `infra/` (host) y commitear `.terraform.lock.hcl`.
+- [ ] 1.4 Correr `terraform fmt -check`, `validate` y `plan` (debe dar "No changes" con configuración vacía).
+
+> Traspaso:
+
+## Tramo 2 - `sinca-data` y ECR
+
+- [ ] 2.1 Crear `infra/buckets.tf`: `sinca-data` con bloqueo de acceso público, versioning y expiración de versiones no vigentes a 30 días.
+- [ ] 2.2 Crear `infra/ecr.tf`: repos `sinca-scraper` y `sinca-train` (tags mutables, `scan_on_push`) con política que conserva las últimas 10 imágenes. Crear `infra/outputs.tf` con nombre del bucket y URLs de los repos.
+- [ ] 2.3 Correr `terraform fmt`, `validate` y `plan`. Revisar que el plan solo cree bucket, sus 3 configuraciones, 2 repos y 2 políticas.
+- [ ] 2.4 [OPERADOR] Aplicar. Confirmar al terminar:
+  ```powershell
+  cd infra; terraform apply
+  ```
+- [ ] 2.5 Verificar con `aws s3 ls` y `aws ecr describe-repositories --profile desareca_dev` que existen `sinca-data`, `sinca-scraper` y `sinca-train`.
+
+> Traspaso:
+
+## Tramo 3 - IAM y llaves
+
+- [ ] 3.1 Crear `infra/iam-training.tf`: rol `sinca-training` y su política inline (design.md, decisión 7).
+- [ ] 3.2 Crear `infra/iam-local.tf`: usuario `sinca-local` y su política inline (design.md, decisión 5). Sin recurso `aws_iam_access_key`.
+- [ ] 3.3 Agregar a `infra/outputs.tf` el ARN del rol de training y el nombre del usuario.
+- [ ] 3.4 Correr `terraform fmt`, `validate` y `plan`. Revisar que no haya `*FullAccess` ni `AdministratorAccess`, y que los únicos `Resource: "*"` sean `ecr:GetAuthorizationToken` y `sagemaker:ListTrainingJobs`.
+- [ ] 3.5 [OPERADOR] Aplicar. Confirmar al terminar:
+  ```powershell
+  cd infra; terraform apply
+  ```
+- [ ] 3.6 [OPERADOR] Crear las llaves y pegarlas en `.env` (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`). No compartir el secreto en chat ni commits:
+  ```powershell
+  aws iam create-access-key --user-name sinca-local --profile desareca_dev
+  ```
+
+> Traspaso:
+
+## Tramo 4 - Cliente AWS en dev y cierre
+
+- [ ] 4.1 Agregar `awscli` al extra `dev` de `pyproject.toml`; correr `make build` y `make test`. Verificar `docker compose run --rm dev aws --version`.
+- [ ] 4.2 Correr `terraform plan` con el directorio de trabajo en `infra/`: debe dar "No changes".
+- [ ] 4.3 Verificar el criterio de cierre desde el contenedor dev con las llaves de `.env`:
+  ```powershell
+  docker compose run --rm dev aws sts get-caller-identity
+  docker compose run --rm dev aws s3 ls s3://sinca-data/
+  ```
+  El primero debe mostrar el usuario `sinca-local`; el segundo termina sin error.
+
+> Traspaso:
+
+## Notas de implementación

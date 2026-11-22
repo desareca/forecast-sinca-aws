@@ -70,8 +70,8 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 ## 7. Plan de changes
 
 1. `001-bootstrap`: documentos, agentes y entorno Docker local.
-2. `002-infra-datos`: S3, ECR, ECS, schedule e IAM.
-3. `003-ingesta`: scraper, validación, backfill y corrida diaria.
+2. `002-infra-datos`: backend Terraform, S3, ECR e IAM (`sinca-local` y rol de Training Job).
+3. `003-ingesta`: ECS, schedule, DLQ, scraper, validación, backfill y corrida diaria.
 4. `004-baseline`: persistencia y LightGBM; Training Job e importación a MLflow.
 5. `005-analisis-baseline`: si hace falta.
 6. Después: fase 4 (AE + DMD/Koopman) y producción.
