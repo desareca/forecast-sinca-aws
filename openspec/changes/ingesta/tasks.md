@@ -32,7 +32,7 @@
 
 ## Tramo 4 — Imagen y Terraform
 
-- [ ] 4.1 Crear `docker/ingest.Dockerfile` (`python:3.12-slim`, `pip install ".[ingest]"`, entrypoint `python -m sinca.ingest`). Verificar en el host:
+- [x] 4.1 Crear `docker/ingest.Dockerfile` (`python:3.12-slim`, `pip install ".[ingest]"`, entrypoint `python -m sinca.ingest`). Verificar en el host:
   ```powershell
   docker build -f docker/ingest.Dockerfile -t sinca-scraper:dev .
   docker run --rm sinca-scraper:dev --help
