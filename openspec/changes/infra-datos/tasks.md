@@ -35,7 +35,7 @@
   ```powershell
   cd infra; terraform apply
   ```
-- [ ] 3.6 [OPERADOR] Crear las llaves y pegarlas en `.env` (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`). No compartir el secreto en chat ni commits:
+- [x] 3.6 [OPERADOR] Crear las llaves y pegarlas en `.env` (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`). No compartir el secreto en chat ni commits:
   ```powershell
   aws iam create-access-key --user-name sinca-local --profile desareca_dev
   ```
