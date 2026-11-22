@@ -7,8 +7,8 @@ import pandas as pd
 import pytest
 
 from sinca.ingest import cli
-from sinca.ingest.cli import run
-from sinca.ingest.store import Store, sinca_key, write_sinca
+from sinca.ingest.cli import resolve_range, run
+from sinca.ingest.store import Store, last_validated_date, sinca_key, write_sinca
 
 TZ = "America/Santiago"
 START = date(2024, 9, 1)
@@ -170,3 +170,75 @@ def test_run_acepta_estacion_sin_targets(tmp_path):
     assert code == 1  # completitud al 100 %: las columnas se agregan en NaN
     store = Store(str(tmp_path))
     assert not store.read_parquet(sinca_key("raw", "Nielol", 2024, 9)).empty
+
+
+# --- incremental sin duplicar (design 9 y 13) ------------------------------
+def _range_station(
+    start: date, end: date, fix: dict[date, float] | None = None
+) -> pd.DataFrame:
+    ts = pd.date_range(
+        pd.Timestamp(start.isoformat(), tz=TZ),
+        pd.Timestamp(end.isoformat(), tz=TZ) + pd.offsets.Hour(23),
+        freq="h",
+    )
+    fixed = fix or {}
+    return pd.DataFrame(
+        {
+            "estacion": "Nielol",
+            "timestamp": ts,
+            "pm25": [fixed.get(ts_i.date(), 10.0) for ts_i in ts],
+            "pm10": [20.0] * len(ts),
+        }
+    )
+
+
+def _ingest(store, frame, start: date, end: date, mode: str) -> int:
+    return run(
+        start,
+        end,
+        mode,
+        store,
+        session=object(),
+        now=pd.Timestamp("2024-09-05 01:00", tz=TZ).to_pydatetime(),
+        scrape=lambda s, e, session: {"Nielol": frame},
+        fetch_blh=lambda s, e, session: _blh(),
+        fetch_holidays_fn=lambda years, session: _feriados(),
+    )
+
+
+def test_incremental_retoma_y_no_duplica(tmp_path):
+    store = Store(str(tmp_path))
+    backfill = _range_station(date(2024, 9, 1), date(2024, 9, 3))
+
+    assert _ingest(store, backfill, date(2024, 9, 1), date(2024, 9, 3), "backfill") == 0
+    before = store.read_parquet(sinca_key("validated", "Nielol", 2024, 9))
+    assert len(before) == 72
+    assert last_validated_date(store) == date(2024, 9, 3)
+
+    # Incremental: retoma 2 dias antes y trae el 2-sep corregido.
+    first, end = resolve_range(
+        "incremental", today=date(2024, 9, 4), last_validated=last_validated_date(store)
+    )
+    assert (first, end) == (date(2024, 9, 1), date(2024, 9, 4))
+    incremental = _range_station(
+        date(2024, 9, 1), date(2024, 9, 4), fix={date(2024, 9, 2): 77.0}
+    )
+    assert _ingest(store, incremental, first, end, "incremental") == 0
+
+    after = store.read_parquet(sinca_key("validated", "Nielol", 2024, 9))
+    assert len(after) == 96
+    assert not after.duplicated(subset=["estacion", "timestamp"]).any()
+    corrected = after[after["timestamp"].dt.date == date(2024, 9, 2)]
+    assert (corrected["pm25"] == 77.0).all()
+    outside = after[after["timestamp"].dt.date != date(2024, 9, 2)]
+    original = before[before["timestamp"].dt.date != date(2024, 9, 2)]
+    kept = outside[outside["timestamp"].isin(original["timestamp"])].reset_index(drop=True)
+    pd.testing.assert_frame_equal(kept, original.reset_index(drop=True))
+
+    # Repetir el incremental no cambia nada.
+    first, end = resolve_range(
+        "incremental", today=date(2024, 9, 5), last_validated=last_validated_date(store)
+    )
+    assert _ingest(store, incremental, first, end, "incremental") == 0
+    again = store.read_parquet(sinca_key("validated", "Nielol", 2024, 9))
+    pd.testing.assert_frame_equal(again, after)
