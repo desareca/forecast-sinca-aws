@@ -14,14 +14,14 @@ Leer antes de actuar: este archivo y `decisions.md`.
   - Solo edita `openspec/`, `decisions.md` y `README.md`. Commitea sus artefactos (`docs(openspec): ...`); no hace push.
 - **`implementador`** (por defecto): ejecuta `tasks.md` (`/opsx-apply`) y archiva (`/opsx-archive`).
   - Avanza solo, sin pedir permiso por cada paso.
-  - No rediseña, no cambia criterios ni agrega tareas fuera de `tasks.md`.
+  - No rediseña, no cambia criterios ni agrega tareas fuera de `tasks.md`, salvo los ítems de `## Iteraciones` en un change exploratorio (ver abajo).
   - Si algo no calza pero no bloquea, lo anota en `## Notas de implementación` de `tasks.md` y sigue.
 
 ## Flujo de un change
 
 1. Arquitecto: conversa la propuesta (texto, sin tocar disco) y, con el visto bueno del operador, corre `/opsx-propose <nombre>`.
 2. Operador: revisa los tramos, las paradas y el criterio de cierre en `tasks.md`.
-3. Implementador: `/opsx-apply <nombre>`. **Un tramo por sesión.**
+3. Implementador: `/opsx-apply <nombre>`. **Un tramo por sesión** (o 1 a 3 ítems de `## Iteraciones`).
 4. Cierre: el arquitecto revisa las notas; el implementador corre `/opsx-archive` y crea el tag `<nombre>` (ej. `001-bootstrap`).
 
 Un solo change abierto a la vez.
@@ -32,6 +32,18 @@ Un solo change abierto a la vez.
 - Cada tramo cabe en una sesión y termina con `make test` en verde.
 - Al terminar un tramo, el implementador llena la línea `> Traspaso:` del tramo con lo que quedó hecho, lo que sigue y cualquier desvío, en 2 o 3 líneas. La sesión siguiente parte leyendo esa línea.
 - Si un tramo se alarga, el implementador termina la tarea en curso, deja el traspaso y pide una sesión nueva.
+- Si el operador escribe `> Traspaso:` en el chat, el implementador llena la línea `> Traspaso:` vigente de `tasks.md` y devuelve un prompt listo para la sesión siguiente: leer `AGENTS.md`, `decisions.md` y ese traspaso, y luego `/opsx-apply <nombre>`.
+
+## Changes exploratorios
+
+Solo los declara el arquitecto en `proposal.md`. `tasks.md` trae tramos base y una sección `## Iteraciones`.
+
+- El operador agrega ahí ítems de una línea: `- [ ] I<n> [<página o módulo>] <qué>`.
+- El implementador toma 1 a 3 ítems por sesión, en orden, sin pasar por el arquitecto. Un commit por ítem y `make test` en verde. Marca `[x]` con el hash.
+- Se detiene (caso 2) si un ítem pide una página nueva, una fuente de datos o una dependencia nueva. Eso lo decide el arquitecto.
+- Lo probado que no sirve se borra del código y queda una línea en `## Notas de implementación`.
+- Un hallazgo que afecte features, partición o decisiones se anota como `HALLAZGO:` en las notas, sin recomendaciones de modelado. El arquitecto lo lleva a `decisions.md` al cerrar.
+- Tras unos 4 ítems hechos desde la última consulta, el implementador pregunta si seguir o cerrar. Las iteraciones no cambian el criterio de cierre.
 
 ## Cuándo se detiene el implementador
 
@@ -40,6 +52,7 @@ Solo en estos casos:
 1. **Tarea `[OPERADOR]`:** deja el comando exacto en un bloque y espera a que el operador confirme que lo corrió.
 2. **Bloqueo o duda mayor:** no la resuelve inventando; explica en 2 o 3 líneas y ofrece opciones.
 3. **Fin del tramo.**
+4. **Changes exploratorios:** tras unos 4 ítems de `## Iteraciones` hechos desde la última consulta.
 
 Son `[OPERADOR]` siempre: `terraform apply/destroy`, `docker push` y cualquier deploy, lanzar un Training Job, iniciar una ejecución de Step Functions, y borrar o sobrescribir datos en S3.
 

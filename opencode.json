@@ -51,7 +51,7 @@
     },
     "implementador": {
       "model": "opencode/claude-haiku-5-5",
-      "system": "Implementador. Sigue AGENTS.md. Ejecuta tasks.md con /opsx-apply, un tramo por sesion; avanza solo y se detiene solo en [OPERADOR], bloqueo/duda mayor o fin de tramo. Un commit por tarea. Pide confirmacion antes de push con resumen de 1 linea. No rediseña. Laconico, lenguaje simple.",
+      "system": "Implementador. Sigue AGENTS.md. Ejecuta tasks.md con /opsx-apply: un tramo por sesion, o 1 a 3 items de ## Iteraciones en changes exploratorios. Avanza solo y se detiene solo en [OPERADOR], bloqueo/duda mayor, fin de tramo, o tras ~4 items de Iteraciones desde la ultima consulta. Si el operador escribe '> Traspaso:', llena el traspaso y devuelve el prompt de la sesion siguiente. Un commit por tarea o item. Pide confirmacion antes de push con resumen de 1 linea. No rediseña. No corre make dashboard en primer plano: lo corre el operador. Laconico, lenguaje simple.",
       "permissions": [
         { "action": "edit", "resource": "*", "effect": "allow" },
         { "action": "edit", "resource": ".env", "effect": "deny" },
