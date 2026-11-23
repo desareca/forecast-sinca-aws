@@ -104,10 +104,10 @@ Conviene correrlo uno o más días después del backfill, para que haya datos nu
   docker compose run --rm dev python scripts/estado_datos.py --out s3://sinca-data
   ```
 - [x] 8.2 [OPERADOR] Repetir el incremental de inmediato y correr `estado_datos`: `duplicados` = 0, la primera fecha no cambia y las filas no bajan (solo suben por horas nuevas publicadas).
-- [ ] 8.3 Dejar escrito en el traspaso el criterio de cierre: (1) 6 series en `validated/` desde 2021-01; (2) cuarentenas explicables; (3) el incremental retoma desde la última fecha sin duplicar. `make test` en verde.
+- [x] 8.3 Dejar escrito en el traspaso el criterio de cierre: (1) 6 series en `validated/` desde 2021-01; (2) cuarentenas explicables; (3) el incremental retoma desde la última fecha sin duplicar. `make test` en verde.
 - [ ] 8.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto revisa las notas y actualiza `README.md`; el implementador corre `/opsx-archive` y crea el tag `003-ingesta`.
 
-> Traspaso:
+> Traspaso: Tramo 8 completo (82 tests en verde). Criterio de cierre: (1) 6 series en `validated/` desde 2021-01-01 ✓; (2) cuarentenas explicables (2 filas `fuera_de_rango` en Las Encinas; `rhum`/`pres`/`temp` del tramo 7 ya aceptadas) ✓; (3) el incremental retoma desde la última fecha con `Rango: 2026-11-19 -> 2026-11-22`, `duplicados` 0 y filas que no bajan al repetir ✓. Sin datos nuevos de SINCA tras 2026-11-21; el `exit=1` es la alerta real `Nielol pm10 31% nulos`. Falta 8.4 (`[OPERADOR]`: confirmar el cierre).
 
 ## Notas de implementación
 
