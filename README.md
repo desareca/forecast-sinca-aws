@@ -2,7 +2,7 @@
 
 Pronóstico a 24 h de MP2.5 y MP10 (y del `ICAP_zona`) en la zona saturada de Temuco y Padre Las Casas, a partir de los datos públicos de SINCA.
 
-**Estado:** en desarrollo.
+**Estado:** en desarrollo. Hechos: bootstrap, infra de datos (`002`) e ingesta (`003`). Sigue el baseline (`004`).
 
 ## Cómo está armado
 
@@ -22,10 +22,29 @@ make down
 
 ## Ingesta (manual)
 
+Se corre desde local porque SINCA bloquea las IPs de AWS. Escribe en `s3://sinca-data` con las llaves de `.env`.
+
 ```bash
-# una vez
+# una vez (ya hecho: 2021-01-01 → 2026-11-22)
 docker compose run --rm dev python -m sinca.ingest --mode backfill --from 2021-01-01 --out s3://sinca-data
 # antes de entrenar
 docker compose run --rm dev python -m sinca.ingest --mode incremental --out s3://sinca-data
 docker compose run --rm dev python scripts/estado_datos.py --out s3://sinca-data
+```
+
+- **Incremental:** retoma 2 días antes de la última fecha validada (la menor entre las 3 estaciones). Es idempotente: repetirlo no duplica filas. Si `validated/` está vacío, falla con `exit=2`: corre el backfill.
+- **Destino:** `--out` > `INGEST_OUT` > `data/`. Sin `--out s3://...` escribe en `data/` (sirve para probar).
+- **Resultado:** la última línea es `RESULTADO exit=<n>`.
+  - `0`: todo bien.
+  - `1`: hay una alerta (más de 5 % de nulos en un target, último dato a más de 48 h, o cuarentena sobre 20 %), o un error. Los datos se guardan igual, salvo cuando salta el tope de cuarentena.
+  - `2`: rango inválido o `validated/` vacío.
+- **Cuarentena:** `quarantine/` guarda las filas rechazadas, con un `reason.json` por motivo. Los datos de SINCA tienen huecos y picos reales; `estado_datos.py` muestra primera y última fecha, filas, duplicados y cuarentenas por serie.
+
+## Datos en S3
+
+```
+s3://sinca-data/
+├── raw/          # tal como llega
+├── validated/    # pasó pandera (6 series MP desde 2021-01-01)
+└── quarantine/   # rechazadas, con reason.json
 ```

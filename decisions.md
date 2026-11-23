@@ -22,7 +22,9 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 - **Bucket `sinca-data`:** `raw/`, `validated/` (pandera) y `quarantine/` (con `reason.json`), en Parquet particionado.
 - **Ingesta manual desde local** (SINCA bloquea las IPs de AWS, ver D10):
   - **Backfill** desde 2021-01, una sola vez.
-  - **Incremental** desde la última fecha en `validated/`, antes de entrenar.
+  - **Incremental** desde la última fecha en `validated/` menos 2 días de solape, antes de entrenar. La fecha es la menor entre las 3 estaciones (con algún target no nulo). Con `validated/` vacío y sin `--from`, falla (exit 2).
+  - **Alertas (exit 1, persisten):** más de 5 % de nulos en un target, último dato a más de 48 h (solo incremental) y cuarentena sobre 20 % (esta última no escribe `validated/`).
+  - **Validación:** un target fuera de rango va a cuarentena; una covariable fuera de rango queda en NaN y se copia a cuarentena.
   - Sin ejecución diaria automática hasta resolver la ingesta de producción (O1).
 
 ## 3. Arquitectura
@@ -71,6 +73,7 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 | D8 | El baseline cierra con un RMSE ponderado a ±2 % de la referencia (LightGBM 28.17, persistencia 31.09, test 2026-07-01 → 2026-10-04), o con una explicación si SINCA cambió los datos | 2026-11-22 |
 | D9 | Campañas de experimentos con Step Functions (+ Lambda mínima), para dejar corridas largas en AWS | 2026-11-22 |
 | D10 | Ingesta manual desde local (contenedor dev → `s3://sinca-data`): SINCA responde 403 a las IPs de AWS (verificado desde Fargate y CloudShell; desde IP local, 200). Se quitan de Terraform ECS, task definition, roles de tarea, schedule, DLQ y log group; se mantiene el ECR `sinca-scraper` | 2026-11-22 |
+| D11 | Backfill 2021-01-01 → 2026-11-22 hecho en `sinca-data` (003). Las 6 series parten en 2021-01-01, sin duplicados. Cuarentena: 2.085 filas, casi todas `fuera_de_rango` de covariables (`rhum` 100–105, `pres` 800–888, `temp` bajo −30) y 2 picos de MP en Las Encinas; rangos aceptados sin cambios. Hueco real de SINCA en Ñielol pm10 (20–21 nov) | 2026-11-22 |
 
 ## 7. Decisiones abiertas
 
