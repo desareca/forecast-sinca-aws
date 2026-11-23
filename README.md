@@ -2,7 +2,7 @@
 
 Pronóstico a 24 h de MP2.5 y MP10 (y del `ICAP_zona`) en la zona saturada de Temuco y Padre Las Casas, a partir de los datos públicos de SINCA.
 
-**Estado:** en desarrollo. Hechos: bootstrap, infra de datos (`002`) e ingesta (`003`). Sigue el baseline (`004`).
+**Estado:** en desarrollo. Hechos: bootstrap, infra de datos (`002`) e ingesta (`003`). Sigue el dashboard de datos (`004`) y luego el baseline (`005`).
 
 ## Cómo está armado
 

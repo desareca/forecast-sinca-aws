@@ -1,0 +1,80 @@
+Change exploratorio: tramos base (1-6), revisión del operador (6.3), `## Iteraciones` abierta y cierre (tramo 7). Reglas de iteración en `AGENTS.md` ("Changes exploratorios"). En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test`.
+
+## Tramo 1 - Pull de datos
+
+- [ ] 1.1 Agregar el extra `dashboard` a `pyproject.toml` (`streamlit>=1.40`, `plotly>=5.20`) y que `docker/dev.Dockerfile` instale `.[dev,ingest,dashboard]`. Confirmar que `data/` está en `.gitignore`. Correr `docker compose build dev` y `make test` (design 8).
+- [ ] 1.2 En `ingest/store.py` agregar `last_validated_dates(store) -> dict[estacion, date]` y hacer que `last_validated_date` sea el mínimo de ese dict (design 1). Los tests existentes siguen verdes; test nuevo: una fecha por estación, y una estación sin datos no aparece.
+- [ ] 1.3 Crear `scripts/pull_data.py` (design 1): `--src` (default `s3://sinca-data`), `--dest` (default `data/`), dos `Store`; copia todo `validated/` y `quarantine/` (con `reason.json`), nunca `raw/`; escribe `<dest>/.pull.json` (`pulled_at`, `src`, `files`, `last_validated_date`) e imprime un resumen de una línea; exit 1 si `validated/` está vacío en el origen. Tests con dos `Store` de carpeta en `tmp_path`: copia `validated/` y `quarantine/` y no `raw/`; idempotente; escribe `.pull.json`; origen vacío → exit 1. Patrón de `tests/ingest/test_estado_datos.py`.
+- [ ] 1.4 Correr el pull real (solo lectura de S3, no es `[OPERADOR]`) y anotar en el traspaso el resumen, el tiempo y la última fecha por estación. `make test` en verde:
+  ```powershell
+  docker compose run --rm dev python scripts/pull_data.py
+  ```
+
+> Traspaso:
+
+## Tramo 2 - Features
+
+- [ ] 2.1 Crear `src/sinca/features/` (`__init__.py`, `build.py`) con las constantes de la referencia (`LAGS_HOURS`, `MET_COLUMNS`, lags de 24 h, Fourier, `GEC_START/GEC_END`, `FEATURE_COLUMNS`, `TARGET_COLUMN`) e imports relativos a `sinca.ingest.config`. Portar `_station_base` (meteo y BLH con lag, feriados, GEC, día de semana, Fourier). Tests: bordes GEC (31-mar, 1-abr, 15-sep, 16-sep), feriado, Fourier a las 0 h, variable meteo ausente en NaN (design 2).
+- [ ] 2.2 Portar `_series_rows` y `build_features` (sin partición ni ventanas): lags literales sobre grilla horaria completa, `target = mean(MP(t+1 … t+24))` con `min_periods=24`, columna `serie`. Tests: promedio completo, hueco dentro de la ventana (sin fila), lag con hueco previo (NaN) y que `build_features` sin datos lanza `ValueError`.
+- [ ] 2.3 Test de paridad con la referencia: fixture sintético chico (14 días, 2 estaciones, con un hueco); correr la referencia una vez, en solo lectura, y pegar target y features esperados como constantes. No se importa la referencia. `make test` en verde.
+
+> Traspaso:
+
+## Tramo 3 - Esqueleto del dashboard
+
+- [ ] 3.1 Crear `src/sinca/dashboard/data.py` (design 3-4): carga de `validated/` (SINCA, Open-Meteo, feriados) y `quarantine/` (`reason.json`) con el `Store` de carpeta desde `SINCA_DATA_DIR` (default `data/`), `st.cache_data` con el `mtime` de `.pull.json` en la clave, lectura de `.pull.json` y la función pura `clip(df, rango)` para "completo" y "eda" (< 2026-01-01 hora de Santiago). Fixture compartido de datos sintéticos en `tests/dashboard/conftest.py`: 3 estaciones × 2 contaminantes, más de un año, con tramo en 2026, escrito con `write_sinca`/`write_open_meteo`/`write_feriados`. Tests del corte: "eda" no deja nada de 2026 y las features se construyen después del corte.
+- [ ] 3.2 Crear `registry.py`, `app.py`, `filters.py` y `pages/proximamente.py` (design 4). Cada página es un módulo con `TITLE`, `RANGO` y `render()`; el registro tiene una línea por página y las secciones Datos, Modelos y Fase 4 (las dos últimas "próximamente"). Los filtros del menú lateral (estación, contaminante, fechas dentro del rango) los usa cada página según necesite; la barra muestra la fecha del pull. Las 4 páginas de Datos se registran en sus tramos. Test: el registro se construye y cada entrada tiene título, rango y `render`.
+- [ ] 3.3 Servicio `dashboard` en `docker-compose.yml` (misma imagen dev, puerto 8501, `streamlit run src/sinca/dashboard/app.py`, `.env` y volumen del repo) y `make dashboard` en el `Makefile` (design 8). Verificar que levanta y que `http://localhost:8501/_stcore/health` responde `ok`; bajarlo después.
+- [ ] 3.4 Crear el smoke test (design 5): `tests/dashboard/_page_runner.py` (lee el id de página de una variable de entorno y llama a su `render()`) y `tests/dashboard/test_smoke.py`, que recorre **todo** el registro con `AppTest.from_file` y los datos sintéticos, y falla nombrando la página si hay una excepción. Probar que falla con una página rota y que pasa con las de "próximamente". `make test` en verde.
+
+> Traspaso:
+
+## Tramo 4 - Calidad y Series
+
+- [ ] 4.1 Crear `dashboard/calc/quality.py` (design 6): tabla por serie (primera/última fecha, horas esperadas y con dato, % completitud, cuarentenas), completitud mensual (serie × mes), huecos más largos del target (inicio, fin, horas; top 10 por serie) y cuarentenas por motivo y estación a partir de `reason.json`. Tests con fixtures: hueco de 5 h conocido, mes con completitud parcial y suma de motivos.
+- [ ] 4.2 Crear la página Calidad (`pages/datos/calidad.py`, rango "completo") y registrarla: tabla resumen, heatmap de completitud mensual, cuarentenas por motivo y estación, y huecos más largos. Resolución horaria; heatmap mensual. El smoke la cubre.
+- [ ] 4.3 Crear `dashboard/calc/series.py`: serie diaria (promedio con mínimo 18 h válidas), perfiles por hora del día, día de la semana y mes con GEC vs resto, y distribución diaria por estación. Tests con fixtures (perfil conocido; GEC vs resto separado por la bandera).
+- [ ] 4.4 Crear la página Series (`pages/datos/series.py`, rango "eda") y registrarla: serie diaria con ventanas GEC y umbral (MP10 150, MP2.5 50), perfiles horario, semanal y mensual GEC vs resto (el anual por mes con la ventana sombreada) y distribución por estación. `make test` en verde.
+
+> Traspaso:
+
+## Tramo 5 - Episodios y Relaciones
+
+- [ ] 5.1 Crear `dashboard/calc/episodes.py` (design 7): ICAP del día por serie (promedio del día calendario, mínimo `MIN_HOURS_24H`, luego `icap_array` de `sinca.ingest.icap`), `ICAP_zona` del día (máximo de las series disponibles), origen del máximo, días con `ICAP_zona > 100` por año y por tramo (100, 200, 300, 500), calendario semana × día de la semana por año y peores días. Tests: 17 h válidas no aporta, 18 sí; máximo entre series con origen; conteo por año y tramo.
+- [ ] 5.2 Agregar a `calc/episodes.py` el KPI "% de horas con peso w > 1": sobre las filas de `build_features` (rango eda), fracción con `target > umbral` (MP10 150, MP2.5 50), por serie y media de las 6. Test: 10 de 100 filas sobre el umbral → 10 %.
+- [ ] 5.3 Crear la página Episodios (`pages/datos/episodios.py`, rango "eda") y registrarla: KPIs (días > 100 en total y por año, % de horas con w > 1), días por año y tramo, origen del máximo, calendario semanal y peores días. Resolución diaria.
+- [ ] 5.4 Crear `dashboard/calc/relations.py`: correlación entre las 6 series (horaria, pares completos), ACF 0–168 h por serie sobre la grilla horaria, correlación cruzada MP vs meteo (lag 0–72 h), MP vs BLH (lag 0–72 h) y correlación de cada feature con el target por serie, con el número de pares. Tests: serie periódica de 24 h con pico de ACF en 24, correlación cruzada con un desfase conocido y matriz simétrica con 1 en la diagonal.
+- [ ] 5.5 Crear la página Relaciones (`pages/datos/relaciones.py`, rango "eda") y registrarla, con los cinco gráficos. Resolución horaria. `make test` en verde.
+
+> Traspaso:
+
+## Tramo 6 - Base de `docs/eda.md` y revisión
+
+- [ ] 6.1 Crear `docs/eda.md` con las 4 preguntas (las de Calidad, Series, Episodios y Relaciones, tal como están en el design) y, bajo cada una, los huecos **Respuesta**, **Cifra** y **Página / gráfico**, sin llenar.
+- [ ] 6.2 Correr las 4 páginas con los datos reales de `data/` (el runner del smoke con `SINCA_DATA_DIR=data`, sin datos sintéticos) y anotar en el traspaso los tiempos de carga y cualquier error. Si una página tarda más de unos 10 s, anotarlo; no se optimiza sin una iteración.
+- [ ] 6.3 [OPERADOR] Levantar el dashboard, recorrer las 4 páginas con los datos completos y agregar a `## Iteraciones` los primeros ítems de una línea:
+  ```powershell
+  make dashboard   # http://localhost:8501
+  ```
+
+> Traspaso:
+
+## Iteraciones
+
+> Reglas en `AGENTS.md` ("Changes exploratorios"). El operador agrega ítems abajo con el formato `- [ ] I<n> [<página o módulo>] <qué>`; el implementador toma 1 a 3 por sesión, en orden, y marca `[x]` con el hash del commit. Un commit por ítem, `make test` en verde. Una página nueva, una fuente de datos o una dependencia nueva pasa por el arquitecto. Tras unos 4 ítems hechos, el implementador pregunta si seguir o cerrar.
+
+> Traspaso:
+
+## Tramo 7 - Cierre
+
+Se pasa a este tramo cuando el operador decide cerrar las iteraciones. Los ítems de Iteraciones que queden pendientes se hacen o se borran antes del archive.
+
+- [ ] 7.1 Llenar `docs/eda.md`: una respuesta por pregunta, con la cifra (salida de las funciones de `calc/` sobre `data/`) y la página y gráfico que la respalda. Sin recomendaciones de modelado: si algo afecta features o partición, anotarlo como `HALLAZGO:` en las notas.
+- [ ] 7.2 [OPERADOR] Revisar `docs/eda.md` y confirmar que responde las 4 preguntas.
+- [ ] 7.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) `make dashboard` muestra las 4 páginas con los datos completos tras `pull_data`; (2) `make test` en verde, con el smoke de todas las páginas; (3) `docs/eda.md` respondido y aprobado; (4) los `HALLAZGO:` listados para el arquitecto.
+- [ ] 7.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva los `HALLAZGO:` que afecten features o partición a `decisions.md` y actualiza `README.md`; el implementador corre `/opsx-archive` y crea el tag `004-dashboard-datos`.
+
+> Traspaso:
+
+## Notas de implementación
+

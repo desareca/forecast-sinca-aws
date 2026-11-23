@@ -36,7 +36,8 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 | Resultados de entrenamiento | S3 → local | El job escribe métricas, parámetros y diagnósticos en `sinca-data/training/<run>/`. `scripts/import_run.py` los registra en el MLflow local |
 | Campañas de experimentos | AWS | Step Functions: lista de configuraciones → `Map` con `createTrainingJob.sync` → resumen en S3. Lambda solo para lo que Step Functions no hace sola (p. ej., consolidar resultados). Diseño simple, con `MaxConcurrency` y timeouts. Se crea en el change que la necesite |
 | Tracking | Local | MLflow en Docker (`./mlruns`) |
-| Análisis | Local | Notebook o dashboard, según el caso |
+| Datos locales | Local | `scripts/pull_data.py` copia `validated/` y `quarantine/` de S3 a `data/` (solo lectura, no toca `raw/`) |
+| Análisis | Local | Dashboard Streamlit + Plotly en Docker (`make dashboard`), lee `data/`. Un único dashboard: cada etapa agrega páginas. Sin servicio en AWS |
 | Desarrollo y tests | Local | Docker (`docker compose`, `make test`) |
 | Producción | AWS | Inferencia diaria y reentrenamiento periódico. Se diseña cuando haya un modelo que lo justifique |
 
@@ -52,7 +53,7 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 - **Host:** usa el profile `desareca_dev` (Terraform y CLI).
 - **Contenedores:** usan las llaves del usuario IAM `sinca-local` (mínimo privilegio), guardadas en `.env`.
 - **Estado de Terraform:** bucket `desareca-tfstate`, key `forecast-sinca-aws/terraform.tfstate`, con `use_lockfile` nativo de S3. Sin tabla de locks. El bucket de estado y las llaves de `sinca-local` se crean fuera de Terraform.
-- **IAM (002):** `sinca-local` sin `DeleteObject` y sin ECR/ECS; `iam:PassRole` solo del rol `sinca-training`. El rol `sinca-training` lee `validated/*` y lee/escribe `training/*`. Sus permisos se ajustan en 004 si hace falta.
+- **IAM (002):** `sinca-local` sin `DeleteObject` y sin ECR/ECS; `iam:PassRole` solo del rol `sinca-training`. El rol `sinca-training` lee `validated/*` y lee/escribe `training/*`. Sus permisos se ajustan en 005 si hace falta.
 
 ## 5. Código
 
@@ -74,6 +75,8 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 | D9 | Campañas de experimentos con Step Functions (+ Lambda mínima), para dejar corridas largas en AWS | 2026-11-22 |
 | D10 | Ingesta manual desde local (contenedor dev → `s3://sinca-data`): SINCA responde 403 a las IPs de AWS (verificado desde Fargate y CloudShell; desde IP local, 200). Se quitan de Terraform ECS, task definition, roles de tarea, schedule, DLQ y log group; se mantiene el ECR `sinca-scraper` | 2026-11-22 |
 | D11 | Backfill 2021-01-01 → 2026-11-22 hecho en `sinca-data` (003). Las 6 series parten en 2021-01-01, sin duplicados. Cuarentena: 2.085 filas, casi todas `fuera_de_rango` de covariables (`rhum` 100–105, `pres` 800–888, `temp` bajo −30) y 2 picos de MP en Las Encinas; rangos aceptados sin cambios. Hueco real de SINCA en Ñielol pm10 (20–21 nov) | 2026-11-22 |
+| D12 | Streamlit + Plotly como herramienta de análisis local: un único dashboard con páginas por etapa, que lee `data/` (copia de S3 vía `pull_data.py`). Sin notebooks de análisis ni servicio en AWS | 2026-11-23 |
+| D13 | Los changes de dashboard son exploratorios: tramo base acotado + `## Iteraciones` que el operador llena y el implementador ejecuta sin pasar por el arquitecto (reglas en `AGENTS.md`). Una página, fuente de datos o dependencia nueva sí pasa por el arquitecto | 2026-11-23 |
 
 ## 7. Decisiones abiertas
 
@@ -86,6 +89,6 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 1. `001-bootstrap`: documentos, agentes y entorno Docker local.
 2. `002-infra-datos`: backend Terraform, S3, ECR e IAM (`sinca-local` y rol de Training Job).
 3. `003-ingesta`: scraper, validación, backfill e incremental desde local; se quita de AWS la ingesta de la primera versión.
-4. `004-baseline`: persistencia y LightGBM; Training Job e importación a MLflow.
-5. `005-analisis-baseline`: si hace falta.
+4. `004-dashboard-datos`: pull de S3 a `data/`, features y target (sin partición) y dashboard Streamlit con las páginas de Datos (Calidad, Series, Episodios, Relaciones); `docs/eda.md`. Exploratorio.
+5. `005-baseline`: partición, persistencia y LightGBM; Training Job e importación a MLflow; página Modelos del dashboard.
 6. Después: fase 4 (AE + DMD/Koopman) y producción.
