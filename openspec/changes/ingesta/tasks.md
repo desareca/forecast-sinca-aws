@@ -105,7 +105,7 @@ Conviene correrlo uno o más días después del backfill, para que haya datos nu
   ```
 - [x] 8.2 [OPERADOR] Repetir el incremental de inmediato y correr `estado_datos`: `duplicados` = 0, la primera fecha no cambia y las filas no bajan (solo suben por horas nuevas publicadas).
 - [x] 8.3 Dejar escrito en el traspaso el criterio de cierre: (1) 6 series en `validated/` desde 2021-01; (2) cuarentenas explicables; (3) el incremental retoma desde la última fecha sin duplicar. `make test` en verde.
-- [ ] 8.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto revisa las notas y actualiza `README.md`; el implementador corre `/opsx-archive` y crea el tag `003-ingesta`.
+- [x] 8.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto revisa las notas y actualiza `README.md`; el implementador corre `/opsx-archive` y crea el tag `003-ingesta`.
 
 > Traspaso: Tramo 8 completo (82 tests en verde). Criterio de cierre: (1) 6 series en `validated/` desde 2021-01-01 ✓; (2) cuarentenas explicables (2 filas `fuera_de_rango` en Las Encinas; `rhum`/`pres`/`temp` del tramo 7 ya aceptadas) ✓; (3) el incremental retoma desde la última fecha con `Rango: 2026-11-19 -> 2026-11-22`, `duplicados` 0 y filas que no bajan al repetir ✓. Sin datos nuevos de SINCA tras 2026-11-21; el `exit=1` es la alerta real `Nielol pm10 31% nulos`. Falta 8.4 (`[OPERADOR]`: confirmar el cierre).
 
@@ -126,6 +126,7 @@ Conviene correrlo uno o más días después del backfill, para que haya datos nu
 - El modo incremental ya no usa la ventana fija hoy-2: retoma desde la última fecha en `validated/` (tramo 6).
 - Tramo 6: `last_validated_date` devuelve el mínimo de las estaciones que tienen datos; `None` solo si ninguna tiene. Una estación sin datos no fuerza un backfill en el incremental.
 - Tramo 6: el `--from` explícito desactiva la lectura de `validated/` (no se paga ese `list`), y `main` sigue imprimiendo `RESULTADO exit=2` cuando no hay datos y no hay `--from`.
+- Tramo 8 (8.4): el operador confirmó el cierre; falta la revisión de notas y el `README.md` del arquitecto, y después el archive y el tag `003-ingesta`.
 - Tramo 8 (8.2): repetir el incremental de inmediato da tabla idéntica: `duplicados` 0, primera fecha 2021-01-01 y filas iguales (no bajan).
 - Tramo 8 (8.1): incremental `Rango: 2026-11-19 -> 2026-11-22` (2 días antes de la última fecha), `RESULTADO exit=1` por alerta real `completitud Nielol: pm10 31% nulos` (hueco SINCA); última fecha 2026-11-21 y filas idénticas antes/después porque SINCA no publicó horas nuevas tras el backfill.
 - Tramo 7: todas las cuarentenas son `fuera_de_rango` y explicables: `rhum` 100,001–104,98 (saturación), `pres` 800–888 (Temuco ~1.000), `temp` −39,9 a −30,6 (falla de sensor) y 2 picos de pm en Las Encinas; el operador aceptó los rangos actuales sin cambios.
