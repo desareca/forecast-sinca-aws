@@ -1,4 +1,4 @@
-.PHONY: build test shell up down
+.PHONY: build test shell up down dashboard
 
 build:
 	docker compose build dev
@@ -14,3 +14,6 @@ up:
 
 down:
 	docker compose down
+
+dashboard:
+	docker compose up dashboard

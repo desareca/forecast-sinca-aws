@@ -10,6 +10,22 @@ services:
       - .:/app
     working_dir: /app
 
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/dev.Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - .:/app
+    working_dir: /app
+    command: >
+      streamlit run src/sinca/dashboard/app.py
+      --server.address 0.0.0.0 --server.port 8501
+    ports:
+      - "8501:8501"
+
   mlflow:
     image: ghcr.io/mlflow/mlflow:v3.1.0
     command: >
