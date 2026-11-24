@@ -46,7 +46,7 @@ Change exploratorio: tramos base (1-6), revisión del operador (6.3), `## Iterac
 - [ ] 5.4 Crear `dashboard/calc/relations.py`: correlación entre las 6 series (horaria, pares completos), ACF 0–168 h por serie sobre la grilla horaria, correlación cruzada MP vs meteo (lag 0–72 h), MP vs BLH (lag 0–72 h) y correlación de cada feature con el target por serie, con el número de pares. Tests: serie periódica de 24 h con pico de ACF en 24, correlación cruzada con un desfase conocido y matriz simétrica con 1 en la diagonal.
 - [ ] 5.5 Crear la página Relaciones (`pages/datos/relaciones.py`, rango "eda") y registrarla, con los cinco gráficos. Resolución horaria. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 5 implementado, **sin marcar** (igual que los tramos 2-4): `calc/episodes.py` (ICAP diario por serie con 18 h, `ICAP_zona` y origen, días por año y tramo, calendario semanal, peores días, KPI `w > 1`) y `calc/relations.py` (correlación entre series, ACF 0-168 h, MP vs meteo, MP vs BLH, features vs target), cada uno con tests; páginas Episodios y Relaciones ("eda") registradas. 5 commits (`4f6ef69`, `780c1e4`, `46f95e1`, `18b0075`, `f9b981d`); 142 tests verdes (el smoke cubre las 4 páginas). Pendiente que el operador indique cuándo marcar 5.1-5.5; sigue Tramo 6 (base de `docs/eda.md` y revisión).
 
 ## Tramo 6 - Base de `docs/eda.md` y revisión
 
@@ -81,4 +81,6 @@ Se pasa a este tramo cuando el operador decide cerrar las iteraciones. Los ítem
 - 3.4: el smoke quedó en `tests/dashboard/test_page_smoke.py`; con `test_smoke.py` pytest choca con `tests/test_smoke.py` (mismo nombre de módulo sin `__init__.py`).
 - 4.3: `daily_mean` agrupa por fecha en hora de pared de Santiago (sin zona). `normalize()` sobre un índice con zona falla el día del cambio de hora (2025-09-07 00:00 no existe).
 - 4.4: el perfil mensual va con dos líneas (GEC y resto) en vez de una franja sombreada; sobre un eje de meses las franjas de plotly no son fiables. La ventana GEC se sombrea en la serie diaria.
+- 5.1: "días por tramo" son los días con `ICAP_zona >` ese tramo (100, 200, 300, 500). El calendario usa año calendario y semana ISO; cada celda es un día (0/1).
+- 5.4: la ACF de una serie periódica de 24 h también da 1 en los múltiplos de 24; el test compara el lag 24 contra el máximo, no contra un pico único. Convención de lag: `corr(MP(t), driver(t - lag))`.
 
