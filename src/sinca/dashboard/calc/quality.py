@@ -15,8 +15,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from ...ingest.config import TARGET_VARS
-from . import SERIE_SEP
+from . import to_long
 
 SUMMARY_COLUMNS = (
     "serie",
@@ -35,26 +34,7 @@ GAP_COLUMNS = ("serie", "inicio", "fin", "horas")
 
 def _long(sinca: pd.DataFrame, pollutants=None) -> pd.DataFrame:
     """SINCA ancho -> [serie, estacion, pollutant, timestamp, valor]."""
-    columns = ["serie", "estacion", "pollutant", "timestamp", "valor"]
-    if sinca is None or sinca.empty:
-        return pd.DataFrame(columns=columns)
-    pollutants = list(pollutants or TARGET_VARS)
-    frames = []
-    for pollutant in pollutants:
-        if pollutant not in sinca.columns:
-            continue
-        part = sinca[["estacion", "timestamp", pollutant]].rename(
-            columns={pollutant: "valor"}
-        )
-        part = part.assign(pollutant=pollutant)
-        frames.append(part[["estacion", "pollutant", "timestamp", "valor"]])
-    if not frames:
-        return pd.DataFrame(columns=columns)
-    out = pd.concat(frames, ignore_index=True)
-    out["timestamp"] = pd.to_datetime(out["timestamp"])
-    out = out.dropna(subset=["timestamp"]).drop_duplicates(["estacion", "pollutant", "timestamp"])
-    out["serie"] = out["estacion"].astype(str) + SERIE_SEP + out["pollutant"].astype(str)
-    return out[columns].sort_values(["serie", "timestamp"]).reset_index(drop=True)
+    return to_long(sinca, pollutants)
 
 
 def _quarantine_count(quarantine: pd.DataFrame | None, estacion: str, pollutant: str) -> int:

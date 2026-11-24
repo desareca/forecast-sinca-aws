@@ -1,0 +1,83 @@
+"""Tests de `dashboard/calc/series.py` (design 6)."""
+from __future__ import annotations
+
+from datetime import date
+
+import pandas as pd
+
+from sinca.dashboard.calc import to_long
+from sinca.dashboard.calc.series import (
+    daily_by_station,
+    daily_mean,
+    gec_flags,
+    profile,
+)
+
+TZ = "America/Santiago"
+
+
+def _long(index: pd.DatetimeIndex, values) -> pd.DataFrame:
+    wide = pd.DataFrame(
+        {"estacion": "Nielol", "timestamp": index, "pm25": values, "pm10": values}
+    )
+    return to_long(wide)
+
+
+def test_promedio_diario_exige_18_horas():
+    dia_completo = pd.date_range("2025-01-01 00:00", periods=24, freq="h", tz=TZ)
+    dia_corto = pd.date_range("2025-01-02 00:00", periods=17, freq="h", tz=TZ)
+    index = dia_completo.append(dia_corto)
+
+    daily = daily_mean(_long(index, 12.0), "Nielol|pm25")
+
+    assert [fecha.date() for fecha in daily["fecha"]] == [date(2025, 1, 1)]
+    assert daily["horas"].iloc[0] == 24
+    assert daily["valor"].iloc[0] == 12.0
+
+
+def test_perfil_horario_conocido():
+    index = pd.date_range("2025-01-10 00:00", periods=48, freq="h", tz=TZ)
+    valores = [float(stamp.hour) for stamp in index]
+
+    out = profile(_long(index, valores), "Nielol|pm25", "hora").set_index("eje")
+
+    assert len(out) == 24
+    assert set(out["grupo"]) == {"resto"}
+    assert out.loc[0, "valor"] == 0.0
+    assert out.loc[13, "valor"] == 13.0
+    assert out["horas"].max() == 2
+
+
+def test_gec_vs_resto_separado_por_la_bandera():
+    enero = pd.date_range("2025-01-15 00:00", periods=24, freq="h", tz=TZ)
+    mayo = pd.date_range("2025-05-15 00:00", periods=24, freq="h", tz=TZ)
+    index = enero.append(mayo)
+
+    out = profile(_long(index, [10.0] * 24 + [30.0] * 24), "Nielol|pm25", "hora")
+    por_grupo = out.groupby("grupo")["valor"].first()
+
+    assert por_grupo["resto"] == 10.0
+    assert por_grupo["GEC"] == 30.0
+    assert set(out["grupo"]) == {"GEC", "resto"}
+
+
+def test_bordes_de_la_ventana_gec():
+    index = pd.DatetimeIndex(
+        ["2025-03-31 12:00", "2025-04-01 00:00", "2025-09-15 23:00", "2025-09-16 00:00"],
+        tz=TZ,
+    )
+
+    assert list(gec_flags(index)) == ["resto", "GEC", "GEC", "resto"]
+
+
+def test_distribucion_diaria_por_estacion():
+    index = pd.date_range("2025-01-01 00:00", periods=24, freq="h", tz=TZ)
+    uno = pd.DataFrame({"estacion": "Nielol", "timestamp": index, "pm25": 10.0, "pm10": 20.0})
+    otro = pd.DataFrame(
+        {"estacion": "Las Encinas", "timestamp": index, "pm25": 30.0, "pm10": 40.0}
+    )
+
+    out = daily_by_station(to_long(pd.concat([uno, otro], ignore_index=True)), "pm25")
+
+    assert sorted(out["estacion"]) == ["Las Encinas", "Nielol"]
+    assert out.set_index("estacion").loc["Las Encinas", "valor"] == 30.0

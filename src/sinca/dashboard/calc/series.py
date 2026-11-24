@@ -1,0 +1,158 @@
+"""Cálculos de la página Series (design 6).
+
+Funciones puras sobre el frame largo de `calc.to_long` (`serie`, `timestamp`,
+`valor`):
+
+- Serie diaria con mínimo 18 h válidas por día.
+- Perfiles por hora del día, día de la semana y mes, separados por la ventana
+  GEC (1 abril - 15 septiembre) y el resto del año.
+- Distribución diaria por estación, para comparar estaciones.
+- Ventanas GEC, para sombrear los gráficos.
+"""
+from __future__ import annotations
+
+import pandas as pd
+
+from ...ingest.config import TIMEZONE
+from ...features.build import GEC_END, GEC_START
+
+MIN_HOURS_DAY = 18
+
+DOW_LABELS: tuple[str, ...] = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+MES_LABELS: tuple[str, ...] = (
+    "ene",
+    "feb",
+    "mar",
+    "abr",
+    "may",
+    "jun",
+    "jul",
+    "ago",
+    "sep",
+    "oct",
+    "nov",
+    "dic",
+)
+PROFILE_KEYS = ("hora", "dia_semana", "mes")
+GEC_LABEL = "GEC"
+RESTO_LABEL = "resto"
+
+DAILY_COLUMNS = ("fecha", "valor", "horas")
+PROFILE_COLUMNS = ("eje", "grupo", "valor", "horas")
+DISTRIBUTION_COLUMNS = ("estacion", "fecha", "valor")
+
+
+def _local(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    """Índice en hora de Santiago."""
+    if index.tz is None:
+        return index.tz_localize(TIMEZONE)
+    return index.tz_convert(TIMEZONE)
+
+
+def values_of(df: pd.DataFrame, serie: str) -> pd.Series:
+    """Serie horaria de una serie, sin nulos y ordenada por timestamp local."""
+    if df is None or df.empty:
+        return pd.Series(dtype=float)
+    group = df[df["serie"] == serie]
+    values = group.set_index("timestamp")["valor"].dropna()
+    values.index = _local(pd.DatetimeIndex(values.index))
+    return values.sort_index()
+
+
+def daily_mean(df: pd.DataFrame, serie: str, min_hours: int = MIN_HOURS_DAY) -> pd.DataFrame:
+    """Promedio diario de una serie con al menos `min_hours` horas válidas."""
+    values = values_of(df, serie)
+    if values.empty:
+        return pd.DataFrame(columns=DAILY_COLUMNS)
+    frame = pd.DataFrame({"fecha": values.index.normalize(), "valor": values.to_numpy()})
+    out = (
+        frame.groupby("fecha")["valor"]
+        .agg(["count", "mean"])
+        .rename(columns={"count": "horas", "mean": "valor"})
+        .reset_index()
+    )
+    out = out[out["horas"] >= min_hours]
+    out["horas"] = out["horas"].astype(int)
+    return out[list(DAILY_COLUMNS)].sort_values("fecha").reset_index(drop=True)
+
+
+def gec_flags(index: pd.DatetimeIndex) -> pd.Series:
+    """`GEC` dentro de la ventana (1-abr a 15-sep) y `resto` fuera."""
+    index = _local(index)
+    month_day = index.month * 100 + index.day
+    start = GEC_START[0] * 100 + GEC_START[1]
+    end = GEC_END[0] * 100 + GEC_END[1]
+    inside = (month_day >= start) & (month_day <= end)
+    return pd.Series(
+        [GEC_LABEL if flag else RESTO_LABEL for flag in inside], index=index, name="grupo"
+    )
+
+
+def _profile_axis(index: pd.DatetimeIndex, by: str) -> pd.Series:
+    if by == "hora":
+        return pd.Series(index.hour, index=index)
+    if by == "dia_semana":
+        return pd.Series([DOW_LABELS[day] for day in index.dayofweek], index=index)
+    if by == "mes":
+        return pd.Series([MES_LABELS[month - 1] for month in index.month], index=index)
+    raise ValueError(f"Perfil desconocido: {by!r} (usar {PROFILE_KEYS}).")
+
+
+def profile(df: pd.DataFrame, serie: str, by: str) -> pd.DataFrame:
+    """Perfil medio por `by` ("hora"/"dia_semana"/"mes"), GEC vs resto."""
+    if by not in PROFILE_KEYS:
+        raise ValueError(f"Perfil desconocido: {by!r} (usar {PROFILE_KEYS}).")
+    values = values_of(df, serie)
+    if values.empty:
+        return pd.DataFrame(columns=PROFILE_COLUMNS)
+    frame = pd.DataFrame(
+        {
+            "eje": _profile_axis(values.index, by).to_numpy(),
+            "grupo": gec_flags(values.index).to_numpy(),
+            "valor": values.to_numpy(),
+        }
+    )
+    out = (
+        frame.groupby(["eje", "grupo"])["valor"]
+        .agg(["count", "mean"])
+        .rename(columns={"count": "horas", "mean": "valor"})
+        .reset_index()
+    )
+    out["horas"] = out["horas"].astype(int)
+    if by == "hora":
+        out = out.sort_values(["eje", "grupo"])
+    else:
+        order = list(DOW_LABELS) if by == "dia_semana" else list(MES_LABELS)
+        out["eje"] = pd.Categorical(out["eje"], categories=order, ordered=True)
+        out = out.sort_values(["eje", "grupo"])
+    return out[list(PROFILE_COLUMNS)].reset_index(drop=True)
+
+
+def daily_by_station(df: pd.DataFrame, pollutant: str) -> pd.DataFrame:
+    """Promedio diario de un contaminante en cada estación (distribución)."""
+    if df is None or df.empty or "pollutant" not in df.columns:
+        return pd.DataFrame(columns=DISTRIBUTION_COLUMNS)
+    part = df[df["pollutant"] == pollutant]
+    frames = []
+    for serie in sorted(part["serie"].unique()):
+        daily = daily_mean(part, serie)
+        if daily.empty:
+            continue
+        estacion = str(part.loc[part["serie"] == serie, "estacion"].iloc[0])
+        frames.append(daily.assign(estacion=estacion)[list(DISTRIBUTION_COLUMNS)])
+    if not frames:
+        return pd.DataFrame(columns=DISTRIBUTION_COLUMNS)
+    return pd.concat(frames, ignore_index=True).sort_values(["estacion", "fecha"]).reset_index(drop=True)
+
+
+def gec_windows(start: pd.Timestamp, end: pd.Timestamp) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    """Ventanas GEC (`start` inclusive, `end` exclusivo) recortadas al periodo."""
+    start, end = _local(pd.DatetimeIndex([start, end]))
+    windows: list[tuple[pd.Timestamp, pd.Timestamp]] = []
+    for year in range(start.year - 1, end.year + 1):
+        low = pd.Timestamp(year, GEC_START[0], GEC_START[1], tz=TIMEZONE)
+        high = pd.Timestamp(year, GEC_END[0], GEC_END[1], tz=TIMEZONE) + pd.Timedelta("1D")
+        low, high = max(low, start), min(high, end)
+        if low < high:
+            windows.append((low, high))
+    return windows
