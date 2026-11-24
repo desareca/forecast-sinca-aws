@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from .pages import proximamente
-from .pages.datos import calidad, episodios, series
+from .pages.datos import calidad, episodios, relaciones, series
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,7 @@ def sections() -> tuple[Section, ...]:
                 Page("calidad", calidad.TITLE, calidad.RANGO, calidad.render),
                 Page("series", series.TITLE, series.RANGO, series.render),
                 Page("episodios", episodios.TITLE, episodios.RANGO, episodios.render),
+                Page("relaciones", relaciones.TITLE, relaciones.RANGO, relaciones.render),
             ),
         ),
         Section(
