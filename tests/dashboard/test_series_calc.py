@@ -10,6 +10,7 @@ from sinca.dashboard.calc.series import (
     daily_by_station,
     daily_mean,
     gec_flags,
+    gec_windows,
     profile,
 )
 
@@ -68,6 +69,12 @@ def test_bordes_de_la_ventana_gec():
     )
 
     assert list(gec_flags(index)) == ["resto", "GEC", "GEC", "resto"]
+
+
+def test_gec_windows_cruza_el_cambio_de_hora():
+    windows = gec_windows(pd.Timestamp("2025-01-01"), pd.Timestamp("2025-12-31"))
+
+    assert windows == [(pd.Timestamp("2025-04-01"), pd.Timestamp("2025-09-16"))]
 
 
 def test_distribucion_diaria_por_estacion():

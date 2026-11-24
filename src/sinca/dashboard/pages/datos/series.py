@@ -1,0 +1,125 @@
+"""Página Series (rango eda): estacionalidades y GEC vs resto (design 6).
+
+Serie diaria con ventana GEC y umbral, perfiles por hora, día de semana y mes,
+y distribución diaria por estación. Solo grafica: los cálculos están en
+`dashboard/calc/series.py`.
+"""
+from __future__ import annotations
+
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+from ... import filters
+from ...calc import THRESHOLDS, to_long
+from ...calc import series as calc
+from ...data import load_sinca
+
+TITLE = "Series"
+RANGO = "eda"
+
+
+def _en_rango(df: pd.DataFrame, rango_fechas) -> pd.DataFrame:
+    if df is None or df.empty or rango_fechas is None:
+        return df
+    start, end = rango_fechas
+    stamps = pd.to_datetime(df["timestamp"])
+    return df[(stamps >= start) & (stamps < end)]
+
+
+def _diaria(long: pd.DataFrame, serie: str, pollutant: str) -> None:
+    diaria = calc.daily_mean(long, serie)
+    if diaria.empty:
+        st.info("Sin días con 18 horas válidas para la serie elegida.")
+        return
+    fig = px.line(
+        diaria,
+        x="fecha",
+        y="valor",
+        labels={"fecha": "Fecha", "valor": "Concentración (ug/m3)"},
+    )
+    umbral = THRESHOLDS[pollutant]
+    fig.add_hline(
+        y=umbral,
+        line_dash="dash",
+        line_color="firebrick",
+        annotation_text=f"Umbral {umbral:.0f}",
+    )
+    for low, high in calc.gec_windows(diaria["fecha"].min(), diaria["fecha"].max()):
+        fig.add_vrect(x0=low, x1=high, fillcolor="orange", opacity=0.12, line_width=0)
+    fig.update_layout(height=380, margin=dict(l=0, r=0, t=10, b=0))
+    st.plotly_chart(fig, use_container_width=True)
+    st.caption("Franjas naranjas: ventana GEC (1 de abril a 15 de septiembre).")
+
+
+def _perfil(long: pd.DataFrame, serie: str, by: str, chart: str) -> None:
+    out = calc.profile(long, serie, by)
+    if out.empty:
+        st.info("Sin datos para el perfil.")
+        return
+    label = {"hora": "Hora del día", "dia_semana": "Día", "mes": "Mes"}[by]
+    labels = {"eje": label, "valor": "Concentración media (ug/m3)", "grupo": "Ventana"}
+    if chart == "bar":
+        fig = px.bar(out, x="eje", y="valor", color="grupo", barmode="group", labels=labels)
+    else:
+        fig = px.line(out, x="eje", y="valor", color="grupo", labels=labels)
+    fig.update_layout(height=320, margin=dict(l=0, r=0, t=10, b=0))
+    st.plotly_chart(fig, use_container_width=True)
+
+
+def _distribucion(long: pd.DataFrame, pollutant: str) -> None:
+    out = calc.daily_by_station(long, pollutant)
+    if out.empty:
+        st.info("Sin distribuciones para el contaminante elegido.")
+        return
+    fig = px.box(
+        out,
+        x="estacion",
+        y="valor",
+        labels={"estacion": "Estación", "valor": "Promedio diario (ug/m3)"},
+    )
+    fig.update_layout(height=320, margin=dict(l=0, r=0, t=10, b=0))
+    st.plotly_chart(fig, use_container_width=True)
+
+
+def render() -> None:
+    st.title(TITLE)
+    st.caption(
+        "¿Qué estacionalidades y diferencias GEC vs resto justifican calendario y "
+        "Fourier? Rango eda (hasta 2025-12-31), resolución diaria y perfiles."
+    )
+
+    sinca = load_sinca(RANGO)
+    if sinca.empty:
+        st.info("Sin datos validados en `data/`. Correr `scripts/pull_data.py`.")
+        return
+
+    estacion = filters.station_select(key="series_estacion")
+    pollutant = filters.pollutant_select(key="series_contaminante")
+    rango_fechas = filters.date_range(sinca["timestamp"])
+
+    long = to_long(_en_rango(sinca, rango_fechas))
+    serie = f"{estacion}|{pollutant}"
+    if serie not in set(long["serie"]):
+        st.info(f"Sin datos de {estacion} para {filters.POLLUTANT_LABELS.get(pollutant, pollutant)}.")
+        return
+
+    st.subheader("Serie diaria")
+    _diaria(long, serie, pollutant)
+
+    horario, semanal = st.columns(2)
+    with horario:
+        st.subheader("Perfil horario")
+        _perfil(long, serie, "hora", "line")
+    with semanal:
+        st.subheader("Perfil semanal")
+        _perfil(long, serie, "dia_semana", "bar")
+
+    mensual, distribucion = st.columns(2)
+    with mensual:
+        st.subheader("Perfil mensual")
+        _perfil(long, serie, "mes", "line")
+        st.caption("La ventana GEC cubre abril a septiembre.")
+    with distribucion:
+        st.subheader("Distribución por estación")
+        _distribucion(long, pollutant)

@@ -49,6 +49,15 @@ def _local(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
     return index.tz_convert(TIMEZONE)
 
 
+def _wall(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    """Índice en hora de pared de Santiago, sin zona (para agrupar y graficar).
+
+    Evita el error de `normalize()` en el día del cambio de hora (00:00
+    inexistente).
+    """
+    return _local(index).tz_localize(None)
+
+
 def values_of(df: pd.DataFrame, serie: str) -> pd.Series:
     """Serie horaria de una serie, sin nulos y ordenada por timestamp local."""
     if df is None or df.empty:
@@ -64,7 +73,7 @@ def daily_mean(df: pd.DataFrame, serie: str, min_hours: int = MIN_HOURS_DAY) -> 
     values = values_of(df, serie)
     if values.empty:
         return pd.DataFrame(columns=DAILY_COLUMNS)
-    frame = pd.DataFrame({"fecha": values.index.normalize(), "valor": values.to_numpy()})
+    frame = pd.DataFrame({"fecha": _wall(values.index).normalize(), "valor": values.to_numpy()})
     out = (
         frame.groupby("fecha")["valor"]
         .agg(["count", "mean"])
@@ -146,12 +155,16 @@ def daily_by_station(df: pd.DataFrame, pollutant: str) -> pd.DataFrame:
 
 
 def gec_windows(start: pd.Timestamp, end: pd.Timestamp) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
-    """Ventanas GEC (`start` inclusive, `end` exclusivo) recortadas al periodo."""
-    start, end = _local(pd.DatetimeIndex([start, end]))
+    """Ventanas GEC (`start` inclusive, `end` exclusivo) recortadas al periodo.
+
+    Fechas en hora de pared (sin zona), como las de `daily_mean`.
+    """
+    start, end = _wall(pd.DatetimeIndex([start, end]))
     windows: list[tuple[pd.Timestamp, pd.Timestamp]] = []
     for year in range(start.year - 1, end.year + 1):
-        low = pd.Timestamp(year, GEC_START[0], GEC_START[1], tz=TIMEZONE)
-        high = pd.Timestamp(year, GEC_END[0], GEC_END[1], tz=TIMEZONE) + pd.Timedelta("1D")
+        low = pd.Timestamp(year, GEC_START[0], GEC_START[1])
+        # Fin exclusivo (día siguiente a GEC_END); GEC_END cae a mitad de mes.
+        high = pd.Timestamp(year, GEC_END[0], GEC_END[1] + 1)
         low, high = max(low, start), min(high, end)
         if low < high:
             windows.append((low, high))
