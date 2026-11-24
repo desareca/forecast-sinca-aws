@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sinca.ingest.config import STATIONS, TARGET_VARS
+from sinca.ingest.config import STATIONS
 from sinca.ingest.store import Store, write_feriados, write_open_meteo, write_sinca
 
 TZ = "America/Santiago"
@@ -119,6 +119,3 @@ def datos_sinteticos(monkeypatch, sintetico) -> dict:
     """Apunta `SINCA_DATA_DIR` al fixture en todos los tests del dashboard."""
     monkeypatch.setenv("SINCA_DATA_DIR", str(sintetico["root"]))
     return sintetico
-
-
-__all__ = ["TARGET_VARS"]
