@@ -7,6 +7,8 @@ Funciones puras, sin streamlit:
 - `ICAP_zona` del día: máximo de las series disponibles y su origen.
 - Días de episodio (`ICAP_zona > 100`): por año y por tramo (100, 200, 300,
   500), calendario semana x día de la semana y peores días.
+- KPI "% de horas con peso `w > 1`": filas de `build_features` con target sobre
+  el umbral (MP10 150, MP2.5 50), por serie y media de las series.
 """
 from __future__ import annotations
 
@@ -14,7 +16,7 @@ import pandas as pd
 
 from ...ingest.config import TIMEZONE
 from ...ingest.icap import MIN_HOURS_24H, icap_array
-from . import to_long
+from . import THRESHOLDS, to_long
 
 MIN_HOURS_DAY = MIN_HOURS_24H
 EPISODE_THRESHOLD = 100.0
@@ -27,6 +29,7 @@ COUNT_COLUMNS = ("anio", "tramo", "dias")
 ORIGIN_COLUMNS = ("serie", "estacion", "pollutant", "dias")
 CALENDAR_COLUMNS = ("anio", "semana", "dia_semana", "episodio", "icap_zona")
 WORST_COLUMNS = ("fecha", "icap_zona", "serie", "estacion", "pollutant")
+WEIGHT_COLUMNS = ("serie", "pollutant", "filas", "sobre_umbral", "fraccion")
 
 
 def _wall(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
@@ -150,3 +153,37 @@ def worst_days(zone: pd.DataFrame, top: int = 10) -> pd.DataFrame:
         .head(top)
         .reset_index(drop=True)[list(WORST_COLUMNS)]
     )
+
+
+def hours_weight_kpi(features: pd.DataFrame) -> pd.DataFrame:
+    """Fracción de filas con `target > umbral` por serie (peso `w > 1`)."""
+    if features is None or features.empty or "target" not in features.columns:
+        return pd.DataFrame(columns=WEIGHT_COLUMNS)
+    rows: list[dict] = []
+    for serie, group in features.groupby("serie", sort=True):
+        target = pd.to_numeric(group["target"], errors="coerce").dropna()
+        if target.empty:
+            continue
+        pollutant = str(group["pollutant"].iloc[0])
+        umbral = THRESHOLDS.get(pollutant)
+        if umbral is None:
+            continue
+        sobre = int((target > umbral).sum())
+        rows.append(
+            {
+                "serie": serie,
+                "pollutant": pollutant,
+                "filas": int(len(target)),
+                "sobre_umbral": sobre,
+                "fraccion": sobre / len(target),
+            }
+        )
+    return pd.DataFrame(rows, columns=WEIGHT_COLUMNS)
+
+
+def mean_weight_fraction(features: pd.DataFrame) -> float:
+    """Media de las series del KPI '% de horas con `w > 1`."""
+    kpi = hours_weight_kpi(features)
+    if kpi.empty:
+        return float("nan")
+    return float(kpi["fraccion"].mean())

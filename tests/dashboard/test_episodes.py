@@ -6,6 +6,8 @@ import pandas as pd
 from sinca.dashboard.calc.episodes import (
     daily_icap,
     episode_counts,
+    hours_weight_kpi,
+    mean_weight_fraction,
     origin_counts,
     weekly_calendar,
     zone_icap,
@@ -95,3 +97,20 @@ def test_origen_y_calendario():
     episodios = dict(zip(calendario["dia_semana"], calendario["episodio"]))
     assert episodios == {"lun": 1, "mar": 0}
     assert set(calendario["dia_semana"]) == {"lun", "mar"}
+
+
+def test_horas_con_peso_mayor_que_1():
+    features = pd.DataFrame(
+        {
+            "serie": ["Nielol|pm10"] * 100,
+            "pollutant": ["pm10"] * 100,
+            "target": [200.0] * 10 + [100.0] * 90,
+        }
+    )
+
+    kpi = hours_weight_kpi(features)
+
+    assert kpi["filas"].iloc[0] == 100
+    assert kpi["sobre_umbral"].iloc[0] == 10
+    assert kpi["fraccion"].iloc[0] == 0.1
+    assert mean_weight_fraction(features) == 0.1
