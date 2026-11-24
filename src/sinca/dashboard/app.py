@@ -1,13 +1,14 @@
 """Dashboard Streamlit: navegación armada desde el registro de páginas.
 
-`make dashboard` lo levanta en http://localhost:8501.
+`make dashboard` lo levanta en http://localhost:8501. Se ejecuta como script
+(`streamlit run`), sin paquete padre: los imports van absolutos.
 """
 from __future__ import annotations
 
 import streamlit as st
 
-from .filters import sidebar_header
-from .registry import sections
+from sinca.dashboard.filters import sidebar_header
+from sinca.dashboard.registry import sections
 
 
 def build_navigation() -> dict:

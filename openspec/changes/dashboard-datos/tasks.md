@@ -83,4 +83,5 @@ Se pasa a este tramo cuando el operador decide cerrar las iteraciones. Los ítem
 - 4.4: el perfil mensual va con dos líneas (GEC y resto) en vez de una franja sombreada; sobre un eje de meses las franjas de plotly no son fiables. La ventana GEC se sombrea en la serie diaria.
 - 5.1: "días por tramo" son los días con `ICAP_zona >` ese tramo (100, 200, 300, 500). El calendario usa año calendario y semana ISO; cada celda es un día (0/1).
 - 5.4: la ACF de una serie periódica de 24 h también da 1 en los múltiplos de 24; el test compara el lag 24 contra el máximo, no contra un pico único. Convención de lag: `corr(MP(t), driver(t - lag))`.
+- 6.3: `streamlit run` ejecuta `app.py` como script (sin paquete padre); sus imports van absolutos (`sinca.dashboard.*`) o falla con `ImportError`.
 
