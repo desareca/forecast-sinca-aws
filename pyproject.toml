@@ -20,6 +20,10 @@ ingest = [
     "pyarrow>=15.0,<22.0",
     "tzdata",
 ]
+dashboard = [
+    "streamlit>=1.40",
+    "plotly>=5.20",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
