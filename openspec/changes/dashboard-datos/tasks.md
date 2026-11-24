@@ -36,7 +36,7 @@ Change exploratorio: tramos base (1-6), revisión del operador (6.3), `## Iterac
 - [ ] 4.3 Crear `dashboard/calc/series.py`: serie diaria (promedio con mínimo 18 h válidas), perfiles por hora del día, día de la semana y mes con GEC vs resto, y distribución diaria por estación. Tests con fixtures (perfil conocido; GEC vs resto separado por la bandera).
 - [ ] 4.4 Crear la página Series (`pages/datos/series.py`, rango "eda") y registrarla: serie diaria con ventanas GEC y umbral (MP10 150, MP2.5 50), perfiles horario, semanal y mensual GEC vs resto (el anual por mes con la ventana sombreada) y distribución por estación. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 4 implementado, **sin marcar** (igual que los tramos 2 y 3): `calc/quality.py` (resumen por serie, completitud mensual, huecos del target, matriz de cuarentenas) y `calc/series.py` (diaria con 18 h, perfiles hora/semana/mes GEC vs resto, distribución por estación), cada uno con tests; páginas Calidad ("completo") y Series ("eda") registradas. `calc/__init__.py` deja `to_long`, `THRESHOLDS` y `SERIE_SEP` compartidos. 131 tests verdes (el smoke cubre las dos páginas). Pendiente que el operador indique cuándo marcar 4.1-4.4; sigue Tramo 5 (Episodios y Relaciones).
 
 ## Tramo 5 - Episodios y Relaciones
 
@@ -79,4 +79,6 @@ Se pasa a este tramo cuando el operador decide cerrar las iteraciones. Los ítem
 ## Notas de implementación
 
 - 3.4: el smoke quedó en `tests/dashboard/test_page_smoke.py`; con `test_smoke.py` pytest choca con `tests/test_smoke.py` (mismo nombre de módulo sin `__init__.py`).
+- 4.3: `daily_mean` agrupa por fecha en hora de pared de Santiago (sin zona). `normalize()` sobre un índice con zona falla el día del cambio de hora (2025-09-07 00:00 no existe).
+- 4.4: el perfil mensual va con dos líneas (GEC y resto) en vez de una franja sombreada; sobre un eje de meses las franjas de plotly no son fiables. La ventana GEC se sombrea en la serie diaria.
 
