@@ -57,7 +57,7 @@ Change exploratorio: tramos base (1-6), revisión del operador (6.3), `## Iterac
   make dashboard   # http://localhost:8501
   ```
 
-> Traspaso:
+> Traspaso: 6.1 y 6.2 hechos, **sin marcar** (solo el Tramo 1 lleva marca). `docs/eda.md` con las 4 preguntas del design y los huecos Respuesta/Cifra/Página vacíos. Las 4 páginas con `data/` real (runner del smoke, `SINCA_DATA_DIR=data`, exit 0): Calidad 28,9 s, Series 5,8 s, Episodios 13,7 s, Relaciones 7,7 s; sin errores, solo avisos de `use_container_width` y un `FutureWarning` en `relations.py:128`. Calidad y Episodios pasan de 10 s: candidatos a iteración. Sigue 6.3 [OPERADOR]: `make dashboard` y agregar los primeros ítems.
 
 ## Iteraciones
 
