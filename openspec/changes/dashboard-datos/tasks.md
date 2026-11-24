@@ -18,7 +18,7 @@ Change exploratorio: tramos base (1-6), revisión del operador (6.3), `## Iterac
 - [ ] 2.2 Portar `_series_rows` y `build_features` (sin partición ni ventanas): lags literales sobre grilla horaria completa, `target = mean(MP(t+1 … t+24))` con `min_periods=24`, columna `serie`. Tests: promedio completo, hueco dentro de la ventana (sin fila), lag con hueco previo (NaN) y que `build_features` sin datos lanza `ValueError`.
 - [ ] 2.3 Test de paridad con la referencia: fixture sintético chico (14 días, 2 estaciones, con un hueco); correr la referencia una vez, en solo lectura, y pegar target y features esperados como constantes. No se importa la referencia. `make test` en verde.
 
-> Traspaso:
+> Traspaso: implementado pero **sin cerrar**: `features/build.py` (base por estación con met/BLH lag 24 h, feriados, GEC, día de semana, Fourier; `build_features` con lags 1/24/48/72/168 h, `target` de 24 h completas y `serie`) y tests, incluida la paridad con la referencia sobre un fixture de 14 d × 2 estaciones con hueco (constantes pegadas, sin importar la referencia). 3 commits (`e1639e0`, `9c8cacc`, `6c1f38a`); 103 tests verdes. Pendiente: que el operador indique cuándo marcar 2.1-2.3.
 
 ## Tramo 3 - Esqueleto del dashboard
 
