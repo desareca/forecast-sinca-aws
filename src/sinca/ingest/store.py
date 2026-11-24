@@ -157,14 +157,14 @@ def _validated_partitions(store: Store, estacion: str) -> list[str]:
     return sorted(keys, reverse=True)
 
 
-def last_validated_date(store: Store) -> date | None:
-    """Ultima fecha con `pm25` o `pm10` no nulo en `validated/`.
+def last_validated_dates(store: Store) -> dict[str, date]:
+    """Ultima fecha con `pm25` o `pm10` no nulo en `validated/`, por estacion.
 
     Por estacion toma el maximo `timestamp` con algun target, recorriendo las
-    particiones de la mas nueva a la mas vieja. Devuelve el minimo entre las
-    estaciones (para no dejar hueco en la mas atrasada) o `None` si no hay datos.
+    particiones de la mas nueva a la mas vieja. Una estacion sin datos no
+    aparece en el resultado.
     """
-    dates: list[date] = []
+    dates: dict[str, date] = {}
     for estacion in STATIONS:
         for key in _validated_partitions(store, estacion):
             part = store.read_parquet(key)
@@ -174,9 +174,15 @@ def last_validated_date(store: Store) -> date | None:
             mask = part[targets].notna().any(axis=1)
             if mask.any():
                 latest = pd.Timestamp(part.loc[mask, "timestamp"].max())
-                dates.append(latest.date())
+                dates[estacion] = latest.date()
                 break
-    return min(dates) if dates else None
+    return dates
+
+
+def last_validated_date(store: Store) -> date | None:
+    """Minimo de `last_validated_dates` (la estacion mas atrasada) o `None`."""
+    dates = last_validated_dates(store)
+    return min(dates.values()) if dates else None
 
 
 # --- Upsert ----------------------------------------------------------------

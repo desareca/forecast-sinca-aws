@@ -3,7 +3,7 @@ Change exploratorio: tramos base (1-6), revisión del operador (6.3), `## Iterac
 ## Tramo 1 - Pull de datos
 
 - [x] 1.1 Agregar el extra `dashboard` a `pyproject.toml` (`streamlit>=1.40`, `plotly>=5.20`) y que `docker/dev.Dockerfile` instale `.[dev,ingest,dashboard]`. Confirmar que `data/` está en `.gitignore`. Correr `docker compose build dev` y `make test` (design 8).
-- [ ] 1.2 En `ingest/store.py` agregar `last_validated_dates(store) -> dict[estacion, date]` y hacer que `last_validated_date` sea el mínimo de ese dict (design 1). Los tests existentes siguen verdes; test nuevo: una fecha por estación, y una estación sin datos no aparece.
+- [x] 1.2 En `ingest/store.py` agregar `last_validated_dates(store) -> dict[estacion, date]` y hacer que `last_validated_date` sea el mínimo de ese dict (design 1). Los tests existentes siguen verdes; test nuevo: una fecha por estación, y una estación sin datos no aparece.
 - [ ] 1.3 Crear `scripts/pull_data.py` (design 1): `--src` (default `s3://sinca-data`), `--dest` (default `data/`), dos `Store`; copia todo `validated/` y `quarantine/` (con `reason.json`), nunca `raw/`; escribe `<dest>/.pull.json` (`pulled_at`, `src`, `files`, `last_validated_date`) e imprime un resumen de una línea; exit 1 si `validated/` está vacío en el origen. Tests con dos `Store` de carpeta en `tmp_path`: copia `validated/` y `quarantine/` y no `raw/`; idempotente; escribe `.pull.json`; origen vacío → exit 1. Patrón de `tests/ingest/test_estado_datos.py`.
 - [ ] 1.4 Correr el pull real (solo lectura de S3, no es `[OPERADOR]`) y anotar en el traspaso el resumen, el tiempo y la última fecha por estación. `make test` en verde:
   ```powershell

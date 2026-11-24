@@ -8,6 +8,7 @@ from sinca.ingest.store import (
     Store,
     feriados_key,
     last_validated_date,
+    last_validated_dates,
     open_meteo_key,
     sinca_key,
     write_feriados,
@@ -225,3 +226,22 @@ def test_ultima_fecha_salta_particion_sin_targets(tmp_path):
     )
 
     assert last_validated_date(store).isoformat() == "2024-09-25"
+
+
+def test_ultimas_fechas_por_estacion(tmp_path):
+    store = Store(str(tmp_path))
+    write_sinca(store, "validated", _month("Padre Las Casas II", "2024-09-10"))
+    write_sinca(store, "validated", _month("Nielol", "2024-09-20"))
+
+    dates = last_validated_dates(store)
+
+    assert set(dates) == {"Padre Las Casas II", "Nielol"}
+    assert dates["Padre Las Casas II"].isoformat() == "2024-09-10"
+    assert dates["Nielol"].isoformat() == "2024-09-20"
+
+
+def test_estacion_sin_datos_no_aparece(tmp_path):
+    store = Store(str(tmp_path))
+    write_sinca(store, "validated", _month("Nielol", "2024-09-20"))
+
+    assert set(last_validated_dates(store)) == {"Nielol"}
