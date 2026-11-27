@@ -23,9 +23,9 @@ RANGO = "eda"
 GROUP_COLORS = {"GEC": "#636EFA", "resto": "#EF553B"}
 GROUP_FILLS = {"GEC": "rgba(99,110,250,0.18)", "resto": "rgba(239,85,59,0.18)"}
 GROUP_VIOLIN = {"GEC": "rgba(99,110,250,0.35)", "resto": "rgba(239,85,59,0.35)"}
-ERROR_COLOR = "#00E5FF"  # cyan: se ve en tema claro y oscuro
-IQR_COLOR = "#FF8C00"  # naranjo
-MEDIAN_COLOR = "#E53935"  # rojo
+ERROR_COLOR = "#0891B2"  # cyan oscuro para las barras de error
+LEGEND_GRAY = "#64748B"  # leyenda de estilo de línea (mediana, IQR)
+SPLINE = dict(shape="spline", smoothing=0.8)
 JITTER = 0.07  # semiancho del desplazamiento aleatorio de los outliers
 ESCALAS = ("Original", "log1p")
 
@@ -165,11 +165,11 @@ def _tramos(validos: np.ndarray, grupos: np.ndarray) -> list[tuple[str, list[int
 
 
 def _perfil_mes(long: pd.DataFrame, serie: str, ylabel: str) -> None:
-    """Perfil mensual: una sola línea, con el color del tramo GEC o resto.
+    """Perfil mensual: una sola curva suavizada, con el color del tramo GEC o resto.
 
     Cada mes tiene un único tramo (abril-septiembre GEC), así que las bandas
     IQR no se superponen. El mes anterior se suma a cada tramo para que la
-    línea no se corte entre tramos.
+    curva no se corte entre tramos.
     """
     out = calc.monthly_profile(long, serie)
     if out["valor"].isna().all():
@@ -187,13 +187,14 @@ def _perfil_mes(long: pd.DataFrame, serie: str, ylabel: str) -> None:
         pts = list(range(ini, idx[-1] + 1))
         x = [calc.MES_LABELS[i] for i in pts]
         fig.add_scatter(
-            x=x, y=q3[pts], mode="lines", line=dict(width=0), hoverinfo="skip", showlegend=False
+            x=x, y=q3[pts], mode="lines", line=dict(width=0, **SPLINE),
+            hoverinfo="skip", showlegend=False,
         )
         fig.add_scatter(
             x=x,
             y=q1[pts],
             mode="lines",
-            line=dict(width=0),
+            line=dict(width=0, **SPLINE),
             fill="tonexty",
             fillcolor=GROUP_FILLS[grupo],
             hoverinfo="skip",
@@ -202,11 +203,11 @@ def _perfil_mes(long: pd.DataFrame, serie: str, ylabel: str) -> None:
         fig.add_scatter(
             x=x,
             y=valor[pts],
-            mode="lines+markers",
+            mode="lines",
             name=grupo,
             legendgroup=grupo,
             showlegend=grupo not in mostrados,
-            line=dict(color=GROUP_COLORS[grupo]),
+            line=dict(color=GROUP_COLORS[grupo], width=2.5, **SPLINE),
         )
         mostrados.add(grupo)
     fig.update_layout(
@@ -221,7 +222,8 @@ def _perfil_mes(long: pd.DataFrame, serie: str, ylabel: str) -> None:
 
 
 def _distribucion(long: pd.DataFrame, pollutant: str, ylabel: str) -> None:
-    """Violín por estación y ventana, con mediana e IQR (límites) finos y outliers con jitter."""
+    """Violín por estación y ventana. Mediana continua y límites del IQR punteados,
+    del color de cada violín; outliers con jitter fijo y el color del violín."""
     out = calc.daily_by_station(long, pollutant)
     if out.empty:
         st.info("Sin distribuciones para el contaminante elegido.")
@@ -233,51 +235,66 @@ def _distribucion(long: pd.DataFrame, pollutant: str, ylabel: str) -> None:
     fig = go.Figure()
     mostrados: set[str] = set()
     for (estacion, grupo), part in out.groupby(["estacion", "grupo"], sort=True):
-        x0 = pos[estacion] + desplazar[str(grupo)]
+        grupo = str(grupo)
+        x0 = pos[estacion] + desplazar[grupo]
         fig.add_violin(
             x=[x0] * len(part),
             y=part["valor"].to_numpy(),
-            name=str(grupo),
-            legendgroup=str(grupo),
-            showlegend=str(grupo) not in mostrados,
-            line_color=GROUP_COLORS[str(grupo)],
-            fillcolor=GROUP_VIOLIN[str(grupo)],
+            name=grupo,
+            legendgroup=grupo,
+            showlegend=grupo not in mostrados,
+            line_color=GROUP_COLORS[grupo],
+            fillcolor=GROUP_VIOLIN[grupo],
             width=0.36,
             points=False,
             hoverinfo="skip",
         )
-        mostrados.add(str(grupo))
+        mostrados.add(grupo)
 
+    # Mediana (continua) e IQR (punteada) por grupo, del color de su violín.
     stats = calc.distribution_stats(out)
     stats["x"] = stats["estacion"].map(pos) + stats["grupo"].map(desplazar)
-    med_x, med_y, iqr_x, iqr_y = [], [], [], []
-    for _, row in stats.iterrows():
-        med_x += [row["x"] - 0.14, row["x"] + 0.14, None]
-        med_y += [row["mediana"], row["mediana"], None]
-        iqr_x += [row["x"] - 0.14, row["x"] + 0.14, None, row["x"] - 0.14, row["x"] + 0.14, None]
-        iqr_y += [row["q1"], row["q1"], None, row["q3"], row["q3"], None]
+    for grupo in ("GEC", "resto"):
+        sub = stats[stats["grupo"] == grupo]
+        if sub.empty:
+            continue
+        med_x, med_y, iqr_x, iqr_y = [], [], [], []
+        for _, row in sub.iterrows():
+            med_x += [row["x"] - 0.14, row["x"] + 0.14, None]
+            med_y += [row["mediana"], row["mediana"], None]
+            iqr_x += [row["x"] - 0.14, row["x"] + 0.14, None, row["x"] - 0.14, row["x"] + 0.14, None]
+            iqr_y += [row["q1"], row["q1"], None, row["q3"], row["q3"], None]
+        fig.add_scatter(
+            x=iqr_x, y=iqr_y, mode="lines", showlegend=False, hoverinfo="skip",
+            line=dict(color=GROUP_COLORS[grupo], width=1.5, dash="dash"),
+        )
+        fig.add_scatter(
+            x=med_x, y=med_y, mode="lines", showlegend=False, hoverinfo="skip",
+            line=dict(color=GROUP_COLORS[grupo], width=2.5),
+        )
+    # Entradas de leyenda en gris: solo explican el estilo de línea.
     fig.add_scatter(
-        x=iqr_x, y=iqr_y, mode="lines", name="IQR (límites)",
-        line=dict(color=IQR_COLOR, width=1.5), hoverinfo="skip",
+        x=[None], y=[None], mode="lines", name="Mediana",
+        line=dict(color=LEGEND_GRAY, width=2.5),
     )
     fig.add_scatter(
-        x=med_x, y=med_y, mode="lines", name="Mediana",
-        line=dict(color=MEDIAN_COLOR, width=1.5), hoverinfo="skip",
+        x=[None], y=[None], mode="lines", name="IQR",
+        line=dict(color=LEGEND_GRAY, width=1.5, dash="dash"),
     )
 
     atipicos = calc.distribution_outliers(out)
     if not atipicos.empty:
         rng = np.random.default_rng(0)  # jitter fijo: el gráfico no cambia al refrescar
         base = atipicos["estacion"].map(pos) + atipicos["grupo"].map(desplazar)
-        atipicos = atipicos.assign(
-            x=base + rng.uniform(-JITTER, JITTER, len(atipicos))
-        )
+        atipicos = atipicos.assign(x=base + rng.uniform(-JITTER, JITTER, len(atipicos)))
         fig.add_scatter(
             x=atipicos["x"],
             y=atipicos["valor"],
             mode="markers",
             name="Outlier",
-            marker=dict(size=3, color=atipicos["grupo"].map(GROUP_COLORS).tolist()),
+            showlegend=False,
+            opacity=0.8,
+            marker=dict(size=5.5, color=atipicos["grupo"].map(GROUP_COLORS).tolist()),
             hovertemplate="%{y:.2f}<extra>Outlier</extra>",
         )
     fig.update_layout(
@@ -294,8 +311,8 @@ def _distribucion(long: pd.DataFrame, pollutant: str, ylabel: str) -> None:
     )
     st.plotly_chart(fig, use_container_width=True)
     st.caption(
-        "Violín: distribución del promedio diario. Rojo: mediana. Naranjo: límites del IQR. "
-        "Puntos: días fuera de 1,5 × IQR. Izquierda GEC, derecha resto."
+        "Violín: distribución del promedio diario. Línea continua: mediana. Punteada: "
+        "límites del IQR. Puntos: días fuera de 1,5 × IQR. Izquierda GEC, derecha resto."
     )
 
 
