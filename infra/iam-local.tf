@@ -20,13 +20,11 @@ data "aws_iam_policy_document" "local" {
   }
 
   statement {
-    sid = "GestionarTrainingJobs"
+    sid = "ConsultarTrainingJobs"
 
     actions = [
-      "sagemaker:CreateTrainingJob",
       "sagemaker:DescribeTrainingJob",
       "sagemaker:StopTrainingJob",
-      "sagemaker:AddTags",
     ]
     resources = ["arn:aws:sagemaker:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:training-job/sinca-*"]
   }
@@ -38,15 +36,15 @@ data "aws_iam_policy_document" "local" {
   }
 
   statement {
-    sid       = "PasarRolTraining"
-    actions   = ["iam:PassRole"]
-    resources = [aws_iam_role.training.arn]
+    sid       = "IniciarCampana"
+    actions   = ["states:StartExecution"]
+    resources = [aws_sfn_state_machine.campaign.arn]
+  }
 
-    condition {
-      test     = "StringEquals"
-      variable = "iam:PassedToService"
-      values   = ["sagemaker.amazonaws.com"]
-    }
+  statement {
+    sid       = "ConsultarCampana"
+    actions   = ["states:DescribeExecution"]
+    resources = ["arn:aws:states:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:execution:sinca-campaign:*"]
   }
 
   statement {
