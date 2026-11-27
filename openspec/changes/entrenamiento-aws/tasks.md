@@ -19,13 +19,13 @@
 
 ## Tramo 3 - Imagen y `campaign.py build`
 
-- [ ] 3.1 Agregar el extra `train` a `pyproject.toml` (pandas, numpy, pyarrow, boto3, tzdata; sin pandera ni requests).
-- [ ] 3.2 Crear `src/sinca/train/sagemaker.py` (design 7): lee `hyperparameters.json` (valores codificados como JSON), corre el runner, escribe `/opt/ml/output/failure` y sale con código ≠ 0 si falla. Tests con rutas temporales.
-- [ ] 3.3 Crear `docker/train.Dockerfile` (`ARG GIT_SHA`, extra `train`, `ENTRYPOINT` del adaptador) y el target `train-smoke` del `Makefile`: construye y corre la imagen sobre `data/` con un `hyperparameters.json` de prueba y salida local.
-- [ ] 3.4 Crear `scripts/campaign.py build` (solo librería estándar): falla con árbol sucio, construye `sinca-train:<SHA12>` con `GIT_SHA` e imprime los comandos de push. Test del árbol sucio.
-- [ ] 3.5 Correr `make train-smoke` (debe terminar con código 0 y dejar la salida de una serie) y `make test`.
+- [x] 3.1 Agregar el extra `train` a `pyproject.toml` (pandas, numpy, pyarrow, boto3, tzdata; sin pandera ni requests).
+- [x] 3.2 Crear `src/sinca/train/sagemaker.py` (design 7): lee `hyperparameters.json` (valores codificados como JSON), corre el runner, escribe `/opt/ml/output/failure` y sale con código ≠ 0 si falla. Tests con rutas temporales.
+- [x] 3.3 Crear `docker/train.Dockerfile` (`ARG GIT_SHA`, extra `train`, `ENTRYPOINT` del adaptador) y el target `train-smoke` del `Makefile`: construye y corre la imagen sobre `data/` con un `hyperparameters.json` de prueba y salida local.
+- [x] 3.4 Crear `scripts/campaign.py build` (solo librería estándar): falla con árbol sucio, construye `sinca-train:<SHA12>` con `GIT_SHA` e imprime los comandos de push. Test del árbol sucio.
+- [x] 3.5 Correr `make train-smoke` (debe terminar con código 0 y dejar la salida de una serie) y `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 3 listo: extra `train`; `sagemaker.py` (hiperparámetros JSON, raíz derivada de `campaign_uri`, `failure` + exit 1); `docker/train.Dockerfile` con `GIT_SHA` y `make train-smoke`; `campaign.py build` (árbol sucio falla, imprime el push). 192 tests en verde. Host sin `make`: se corrieron los mismos comandos docker; la imagen terminó 0 y dejó `data/training/smoke/pm25-plc2/` (`sha` 9441eddb18b9), y una config inválida salió 1 con `/opt/ml/output/failure`. Sigue el Tramo 4 (Terraform: state machine, IAM y logs).
 
 ## Tramo 4 - Terraform: state machine, IAM y logs
 
@@ -100,4 +100,5 @@
 - Sin `partition.parquet` en la campaña (prueba local) el runner usa `partition_table()` y lo anota en `params.json` (`particion.origen = generada`); el job nunca lo necesita.
 - `tests/features/conftest.py` pasó a `tests/conftest.py` para compartir las fixtures con `tests/train`.
 - Host sin `make`: los tests se corren con `docker compose run --rm dev pytest -q`.
+- `sagemaker.py` deriva la raíz de `validated/` de `campaign_uri` (`<raíz>/training/<campaña>`); `make train-smoke` la prueba con `/app/data` y la campaña `smoke` en `data/training/smoke/` (gitignored).
 
