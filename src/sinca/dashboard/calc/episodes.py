@@ -27,6 +27,7 @@ DAILY_COLUMNS = ("fecha", "serie", "estacion", "pollutant", "horas", "icap")
 ZONE_COLUMNS = ("fecha", "icap_zona", "serie", "estacion", "pollutant")
 COUNT_COLUMNS = ("anio", "tramo", "dias")
 ORIGIN_COLUMNS = ("serie", "estacion", "pollutant", "dias")
+ORIGIN_TRAMO_COLUMNS = ("anio", "tramo", "serie", "dias")
 CALENDAR_COLUMNS = ("anio", "semana", "dia_semana", "episodio", "icap_zona")
 WORST_COLUMNS = ("fecha", "icap_zona", "serie", "estacion", "pollutant")
 WEIGHT_COLUMNS = ("serie", "pollutant", "filas", "sobre_umbral", "fraccion")
@@ -124,6 +125,36 @@ def origin_counts(zone: pd.DataFrame) -> pd.DataFrame:
     )
     out["dias"] = out["dias"].astype(int)
     return out[list(ORIGIN_COLUMNS)].sort_values("dias", ascending=False).reset_index(drop=True)
+
+
+def episode_origin_counts(zone: pd.DataFrame, tramos=TRAMOS) -> pd.DataFrame:
+    """Días sobre cada tramo, por año y por serie que produjo el máximo."""
+    if zone is None or zone.empty:
+        return pd.DataFrame(columns=ORIGIN_TRAMO_COLUMNS)
+    dates = pd.to_datetime(zone["fecha"])
+    years = sorted(dates.dt.year.unique())
+    series = sorted(zone["serie"].unique())
+    rows: list[dict] = []
+    for tramo in tramos:
+        part = zone[zone["icap_zona"] > tramo]
+        counts = (
+            pd.DataFrame(
+                {"anio": pd.to_datetime(part["fecha"]).dt.year, "serie": part["serie"]}
+            )
+            .groupby(["anio", "serie"])
+            .size()
+        )
+        for year in years:
+            for serie in series:
+                rows.append(
+                    {
+                        "anio": int(year),
+                        "tramo": int(tramo),
+                        "serie": str(serie),
+                        "dias": int(counts.get((year, serie), 0)),
+                    }
+                )
+    return pd.DataFrame(rows, columns=ORIGIN_TRAMO_COLUMNS)
 
 
 def weekly_calendar(zone: pd.DataFrame, threshold: float = EPISODE_THRESHOLD) -> pd.DataFrame:

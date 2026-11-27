@@ -72,6 +72,37 @@ def _origen(zone: pd.DataFrame) -> None:
     st.plotly_chart(fig, use_container_width=True)
 
 
+def _origen_por_tramo(zone: pd.DataFrame) -> None:
+    counts = calc.episode_origin_counts(zone)
+    if counts.empty:
+        return
+    labels = {
+        str(row.serie): f"{row.estacion} "
+        f"{filters.POLLUTANT_LABELS.get(row.pollutant, row.pollutant)}"
+        for row in zone[["serie", "estacion", "pollutant"]]
+        .drop_duplicates("serie")
+        .itertuples()
+    }
+    counts["origen"] = counts["serie"].map(labels).fillna(counts["serie"])
+    fig = px.bar(
+        counts,
+        x="anio",
+        y="dias",
+        color="origen",
+        facet_col="tramo",
+        facet_col_wrap=2,
+        barmode="stack",
+        labels={"anio": "Año", "dias": "Días", "origen": "Origen del máximo"},
+    )
+    fig.for_each_annotation(lambda annotation: annotation.update(text=annotation.text.replace("tramo=", "> ")))
+    fig.update_layout(height=500, margin=dict(l=0, r=0, t=30, b=0))
+    st.plotly_chart(fig, use_container_width=True)
+    st.caption(
+        "Cada barra suma los días sobre ese tramo, apilados por la serie que produjo "
+        "el máximo de la zona."
+    )
+
+
 def _calendario(zone: pd.DataFrame) -> None:
     calendario = calc.weekly_calendar(zone)
     if calendario.empty:
@@ -123,6 +154,9 @@ def render() -> None:
 
     st.subheader("Origen del máximo de la zona")
     _origen(zone)
+
+    st.subheader("Días por año, tramo y origen del máximo")
+    _origen_por_tramo(zone)
 
     st.subheader("Calendario semanal")
     _calendario(zone)

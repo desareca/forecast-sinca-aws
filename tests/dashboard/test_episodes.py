@@ -6,6 +6,7 @@ import pandas as pd
 from sinca.dashboard.calc.episodes import (
     daily_icap,
     episode_counts,
+    episode_origin_counts,
     hours_weight_kpi,
     mean_weight_fraction,
     origin_counts,
@@ -97,6 +98,32 @@ def test_origen_y_calendario():
     episodios = dict(zip(calendario["dia_semana"], calendario["episodio"]))
     assert episodios == {"lun": 1, "mar": 0}
     assert set(calendario["dia_semana"]) == {"lun", "mar"}
+
+
+def test_origen_por_anio_y_tramo():
+    zone = pd.DataFrame(
+        {
+            "fecha": pd.to_datetime(
+                ["2024-06-01", "2024-06-02", "2025-06-01", "2025-06-02"]
+            ),
+            "icap_zona": [150.0, 250.0, 350.0, 50.0],
+            "serie": ["a|pm25", "b|pm25", "a|pm25", "b|pm25"],
+            "estacion": ["Nielol", "Las Encinas", "Nielol", "Las Encinas"],
+            "pollutant": ["pm25"] * 4,
+        }
+    )
+
+    counts = episode_origin_counts(zone, tramos=(100, 200, 300)).set_index(
+        ["anio", "tramo", "serie"]
+    )["dias"]
+
+    assert counts.loc[(2024, 100, "a|pm25")] == 1
+    assert counts.loc[(2024, 100, "b|pm25")] == 1
+    assert counts.loc[(2024, 200, "b|pm25")] == 1
+    assert counts.loc[(2024, 200, "a|pm25")] == 0
+    assert counts.loc[(2025, 100, "a|pm25")] == 1
+    assert counts.loc[(2025, 300, "a|pm25")] == 1
+    assert counts.loc[(2025, 300, "b|pm25")] == 0
 
 
 def test_horas_con_peso_mayor_que_1():
