@@ -1,10 +1,14 @@
 """Página Relaciones (rango eda): lags y parecido entre series (design 6).
 
-Correlación entre las 6 series, ACF 0-168 h, correlación cruzada MP vs meteo y
-vs BLH (lag 0-72 h) y correlación de cada feature con el target. Resolución
-horaria. Solo grafica: los cálculos están en `dashboard/calc/relations.py`.
+Correlación entre las 6 series e ICAP_zona, ACF y PACF, correlación cruzada MP vs
+meteo y vs BLH, y correlación de cada feature con el target. Un selector elige el
+análisis: Diario (granularidad horaria), Semanal o Mensual (granularidad diaria,
+con horizonte de lags distinto). Solo grafica: los cálculos están en
+`dashboard/calc/relations.py`.
 """
 from __future__ import annotations
+
+from functools import partial
 
 import pandas as pd
 import plotly.express as px
@@ -17,6 +21,13 @@ from ...data import load_features, load_open_meteo, load_sinca
 TITLE = "Relaciones"
 RANGO = "eda"
 
+# Cada modo: granularidad de los datos y horizonte de lags (ACF/PACF y cruzadas).
+MODOS = {
+    "Diario": dict(freq="h", acf=168, cruzada=72, unidad="h", resolucion="horaria"),
+    "Semanal": dict(freq="D", acf=56, cruzada=14, unidad="días", resolucion="diaria"),
+    "Mensual": dict(freq="D", acf=365, cruzada=90, unidad="días", resolucion="diaria"),
+}
+
 
 def _en_rango(df: pd.DataFrame, rango_fechas) -> pd.DataFrame:
     if df is None or df.empty or rango_fechas is None:
@@ -26,7 +37,7 @@ def _en_rango(df: pd.DataFrame, rango_fechas) -> pd.DataFrame:
     return df[(stamps >= start) & (stamps < end)]
 
 
-def _lags(long: pd.DataFrame, method: str, calcular, etiqueta: str) -> None:
+def _lags(long: pd.DataFrame, method: str, calcular, etiqueta: str, unidad: str) -> None:
     frames = []
     for serie in sorted(long["serie"].unique()):
         frame = calcular(long, serie, method=method)
@@ -41,13 +52,13 @@ def _lags(long: pd.DataFrame, method: str, calcular, etiqueta: str) -> None:
         x="lag",
         y="correlacion",
         color="serie",
-        labels={"lag": "Lag (h)", "correlacion": etiqueta, "serie": "Serie"},
+        labels={"lag": f"Lag ({unidad})", "correlacion": etiqueta, "serie": "Serie"},
     )
     fig.update_layout(height=360, margin=dict(l=0, r=0, t=10, b=0))
     st.plotly_chart(fig, use_container_width=True)
 
 
-def _cruzada(out: pd.DataFrame, variable_label: str) -> None:
+def _cruzada(out: pd.DataFrame, variable_label: str, unidad: str) -> None:
     if out is None or out.empty:
         st.info(f"Sin datos de correlación con {variable_label}.")
         return
@@ -59,7 +70,7 @@ def _cruzada(out: pd.DataFrame, variable_label: str) -> None:
         facet_col="variable",
         facet_col_wrap=3,
         labels={
-            "lag": "Lag (h)",
+            "lag": f"Lag ({unidad})",
             "correlacion": "Correlación",
             "serie": "Serie",
             "variable": variable_label,
@@ -70,7 +81,7 @@ def _cruzada(out: pd.DataFrame, variable_label: str) -> None:
     st.plotly_chart(fig, use_container_width=True)
 
 
-def _features_target(features: pd.DataFrame, method: str, nombre: str) -> None:
+def _features_target(features: pd.DataFrame, method: str, nombre: str, resolucion: str) -> None:
     out = relations.feature_target_correlations(features, method)
     if out.empty:
         st.info("Sin features para correlacionar con el target.")
@@ -87,7 +98,7 @@ def _features_target(features: pd.DataFrame, method: str, nombre: str) -> None:
     fig.update_layout(height=380, margin=dict(l=0, r=0, t=10, b=0))
     st.plotly_chart(fig, use_container_width=True)
     pares = out.groupby("serie")["pares"].min()
-    st.caption(f"{nombre}. Pares mínimos por serie: {int(pares.min())}.")
+    st.caption(f"{nombre}, resolución {resolucion}. Pares mínimos por serie: {int(pares.min())}.")
 
 
 def _icap(sinca: pd.DataFrame, method: str, nombre: str) -> None:
@@ -116,7 +127,7 @@ def render() -> None:
     st.title(TITLE)
     st.caption(
         "¿Qué lags de MP y meteo conviene usar y cuánto se parecen las estaciones? "
-        "Rango eda, resolución horaria."
+        "Rango eda."
     )
 
     sinca = load_sinca(RANGO)
@@ -124,30 +135,68 @@ def render() -> None:
         st.info("Sin datos validados en `data/`. Correr `scripts/pull_data.py`.")
         return
 
+    modo = st.radio(
+        "Análisis",
+        list(MODOS),
+        horizontal=True,
+        key="relaciones_modo",
+        help=(
+            "Diario: granularidad horaria, lags en horas. Semanal y Mensual: granularidad "
+            "diaria, con horizonte de lags en días."
+        ),
+    )
+    cfg = MODOS[modo]
+
     rango_fechas = filters.date_range(sinca["timestamp"])
     sinca = _en_rango(sinca, rango_fechas)
     open_meteo = _en_rango(load_open_meteo(RANGO), rango_fechas)
     features = _en_rango(load_features(RANGO), rango_fechas)
-    long = to_long(sinca)
     method = filters.correlation_select()
     nombre = method.title()
+
+    # El ICAP es diario en todos los modos: se calcula siempre sobre el horario.
+    if cfg["freq"] == "D":
+        base = relations.daily_wide(sinca)
+        base_meteo = base
+        blh = relations.daily_open_meteo(open_meteo)
+        feats = relations.daily_features(features)
+    else:
+        base = sinca
+        base_meteo = sinca
+        blh = open_meteo
+        feats = features
+    long = to_long(base)
+    unidad, freq = cfg["unidad"], cfg["freq"]
+
+    st.caption(f"Análisis {modo.lower()}: resolución {cfg['resolucion']}.")
 
     st.subheader("Correlación entre series e ICAP_zona (diario)")
     _icap(sinca, method, nombre)
 
     st.subheader("Autocorrelación (ACF) por serie")
-    st.caption("Lag positivo: la serie se compara con su pasado. Máximo 168 h.")
-    _lags(long, method, relations.acf, "ACF")
+    st.caption(f"Lag positivo: la serie se compara con su pasado. Máximo {cfg['acf']} {unidad}.")
+    acf_fn = partial(relations.acf, max_lag=cfg["acf"], freq=freq)
+    _lags(long, method, acf_fn, "ACF", unidad)
+
     st.subheader("Autocorrelación parcial (PACF) por serie")
-    st.caption("Correlación del lag k descontando los lags 1 a k-1. Máximo 168 h.")
-    _lags(long, method, relations.pacf, "PACF")
+    st.caption(f"Correlación del lag k descontando los lags 1 a k-1. Máximo {cfg['acf']} {unidad}.")
+    pacf_fn = partial(relations.pacf, max_lag=cfg["acf"], freq=freq)
+    _lags(long, method, pacf_fn, "PACF", unidad)
 
     st.subheader("MP vs meteo")
-    st.caption("Lag positivo: MP(t) contra la variable `lag` horas antes.")
-    _cruzada(relations.mp_vs_meteo(sinca, method=method), "Variable")
+    st.caption(f"Lag positivo: MP(t) contra la variable `lag` {unidad} antes. Máximo {cfg['cruzada']} {unidad}.")
+    _cruzada(
+        relations.mp_vs_meteo(base_meteo, max_lag=cfg["cruzada"], method=method, freq=freq),
+        "Variable",
+        unidad,
+    )
 
     st.subheader("MP vs altura de capa límite")
-    _cruzada(relations.mp_vs_blh(sinca, open_meteo, method=method), "BLH")
+    _cruzada(
+        relations.mp_vs_blh(base_meteo, blh, max_lag=cfg["cruzada"], method=method, freq=freq),
+        "BLH",
+        unidad,
+    )
 
     st.subheader("Features vs target")
-    _features_target(features, method, nombre)
+    _features_target(feats, method, nombre, cfg["resolucion"])
