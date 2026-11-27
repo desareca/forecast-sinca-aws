@@ -135,10 +135,15 @@ def render() -> None:
         st.info("Sin datos validados en `data/`. Correr `scripts/pull_data.py`.")
         return
 
-    modo = st.radio(
+    rango_fechas = filters.date_range(sinca["timestamp"])
+    sinca = _en_rango(sinca, rango_fechas)
+    open_meteo = _en_rango(load_open_meteo(RANGO), rango_fechas)
+    features = _en_rango(load_features(RANGO), rango_fechas)
+    method = filters.correlation_select()
+    # Bajo el tipo de correlación, en la barra lateral.
+    modo = st.sidebar.radio(
         "Análisis",
         list(MODOS),
-        horizontal=True,
         key="relaciones_modo",
         help=(
             "Diario: granularidad horaria, lags en horas. Semanal y Mensual: granularidad "
@@ -146,12 +151,6 @@ def render() -> None:
         ),
     )
     cfg = MODOS[modo]
-
-    rango_fechas = filters.date_range(sinca["timestamp"])
-    sinca = _en_rango(sinca, rango_fechas)
-    open_meteo = _en_rango(load_open_meteo(RANGO), rango_fechas)
-    features = _en_rango(load_features(RANGO), rango_fechas)
-    method = filters.correlation_select()
     nombre = method.title()
 
     # El ICAP es diario en todos los modos: se calcula siempre sobre el horario.
