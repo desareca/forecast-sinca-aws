@@ -54,7 +54,7 @@ def _heatmap(sinca: pd.DataFrame) -> None:
     fig = px.imshow(
         pivot.round(1),
         aspect="auto",
-        color_continuous_scale="Blues",
+        color_continuous_scale="RdBu",
         zmin=0.0,
         zmax=100.0,
         labels={"x": "Mes", "y": "Serie", "color": "Completitud (%)"},
