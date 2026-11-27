@@ -49,7 +49,7 @@ MODELS = {"persistencia": _persistencia}
 
 
 # --- Carga -------------------------------------------------------------------
-def _split_s3(uri: str) -> tuple[str, str]:
+def split_s3(uri: str) -> tuple[str, str]:
     """`s3://bucket/clave` -> (`s3://bucket`, `clave`)."""
     bucket_key = uri[len("s3://"):].strip("/")
     bucket, _, key = bucket_key.partition("/")
@@ -67,7 +67,7 @@ def load_campaign(location: str) -> dict:
     """Lee `campaign.json` desde una ruta local o `s3://`."""
     path = campaign_location(location)
     if is_s3(path):
-        target, key = _split_s3(path)
+        target, key = split_s3(path)
         doc = Store(target).read_json(key)
     else:
         doc = json.loads(Path(path).read_text(encoding="utf-8"))
