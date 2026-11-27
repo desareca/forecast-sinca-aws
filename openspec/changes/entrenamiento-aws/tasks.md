@@ -1,0 +1,98 @@
+## Tramo 1 - Partición, métricas y persistencia (funciones puras)
+
+- [ ] 1.1 Crear `src/sinca/train/partition.py` (design 2): ventanas mensuales 2023-01 → 2025-12 con train de 24 meses y corte de 24 h, test, ajuste del test, tramo `ref` y `partition_table()` (75 filas). Tests: primera ventana, 36 ventanas, sin fuga (`t + 24 h` ≤ inicio de valid), fin del ajuste del test, `ref` dentro del test.
+- [ ] 1.2 Crear `src/sinca/train/metrics.py` (design 4): `rmse`, `rmse_pond`, `mae`, `sesgo` con registro extensible; umbral desde `ingest.icap`. Test con el caso del spec (MP2.5, real `[10, 200]`, predicho `[10, 100]`).
+- [ ] 1.3 Crear `src/sinca/train/persistence.py` (design 3): predicho = promedio de `t−23 … t` sobre grilla horaria con 24 h completas. Tests: predicción completa y hueco (sin predicción).
+- [ ] 1.4 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 2 - Runner local
+
+- [ ] 2.1 Crear `src/sinca/train/config.py`: carga de `campaign.json`, config de una corrida, slugs de serie (D18) y validación (modelo o serie inexistente, mensaje con el campo). Registro de modelos con `persistencia`.
+- [ ] 2.2 Crear `src/sinca/train/data.py`: lee `validated/` (sinca de la estación, open_meteo, feriados) desde un `Store` y arma las features de la serie con `build_features`.
+- [ ] 2.3 Crear `src/sinca/train/runner.py` y `__main__.py` (`--data`, `--out`, `--campaign`, `--run`): evalúa 36 ventanas (train y valid), test y `ref`; escribe `params.json` (con SHA), `metrics.json` (filas y conteo de filas evaluadas) y `predictions.parquet` (valid y test). Validar la config antes de leer datos.
+- [ ] 2.4 Tests de integración con datos sintéticos (fixtures de `tests/features`): salida completa, modelo inexistente falla sin escribir `metrics.json`.
+- [ ] 2.5 Correr el runner sobre `data/` con `pm25-plc2` (salida local) y anotar en el traspaso el RMSE ponderado del test y del tramo `ref`. Correr `make test`.
+
+> Traspaso:
+
+## Tramo 3 - Imagen y `campaign.py build`
+
+- [ ] 3.1 Agregar el extra `train` a `pyproject.toml` (pandas, numpy, pyarrow, boto3, tzdata; sin pandera ni requests).
+- [ ] 3.2 Crear `src/sinca/train/sagemaker.py` (design 7): lee `hyperparameters.json` (valores codificados como JSON), corre el runner, escribe `/opt/ml/output/failure` y sale con código ≠ 0 si falla. Tests con rutas temporales.
+- [ ] 3.3 Crear `docker/train.Dockerfile` (`ARG GIT_SHA`, extra `train`, `ENTRYPOINT` del adaptador) y el target `train-smoke` del `Makefile`: construye y corre la imagen sobre `data/` con un `hyperparameters.json` de prueba y salida local.
+- [ ] 3.4 Crear `scripts/campaign.py build` (solo librería estándar): falla con árbol sucio, construye `sinca-train:<SHA12>` con `GIT_SHA` e imprime los comandos de push. Test del árbol sucio.
+- [ ] 3.5 Correr `make train-smoke` (debe terminar con código 0 y dejar la salida de una serie) y `make test`.
+
+> Traspaso:
+
+## Tramo 4 - Terraform: state machine, IAM y logs
+
+- [ ] 4.1 Crear `infra/sfn/campaign.asl.json.tftpl` (design 10): `Map` (`MaxConcurrency` 6), `Choice` por `spot`, `createTrainingJob.sync` on-demand y spot, `Catch` a `FAILED`, y `putObject` de `resumen.json`. El URI del repo ECR viene de Terraform.
+- [ ] 4.2 Crear `infra/campaign.tf`: rol de la state machine (permisos del design 10), `aws_sfn_state_machine` `sinca-campaign` (Standard) y el log group `/aws/sagemaker/TrainingJobs` con retención de 30 días.
+- [ ] 4.3 Ajustar `infra/iam-local.tf` (design 11): quitar `CreateTrainingJob`, `AddTags` y `iam:PassRole`; agregar `StartExecution` y `DescribeExecution` sobre la state machine.
+- [ ] 4.4 Correr `terraform fmt`, `validate` y `plan` (host). Revisar que no haya `*FullAccess` ni `AdministratorAccess`, que `iam:PassRole` apunte solo a `sinca-training` y que S3 del rol de la state machine sea solo `training/*/resumen.json`. Validar la definición renderizada con `aws stepfunctions validate-state-machine-definition --profile desareca_dev` (solo lectura) y pegar el resumen del plan en el traspaso.
+- [ ] 4.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 5 - `campaign.py start` y `status`
+
+- [ ] 5.1 Crear `campaigns/persistencia.json` (6 series, `persistencia`, on-demand, `max_runtime_s` 1800) y `campaigns/fallo.json` (2 corridas explícitas: `pm25-plc2` con `persistencia` y `pm10-plc2` con modelo `inexistente`).
+- [ ] 5.2 Agregar `start` a `scripts/campaign.py` (design 9): id con fecha y hora, validación de largo y caracteres, rechazo de prefijo existente, `campaign.json` (con último timestamp y filas por serie), `partition.parquet` e inicio de la ejecución (ARN armado con `sts`). Tests con `Store` local y clientes falsos.
+- [ ] 5.3 Agregar `status` a `scripts/campaign.py`: estado de la ejecución y de cada Training Job. Tests con clientes falsos.
+- [ ] 5.4 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 6 - `import_run.py`, resúmenes e `ICAP_zona`
+
+- [ ] 6.1 Crear `src/sinca/train/aggregate.py` (design 5): resúmenes por serie (`media`/`sd`), por ventana y de campaña (`_campana`), solo con las 6 series; salida en tabla larga de `metricas.parquet`. Tests con métricas sintéticas, incluido el caso de corrida faltante.
+- [ ] 6.2 Agregar a `aggregate.py` el `ICAP_zona` (design 6): `rmse` horario, y `recall` y `precision` de episodios por día (fila de las 23:00 locales). Tests con casos conocidos (acierto, falso positivo, falso negativo, denominador 0).
+- [ ] 6.3 Agregar `mlflow==3.1.0` al extra `dev` y reconstruir la imagen (`make build`).
+- [ ] 6.4 Crear `scripts/import_run.py` (design 12): baja la campaña a `data/training/<campaña>/`, calcula y sube `metricas.parquet` (sin sobrescribir; `--forzar` si difiere), y registra experimento, runs por serie y `_campaña` con el tag `sinca.run_key`; runs `FAILED` desde `resumen.json`. Tests sobre un almacén MLflow en carpeta temporal: idempotencia (dos imports, mismos runs) y corrida fallida.
+- [ ] 6.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 7 - Ejecución en AWS y cierre
+
+- [ ] 7.1 [OPERADOR] Aplicar la infraestructura. Confirmar al terminar:
+  ```powershell
+  cd infra; terraform apply
+  ```
+- [ ] 7.2 Construir la imagen y anotar el tag impreso (`<sha>`):
+  ```powershell
+  python scripts/campaign.py build
+  ```
+- [ ] 7.3 [OPERADOR] Empujar la imagen. Confirmar al terminar:
+  ```powershell
+  $repo = terraform -chdir=infra output -raw ecr_train_url
+  aws ecr get-login-password --region us-east-1 --profile desareca_dev | docker login --username AWS --password-stdin $repo.Split('/')[0]
+  docker tag sinca-train:<sha> "${repo}:<sha>"
+  docker push "${repo}:<sha>"
+  ```
+- [ ] 7.4 [OPERADOR] Lanzar la campaña de fallo (2 jobs). Confirmar y pasar el id de campaña impreso:
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py start campaigns/fallo.json --image-tag <sha>
+  ```
+  Luego verificar con `status` y `resumen.json` (criterio 4): la corrida válida `SUCCEEDED`, la inválida `FAILED`, ejecución terminada.
+- [ ] 7.5 [OPERADOR] Lanzar la campaña de persistencia (6 jobs). Confirmar y pasar el id impreso:
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py start campaigns/persistencia.json --image-tag <sha>
+  ```
+  Verificar con `status` que termina sola con 6 `SUCCEEDED` (criterio 1).
+- [ ] 7.6 [OPERADOR] Importar a MLflow la campaña de persistencia y repetir el comando (el primero escribe `metricas.parquet` en S3). Confirmar al terminar:
+  ```powershell
+  docker compose up -d mlflow
+  docker compose run --rm dev python scripts/import_run.py <campaña>
+  docker compose run --rm dev python scripts/import_run.py <campaña>
+  ```
+  Importar también la campaña de fallo. Verificar 7 runs sin duplicar (criterio 2).
+- [ ] 7.7 Verificar el criterio de cierre completo y anotar en el traspaso: ejecución terminada sola, runs en MLflow sin duplicar, `metricas.parquet` con ventanas, agregado, test, `ref` e `icap_zona`, cifra de `rmse_pond` promedio del tramo `ref` (referencia informativa: 31.09) y causa si difiere, y la campaña de fallo en `resumen.json`.
+
+> Traspaso:
+
+## Notas de implementación
+

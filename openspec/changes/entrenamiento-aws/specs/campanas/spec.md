@@ -1,0 +1,56 @@
+## ADDED Requirements
+
+### Requirement: Construcción de la imagen trazable
+`campaign.py build` SHALL construir la imagen `sinca-train` con el SHA del commit como tag y como `GIT_SHA`, y SHALL fallar si el árbol de git tiene cambios sin commitear.
+
+#### Scenario: Árbol sucio
+- **WHEN** hay cambios sin commitear y se corre `build`
+- **THEN** el comando termina con error y no construye la imagen
+
+### Requirement: Lanzamiento de una campaña
+`campaign.py start <spec> --image-tag <tag>` SHALL generar el id `<nombre>-<yyyymmdd>-<hhmm>` (hora local, minúsculas, dígitos y guiones, máx. 40 caracteres), subir `campaign.json` y `partition.parquet` a `training/<campaña>/`, e iniciar la ejecución de `sinca-campaign` con ese id como nombre. SHALL rechazar un id cuyo prefijo ya exista. `campaign.json` SHALL registrar la config por corrida, el tag y SHA, y por serie el último timestamp y las filas no nulas de `validated/` al lanzar.
+
+#### Scenario: Lanzamiento
+- **WHEN** se lanza la spec de persistencia con 6 series
+- **THEN** existen `campaign.json` y `partition.parquet` en S3 y la ejecución queda en curso con 6 corridas
+
+#### Scenario: Id repetido
+- **WHEN** el prefijo `training/<campaña>/` ya tiene objetos
+- **THEN** `start` termina con error y no inicia ejecución
+
+#### Scenario: Nombres de job
+- **WHEN** se calcula el nombre de un job
+- **THEN** es `sinca-<campaña>-<slug>` y no supera 63 caracteres
+
+### Requirement: Campaña en Step Functions
+La state machine `sinca-campaign` SHALL lanzar un Training Job por corrida con `MaxConcurrency` 6, `ml.m5.large` on-demand por defecto (spot si la campaña lo pide) y un `MaxRuntimeInSeconds` por job. Una corrida que falla NO SHALL detener a las demás. Al terminar SHALL escribir `training/<campaña>/resumen.json` con el estado de cada corrida, sin usar Lambda.
+
+#### Scenario: Una corrida falla
+- **WHEN** una de dos corridas tiene un modelo inexistente
+- **THEN** la ejecución termina, la válida figura `SUCCEEDED` y la inválida `FAILED` con su error en `resumen.json`
+
+#### Scenario: Campaña completa
+- **WHEN** las 6 corridas terminan bien
+- **THEN** `resumen.json` tiene 6 corridas `SUCCEEDED` y sus salidas están en `training/<campaña>/<run>/`
+
+### Requirement: Estado de una campaña
+`campaign.py status <campaña>` SHALL mostrar el estado de la ejecución y el estado del Training Job de cada corrida.
+
+#### Scenario: Campaña en curso
+- **WHEN** hay jobs en ejecución
+- **THEN** `status` los lista con su estado y la ejecución figura `RUNNING`
+
+### Requirement: Importación idempotente a MLflow
+`import_run.py <campaña>` SHALL bajar la campaña a `data/training/<campaña>/`, calcular y guardar `metricas.parquet` en S3 y local, y registrar en MLflow un experimento por campaña con un run por serie y un run `_campaña`. Repetir el import NO SHALL duplicar runs. Una corrida fallida SHALL quedar como run `FAILED` con su error.
+
+#### Scenario: Primer import
+- **WHEN** se importa una campaña de 6 series
+- **THEN** MLflow muestra 7 runs en el experimento de la campaña
+
+#### Scenario: Repetir el import
+- **WHEN** se corre otra vez el mismo comando
+- **THEN** el experimento sigue con 7 runs
+
+#### Scenario: Corrida fallida
+- **WHEN** `resumen.json` marca una corrida `FAILED`
+- **THEN** su run en MLflow tiene estado `FAILED` y el error como tag
