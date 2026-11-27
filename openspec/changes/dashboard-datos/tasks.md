@@ -114,3 +114,4 @@ Se pasa a este tramo cuando el operador decide cerrar las iteraciones. Los ítem
 - I9: el ICAP se pasó a la matriz diaria (opción B) porque es diario; la matriz horaria de `series_correlation` queda en `calc` y sus tests, sin uso en la página.
 - I14: PACF por Durbin-Levinson sobre la ACF pareada (`pacf_from_acf`). Con huecos la ACF puede no ser definida positiva; el recurso corta en el primer NaN o divisor 0.
 
+- Tercera corrección del operador (Series): curva mensual sin puntos y suavizada (spline 0,8); perfil semanal con barras de error #0891B2; distribución con mediana continua (2,5 px) e IQR punteado (1,5 px) del color del violín, leyenda en gris #64748B, outliers de 5,5 px con opacidad 0,8.
