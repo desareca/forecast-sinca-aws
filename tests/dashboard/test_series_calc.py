@@ -9,6 +9,8 @@ from sinca.dashboard.calc import to_long
 from sinca.dashboard.calc.series import (
     daily_by_station,
     daily_mean,
+    distribution_outliers,
+    distribution_stats,
     gec_flags,
     gec_windows,
     outliers,
@@ -111,3 +113,37 @@ def test_outliers_sin_dispersion_no_marca_nada():
     out = outliers(daily_mean(_long(index, 10.0), "Nielol|pm25"))
 
     assert out.empty
+
+def test_cuartiles_por_estacion_y_ventana():
+    dist = pd.DataFrame(
+        {
+            "estacion": ["Nielol"] * 5 + ["Nielol"] * 5,
+            "grupo": ["resto"] * 5 + ["GEC"] * 5,
+            "fecha": pd.date_range("2025-01-01", periods=10, freq="D"),
+            "valor": [1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 10.0, 10.0, 10.0, 10.0],
+        }
+    )
+
+    out = distribution_stats(dist).set_index(["estacion", "grupo"])
+
+    assert out.loc[("Nielol", "resto"), "mediana"] == 3.0
+    assert out.loc[("Nielol", "resto"), "q1"] == 2.0
+    assert out.loc[("Nielol", "resto"), "q3"] == 4.0
+    assert out.loc[("Nielol", "GEC"), "q1"] == 10.0
+
+
+def test_outliers_de_distribucion_por_grupo():
+    fechas = pd.date_range("2025-01-01", periods=9, freq="D")
+    dist = pd.DataFrame(
+        {
+            "estacion": "Nielol",
+            "grupo": "resto",
+            "fecha": fechas,
+            "valor": [10.0, 11.0, 12.0, 10.0, 11.0, 12.0, 10.0, 11.0, 80.0],
+        }
+    )
+
+    out = distribution_outliers(dist)
+
+    assert list(out["valor"]) == [80.0]
+    assert out["fecha"].iloc[0] == fechas[-1]

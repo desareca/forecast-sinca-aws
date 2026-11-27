@@ -43,6 +43,8 @@ DAILY_COLUMNS = ("fecha", "valor", "horas")
 PROFILE_COLUMNS = ("eje", "grupo", "valor", "q1", "q3", "horas")
 DISTRIBUTION_COLUMNS = ("estacion", "grupo", "fecha", "valor")
 OUTLIER_COLUMNS = ("fecha", "valor")
+DISTRIBUTION_STATS_COLUMNS = ("estacion", "grupo", "q1", "mediana", "q3")
+DISTRIBUTION_OUTLIER_COLUMNS = ("estacion", "grupo", "fecha", "valor")
 
 
 def _local(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
@@ -160,6 +162,37 @@ def outliers(daily: pd.DataFrame, k: float = 1.5) -> pd.DataFrame:
     iqr = q3 - q1
     fuera = (daily["valor"] < q1 - k * iqr) | (daily["valor"] > q3 + k * iqr)
     return daily.loc[fuera, list(OUTLIER_COLUMNS)].reset_index(drop=True)
+
+
+def distribution_stats(dist: pd.DataFrame) -> pd.DataFrame:
+    """Cuartiles de `daily_by_station` por estación y ventana (q1, mediana, q3)."""
+    if dist is None or dist.empty:
+        return pd.DataFrame(columns=DISTRIBUTION_STATS_COLUMNS)
+    out = (
+        dist.groupby(["estacion", "grupo"], sort=True)["valor"]
+        .agg(
+            q1=lambda part: part.quantile(0.25),
+            mediana="median",
+            q3=lambda part: part.quantile(0.75),
+        )
+        .reset_index()
+    )
+    return out[list(DISTRIBUTION_STATS_COLUMNS)]
+
+
+def distribution_outliers(dist: pd.DataFrame, k: float = 1.5) -> pd.DataFrame:
+    """Días fuera de `k` veces el IQR, calculado dentro de cada estación y ventana."""
+    if dist is None or dist.empty:
+        return pd.DataFrame(columns=DISTRIBUTION_OUTLIER_COLUMNS)
+    parts = []
+    for _, part in dist.groupby(["estacion", "grupo"], sort=True):
+        q1, q3 = part["valor"].quantile([0.25, 0.75])
+        iqr = q3 - q1
+        fuera = (part["valor"] < q1 - k * iqr) | (part["valor"] > q3 + k * iqr)
+        parts.append(part.loc[fuera, list(DISTRIBUTION_OUTLIER_COLUMNS)])
+    if not parts:
+        return pd.DataFrame(columns=DISTRIBUTION_OUTLIER_COLUMNS)
+    return pd.concat(parts, ignore_index=True)
 
 
 def daily_by_station(df: pd.DataFrame, pollutant: str) -> pd.DataFrame:
