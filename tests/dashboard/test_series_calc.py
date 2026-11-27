@@ -11,6 +11,7 @@ from sinca.dashboard.calc.series import (
     daily_mean,
     gec_flags,
     gec_windows,
+    outliers,
     profile,
 )
 
@@ -46,6 +47,7 @@ def test_perfil_horario_conocido():
     assert set(out["grupo"]) == {"resto"}
     assert out.loc[0, "valor"] == 0.0
     assert out.loc[13, "valor"] == 13.0
+    assert out.loc[13, "q1"] == 13.0 and out.loc[13, "q3"] == 13.0
     assert out["horas"].max() == 2
 
 
@@ -88,3 +90,24 @@ def test_distribucion_diaria_por_estacion():
 
     assert sorted(out["estacion"]) == ["Las Encinas", "Nielol"]
     assert out.set_index("estacion").loc["Las Encinas", "valor"] == 30.0
+    assert set(out["grupo"]) == {"resto"}
+
+
+def test_outliers_marca_los_dias_fuera_del_iqr():
+    index = pd.date_range("2025-01-01 00:00", periods=24 * 10, freq="h", tz=TZ)
+    valores = [10.0] * len(index)
+    valores[24 * 3 : 24 * 4] = [90.0] * 24
+    diaria = daily_mean(_long(index, valores), "Nielol|pm25")
+
+    out = outliers(diaria)
+
+    assert [fecha.date() for fecha in out["fecha"]] == [date(2025, 1, 4)]
+    assert out["valor"].iloc[0] == 90.0
+
+
+def test_outliers_sin_dispersion_no_marca_nada():
+    index = pd.date_range("2025-01-01 00:00", periods=24 * 5, freq="h", tz=TZ)
+
+    out = outliers(daily_mean(_long(index, 10.0), "Nielol|pm25"))
+
+    assert out.empty

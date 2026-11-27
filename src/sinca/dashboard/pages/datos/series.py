@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 from ... import filters
@@ -17,6 +18,9 @@ from ...data import load_sinca
 
 TITLE = "Series"
 RANGO = "eda"
+
+GROUP_COLORS = {"GEC": "#636EFA", "resto": "#EF553B"}
+GROUP_FILLS = {"GEC": "rgba(99,110,250,0.18)", "resto": "rgba(239,85,59,0.18)"}
 
 
 def _en_rango(df: pd.DataFrame, rango_fechas) -> pd.DataFrame:
@@ -45,11 +49,24 @@ def _diaria(long: pd.DataFrame, serie: str, pollutant: str) -> None:
         line_color="firebrick",
         annotation_text=f"Umbral {umbral:.0f}",
     )
+    atipicos = calc.outliers(diaria)
+    if not atipicos.empty:
+        fig.add_scatter(
+            x=atipicos["fecha"],
+            y=atipicos["valor"],
+            mode="markers",
+            marker=dict(color="red", size=6),
+            name="Outliers",
+            hovertemplate="%{x|%Y-%m-%d}<br>%{y:.1f}<extra>Outlier</extra>",
+        )
     for low, high in calc.gec_windows(diaria["fecha"].min(), diaria["fecha"].max()):
         fig.add_vrect(x0=low, x1=high, fillcolor="orange", opacity=0.12, line_width=0)
     fig.update_layout(height=380, margin=dict(l=0, r=0, t=10, b=0))
     st.plotly_chart(fig, use_container_width=True)
-    st.caption("Franjas naranjas: ventana GEC (1 de abril a 15 de septiembre).")
+    st.caption(
+        "Franjas naranjas: ventana GEC (1 de abril a 15 de septiembre). "
+        "Puntos rojos: días fuera de 1,5 veces el IQR."
+    )
 
 
 def _perfil(long: pd.DataFrame, serie: str, by: str, chart: str) -> None:
@@ -58,12 +75,57 @@ def _perfil(long: pd.DataFrame, serie: str, by: str, chart: str) -> None:
         st.info("Sin datos para el perfil.")
         return
     label = {"hora": "Hora del día", "dia_semana": "Día", "mes": "Mes"}[by]
-    labels = {"eje": label, "valor": "Concentración media (ug/m3)", "grupo": "Ventana"}
-    if chart == "bar":
-        fig = px.bar(out, x="eje", y="valor", color="grupo", barmode="group", labels=labels)
-    else:
-        fig = px.line(out, x="eje", y="valor", color="grupo", labels=labels)
-    fig.update_layout(height=320, margin=dict(l=0, r=0, t=10, b=0))
+    fig = go.Figure()
+    for grupo, part in out.groupby("grupo", sort=True):
+        color = GROUP_COLORS.get(str(grupo))
+        if chart == "bar":
+            fig.add_bar(
+                x=part["eje"].astype(str),
+                y=part["valor"],
+                name=str(grupo),
+                marker_color=color,
+                error_y=dict(
+                    type="data",
+                    array=part["q3"] - part["valor"],
+                    arrayminus=part["valor"] - part["q1"],
+                    color=color,
+                ),
+            )
+            continue
+        # Banda intercuartil con opacidad baja y la media encima.
+        fig.add_scatter(
+            x=part["eje"],
+            y=part["q3"],
+            mode="lines",
+            line=dict(width=0),
+            hoverinfo="skip",
+            showlegend=False,
+        )
+        fig.add_scatter(
+            x=part["eje"],
+            y=part["q1"],
+            mode="lines",
+            line=dict(width=0),
+            fill="tonexty",
+            fillcolor=GROUP_FILLS.get(str(grupo)),
+            hoverinfo="skip",
+            showlegend=False,
+        )
+        fig.add_scatter(
+            x=part["eje"],
+            y=part["valor"],
+            mode="lines",
+            name=str(grupo),
+            line=dict(color=color),
+        )
+    fig.update_layout(
+        height=320,
+        margin=dict(l=0, r=0, t=10, b=0),
+        barmode="group",
+        xaxis_title=label,
+        yaxis_title="Concentración media (ug/m3)",
+        legend_title_text="Ventana",
+    )
     st.plotly_chart(fig, use_container_width=True)
 
 
@@ -72,11 +134,18 @@ def _distribucion(long: pd.DataFrame, pollutant: str) -> None:
     if out.empty:
         st.info("Sin distribuciones para el contaminante elegido.")
         return
-    fig = px.box(
+    fig = px.violin(
         out,
         x="estacion",
         y="valor",
-        labels={"estacion": "Estación", "valor": "Promedio diario (ug/m3)"},
+        color="grupo",
+        box=True,
+        points=False,
+        labels={
+            "estacion": "Estación",
+            "valor": "Promedio diario (ug/m3)",
+            "grupo": "Ventana",
+        },
     )
     fig.update_layout(height=320, margin=dict(l=0, r=0, t=10, b=0))
     st.plotly_chart(fig, use_container_width=True)

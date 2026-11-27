@@ -5,8 +5,10 @@ Funciones puras sobre el frame largo de `calc.to_long` (`serie`, `timestamp`,
 
 - Serie diaria con mínimo 18 h válidas por día.
 - Perfiles por hora del día, día de la semana y mes, separados por la ventana
-  GEC (1 abril - 15 septiembre) y el resto del año.
-- Distribución diaria por estación, para comparar estaciones.
+  GEC (1 abril - 15 septiembre) y el resto del año, con el intercuartil de cada
+  punto.
+- Outliers de la serie diaria (fuera de 1,5 veces el IQR).
+- Distribución diaria por estación y ventana, para comparar estaciones.
 - Ventanas GEC, para sombrear los gráficos.
 """
 from __future__ import annotations
@@ -38,8 +40,9 @@ GEC_LABEL = "GEC"
 RESTO_LABEL = "resto"
 
 DAILY_COLUMNS = ("fecha", "valor", "horas")
-PROFILE_COLUMNS = ("eje", "grupo", "valor", "horas")
-DISTRIBUTION_COLUMNS = ("estacion", "fecha", "valor")
+PROFILE_COLUMNS = ("eje", "grupo", "valor", "q1", "q3", "horas")
+DISTRIBUTION_COLUMNS = ("estacion", "grupo", "fecha", "valor")
+OUTLIER_COLUMNS = ("fecha", "valor")
 
 
 def _local(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
@@ -85,9 +88,8 @@ def daily_mean(df: pd.DataFrame, serie: str, min_hours: int = MIN_HOURS_DAY) -> 
     return out[list(DAILY_COLUMNS)].sort_values("fecha").reset_index(drop=True)
 
 
-def gec_flags(index: pd.DatetimeIndex) -> pd.Series:
-    """`GEC` dentro de la ventana (1-abr a 15-sep) y `resto` fuera."""
-    index = _local(index)
+def _gec_labels(index: pd.DatetimeIndex) -> pd.Series:
+    """Etiqueta de ventana sobre un índice ya en hora de pared de Santiago."""
     month_day = index.month * 100 + index.day
     start = GEC_START[0] * 100 + GEC_START[1]
     end = GEC_END[0] * 100 + GEC_END[1]
@@ -95,6 +97,11 @@ def gec_flags(index: pd.DatetimeIndex) -> pd.Series:
     return pd.Series(
         [GEC_LABEL if flag else RESTO_LABEL for flag in inside], index=index, name="grupo"
     )
+
+
+def gec_flags(index: pd.DatetimeIndex) -> pd.Series:
+    """`GEC` dentro de la ventana (1-abr a 15-sep) y `resto` fuera."""
+    return _gec_labels(_local(index))
 
 
 def _profile_axis(index: pd.DatetimeIndex, by: str) -> pd.Series:
@@ -108,7 +115,11 @@ def _profile_axis(index: pd.DatetimeIndex, by: str) -> pd.Series:
 
 
 def profile(df: pd.DataFrame, serie: str, by: str) -> pd.DataFrame:
-    """Perfil medio por `by` ("hora"/"dia_semana"/"mes"), GEC vs resto."""
+    """Perfil medio por `by` ("hora"/"dia_semana"/"mes"), GEC vs resto.
+
+    Incluye el primer y tercer cuartil de cada punto (`q1`, `q3`) para la banda
+    intercuartil del gráfico.
+    """
     if by not in PROFILE_KEYS:
         raise ValueError(f"Perfil desconocido: {by!r} (usar {PROFILE_KEYS}).")
     values = values_of(df, serie)
@@ -123,8 +134,12 @@ def profile(df: pd.DataFrame, serie: str, by: str) -> pd.DataFrame:
     )
     out = (
         frame.groupby(["eje", "grupo"])["valor"]
-        .agg(["count", "mean"])
-        .rename(columns={"count": "horas", "mean": "valor"})
+        .agg(
+            horas="count",
+            valor="mean",
+            q1=lambda part: part.quantile(0.25),
+            q3=lambda part: part.quantile(0.75),
+        )
         .reset_index()
     )
     out["horas"] = out["horas"].astype(int)
@@ -137,8 +152,18 @@ def profile(df: pd.DataFrame, serie: str, by: str) -> pd.DataFrame:
     return out[list(PROFILE_COLUMNS)].reset_index(drop=True)
 
 
+def outliers(daily: pd.DataFrame, k: float = 1.5) -> pd.DataFrame:
+    """Días fuera de `[q1 - k·IQR, q3 + k·IQR]` en la serie diaria."""
+    if daily is None or daily.empty:
+        return pd.DataFrame(columns=OUTLIER_COLUMNS)
+    q1, q3 = daily["valor"].quantile([0.25, 0.75])
+    iqr = q3 - q1
+    fuera = (daily["valor"] < q1 - k * iqr) | (daily["valor"] > q3 + k * iqr)
+    return daily.loc[fuera, list(OUTLIER_COLUMNS)].reset_index(drop=True)
+
+
 def daily_by_station(df: pd.DataFrame, pollutant: str) -> pd.DataFrame:
-    """Promedio diario de un contaminante en cada estación (distribución)."""
+    """Promedio diario de un contaminante en cada estación y ventana GEC."""
     if df is None or df.empty or "pollutant" not in df.columns:
         return pd.DataFrame(columns=DISTRIBUTION_COLUMNS)
     part = df[df["pollutant"] == pollutant]
@@ -148,10 +173,19 @@ def daily_by_station(df: pd.DataFrame, pollutant: str) -> pd.DataFrame:
         if daily.empty:
             continue
         estacion = str(part.loc[part["serie"] == serie, "estacion"].iloc[0])
-        frames.append(daily.assign(estacion=estacion)[list(DISTRIBUTION_COLUMNS)])
+        grupo = _gec_labels(pd.DatetimeIndex(daily["fecha"]))
+        frames.append(
+            daily.assign(estacion=estacion, grupo=grupo.to_numpy())[
+                list(DISTRIBUTION_COLUMNS)
+            ]
+        )
     if not frames:
         return pd.DataFrame(columns=DISTRIBUTION_COLUMNS)
-    return pd.concat(frames, ignore_index=True).sort_values(["estacion", "fecha"]).reset_index(drop=True)
+    return (
+        pd.concat(frames, ignore_index=True)
+        .sort_values(["estacion", "fecha"])
+        .reset_index(drop=True)
+    )
 
 
 def gec_windows(start: pd.Timestamp, end: pd.Timestamp) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
