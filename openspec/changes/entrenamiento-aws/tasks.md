@@ -1,7 +1,7 @@
 ## Tramo 1 - Partición, métricas y persistencia (funciones puras)
 
 - [x] 1.1 Crear `src/sinca/train/partition.py` (design 2): ventanas mensuales 2023-01 → 2025-12 con train de 24 meses y corte de 24 h, test, ajuste del test, tramo `ref` y `partition_table()` (75 filas). Tests: primera ventana, 36 ventanas, sin fuga (`t + 24 h` ≤ inicio de valid), fin del ajuste del test, `ref` dentro del test.
-- [ ] 1.2 Crear `src/sinca/train/metrics.py` (design 4): `rmse`, `rmse_pond`, `mae`, `sesgo` con registro extensible; umbral desde `ingest.icap`. Test con el caso del spec (MP2.5, real `[10, 200]`, predicho `[10, 100]`).
+- [x] 1.2 Crear `src/sinca/train/metrics.py` (design 4): `rmse`, `rmse_pond`, `mae`, `sesgo` con registro extensible; umbral desde `ingest.icap`. Test con el caso del spec (MP2.5, real `[10, 200]`, predicho `[10, 100]`).
 - [ ] 1.3 Crear `src/sinca/train/persistence.py` (design 3): predicho = promedio de `t−23 … t` sobre grilla horaria con 24 h completas. Tests: predicción completa y hueco (sin predicción).
 - [ ] 1.4 Correr `make test`.
 
