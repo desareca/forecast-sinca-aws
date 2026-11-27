@@ -47,6 +47,7 @@ SPEC_FIELDS = (
     "spot",
     "max_runtime_s",
 )
+MISSING_JOB = ("ValidationException",)
 
 
 class CampaignError(RuntimeError):
@@ -201,6 +202,10 @@ def state_machine_arn(sts_client, region: str | None = None) -> str:
     )
 
 
+def execution_arn(state_arn: str, name: str) -> str:
+    return state_arn.replace(":stateMachine:", ":execution:") + f":{name}"
+
+
 # --- Start -------------------------------------------------------------------
 def validated_snapshot(store, runs: list[str]) -> dict:
     """Ultimo timestamp y filas no nulas de cada serie en `validated/`."""
@@ -314,6 +319,54 @@ def start(
     }
 
 
+# --- Status ------------------------------------------------------------------
+def job_status(sagemaker_client, name: str) -> str:
+    """Estado del Training Job; `no_iniciado` si aun no existe."""
+    try:
+        info = sagemaker_client.describe_training_job(TrainingJobName=name)
+    except Exception as exc:
+        code = getattr(exc, "response", {}).get("Error", {}).get("Code")
+        if code in MISSING_JOB:
+            return "no_iniciado"
+        raise
+    return str(info.get("TrainingJobStatus", "desconocido"))
+
+
+def status(
+    campana: str,
+    store=None,
+    sfn_client=None,
+    sagemaker_client=None,
+    sts_client=None,
+    region: str | None = None,
+) -> dict:
+    """Estado de la ejecucion y de cada Training Job de la campana."""
+    from sinca.train import config as train_config
+
+    store = store or default_store()
+    doc = store.read_json(f"training/{campana}/{CAMPAIGN_FILE}")
+    if doc is None:
+        raise CampaignError(f"no existe training/{campana}/{CAMPAIGN_FILE}")
+    runs = [item.get("run") for item in train_config.campaign_runs(doc)]
+
+    arn = state_machine_arn(sts_client or client("sts", region), region)
+    execution = (sfn_client or client("stepfunctions", region)).describe_execution(
+        executionArn=execution_arn(arn, campana)
+    )
+    sagemaker = sagemaker_client or client("sagemaker", region)
+    corridas = []
+    for run in runs:
+        name = job_name(campana, run)
+        corridas.append(
+            {"run": run, "job": name, "estado": job_status(sagemaker, name)}
+        )
+    return {
+        "campana": campana,
+        "estado": execution.get("status"),
+        "corridas": corridas,
+    }
+
+
 # --- CLI ---------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Campanas de entrenamiento.")
@@ -322,6 +375,8 @@ def main(argv: list[str] | None = None) -> int:
     start_parser = sub.add_parser("start", help="lanza una campana en AWS")
     start_parser.add_argument("spec", help="campaigns/<nombre>.json")
     start_parser.add_argument("--image-tag", required=True, help="tag del build")
+    status_parser = sub.add_parser("status", help="estado de la ejecucion y sus jobs")
+    status_parser.add_argument("campana", help="id de la campana")
     args = parser.parse_args(argv)
 
     try:
@@ -331,11 +386,16 @@ def main(argv: list[str] | None = None) -> int:
             print("push (operador):")
             for line in push_commands(sha):
                 print(f"  {line}")
-        else:
+        elif args.command == "start":
             result = start(args.spec, args.image_tag)
             print(f"campana {result['campana']}")
             print(f"ejecucion {result['ejecucion']}")
-    except Exception as exc:  # noqa: BLE001 - build/start reportan y salen 1
+        else:
+            result = status(args.campana)
+            print(f"campana {result['campana']}: {result['estado']}")
+            for item in result["corridas"]:
+                print(f"{item['run']} {item['estado']} {item['job']}")
+    except Exception as exc:  # noqa: BLE001 - build/start/status reportan y salen 1
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     return 0

@@ -60,6 +60,25 @@ class _FakeSfn:
         return {"status": self.estado}
 
 
+class _AwsError(Exception):
+    def __init__(self, code="ValidationException"):
+        super().__init__(code)
+        self.response = {"Error": {"Code": code}}
+
+
+class _FakeSagemaker:
+    def __init__(self, estados=None, faltantes=()):
+        self.estados = dict(estados or {})
+        self.faltantes = set(faltantes)
+        self.calls = []
+
+    def describe_training_job(self, TrainingJobName):
+        self.calls.append(TrainingJobName)
+        if TrainingJobName in self.faltantes:
+            raise _AwsError()
+        return {"TrainingJobStatus": self.estados.get(TrainingJobName, "InProgress")}
+
+
 def _spec(tmp_path: Path, name: str = "persistencia", **extra) -> Path:
     doc = {
         "nombre": name,
@@ -272,3 +291,81 @@ def test_start_falla_si_la_spec_no_tiene_nombre(tmp_path):
     with pytest.raises(script.CampaignError, match="nombre"):
         script.load_spec(path)
 
+
+# --- status ------------------------------------------------------------------
+def _campaign_doc(campana: str, runs: list[str]) -> dict:
+    return {"campana": campana, "modelo": "persistencia", "series": runs}
+
+
+def test_status_lista_la_ejecucion_y_los_jobs(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    campana = "persistencia-20261127-2130"
+    store.write_json(
+        f"training/{campana}/campaign.json",
+        _campaign_doc(campana, ["pm25-plc2", "pm10-plc2"]),
+    )
+    sfn = _FakeSfn(estado="RUNNING")
+    sagemaker = _FakeSagemaker(
+        {
+            f"sinca-{campana}-pm25-plc2": "Completed",
+            f"sinca-{campana}-pm10-plc2": "InProgress",
+        }
+    )
+
+    result = script.status(
+        campana,
+        store=store,
+        sfn_client=sfn,
+        sagemaker_client=sagemaker,
+        sts_client=_FakeSts(),
+        region="us-east-1",
+    )
+
+    assert result["estado"] == "RUNNING"
+    assert [item["estado"] for item in result["corridas"]] == [
+        "Completed",
+        "InProgress",
+    ]
+    assert sfn.calls[0]["executionArn"].endswith(
+        f":execution:sinca-campaign:{campana}"
+    )
+
+
+def test_status_marca_no_iniciado_si_el_job_no_existe(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    campana = "fallo-20261127-2131"
+    store.write_json(
+        f"training/{campana}/campaign.json",
+        _campaign_doc(campana, ["pm25-plc2", "pm10-plc2"]),
+    )
+    sagemaker = _FakeSagemaker(
+        {f"sinca-{campana}-pm25-plc2": "Completed"},
+        faltantes={f"sinca-{campana}-pm10-plc2"},
+    )
+
+    result = script.status(
+        campana,
+        store=store,
+        sfn_client=_FakeSfn(),
+        sagemaker_client=sagemaker,
+        sts_client=_FakeSts(),
+        region="us-east-1",
+    )
+
+    assert result["corridas"][1]["estado"] == "no_iniciado"
+
+
+def test_status_sin_campaign_json_falla(tmp_path):
+    script = _load_script()
+
+    with pytest.raises(script.CampaignError, match="campaign.json"):
+        script.status(
+            "no-existe-20261127-2130",
+            store=Store(str(tmp_path / "data")),
+            sfn_client=_FakeSfn(),
+            sagemaker_client=_FakeSagemaker(),
+            sts_client=_FakeSts(),
+            region="us-east-1",
+        )
