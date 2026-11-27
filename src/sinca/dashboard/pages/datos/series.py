@@ -31,7 +31,7 @@ def _en_rango(df: pd.DataFrame, rango_fechas) -> pd.DataFrame:
     return df[(stamps >= start) & (stamps < end)]
 
 
-def _diaria(long: pd.DataFrame, serie: str, pollutant: str) -> None:
+def _diaria(long: pd.DataFrame, serie: str, pollutant: str, k: float) -> None:
     diaria = calc.daily_mean(long, serie)
     if diaria.empty:
         st.info("Sin días con 18 horas válidas para la serie elegida.")
@@ -49,7 +49,7 @@ def _diaria(long: pd.DataFrame, serie: str, pollutant: str) -> None:
         line_color="firebrick",
         annotation_text=f"Umbral {umbral:.0f}",
     )
-    atipicos = calc.outliers(diaria)
+    atipicos = calc.outliers(diaria, k)
     if not atipicos.empty:
         fig.add_scatter(
             x=atipicos["fecha"],
@@ -65,7 +65,7 @@ def _diaria(long: pd.DataFrame, serie: str, pollutant: str) -> None:
     st.plotly_chart(fig, use_container_width=True)
     st.caption(
         "Franjas naranjas: ventana GEC (1 de abril a 15 de septiembre). "
-        "Puntos rojos: días fuera de 1,5 veces el IQR."
+        f"Puntos rojos: días fuera de {k:.1f} veces el IQR."
     )
 
 
@@ -174,7 +174,16 @@ def render() -> None:
         return
 
     st.subheader("Serie diaria")
-    _diaria(long, serie, pollutant)
+    k = st.slider(
+        "Outliers: k × IQR",
+        min_value=1.0,
+        max_value=3.0,
+        value=1.5,
+        step=0.1,
+        key="series_iqr",
+        help="Marca los días fuera de [q1 − k·IQR, q3 + k·IQR].",
+    )
+    _diaria(long, serie, pollutant, k)
 
     horario, semanal = st.columns(2)
     with horario:
