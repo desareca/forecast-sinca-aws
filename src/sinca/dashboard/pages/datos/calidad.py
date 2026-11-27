@@ -50,16 +50,21 @@ def _heatmap(sinca: pd.DataFrame) -> None:
     if mensual.empty:
         return
     mensual["mes"] = mensual["mes"].astype(str)
-    pivot = mensual.pivot(index="serie", columns="mes", values="completitud")
+    pivot = mensual.pivot(index="serie", columns="mes", values="completitud") * 100
     fig = px.imshow(
-        pivot,
+        pivot.round(1),
         aspect="auto",
-        color_continuous_scale="RdYlGn",
+        color_continuous_scale="Blues",
         zmin=0.0,
-        zmax=1.0,
-        labels={"x": "Mes", "y": "Serie", "color": "Completitud"},
+        zmax=100.0,
+        labels={"x": "Mes", "y": "Serie", "color": "Completitud (%)"},
     )
-    fig.update_layout(height=420, margin=dict(l=0, r=0, t=10, b=0))
+    fig.update_traces(hovertemplate="%{y}<br>%{x}<br>%{z:.1f} %<extra></extra>")
+    fig.update_layout(
+        height=40 * len(pivot) + 60,
+        margin=dict(l=0, r=0, t=10, b=0),
+        coloraxis_colorbar=dict(title="Completitud (%)", ticksuffix="%"),
+    )
     st.plotly_chart(fig, use_container_width=True)
 
 
