@@ -1,0 +1,178 @@
+{
+  "Comment": "Campana de entrenamiento: un Training Job por corrida (design 10).",
+  "StartAt": "Corridas",
+  "States": {
+    "Corridas": {
+      "Type": "Map",
+      "ItemsPath": "$.corridas",
+      "MaxConcurrency": 6,
+      "ItemSelector": {
+        "campana.$": "$.campana",
+        "image_tag.$": "$.image_tag",
+        "corrida.$": "$$.Map.Item.Value"
+      },
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "INLINE"
+        },
+        "StartAt": "PorSpot",
+        "States": {
+          "PorSpot": {
+            "Type": "Choice",
+            "Choices": [
+              {
+                "Variable": "$.corrida.spot",
+                "BooleanEquals": true,
+                "Next": "Spot"
+              }
+            ],
+            "Default": "OnDemand"
+          },
+          "OnDemand": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::sagemaker:createTrainingJob.sync",
+            "Parameters": {
+              "TrainingJobName.$": "States.Format('sinca-{}-{}', $.campana, $.corrida.run)",
+              "RoleArn": "${training_role_arn}",
+              "AlgorithmSpecification": {
+                "TrainingImage.$": "States.Format('${ecr_train_url}:{}', $.image_tag)",
+                "TrainingInputMode": "File"
+              },
+              "HyperParameters": {
+                "campaign_uri.$": "States.Format('s3://${bucket}/training/{}', $.campana)",
+                "run.$": "$.corrida.run"
+              },
+              "OutputDataConfig": {
+                "S3OutputPath.$": "States.Format('s3://${bucket}/training/{}/_sagemaker/', $.campana)"
+              },
+              "ResourceConfig": {
+                "InstanceType.$": "$.corrida.instancia",
+                "InstanceCount": 1,
+                "VolumeSizeInGB": 20
+              },
+              "StoppingCondition": {
+                "MaxRuntimeInSeconds.$": "$.corrida.max_runtime_s"
+              },
+              "Tags": [
+                {
+                  "Key": "campana",
+                  "Value.$": "$.campana"
+                },
+                {
+                  "Key": "run",
+                  "Value.$": "$.corrida.run"
+                }
+              ]
+            },
+            "Catch": [
+              {
+                "ErrorEquals": [
+                  "States.ALL"
+                ],
+                "ResultPath": "$.error",
+                "Next": "CorridaFallida"
+              }
+            ],
+            "Next": "CorridaOk"
+          },
+          "Spot": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::sagemaker:createTrainingJob.sync",
+            "Parameters": {
+              "TrainingJobName.$": "States.Format('sinca-{}-{}', $.campana, $.corrida.run)",
+              "RoleArn": "${training_role_arn}",
+              "AlgorithmSpecification": {
+                "TrainingImage.$": "States.Format('${ecr_train_url}:{}', $.image_tag)",
+                "TrainingInputMode": "File"
+              },
+              "HyperParameters": {
+                "campaign_uri.$": "States.Format('s3://${bucket}/training/{}', $.campana)",
+                "run.$": "$.corrida.run"
+              },
+              "OutputDataConfig": {
+                "S3OutputPath.$": "States.Format('s3://${bucket}/training/{}/_sagemaker/', $.campana)"
+              },
+              "ResourceConfig": {
+                "InstanceType.$": "$.corrida.instancia",
+                "InstanceCount": 1,
+                "VolumeSizeInGB": 20
+              },
+              "EnableManagedSpotTraining": true,
+              "StoppingCondition": {
+                "MaxRuntimeInSeconds.$": "$.corrida.max_runtime_s",
+                "MaxWaitTimeInSeconds": 3600
+              },
+              "Tags": [
+                {
+                  "Key": "campana",
+                  "Value.$": "$.campana"
+                },
+                {
+                  "Key": "run",
+                  "Value.$": "$.corrida.run"
+                }
+              ]
+            },
+            "Catch": [
+              {
+                "ErrorEquals": [
+                  "States.ALL"
+                ],
+                "ResultPath": "$.error",
+                "Next": "CorridaFallida"
+              }
+            ],
+            "Next": "CorridaOk"
+          },
+          "CorridaOk": {
+            "Type": "Pass",
+            "Parameters": {
+              "run.$": "$.corrida.run",
+              "estado": "SUCCEEDED",
+              "job.$": "States.Format('sinca-{}-{}', $.campana, $.corrida.run)",
+              "error": null,
+              "causa": null
+            },
+            "End": true
+          },
+          "CorridaFallida": {
+            "Type": "Pass",
+            "Parameters": {
+              "run.$": "$.corrida.run",
+              "estado": "FAILED",
+              "job.$": "States.Format('sinca-{}-{}', $.campana, $.corrida.run)",
+              "error.$": "$.error.Error",
+              "causa.$": "States.ArrayGetItem(States.StringSplit($.error.Cause, '\n'), 0)"
+            },
+            "End": true
+          }
+        }
+      },
+      "ResultPath": "$.resultados",
+      "Next": "PrepararResumen"
+    },
+    "PrepararResumen": {
+      "Type": "Pass",
+      "Parameters": {
+        "campana.$": "$.campana",
+        "corridas.$": "$.resultados"
+      },
+      "ResultPath": "$.resumen",
+      "Next": "EscribirResumen"
+    },
+    "EscribirResumen": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:s3:putObject",
+      "Parameters": {
+        "Bucket": "${bucket}",
+        "Key.$": "States.Format('training/{}/resumen.json', $.campana)",
+        "Body.$": "States.JsonToString($.resumen)",
+        "ContentType": "application/json"
+      },
+      "Next": "SUCCEEDED"
+    },
+    "SUCCEEDED": {
+      "Type": "Succeed"
+    }
+  }
+}
