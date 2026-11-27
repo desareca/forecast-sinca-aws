@@ -10,7 +10,7 @@
 ## Tramo 2 - Runner local
 
 - [x] 2.1 Crear `src/sinca/train/config.py`: carga de `campaign.json`, config de una corrida, slugs de serie (D18) y validación (modelo o serie inexistente, mensaje con el campo). Registro de modelos con `persistencia`.
-- [ ] 2.2 Crear `src/sinca/train/data.py`: lee `validated/` (sinca de la estación, open_meteo, feriados) desde un `Store` y arma las features de la serie con `build_features`.
+- [x] 2.2 Crear `src/sinca/train/data.py`: lee `validated/` (sinca de la estación, open_meteo, feriados) desde un `Store` y arma las features de la serie con `build_features`.
 - [ ] 2.3 Crear `src/sinca/train/runner.py` y `__main__.py` (`--data`, `--out`, `--campaign`, `--run`): evalúa 36 ventanas (train y valid), test y `ref`; escribe `params.json` (con SHA), `metrics.json` (filas y conteo de filas evaluadas) y `predictions.parquet` (valid y test). Validar la config antes de leer datos.
 - [ ] 2.4 Tests de integración con datos sintéticos (fixtures de `tests/features`): salida completa, modelo inexistente falla sin escribir `metrics.json`.
 - [ ] 2.5 Correr el runner sobre `data/` con `pm25-plc2` (salida local) y anotar en el traspaso el RMSE ponderado del test y del tramo `ref`. Correr `make test`.
