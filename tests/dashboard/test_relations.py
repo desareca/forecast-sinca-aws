@@ -11,6 +11,7 @@ from sinca.dashboard.calc.relations import (
     cross_correlation,
     feature_target_correlations,
     icap_vs_series,
+    pacf,
     series_correlation,
 )
 
@@ -35,6 +36,33 @@ def test_acf_con_pico_en_24_horas():
     positivos = out[out.index > 0]
     assert np.isclose(out.loc[24, "correlacion"], positivos["correlacion"].max())
     assert int(positivos["correlacion"].idxmax()) % 24 == 0
+
+
+def test_pacf_de_ar1_se_corta_en_el_lag_1():
+    # ACF teórica de un AR(1) con phi = 0.7: r_k = 0.7^k. Su PACF es 0.7 en el
+    # lag 1 y 0 desde el lag 2.
+    from sinca.dashboard.calc.relations import pacf_from_acf
+
+    r = 0.7 ** np.arange(10)
+
+    out = pacf_from_acf(r)
+
+    assert out[0] == 1.0
+    assert out[1] == pytest.approx(0.7)
+    assert np.allclose(out[2:], 0.0, atol=1e-12)
+
+
+def test_pacf_con_lag_1_igual_a_la_acf():
+    index = pd.date_range("2025-01-01 00:00", periods=24 * 30, freq="h", tz=TZ)
+    wide = pd.DataFrame({"estacion": "Nielol", "timestamp": index, "pm25": _series_values(index)})
+    long = to_long(wide, ["pm25"])
+
+    parcial = pacf(long, "Nielol|pm25", max_lag=48).set_index("lag")
+    total = acf(long, "Nielol|pm25", max_lag=48).set_index("lag")
+
+    assert list(parcial.index) == list(range(49))
+    assert parcial.loc[1, "correlacion"] == pytest.approx(total.loc[1, "correlacion"])
+    assert parcial.loc[0, "correlacion"] == 1.0
 
 
 def test_correlacion_cruzada_con_desfase_conocido():

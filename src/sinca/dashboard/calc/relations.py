@@ -98,6 +98,54 @@ def acf(
     return pd.DataFrame(rows, columns=ACF_COLUMNS)
 
 
+def pacf_from_acf(acf_values: np.ndarray) -> np.ndarray:
+    """PACF por recursión de Durbin-Levinson, a partir de la ACF con lag 0 en `[0]`.
+
+    Devuelve un arreglo del mismo largo: `[0]` = 1 y `[k]` = correlación parcial
+    de lag `k`. Si la ACF tiene huecos, los lags desde el primer NaN quedan NaN.
+    """
+    r = np.asarray(acf_values, dtype=float)
+    out = np.full(len(r), np.nan)
+    if len(r) == 0:
+        return out
+    out[0] = 1.0
+    phi = np.zeros(len(r))
+    for k in range(1, len(r)):
+        if np.isnan(r[k]):
+            break
+        if k == 1:
+            phi_kk = r[1]
+        else:
+            num = r[k] - np.dot(phi[1:k], r[k - 1 : 0 : -1])
+            den = 1.0 - np.dot(phi[1:k], r[1:k])
+            if den == 0 or np.isnan(den):
+                break
+            phi_kk = num / den
+        prev = phi.copy()
+        phi[k] = phi_kk
+        for j in range(1, k):
+            phi[j] = prev[j] - phi_kk * prev[k - j]
+        out[k] = phi_kk
+    return out
+
+
+def pacf(
+    long: pd.DataFrame,
+    serie: str,
+    max_lag: int = MAX_ACF_LAG,
+    method: str = "pearson",
+) -> pd.DataFrame:
+    """Autocorrelación parcial de una serie, lags 0..`max_lag` (desde la ACF)."""
+    base = acf(long, serie, max_lag, method)
+    if base.empty:
+        return pd.DataFrame(columns=ACF_COLUMNS)
+    values = pacf_from_acf(base["correlacion"].to_numpy())
+    return pd.DataFrame(
+        {"lag": base["lag"], "correlacion": values, "pares": base["pares"]},
+        columns=ACF_COLUMNS,
+    )
+
+
 def cross_correlation(
     values: pd.Series,
     driver: pd.Series,

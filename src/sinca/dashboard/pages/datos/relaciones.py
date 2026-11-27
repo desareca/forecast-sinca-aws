@@ -45,14 +45,14 @@ def _correlacion(long: pd.DataFrame, method: str, nombre: str) -> None:
     st.caption(f"{nombre} sobre la grilla horaria, pares completos.")
 
 
-def _acf(long: pd.DataFrame, method: str) -> None:
+def _lags(long: pd.DataFrame, method: str, calcular, etiqueta: str) -> None:
     frames = []
     for serie in sorted(long["serie"].unique()):
-        frame = relations.acf(long, serie, method=method)
+        frame = calcular(long, serie, method=method)
         if not frame.empty:
             frames.append(frame.assign(serie=serie))
     if not frames:
-        st.info("Sin datos para la autocorrelación.")
+        st.info(f"Sin datos para la {etiqueta}.")
         return
     out = pd.concat(frames, ignore_index=True)
     fig = px.line(
@@ -60,7 +60,7 @@ def _acf(long: pd.DataFrame, method: str) -> None:
         x="lag",
         y="correlacion",
         color="serie",
-        labels={"lag": "Lag (h)", "correlacion": "ACF", "serie": "Serie"},
+        labels={"lag": "Lag (h)", "correlacion": etiqueta, "serie": "Serie"},
     )
     fig.update_layout(height=360, margin=dict(l=0, r=0, t=10, b=0))
     st.plotly_chart(fig, use_container_width=True)
@@ -159,7 +159,10 @@ def render() -> None:
 
     st.subheader("Autocorrelación (ACF) por serie")
     st.caption("Lag positivo: la serie se compara con su pasado. Máximo 168 h.")
-    _acf(long, method)
+    _lags(long, method, relations.acf, "ACF")
+    st.subheader("Autocorrelación parcial (PACF) por serie")
+    st.caption("Correlación del lag k descontando los lags 1 a k-1. Máximo 168 h.")
+    _lags(long, method, relations.pacf, "PACF")
 
     st.subheader("MP vs meteo")
     st.caption("Lag positivo: MP(t) contra la variable `lag` horas antes.")
