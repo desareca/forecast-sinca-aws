@@ -77,6 +77,7 @@ Change exploratorio: tramos base (1-6), revisión del operador (6.3), `## Iterac
 - [x] I12 [Series] Distribución por estación sin cajas: mediana e IQR como líneas de color que destaque y outliers como puntos pequeños. (`0af78ca`, `2be32dd`)
 - [x] I13 [Series] Selector Original / log1p en perfiles y distribución. (`2be32dd`)
 - [x] I14 [Relaciones] PACF bajo la ACF, sin dependencia nueva. (`6d4eb1a`)
+- [x] I15 [Relaciones] Selector Diario / Semanal / Mensual que cambia todos los gráficos de la página. Diario: granularidad horaria (actual). Semanal y Mensual: granularidad diaria, con horizonte de lags distinto (semanal ACF 0–56 días y cruzadas 0–14 días; mensual ACF 0–365 días y cruzadas 0–90 días). (`fb655d9`, `73e7981`)
 
 > Traspaso: I1-I8 hechos. Correcciones del operador: RdBu en Calidad y slider de k (1,0-3,0) en Series. 148 tests verdes; con `data/` real las 4 páginas renderizan (Spearman tarda ~16 s la primera vez). **Kendall no está**: pandas lo resuelve con scipy, que no viene en la imagen; agregarlo es una dependencia nueva y la decide el arquitecto. Iteraciones al día: ¿seguir explorando o pasar al Tramo 7?
 >
@@ -115,3 +116,4 @@ Se pasa a este tramo cuando el operador decide cerrar las iteraciones. Los ítem
 - I14: PACF por Durbin-Levinson sobre la ACF pareada (`pacf_from_acf`). Con huecos la ACF puede no ser definida positiva; el recurso corta en el primer NaN o divisor 0.
 
 - Tercera corrección del operador (Series): curva mensual sin puntos y suavizada (spline 0,8); perfil semanal con barras de error #0891B2; distribución con mediana continua (2,5 px) e IQR punteado (1,5 px) del color del violín, leyenda en gris #64748B, outliers de 5,5 px con opacidad 0,8.
+- I15: interpretación tomada (confirmar): Diario = horario como antes. Semanal y Mensual = datos diarios (promedio por día, mínimo 18 h) para ACF, PACF, cruzadas, features vs target; difieren en el horizonte de lags (semanal 56 días y 14 días; mensual 365 días y 90 días). La matriz de series + ICAP es diaria en los tres modos, así que no cambia entre Semanal y Mensual. Si se quiere que la matriz cambie por ventana (una matriz por semana o mes), es otro ítem.
