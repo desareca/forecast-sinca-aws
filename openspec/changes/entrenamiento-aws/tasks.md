@@ -13,9 +13,9 @@
 - [x] 2.2 Crear `src/sinca/train/data.py`: lee `validated/` (sinca de la estación, open_meteo, feriados) desde un `Store` y arma las features de la serie con `build_features`.
 - [x] 2.3 Crear `src/sinca/train/runner.py` y `__main__.py` (`--data`, `--out`, `--campaign`, `--run`): evalúa 36 ventanas (train y valid), test y `ref`; escribe `params.json` (con SHA), `metrics.json` (filas y conteo de filas evaluadas) y `predictions.parquet` (valid y test). Validar la config antes de leer datos.
 - [x] 2.4 Tests de integración con datos sintéticos (fixtures de `tests/features`): salida completa, modelo inexistente falla sin escribir `metrics.json`.
-- [ ] 2.5 Correr el runner sobre `data/` con `pm25-plc2` (salida local) y anotar en el traspaso el RMSE ponderado del test y del tramo `ref`. Correr `make test`.
+- [x] 2.5 Correr el runner sobre `data/` con `pm25-plc2` (salida local) y anotar en el traspaso el RMSE ponderado del test y del tramo `ref`. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 listo: `config.py` (slugs D18, registro de modelos y validación que nombra el campo), `data.py` (validated → features) y `runner.py`/`__main__.py`; 183 tests en verde. Corrida local `pm25-plc2` en `data/training/local-20261127/`: `rmse_pond` test 30.06 y tramo `ref` 32.31 (31.09 es la referencia de la campaña de 6 series). Sigue el Tramo 3 (extra `train`, adaptador SageMaker, imagen y `campaign.py build`).
 
 ## Tramo 3 - Imagen y `campaign.py build`
 
@@ -95,4 +95,9 @@
 > Traspaso:
 
 ## Notas de implementación
+
+- El runner predice la serie completa una vez y recorta cada tramo (la persistencia no ajusta). En 006 el ajuste por ventana deberá ocurrir dentro del modelo.
+- Sin `partition.parquet` en la campaña (prueba local) el runner usa `partition_table()` y lo anota en `params.json` (`particion.origen = generada`); el job nunca lo necesita.
+- `tests/features/conftest.py` pasó a `tests/conftest.py` para compartir las fixtures con `tests/train`.
+- Host sin `make`: los tests se corren con `docker compose run --rm dev pytest -q`.
 
