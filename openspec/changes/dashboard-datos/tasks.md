@@ -81,6 +81,8 @@ Change exploratorio: tramos base (1-6), revisión del operador (6.3), `## Iterac
 > Traspaso: I1-I8 hechos. Correcciones del operador: RdBu en Calidad y slider de k (1,0-3,0) en Series. 148 tests verdes; con `data/` real las 4 páginas renderizan (Spearman tarda ~16 s la primera vez). **Kendall no está**: pandas lo resuelve con scipy, que no viene en la imagen; agregarlo es una dependencia nueva y la decide el arquitecto. Iteraciones al día: ¿seguir explorando o pasar al Tramo 7?
 >
 > Sesión nueva (operador pidió I9-I14): hechos I9, I10 (corregido), I11 (corregido), I12, I13 y I14. 153 tests verdes. Pendiente solo el visto bueno del operador (ver `## Notas de implementación`). Ítems: I14 cerrado; I9 con opción B (matriz diaria, ver notas).
+>
+> Segunda corrección del operador: cyan en barras de error; distribución con violín y líneas finas; mensual con un tramo por mes. 156 tests verdes. Pendiente: confirmar que septiembre completo cuenta como GEC en el mensual.
 
 ## Tramo 7 - Cierre
 
@@ -104,9 +106,10 @@ Se pasa a este tramo cuando el operador decide cerrar las iteraciones. Los ítem
 - I8: el selector ofrece Pearson y Spearman (Spearman = rango + Pearson). Kendall requiere scipy, que no está en la imagen; sería dependencia nueva.
 - I7 (corrección): `ICAP_zona` quedó en una matriz diaria aparte (segundo gráfico, `_icap` en Relaciones). El operador pidió sumarlo a la primera matriz (correlación entre series, horaria). Pendiente I9: la primera matriz es horaria y el ICAP es diario. Opciones: (A) 7×7 horaria, con el ICAP del día repetido en sus 24 h; (B) pasar la matriz a diaria (6 series con promedio diario + `ICAP_zona`), que es la única resolución consistente con el ICAP. Quitar el segundo gráfico en cualquier caso.
 - I10: el cambio de `x` a texto (`astype(str)`) para perfiles por día y mes entró en el commit de I10 (`0334ea8`); el orden fijo está en I11 (`08afbde`).
-- I10 (corrección): se quitó la detección de tema; las barras de error son magenta fijo (`ERROR_COLOR`).
-- I11 (corrección): el perfil mensual cortaba mal la línea de resto (Mar→Oct se unía). Ahora cada ventana va sobre el eje completo y los meses sin datos quedan NaN (corte real).
-- I12: la distribución es mediana (rojo) y IQR (naranjo) como líneas por estación, GEC a la izquierda y resto a la derecha; outliers 1,5×IQR por estación y ventana, puntos de 4 px.
+- I10 (corrección 2): barras de error en cyan fijo (`ERROR_COLOR`); el magenta no se veía bien en todos los casos.
+- I11 (corrección 2): causa real del mensual: septiembre tiene días GEC (1-15) y resto (16-30), así que aparecían dos intervalos en el mismo mes. Decisión tomada: cada mes va en un solo tramo (abr-sep GEC, resto el resto), con `calc.monthly_profile`. Septiembre completo queda como GEC. Confirmar con el operador; si no, se vuelve a día.
+- I11 (corrección 2): la línea mensual es una sola, con el color del tramo; el tramo nuevo empieza con el último punto del anterior para no cortarse. Leyenda "Tramo".
+- I12 (corrección 2): violín por estación y ventana (como antes). Mediana y límites del IQR son líneas finas (1,5 px) de rojo y naranjo. Outliers: puntos de 3 px con jitter uniforme ±0,07 y semilla fija.
 - I13: `log1p` aplica a los valores horarios (negativos a 0) antes de agregar perfiles y distribución; la serie diaria no cambia. Test de humo con `log1p` en `test_series_log1p.py`.
 - I9: el ICAP se pasó a la matriz diaria (opción B) porque es diario; la matriz horaria de `series_correlation` queda en `calc` y sus tests, sin uso en la página.
 - I14: PACF por Durbin-Levinson sobre la ACF pareada (`pacf_from_acf`). Con huecos la ACF puede no ser definida positiva; el recurso corta en el primer NaN o divisor 0.
