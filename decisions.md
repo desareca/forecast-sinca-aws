@@ -77,6 +77,7 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 | D11 | Backfill 2021-01-01 → 2026-11-22 hecho en `sinca-data` (003). Las 6 series parten en 2021-01-01, sin duplicados. Cuarentena: 2.085 filas, casi todas `fuera_de_rango` de covariables (`rhum` 100–105, `pres` 800–888, `temp` bajo −30) y 2 picos de MP en Las Encinas; rangos aceptados sin cambios. Hueco real de SINCA en Ñielol pm10 (20–21 nov) | 2026-11-22 |
 | D12 | Streamlit + Plotly como herramienta de análisis local: un único dashboard con páginas por etapa, que lee `data/` (copia de S3 vía `pull_data.py`). Sin notebooks de análisis ni servicio en AWS | 2026-11-23 |
 | D13 | Los changes de dashboard son exploratorios: tramo base acotado + `## Iteraciones` que el operador llena y el implementador ejecuta sin pasar por el arquitecto (reglas en `AGENTS.md`). Una página, fuente de datos o dependencia nueva sí pasa por el arquitecto | 2026-11-23 |
+| D14 | `004-dashboard-datos` cerrado (tag `004-dashboard-datos`). Hallazgos del EDA (`docs/eda.md`), a considerar en 005: **H1** cobertura de covariables desigual por estación (temperatura Padre Las Casas II 39 %; humedad PLC II 36 % y Las Encinas 4 %; radiación casi nula salvo Ñielol 24 %; NO/NO2/NOx solo PLC II; CO no está en Ñielol); **H2** huecos largos del target en Las Encinas (724 h dic-2022/ene-2023, 291 h ene/feb-2024, 118 h ago-2026, este último dentro de la ventana de test de D8); **H3** `ICAP_zona` lo origina MP2,5 de Padre Las Casas II en 297 de 360 días > 100 (82,5 %); MP10 en ninguno. El dashboard no imputa; imputar o excluir se decide en 005 | 2026-11-27 |
 
 ## 7. Decisiones abiertas
 
@@ -89,6 +90,6 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 1. `001-bootstrap`: documentos, agentes y entorno Docker local.
 2. `002-infra-datos`: backend Terraform, S3, ECR e IAM (`sinca-local` y rol de Training Job).
 3. `003-ingesta`: scraper, validación, backfill e incremental desde local; se quita de AWS la ingesta de la primera versión.
-4. `004-dashboard-datos`: pull de S3 a `data/`, features y target (sin partición) y dashboard Streamlit con las páginas de Datos (Calidad, Series, Episodios, Relaciones); `docs/eda.md`. Exploratorio.
+4. `004-dashboard-datos` (hecho): pull de S3 a `data/`, features y target (sin partición) y dashboard Streamlit con las páginas de Datos (Calidad, Series, Episodios, Relaciones); `docs/eda.md`. Exploratorio.
 5. `005-baseline`: partición, persistencia y LightGBM; Training Job e importación a MLflow; página Modelos del dashboard.
 6. Después: fase 4 (AE + DMD/Koopman) y producción.

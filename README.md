@@ -2,7 +2,7 @@
 
 Pronóstico a 24 h de MP2.5 y MP10 (y del `ICAP_zona`) en la zona saturada de Temuco y Padre Las Casas, a partir de los datos públicos de SINCA.
 
-**Estado:** en desarrollo. Hechos: bootstrap, infra de datos (`002`) e ingesta (`003`). Sigue el dashboard de datos (`004`) y luego el baseline (`005`).
+**Estado:** en desarrollo. Hechos: bootstrap, infra de datos (`002`), ingesta (`003`) y dashboard de datos (`004`). Sigue el baseline (`005`).
 
 ## Cómo está armado
 
@@ -19,6 +19,17 @@ make test
 make up                # MLflow en http://localhost:5000
 make down
 ```
+
+## Dashboard de datos
+
+Lee `data/`, una copia local de `validated/` y `quarantine/`. Las conclusiones del EDA están en [`docs/eda.md`](docs/eda.md).
+
+```bash
+docker compose run --rm dev python scripts/pull_data.py   # solo lectura de S3
+make dashboard                                            # http://localhost:8501
+```
+
+Páginas de Datos: Calidad, Series, Episodios y Relaciones.
 
 ## Ingesta (manual)
 
