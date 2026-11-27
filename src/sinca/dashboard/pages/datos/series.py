@@ -136,6 +136,10 @@ def _perfil(long: pd.DataFrame, serie: str, by: str, chart: str) -> None:
         yaxis_title="Concentración media (ug/m3)",
         legend_title_text="Ventana",
     )
+    if by != "hora":
+        # Orden fijo: lun-dom o ene-dic, no alfabético ni por aparición.
+        orden = list(calc.DOW_LABELS if by == "dia_semana" else calc.MES_LABELS)
+        fig.update_xaxes(categoryorder="array", categoryarray=orden)
 
     st.plotly_chart(fig, use_container_width=True)
 
