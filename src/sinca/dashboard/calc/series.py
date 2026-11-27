@@ -43,6 +43,7 @@ DAILY_COLUMNS = ("fecha", "valor", "horas")
 PROFILE_COLUMNS = ("eje", "grupo", "valor", "q1", "q3", "horas")
 DISTRIBUTION_COLUMNS = ("estacion", "grupo", "fecha", "valor")
 OUTLIER_COLUMNS = ("fecha", "valor")
+MONTHLY_COLUMNS = ("mes", "eje", "grupo", "valor", "q1", "q3", "horas")
 DISTRIBUTION_STATS_COLUMNS = ("estacion", "grupo", "q1", "mediana", "q3")
 DISTRIBUTION_OUTLIER_COLUMNS = ("estacion", "grupo", "fecha", "valor")
 
@@ -152,6 +153,40 @@ def profile(df: pd.DataFrame, serie: str, by: str) -> pd.DataFrame:
         out["eje"] = pd.Categorical(out["eje"], categories=order, ordered=True)
         out = out.sort_values(["eje", "grupo"])
     return out[list(PROFILE_COLUMNS)].reset_index(drop=True)
+
+
+def month_group(month: int) -> str:
+    """Tramo de un mes completo: GEC si cae entre el mes de inicio y el de fin."""
+    return GEC_LABEL if GEC_START[0] <= month <= GEC_END[0] else RESTO_LABEL
+
+
+def monthly_profile(df: pd.DataFrame, serie: str) -> pd.DataFrame:
+    """Perfil mensual de 12 filas (ene-dic), cada mes en un solo tramo.
+
+    El tramo es del mes completo (abril-septiembre GEC), así septiembre no
+    aparece dos veces. Los meses sin datos quedan con `valor` NaN.
+    """
+    grupos = {month: month_group(month) for month in range(1, 13)}
+    values = values_of(df, serie)
+    if values.empty:
+        out = pd.DataFrame({"mes": range(1, 13), "valor": np.nan, "q1": np.nan, "q3": np.nan, "horas": 0})
+    else:
+        frame = pd.DataFrame({"mes": values.index.month, "valor": values.to_numpy()})
+        out = (
+            frame.groupby("mes")["valor"]
+            .agg(
+                horas="count",
+                valor="mean",
+                q1=lambda part: part.quantile(0.25),
+                q3=lambda part: part.quantile(0.75),
+            )
+            .reindex(range(1, 13))
+            .reset_index()
+        )
+        out["horas"] = out["horas"].fillna(0).astype(int)
+    out["eje"] = [MES_LABELS[month - 1] for month in out["mes"]]
+    out["grupo"] = [grupos[month] for month in out["mes"]]
+    return out[list(MONTHLY_COLUMNS)].reset_index(drop=True)
 
 
 def outliers(daily: pd.DataFrame, k: float = 1.5) -> pd.DataFrame:

@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from datetime import date
 
+import numpy as np
 import pandas as pd
+import pytest
 
 from sinca.dashboard.calc import to_long
 from sinca.dashboard.calc.series import (
@@ -13,6 +15,7 @@ from sinca.dashboard.calc.series import (
     distribution_stats,
     gec_flags,
     gec_windows,
+    monthly_profile,
     outliers,
     profile,
 )
@@ -147,3 +150,26 @@ def test_outliers_de_distribucion_por_grupo():
 
     assert list(out["valor"]) == [80.0]
     assert out["fecha"].iloc[0] == fechas[-1]
+
+def test_perfil_mensual_pone_cada_mes_en_un_solo_tramo():
+    # Septiembre tiene días 1-15 (GEC) y 16-30 (resto): el mes queda como GEC.
+    index = pd.date_range("2025-09-01 00:00", "2025-09-30 23:00", freq="h", tz=TZ)
+    valores = np.where(index.day <= 15, 10.0, 100.0)
+    enero = pd.date_range("2025-01-01 00:00", periods=24, freq="h", tz=TZ)
+    wide = pd.concat(
+        [
+            pd.DataFrame({"estacion": "Nielol", "timestamp": index, "pm25": valores}),
+            pd.DataFrame({"estacion": "Nielol", "timestamp": enero, "pm25": 5.0}),
+        ],
+        ignore_index=True,
+    )
+
+    out = monthly_profile(to_long(wide, ["pm25"]), "Nielol|pm25").set_index("mes")
+
+    assert len(out) == 12
+    assert out.loc[9, "grupo"] == "GEC"
+    # Tolerancia: el cambio de hora (7-sep) deja el mes con 743 h, no 744.
+    assert out.loc[9, "valor"] == pytest.approx(55.0, abs=0.5)
+    assert out.loc[10, "grupo"] == "resto"
+    assert np.isnan(out.loc[10, "valor"])
+    assert out.loc[1, "valor"] == 5.0
