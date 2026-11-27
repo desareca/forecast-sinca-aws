@@ -29,13 +29,13 @@
 
 ## Tramo 4 - Terraform: state machine, IAM y logs
 
-- [ ] 4.1 Crear `infra/sfn/campaign.asl.json.tftpl` (design 10): `Map` (`MaxConcurrency` 6), `Choice` por `spot`, `createTrainingJob.sync` on-demand y spot, `Catch` a `FAILED`, y `putObject` de `resumen.json`. El URI del repo ECR viene de Terraform.
-- [ ] 4.2 Crear `infra/campaign.tf`: rol de la state machine (permisos del design 10), `aws_sfn_state_machine` `sinca-campaign` (Standard) y el log group `/aws/sagemaker/TrainingJobs` con retención de 30 días.
-- [ ] 4.3 Ajustar `infra/iam-local.tf` (design 11): quitar `CreateTrainingJob`, `AddTags` y `iam:PassRole`; agregar `StartExecution` y `DescribeExecution` sobre la state machine.
-- [ ] 4.4 Correr `terraform fmt`, `validate` y `plan` (host). Revisar que no haya `*FullAccess` ni `AdministratorAccess`, que `iam:PassRole` apunte solo a `sinca-training` y que S3 del rol de la state machine sea solo `training/*/resumen.json`. Validar la definición renderizada con `aws stepfunctions validate-state-machine-definition --profile desareca_dev` (solo lectura) y pegar el resumen del plan en el traspaso.
-- [ ] 4.5 Correr `make test`.
+- [x] 4.1 Crear `infra/sfn/campaign.asl.json.tftpl` (design 10): `Map` (`MaxConcurrency` 6), `Choice` por `spot`, `createTrainingJob.sync` on-demand y spot, `Catch` a `FAILED`, y `putObject` de `resumen.json`. El URI del repo ECR viene de Terraform.
+- [x] 4.2 Crear `infra/campaign.tf`: rol de la state machine (permisos del design 10), `aws_sfn_state_machine` `sinca-campaign` (Standard) y el log group `/aws/sagemaker/TrainingJobs` con retención de 30 días.
+- [x] 4.3 Ajustar `infra/iam-local.tf` (design 11): quitar `CreateTrainingJob`, `AddTags` y `iam:PassRole`; agregar `StartExecution` y `DescribeExecution` sobre la state machine.
+- [x] 4.4 Correr `terraform fmt`, `validate` y `plan` (host). Revisar que no haya `*FullAccess` ni `AdministratorAccess`, que `iam:PassRole` apunte solo a `sinca-training` y que S3 del rol de la state machine sea solo `training/*/resumen.json`. Validar la definición renderizada con `aws stepfunctions validate-state-machine-definition --profile desareca_dev` (solo lectura) y pegar el resumen del plan en el traspaso.
+- [x] 4.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 4 listo: `infra/sfn/campaign.asl.json.tftpl` (Map de 6, Choice spot, on-demand y spot `.sync`, Catch por corrida a `FAILED`, `resumen.json`), `infra/campaign.tf` (rol `sinca-campaign`, state machine y log group de 30 días) y `sinca-local` sin crear jobs ni `PassRole`. `fmt`/`validate` OK, `plan`: 4 altas y 1 cambio (política de `sinca-local`), sin `*FullAccess`; `validate-state-machine-definition` = `OK`. 192 tests en verde. Sigue el Tramo 5 (`campaign.py start`/`status`); la entrada de la ejecución es `{campana, image_tag, corridas:[{run, instancia, spot, max_runtime_s}]}`.
 
 ## Tramo 5 - `campaign.py start` y `status`
 
@@ -101,4 +101,6 @@
 - `tests/features/conftest.py` pasó a `tests/conftest.py` para compartir las fixtures con `tests/train`.
 - Host sin `make`: los tests se corren con `docker compose run --rm dev pytest -q`.
 - `sagemaker.py` deriva la raíz de `validated/` de `campaign_uri` (`<raíz>/training/<campaña>`); `make train-smoke` la prueba con `/app/data` y la campaña `smoke` en `data/training/smoke/` (gitignored).
+- La definición arma `campaign_uri` (`s3://<bucket>/training/<campaña>`) y el prefijo `_sagemaker/` desde el bucket de Terraform; la ejecución solo recibe `campana`, `image_tag` y `corridas`.
+- `causa` del resumen se corta en el primer salto de línea: JSONPath no tiene truncado por longitud. `error` va sin recortar.
 
