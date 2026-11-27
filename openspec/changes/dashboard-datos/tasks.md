@@ -63,16 +63,16 @@ Change exploratorio: tramos base (1-6), revisión del operador (6.3), `## Iterac
 
 > Reglas en `AGENTS.md` ("Changes exploratorios"). El operador agrega ítems abajo con el formato `- [ ] I<n> [<página o módulo>] <qué>`; el implementador toma 1 a 3 por sesión, en orden, y marca `[x]` con el hash del commit. Un commit por ítem, `make test` en verde. Una página nueva, una fuente de datos o una dependencia nueva pasa por el arquitecto. Tras unos 4 ítems hechos, el implementador pregunta si seguir o cerrar.
 
-- [x] I1 [Calidad] Heatmap mensual: filas más juntas, tooltip de completitud con 1 decimal y escala azul en vez de verde. (`a4701a2`)
-- [x] I2 [Series] Puntos rojos de outliers (fuera de 1,5 × IQR) en la serie diaria. (`115a2da`)
+- [x] I1 [Calidad] Heatmap mensual: filas más juntas, tooltip de completitud con 1 decimal y escala rojo-blanco-azul (RdBu). (`dbd7b59`)
+- [x] I2 [Series] Puntos rojos de outliers en la serie diaria, con selector de k × IQR de 1,0 a 3,0. (`6b20be9`)
 - [x] I3 [Series] Banda intercuartil en los perfiles de línea y rango de error en el de barras. (`115a2da`)
 - [x] I4 [Series] Distribución por estación en violinplot, agrupada por ventana GEC/resto. (`115a2da`)
-- [ ] I5 [Episodios] Gráfico que cruce días de episodio por año y tramo con el origen del máximo de la zona.
-- [ ] I6 [Relaciones] Matriz de correlación entre series más cuadrada (ancho/alto).
-- [ ] I7 [Relaciones] Agregar ICAP (zona) a las relaciones.
-- [ ] I8 [Relaciones] Selector general del tipo de correlación (Pearson/Spearman/Kendall).
+- [x] I5 [Episodios] Gráfico de días por año y tramo, apilados por el origen del máximo de la zona. (`fbd7df6`)
+- [x] I6 [Relaciones] Matriz de correlación entre series cuadrada (`aspect="equal"`). (`5d9e364`)
+- [x] I7 [Relaciones] `ICAP_zona` como variable, en matriz diaria con las 6 series. (`5d9e364`)
+- [x] I8 [Relaciones] Selector general Pearson/Spearman, aplicado a toda la página. (`5d9e364`)
 
-> Traspaso: I1-I4 hechos (I2-I4 comparten commit por tocar los mismos archivos). Correlación actual: **Pearson**, el default de `.corr()` de pandas, en matriz entre series, ACF, cruces y features vs target. 144 tests verdes; dashboard levantado para revisar Calidad y Series. Pausa tras 4 ítems: siguen I5 (Episodios), I6-I8 (Relaciones, con el selector que responde la consulta). ¿Sigo o cierro iteraciones?
+> Traspaso: I1-I8 hechos. Correcciones del operador: RdBu en Calidad y slider de k (1,0-3,0) en Series. 148 tests verdes; con `data/` real las 4 páginas renderizan (Spearman tarda ~16 s la primera vez). **Kendall no está**: pandas lo resuelve con scipy, que no viene en la imagen; agregarlo es una dependencia nueva y la decide el arquitecto. Iteraciones al día: ¿seguir explorando o pasar al Tramo 7?
 
 ## Tramo 7 - Cierre
 
@@ -93,4 +93,5 @@ Se pasa a este tramo cuando el operador decide cerrar las iteraciones. Los ítem
 - 5.1: "días por tramo" son los días con `ICAP_zona >` ese tramo (100, 200, 300, 500). El calendario usa año calendario y semana ISO; cada celda es un día (0/1).
 - 5.4: la ACF de una serie periódica de 24 h también da 1 en los múltiplos de 24; el test compara el lag 24 contra el máximo, no contra un pico único. Convención de lag: `corr(MP(t), driver(t - lag))`.
 - 6.3: `streamlit run` ejecuta `app.py` como script (sin paquete padre); sus imports van absolutos (`sinca.dashboard.*`) o falla con `ImportError`.
+- I8: el selector ofrece Pearson y Spearman (Spearman = rango + Pearson). Kendall requiere scipy, que no está en la imagen; sería dependencia nueva.
 
