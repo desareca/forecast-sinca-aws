@@ -18,10 +18,15 @@ import pandas as pd
 
 from ...features.build import FEATURE_COLUMNS, MET_COLUMNS
 from . import to_long
+from . import episodes as episodes_calc
+from . import series as series_calc
 
 MAX_ACF_LAG = 168
 MAX_CROSS_LAG = 72
 MIN_PAIRS = 2
+# Sin scipy en la imagen: Pearson y Spearman (rango + Pearson). Kendall
+# necesita scipy, que sería una dependencia nueva.
+CORRELATION_METHODS = ("pearson", "spearman")
 
 ACF_COLUMNS = ("lag", "correlacion", "pares")
 CROSS_COLUMNS = ("serie", "variable", "lag", "correlacion", "pares")
@@ -42,27 +47,45 @@ def _grid(*indexes: pd.DatetimeIndex) -> pd.DatetimeIndex:
     return pd.date_range(min(starts), max(ends), freq="h")
 
 
-def _corr(x: pd.Series, y: pd.Series) -> tuple[float, int]:
+def _check_method(method: str) -> None:
+    if method not in CORRELATION_METHODS:
+        raise ValueError(f"Método desconocido: {method!r} (usar {CORRELATION_METHODS}).")
+
+
+def _corr(x: pd.Series, y: pd.Series, method: str = "pearson") -> tuple[float, int]:
+    _check_method(method)
     pairs = x.notna() & y.notna()
     total = int(pairs.sum())
     if total < MIN_PAIRS:
         return float("nan"), total
-    return float(x[pairs].corr(y[pairs])), total
+    x, y = x[pairs], y[pairs]
+    if method == "spearman":
+        x, y = x.rank(), y.rank()
+    return float(x.corr(y)), total
 
 
-def series_correlation(long: pd.DataFrame) -> pd.DataFrame:
+def series_correlation(long: pd.DataFrame, method: str = "pearson") -> pd.DataFrame:
     """Matriz de correlación entre series (horaria, pares completos)."""
+    _check_method(method)
     if long is None or long.empty:
         return pd.DataFrame()
     pivot = long.pivot_table(
         index="timestamp", columns="serie", values="valor", aggfunc="mean"
     )
+    if method == "spearman":
+        pivot = pivot.rank()
     corr = pivot.corr(min_periods=MIN_PAIRS)
     return corr.sort_index(axis=0).sort_index(axis=1)
 
 
-def acf(long: pd.DataFrame, serie: str, max_lag: int = MAX_ACF_LAG) -> pd.DataFrame:
+def acf(
+    long: pd.DataFrame,
+    serie: str,
+    max_lag: int = MAX_ACF_LAG,
+    method: str = "pearson",
+) -> pd.DataFrame:
     """Autocorrelación de una serie en la grilla horaria, lags 0..`max_lag`."""
+    _check_method(method)
     values = _serie_values(long, serie) if long is not None and not long.empty else pd.Series(dtype=float)
     if values.empty:
         return pd.DataFrame(columns=ACF_COLUMNS)
@@ -70,7 +93,7 @@ def acf(long: pd.DataFrame, serie: str, max_lag: int = MAX_ACF_LAG) -> pd.DataFr
     values = values.reindex(grid)
     rows: list[dict] = []
     for lag in range(max_lag + 1):
-        corr, pairs = _corr(values, values.shift(lag))
+        corr, pairs = _corr(values, values.shift(lag), method)
         rows.append({"lag": lag, "correlacion": corr, "pares": pairs})
     return pd.DataFrame(rows, columns=ACF_COLUMNS)
 
@@ -80,8 +103,10 @@ def cross_correlation(
     driver: pd.Series,
     max_lag: int = MAX_CROSS_LAG,
     variable: str = "driver",
+    method: str = "pearson",
 ) -> pd.DataFrame:
     """Correlación cruzada `corr(MP(t), driver(t - lag))`, lag 0..`max_lag`."""
+    _check_method(method)
     values = values.dropna().sort_index()
     driver = driver.dropna().sort_index()
     if values.empty or driver.empty:
@@ -91,7 +116,7 @@ def cross_correlation(
     driver = driver.reindex(grid)
     rows: list[dict] = []
     for lag in range(max_lag + 1):
-        corr, pairs = _corr(values, driver.shift(lag))
+        corr, pairs = _corr(values, driver.shift(lag), method)
         rows.append({"variable": variable, "lag": lag, "correlacion": corr, "pares": pairs})
     return pd.DataFrame(rows, columns=("variable", *ACF_COLUMNS))
 
@@ -107,8 +132,13 @@ def _station_drivers(sinca: pd.DataFrame, estacion: str) -> pd.DataFrame:
     return part.set_index("timestamp")[columns].astype(float).sort_index()
 
 
-def mp_vs_meteo(sinca: pd.DataFrame, max_lag: int = MAX_CROSS_LAG) -> pd.DataFrame:
+def mp_vs_meteo(
+    sinca: pd.DataFrame,
+    max_lag: int = MAX_CROSS_LAG,
+    method: str = "pearson",
+) -> pd.DataFrame:
     """Correlación cruzada de cada serie MP con las variables meteo de su estación."""
+    _check_method(method)
     if sinca is None or sinca.empty:
         return pd.DataFrame(columns=CROSS_COLUMNS)
     long = to_long(sinca)
@@ -120,7 +150,7 @@ def mp_vs_meteo(sinca: pd.DataFrame, max_lag: int = MAX_CROSS_LAG) -> pd.DataFra
             continue
         values = _serie_values(long, serie)
         for column in drivers.columns:
-            cross = cross_correlation(values, drivers[column], max_lag, column)
+            cross = cross_correlation(values, drivers[column], max_lag, column, method)
             cross["serie"] = serie
             frames.append(cross)
     if not frames:
@@ -150,15 +180,17 @@ def mp_vs_blh(
     sinca: pd.DataFrame,
     open_meteo: pd.DataFrame | None,
     max_lag: int = MAX_CROSS_LAG,
+    method: str = "pearson",
 ) -> pd.DataFrame:
     """Correlación cruzada de cada serie MP con la altura de capa límite."""
+    _check_method(method)
     blh = _blh(open_meteo)
     if sinca is None or sinca.empty or blh.empty:
         return pd.DataFrame(columns=CROSS_COLUMNS)
     long = to_long(sinca)
     frames: list[pd.DataFrame] = []
     for serie in sorted(long["serie"].unique()):
-        cross = cross_correlation(_serie_values(long, serie), blh, max_lag, "blh")
+        cross = cross_correlation(_serie_values(long, serie), blh, max_lag, "blh", method)
         cross["serie"] = serie
         frames.append(cross)
     if not frames:
@@ -167,8 +199,11 @@ def mp_vs_blh(
     return out[list(CROSS_COLUMNS)].sort_values(["serie", "lag"]).reset_index(drop=True)
 
 
-def feature_target_correlations(features: pd.DataFrame) -> pd.DataFrame:
+def feature_target_correlations(
+    features: pd.DataFrame, method: str = "pearson"
+) -> pd.DataFrame:
     """Correlación de cada feature con el target, por serie, con el n de pares."""
+    _check_method(method)
     if features is None or features.empty or "target" not in features.columns:
         return pd.DataFrame(columns=FEATURE_COLUMNS_OUT)
     features_available = [column for column in FEATURE_COLUMNS if column in features.columns]
@@ -177,10 +212,38 @@ def feature_target_correlations(features: pd.DataFrame) -> pd.DataFrame:
         target = pd.to_numeric(group["target"], errors="coerce")
         for feature in features_available:
             values = pd.to_numeric(group[feature], errors="coerce")
-            corr, pairs = _corr(values, target)
+            corr, pairs = _corr(values, target, method)
             if pairs < MIN_PAIRS or np.isnan(corr):
                 continue
             rows.append(
                 {"serie": serie, "feature": feature, "correlacion": corr, "pares": pairs}
             )
     return pd.DataFrame(rows, columns=FEATURE_COLUMNS_OUT)
+
+
+def icap_vs_series(sinca: pd.DataFrame, method: str = "pearson") -> pd.DataFrame:
+    """Matriz diaria entre `ICAP_zona` y el promedio diario de cada serie.
+
+    El ICAP oficial es diario, así que esta matriz va a resolución diaria y no
+    se mezcla con las horarias.
+    """
+    _check_method(method)
+    if sinca is None or sinca.empty:
+        return pd.DataFrame()
+    long = to_long(sinca)
+    if long.empty:
+        return pd.DataFrame()
+    columns: dict[str, pd.Series] = {}
+    for serie in sorted(long["serie"].unique()):
+        daily = series_calc.daily_mean(long, serie)
+        if daily.empty:
+            continue
+        columns[str(serie)] = daily.set_index("fecha")["valor"]
+    zone = episodes_calc.zone_icap(episodes_calc.daily_icap(sinca))
+    if zone.empty or not columns:
+        return pd.DataFrame()
+    columns["ICAP_zona"] = zone.set_index("fecha")["icap_zona"]
+    wide = pd.DataFrame(columns).sort_index()
+    if method == "spearman":
+        wide = wide.rank()
+    return wide.corr(min_periods=MIN_PAIRS)

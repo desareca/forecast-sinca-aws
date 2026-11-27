@@ -14,6 +14,9 @@ from .data import pull_info
 
 POLLUTANT_LABELS = {"pm25": "MP2.5", "pm10": "MP10"}
 
+# Sin scipy no hay Kendall; ver `calc/relations.py`.
+CORRELATION_METHODS = {"Pearson": "pearson", "Spearman": "spearman"}
+
 
 def sidebar_header() -> None:
     """Título y marca del pull en la barra lateral."""
@@ -40,6 +43,17 @@ def pollutant_select(options: list[str] | None = None, key: str = "contaminante"
         format_func=lambda pollutant: POLLUTANT_LABELS.get(pollutant, pollutant),
         key=key,
     )
+
+
+def correlation_select(key: str = "correlacion") -> str:
+    """Tipo de correlación para la página (`pearson` o `spearman`)."""
+    label = st.sidebar.selectbox(
+        "Correlación",
+        list(CORRELATION_METHODS),
+        key=key,
+        help="Spearman es el rango: menos sensible a valores extremos.",
+    )
+    return CORRELATION_METHODS[label]
 
 
 def date_range(timestamps: pd.Series, key: str = "fechas"):
