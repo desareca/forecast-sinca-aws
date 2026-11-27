@@ -1,0 +1,9 @@
+{
+  "nombre": "persistencia",
+  "modelo": "persistencia",
+  "params": {},
+  "series": "todas",
+  "instancia": "ml.m5.large",
+  "spot": false,
+  "max_runtime_s": 1800
+}
