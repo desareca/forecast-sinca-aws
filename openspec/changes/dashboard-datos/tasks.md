@@ -71,8 +71,16 @@ Change exploratorio: tramos base (1-6), revisión del operador (6.3), `## Iterac
 - [x] I6 [Relaciones] Matriz de correlación entre series cuadrada (`aspect="equal"`). (`5d9e364`)
 - [x] I7 [Relaciones] `ICAP_zona` como variable, en matriz diaria con las 6 series. (`5d9e364`)
 - [x] I8 [Relaciones] Selector general Pearson/Spearman, aplicado a toda la página. (`5d9e364`)
+- [ ] I9 [Relaciones] `ICAP_zona` dentro de la primera matriz de correlación entre series, sin segundo gráfico (quitar la matriz diaria aparte). Resolución por definir.
+- [x] I10 [Series] Perfil semanal: barras de error negras en tema claro y blancas en tema oscuro. (`0334ea8`)
+- [x] I11 [Series] Perfil mensual: meses de enero a diciembre en el eje. (`08afbde`)
+- [ ] I12 [Series] Distribución por estación sin cajas: mediana e IQR como líneas de color que destaque y outliers como puntos pequeños.
+- [ ] I13 [Series] Selector Original / log1p en perfiles y distribución.
+- [x] I14 [Relaciones] PACF bajo la ACF, sin dependencia nueva. (`6d4eb1a`)
 
 > Traspaso: I1-I8 hechos. Correcciones del operador: RdBu en Calidad y slider de k (1,0-3,0) en Series. 148 tests verdes; con `data/` real las 4 páginas renderizan (Spearman tarda ~16 s la primera vez). **Kendall no está**: pandas lo resuelve con scipy, que no viene en la imagen; agregarlo es una dependencia nueva y la decide el arquitecto. Iteraciones al día: ¿seguir explorando o pasar al Tramo 7?
+>
+> Sesión nueva (operador pidió I9-I14): hechos I10, I11 y I14 (150 tests verdes). Pendiente I9 (resolución de la matriz con ICAP_zona, ver notas) y I12, I13. Ver `## Notas de implementación`.
 
 ## Tramo 7 - Cierre
 
@@ -94,4 +102,8 @@ Se pasa a este tramo cuando el operador decide cerrar las iteraciones. Los ítem
 - 5.4: la ACF de una serie periódica de 24 h también da 1 en los múltiplos de 24; el test compara el lag 24 contra el máximo, no contra un pico único. Convención de lag: `corr(MP(t), driver(t - lag))`.
 - 6.3: `streamlit run` ejecuta `app.py` como script (sin paquete padre); sus imports van absolutos (`sinca.dashboard.*`) o falla con `ImportError`.
 - I8: el selector ofrece Pearson y Spearman (Spearman = rango + Pearson). Kendall requiere scipy, que no está en la imagen; sería dependencia nueva.
+- I7 (corrección): `ICAP_zona` quedó en una matriz diaria aparte (segundo gráfico, `_icap` en Relaciones). El operador pidió sumarlo a la primera matriz (correlación entre series, horaria). Pendiente I9: la primera matriz es horaria y el ICAP es diario. Opciones: (A) 7×7 horaria, con el ICAP del día repetido en sus 24 h; (B) pasar la matriz a diaria (6 series con promedio diario + `ICAP_zona`), que es la única resolución consistente con el ICAP. Quitar el segundo gráfico en cualquier caso.
+- I10: el cambio de `x` a texto (`astype(str)`) para perfiles por día y mes entró en el commit de I10 (`0334ea8`); el orden fijo está en I11 (`08afbde`).
+- I10: el color de barras de error sale de `st.context.theme` (Streamlit ≥ 1.46). La imagen tiene 1.67; si el tema no se detecta, cae a negro.
+- I14: PACF por Durbin-Levinson sobre la ACF pareada (`pacf_from_acf`). Con huecos la ACF puede no ser definida positiva; el recurso corta en el primer NaN o divisor 0.
 
