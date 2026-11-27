@@ -26,25 +26,6 @@ def _en_rango(df: pd.DataFrame, rango_fechas) -> pd.DataFrame:
     return df[(stamps >= start) & (stamps < end)]
 
 
-def _correlacion(long: pd.DataFrame, method: str, nombre: str) -> None:
-    corr = relations.series_correlation(long, method)
-    if corr.empty:
-        st.info("Sin pares para correlacionar las series.")
-        return
-    fig = px.imshow(
-        corr,
-        aspect="equal",
-        color_continuous_scale="RdBu_r",
-        zmin=-1.0,
-        zmax=1.0,
-        text_auto=".2f",
-        labels={"x": "Serie", "y": "Serie", "color": "Correlación"},
-    )
-    fig.update_layout(height=460, margin=dict(l=0, r=0, t=10, b=0))
-    st.plotly_chart(fig, use_container_width=True)
-    st.caption(f"{nombre} sobre la grilla horaria, pares completos.")
-
-
 def _lags(long: pd.DataFrame, method: str, calcular, etiqueta: str) -> None:
     frames = []
     for serie in sorted(long["serie"].unique()):
@@ -151,10 +132,7 @@ def render() -> None:
     method = filters.correlation_select()
     nombre = method.title()
 
-    st.subheader("Correlación entre series")
-    _correlacion(long, method, nombre)
-
-    st.subheader("ICAP_zona y las series (diario)")
+    st.subheader("Correlación entre series e ICAP_zona (diario)")
     _icap(sinca, method, nombre)
 
     st.subheader("Autocorrelación (ACF) por serie")
