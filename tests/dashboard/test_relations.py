@@ -172,3 +172,36 @@ def test_correlacion_de_features_con_el_target_y_pares():
     assert out.loc["lag_1h", "correlacion"] == pytest.approx(1.0)
     assert out.loc["lag_1h", "pares"] == 10
     assert out.loc["lag_24h", "pares"] == 9
+
+
+def test_daily_wide_exige_18_horas_por_dia():
+    from sinca.dashboard.calc.relations import daily_wide
+
+    completo = pd.date_range("2025-01-01 00:00", periods=24, freq="h", tz=TZ)
+    corto = pd.date_range("2025-01-02 00:00", periods=17, freq="h", tz=TZ)
+    wide = pd.concat(
+        [
+            pd.DataFrame({"estacion": "Nielol", "timestamp": completo, "pm25": 10.0, "pm10": 20.0}),
+            pd.DataFrame({"estacion": "Nielol", "timestamp": corto, "pm25": 30.0, "pm10": 40.0}),
+        ],
+        ignore_index=True,
+    )
+
+    out = daily_wide(wide)
+
+    assert len(out) == 1
+    assert out.loc[0, "pm25"] == 10.0
+
+
+def test_acf_diaria_con_periodo_semanal():
+    index = pd.date_range("2025-01-01", periods=7 * 20)
+    h = np.arange(len(index), dtype=float)
+    wide = pd.DataFrame(
+        {"estacion": "Nielol", "timestamp": index, "pm25": np.sin(2 * np.pi * h / 7.0)}
+    )
+    long = to_long(wide, ["pm25"])
+
+    out = acf(long, "Nielol|pm25", max_lag=14, freq="D").set_index("lag")
+
+    assert out.loc[7, "correlacion"] > 0.99
+    assert out.loc[3, "correlacion"] < 0.5

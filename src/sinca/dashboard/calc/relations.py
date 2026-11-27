@@ -16,7 +16,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from ...features.build import FEATURE_COLUMNS, MET_COLUMNS
+from ...features.build import FEATURE_COLUMNS, MET_COLUMNS, TARGET_COLUMN
+from ...ingest.config import TARGET_VARS
 from . import to_long
 from . import episodes as episodes_calc
 from . import series as series_calc
@@ -39,12 +40,12 @@ def _serie_values(long: pd.DataFrame, serie: str) -> pd.Series:
     return values[~values.index.duplicated()].sort_index()
 
 
-def _grid(*indexes: pd.DatetimeIndex) -> pd.DatetimeIndex:
+def _grid(*indexes: pd.DatetimeIndex, freq: str = "h") -> pd.DatetimeIndex:
     starts = [index.min() for index in indexes if len(index)]
     ends = [index.max() for index in indexes if len(index)]
     if not starts:
         return pd.DatetimeIndex([])
-    return pd.date_range(min(starts), max(ends), freq="h")
+    return pd.date_range(min(starts), max(ends), freq=freq)
 
 
 def _check_method(method: str) -> None:
@@ -83,13 +84,14 @@ def acf(
     serie: str,
     max_lag: int = MAX_ACF_LAG,
     method: str = "pearson",
+    freq: str = "h",
 ) -> pd.DataFrame:
-    """Autocorrelación de una serie en la grilla horaria, lags 0..`max_lag`."""
+    """Autocorrelación de una serie en la grilla `freq` (horaria o diaria), lags 0..`max_lag`."""
     _check_method(method)
     values = _serie_values(long, serie) if long is not None and not long.empty else pd.Series(dtype=float)
     if values.empty:
         return pd.DataFrame(columns=ACF_COLUMNS)
-    grid = pd.date_range(values.index.min(), values.index.max(), freq="h")
+    grid = pd.date_range(values.index.min(), values.index.max(), freq=freq)
     values = values.reindex(grid)
     rows: list[dict] = []
     for lag in range(max_lag + 1):
@@ -134,9 +136,10 @@ def pacf(
     serie: str,
     max_lag: int = MAX_ACF_LAG,
     method: str = "pearson",
+    freq: str = "h",
 ) -> pd.DataFrame:
     """Autocorrelación parcial de una serie, lags 0..`max_lag` (desde la ACF)."""
-    base = acf(long, serie, max_lag, method)
+    base = acf(long, serie, max_lag, method, freq)
     if base.empty:
         return pd.DataFrame(columns=ACF_COLUMNS)
     values = pacf_from_acf(base["correlacion"].to_numpy())
@@ -152,6 +155,7 @@ def cross_correlation(
     max_lag: int = MAX_CROSS_LAG,
     variable: str = "driver",
     method: str = "pearson",
+    freq: str = "h",
 ) -> pd.DataFrame:
     """Correlación cruzada `corr(MP(t), driver(t - lag))`, lag 0..`max_lag`."""
     _check_method(method)
@@ -159,7 +163,7 @@ def cross_correlation(
     driver = driver.dropna().sort_index()
     if values.empty or driver.empty:
         return pd.DataFrame(columns=("variable", *ACF_COLUMNS))
-    grid = _grid(values.index, driver.index)
+    grid = _grid(values.index, driver.index, freq=freq)
     values = values.reindex(grid)
     driver = driver.reindex(grid)
     rows: list[dict] = []
@@ -184,6 +188,7 @@ def mp_vs_meteo(
     sinca: pd.DataFrame,
     max_lag: int = MAX_CROSS_LAG,
     method: str = "pearson",
+    freq: str = "h",
 ) -> pd.DataFrame:
     """Correlación cruzada de cada serie MP con las variables meteo de su estación."""
     _check_method(method)
@@ -198,7 +203,7 @@ def mp_vs_meteo(
             continue
         values = _serie_values(long, serie)
         for column in drivers.columns:
-            cross = cross_correlation(values, drivers[column], max_lag, column, method)
+            cross = cross_correlation(values, drivers[column], max_lag, column, method, freq)
             cross["serie"] = serie
             frames.append(cross)
     if not frames:
@@ -229,6 +234,7 @@ def mp_vs_blh(
     open_meteo: pd.DataFrame | None,
     max_lag: int = MAX_CROSS_LAG,
     method: str = "pearson",
+    freq: str = "h",
 ) -> pd.DataFrame:
     """Correlación cruzada de cada serie MP con la altura de capa límite."""
     _check_method(method)
@@ -238,7 +244,7 @@ def mp_vs_blh(
     long = to_long(sinca)
     frames: list[pd.DataFrame] = []
     for serie in sorted(long["serie"].unique()):
-        cross = cross_correlation(_serie_values(long, serie), blh, max_lag, "blh", method)
+        cross = cross_correlation(_serie_values(long, serie), blh, max_lag, "blh", method, freq)
         cross["serie"] = serie
         frames.append(cross)
     if not frames:
@@ -295,3 +301,48 @@ def icap_vs_series(sinca: pd.DataFrame, method: str = "pearson") -> pd.DataFrame
     if method == "spearman":
         wide = wide.rank()
     return wide.corr(min_periods=MIN_PAIRS)
+
+
+def _day_key(timestamps: pd.Series) -> np.ndarray:
+    """Día calendario de Santiago (sin zona), como en las series diarias."""
+    index = pd.DatetimeIndex(pd.to_datetime(timestamps))
+    return series_calc._wall(index).normalize().to_numpy()
+
+
+def _daily_means(
+    df: pd.DataFrame, keys: list[str], columns: list[str], min_hours: int
+) -> pd.DataFrame:
+    """Promedio por día de `columns`, por `keys`, con al menos `min_hours` filas."""
+    part = df.dropna(subset=["timestamp"]).copy()
+    part["dia"] = _day_key(part["timestamp"])
+    present = [column for column in columns if column in part.columns]
+    grouped = part.groupby([*keys, "dia"])
+    out = grouped[present].mean()
+    horas = grouped.size().reindex(out.index).to_numpy()
+    out = out[horas >= min_hours]
+    return out.reset_index().rename(columns={"dia": "timestamp"})
+
+
+def daily_wide(sinca: pd.DataFrame, min_hours: int = series_calc.MIN_HOURS_DAY) -> pd.DataFrame:
+    """SINCA horario -> diario por estación (MP y meteo), para los modos semanal y mensual."""
+    if sinca is None or sinca.empty:
+        return pd.DataFrame()
+    return _daily_means(sinca, ["estacion"], [*TARGET_VARS, *MET_COLUMNS], min_hours)
+
+
+def daily_open_meteo(
+    open_meteo: pd.DataFrame | None, min_hours: int = series_calc.MIN_HOURS_DAY
+) -> pd.DataFrame:
+    """Open-Meteo horario -> BLH diaria."""
+    if open_meteo is None or open_meteo.empty:
+        return pd.DataFrame()
+    return _daily_means(open_meteo, [], ["boundary_layer_height"], min_hours)
+
+
+def daily_features(features: pd.DataFrame, min_hours: int = series_calc.MIN_HOURS_DAY) -> pd.DataFrame:
+    """Features horarias -> diarias por serie (features y target promediados por día)."""
+    if features is None or features.empty:
+        return pd.DataFrame()
+    return _daily_means(
+        features, ["serie"], [*FEATURE_COLUMNS, TARGET_COLUMN], min_hours
+    )
