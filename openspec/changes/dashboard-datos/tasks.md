@@ -90,9 +90,9 @@ Change exploratorio: tramos base (1-6), revisión del operador (6.3), `## Iterac
 Se pasa a este tramo cuando el operador decide cerrar las iteraciones. Los ítems de Iteraciones que queden pendientes se hacen o se borran antes del archive.
 
 - [x] 7.1 Llenar `docs/eda.md`: una respuesta por pregunta, con la cifra (salida de las funciones de `calc/` sobre `data/`) y la página y gráfico que la respalda. Sin recomendaciones de modelado: si algo afecta features o partición, anotarlo como `HALLAZGO:` en las notas.
-- [ ] 7.2 [OPERADOR] Revisar `docs/eda.md` y confirmar que responde las 4 preguntas.
+- [x] 7.2 [OPERADOR] Revisar `docs/eda.md` y confirmar que responde las 4 preguntas.
 - [x] 7.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) `make dashboard` muestra las 4 páginas con los datos completos tras `pull_data`; (2) `make test` en verde, con el smoke de todas las páginas; (3) `docs/eda.md` respondido y aprobado; (4) los `HALLAZGO:` listados para el arquitecto.
-- [ ] 7.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva los `HALLAZGO:` que afecten features o partición a `decisions.md` y actualiza `README.md`; el implementador corre `/opsx-archive` y crea el tag `004-dashboard-datos`.
+- [x] 7.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva los `HALLAZGO:` que afecten features o partición a `decisions.md` y actualiza `README.md`; el implementador corre `/opsx-archive` y crea el tag `004-dashboard-datos`.
 
 > Traspaso: 7.1 hecho (`281d061`): `docs/eda.md` con las 4 respuestas y cifras de `calc/` sobre `data/`. 7.3 verificado: 160 tests verdes (en el host no hay `make`: `docker compose run --rm dev pytest -q`); las 4 páginas con `data/` real sin excepciones ni errores de UI (Calidad 28,0 s, Series 5,3 s, Episodios 14,8 s, Relaciones 8,2 s). Confirmados por el operador: (a) septiembre GEC, (b) I15, (c) I9 opción B. Tareas 2.1-6.3 marcadas. Falta 7.2 y 7.4 [OPERADOR]; `make dashboard` lo corre el operador. Sin archivar.
 
