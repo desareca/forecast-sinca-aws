@@ -39,12 +39,12 @@
 
 ## Tramo 5 - `campaign.py start` y `status`
 
-- [ ] 5.1 Crear `campaigns/persistencia.json` (6 series, `persistencia`, on-demand, `max_runtime_s` 1800) y `campaigns/fallo.json` (2 corridas explícitas: `pm25-plc2` con `persistencia` y `pm10-plc2` con modelo `inexistente`).
-- [ ] 5.2 Agregar `start` a `scripts/campaign.py` (design 9): id con fecha y hora, validación de largo y caracteres, rechazo de prefijo existente, `campaign.json` (con último timestamp y filas por serie), `partition.parquet` e inicio de la ejecución (ARN armado con `sts`). Tests con `Store` local y clientes falsos.
-- [ ] 5.3 Agregar `status` a `scripts/campaign.py`: estado de la ejecución y de cada Training Job. Tests con clientes falsos.
-- [ ] 5.4 Correr `make test`.
+- [x] 5.1 Crear `campaigns/persistencia.json` (6 series, `persistencia`, on-demand, `max_runtime_s` 1800) y `campaigns/fallo.json` (2 corridas explícitas: `pm25-plc2` con `persistencia` y `pm10-plc2` con modelo `inexistente`).
+- [x] 5.2 Agregar `start` a `scripts/campaign.py` (design 9): id con fecha y hora, validación de largo y caracteres, rechazo de prefijo existente, `campaign.json` (con último timestamp y filas por serie), `partition.parquet` e inicio de la ejecución (ARN armado con `sts`). Tests con `Store` local y clientes falsos.
+- [x] 5.3 Agregar `status` a `scripts/campaign.py`: estado de la ejecución y de cada Training Job. Tests con clientes falsos.
+- [x] 5.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 5 listo: `campaigns/persistencia.json` y `fallo.json`; `campaign.py start` (id `<nombre>-<yyyymmdd>-<hhmm>`, rechazo de prefijo, `campaign.json` con `validated` por serie, `partition.parquet` y ejecución) y `status` (ejecución y jobs, `no_iniciado` si aún no existe). 202 tests en verde (host sin `make`: `docker compose run --rm dev pytest -q`). Sigue el Tramo 6 (`aggregate.py`, `ICAP_zona`, `import_run.py`).
 
 ## Tramo 6 - `import_run.py`, resúmenes e `ICAP_zona`
 
@@ -103,4 +103,5 @@
 - `sagemaker.py` deriva la raíz de `validated/` de `campaign_uri` (`<raíz>/training/<campaña>`); `make train-smoke` la prueba con `/app/data` y la campaña `smoke` en `data/training/smoke/` (gitignored).
 - La definición arma `campaign_uri` (`s3://<bucket>/training/<campaña>`) y el prefijo `_sagemaker/` desde el bucket de Terraform; la ejecución solo recibe `campana`, `image_tag` y `corridas`.
 - `causa` del resumen se corta en el primer salto de línea: JSONPath no tiene truncado por longitud. `error` va sin recortar.
+- `campaign.py`: los imports de `sinca` y `boto3` son diferidos para que `build` siga corriendo en el host sin dependencias. `start` no valida modelo ni serie (lo hace el job, para que la campaña de fallo pruebe el circuito real); guarda `validated` por serie (`ultimo`, `filas`) y `sha` = `image_tag`.
 
