@@ -3,9 +3,9 @@
 - [x] 1.1 Crear `src/sinca/train/partition.py` (design 2): ventanas mensuales 2023-01 → 2025-12 con train de 24 meses y corte de 24 h, test, ajuste del test, tramo `ref` y `partition_table()` (75 filas). Tests: primera ventana, 36 ventanas, sin fuga (`t + 24 h` ≤ inicio de valid), fin del ajuste del test, `ref` dentro del test.
 - [x] 1.2 Crear `src/sinca/train/metrics.py` (design 4): `rmse`, `rmse_pond`, `mae`, `sesgo` con registro extensible; umbral desde `ingest.icap`. Test con el caso del spec (MP2.5, real `[10, 200]`, predicho `[10, 100]`).
 - [x] 1.3 Crear `src/sinca/train/persistence.py` (design 3): predicho = promedio de `t−23 … t` sobre grilla horaria con 24 h completas. Tests: predicción completa y hueco (sin predicción).
-- [ ] 1.4 Correr `make test`.
+- [x] 1.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 1 listo: `partition.py` (75 filas, ventanas y corte de 24 h), `metrics.py` (registro, umbral desde `ingest.icap`) y `persistence.py` (ventana de 24 h completas), con 12 tests nuevos en `tests/train/`. Tests completos en verde (172). Host sin `make`: se usó `docker compose run --rm dev pytest -q`. Sigue el Tramo 2 (config, data, runner y prueba local con `pm25-plc2`).
 
 ## Tramo 2 - Runner local
 
