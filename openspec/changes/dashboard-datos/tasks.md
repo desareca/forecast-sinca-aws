@@ -71,16 +71,16 @@ Change exploratorio: tramos base (1-6), revisión del operador (6.3), `## Iterac
 - [x] I6 [Relaciones] Matriz de correlación entre series cuadrada (`aspect="equal"`). (`5d9e364`)
 - [x] I7 [Relaciones] `ICAP_zona` como variable, en matriz diaria con las 6 series. (`5d9e364`)
 - [x] I8 [Relaciones] Selector general Pearson/Spearman, aplicado a toda la página. (`5d9e364`)
-- [ ] I9 [Relaciones] `ICAP_zona` dentro de la primera matriz de correlación entre series, sin segundo gráfico (quitar la matriz diaria aparte). Resolución por definir.
-- [x] I10 [Series] Perfil semanal: barras de error negras en tema claro y blancas en tema oscuro. (`0334ea8`)
+- [x] I9 [Relaciones] `ICAP_zona` dentro de la primera matriz de correlación entre series, sin segundo gráfico (quitar la matriz diaria aparte). Matriz 7×7 diaria (opción B). (`d044b97`)
+- [x] I10 [Series] Perfil semanal: barras de error en magenta fijo (corrección: negro/blanco por tema no cambiaba). (`0334ea8`, `2be32dd`)
 - [x] I11 [Series] Perfil mensual: meses de enero a diciembre en el eje. (`08afbde`)
-- [ ] I12 [Series] Distribución por estación sin cajas: mediana e IQR como líneas de color que destaque y outliers como puntos pequeños.
-- [ ] I13 [Series] Selector Original / log1p en perfiles y distribución.
+- [x] I12 [Series] Distribución por estación sin cajas: mediana e IQR como líneas de color que destaque y outliers como puntos pequeños. (`0af78ca`, `2be32dd`)
+- [x] I13 [Series] Selector Original / log1p en perfiles y distribución. (`2be32dd`)
 - [x] I14 [Relaciones] PACF bajo la ACF, sin dependencia nueva. (`6d4eb1a`)
 
 > Traspaso: I1-I8 hechos. Correcciones del operador: RdBu en Calidad y slider de k (1,0-3,0) en Series. 148 tests verdes; con `data/` real las 4 páginas renderizan (Spearman tarda ~16 s la primera vez). **Kendall no está**: pandas lo resuelve con scipy, que no viene en la imagen; agregarlo es una dependencia nueva y la decide el arquitecto. Iteraciones al día: ¿seguir explorando o pasar al Tramo 7?
 >
-> Sesión nueva (operador pidió I9-I14): hechos I10, I11 y I14 (150 tests verdes). Pendiente I9 (resolución de la matriz con ICAP_zona, ver notas) y I12, I13. Ver `## Notas de implementación`.
+> Sesión nueva (operador pidió I9-I14): hechos I9, I10 (corregido), I11 (corregido), I12, I13 y I14. 153 tests verdes. Pendiente solo el visto bueno del operador (ver `## Notas de implementación`). Ítems: I14 cerrado; I9 con opción B (matriz diaria, ver notas).
 
 ## Tramo 7 - Cierre
 
@@ -104,6 +104,10 @@ Se pasa a este tramo cuando el operador decide cerrar las iteraciones. Los ítem
 - I8: el selector ofrece Pearson y Spearman (Spearman = rango + Pearson). Kendall requiere scipy, que no está en la imagen; sería dependencia nueva.
 - I7 (corrección): `ICAP_zona` quedó en una matriz diaria aparte (segundo gráfico, `_icap` en Relaciones). El operador pidió sumarlo a la primera matriz (correlación entre series, horaria). Pendiente I9: la primera matriz es horaria y el ICAP es diario. Opciones: (A) 7×7 horaria, con el ICAP del día repetido en sus 24 h; (B) pasar la matriz a diaria (6 series con promedio diario + `ICAP_zona`), que es la única resolución consistente con el ICAP. Quitar el segundo gráfico en cualquier caso.
 - I10: el cambio de `x` a texto (`astype(str)`) para perfiles por día y mes entró en el commit de I10 (`0334ea8`); el orden fijo está en I11 (`08afbde`).
-- I10: el color de barras de error sale de `st.context.theme` (Streamlit ≥ 1.46). La imagen tiene 1.67; si el tema no se detecta, cae a negro.
+- I10 (corrección): se quitó la detección de tema; las barras de error son magenta fijo (`ERROR_COLOR`).
+- I11 (corrección): el perfil mensual cortaba mal la línea de resto (Mar→Oct se unía). Ahora cada ventana va sobre el eje completo y los meses sin datos quedan NaN (corte real).
+- I12: la distribución es mediana (rojo) y IQR (naranjo) como líneas por estación, GEC a la izquierda y resto a la derecha; outliers 1,5×IQR por estación y ventana, puntos de 4 px.
+- I13: `log1p` aplica a los valores horarios (negativos a 0) antes de agregar perfiles y distribución; la serie diaria no cambia. Test de humo con `log1p` en `test_series_log1p.py`.
+- I9: el ICAP se pasó a la matriz diaria (opción B) porque es diario; la matriz horaria de `series_correlation` queda en `calc` y sus tests, sin uso en la página.
 - I14: PACF por Durbin-Levinson sobre la ACF pareada (`pacf_from_acf`). Con huecos la ACF puede no ser definida positiva; el recurso corta en el primer NaN o divisor 0.
 
