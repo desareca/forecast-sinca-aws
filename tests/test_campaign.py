@@ -1,12 +1,18 @@
-"""Tests de `scripts/campaign.py` (sin docker ni git reales)."""
+"""Tests de `scripts/campaign.py` (sin docker, git ni AWS reales)."""
 from __future__ import annotations
 
 import importlib.util
+import json
+from datetime import datetime
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
+from sinca.ingest.store import Store, write_sinca
+
 ROOT = Path(__file__).resolve().parents[1]
+TZ = "America/Santiago"
 
 
 def _load_script():
@@ -26,6 +32,75 @@ class _FakeRun:
         return None
 
 
+class _FakeSts:
+    def __init__(self, account="123456789012"):
+        self.account = account
+        self.calls = 0
+
+    def get_caller_identity(self):
+        self.calls += 1
+        return {"Account": self.account}
+
+
+class _FakeSfn:
+    def __init__(self, estado="RUNNING"):
+        self.calls = []
+        self.estado = estado
+
+    def start_execution(self, **kwargs):
+        self.calls.append(kwargs)
+        arn = (
+            "arn:aws:states:us-east-1:123456789012"
+            f":execution:sinca-campaign:{kwargs['name']}"
+        )
+        return {"executionArn": arn}
+
+    def describe_execution(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"status": self.estado}
+
+
+def _spec(tmp_path: Path, name: str = "persistencia", **extra) -> Path:
+    doc = {
+        "nombre": name,
+        "modelo": "persistencia",
+        "params": {},
+        "series": "todas",
+        "instancia": "ml.m5.large",
+        "spot": False,
+        "max_runtime_s": 1800,
+    }
+    doc.update(extra)
+    path = tmp_path / f"{name}.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return path
+
+
+def _sinca(estacion: str, start: str, days: int = 1) -> pd.DataFrame:
+    ts = pd.date_range(start, periods=days * 24, freq="h", tz=TZ)
+    return pd.DataFrame(
+        {
+            "estacion": estacion,
+            "timestamp": ts,
+            "pm25": [10.0] * len(ts),
+            "pm10": [20.0] * len(ts),
+        }
+    )
+
+
+def _start(script, spec, store, now, sfn=None, sts=None):
+    return script.start(
+        spec,
+        "abc123def456",
+        store=store,
+        sfn_client=sfn or _FakeSfn(),
+        sts_client=sts or _FakeSts(),
+        region="us-east-1",
+        now=now,
+    )
+
+
+# --- build -------------------------------------------------------------------
 def test_arbol_sucio_falla_sin_construir():
     script = _load_script()
     fake = _FakeRun()
@@ -75,3 +150,125 @@ def test_push_imprime_los_comandos(capsys):
 
     assert any("ecr_train_url" in line for line in lines)
     assert any("docker push" in line and "abc123def456" in line for line in lines)
+
+
+# --- nombres -----------------------------------------------------------------
+def test_campaign_id_con_fecha_y_hora():
+    script = _load_script()
+
+    ident = script.campaign_id("persistencia", now=datetime(2026, 11, 27, 21, 30))
+
+    assert ident == "persistencia-20261127-2130"
+
+
+def test_campaign_id_rechaza_caracteres_y_largo():
+    script = _load_script()
+
+    with pytest.raises(script.CampaignError, match="minusculas"):
+        script.campaign_id("Persistencia")
+    with pytest.raises(script.CampaignError, match="supera"):
+        script.campaign_id("x" * 27, now=datetime(2026, 11, 27, 21, 30))
+
+
+def test_job_name_valida_el_largo():
+    script = _load_script()
+
+    name = script.job_name("persistencia-20261127-2130", "pm25-plc2")
+
+    assert name == "sinca-persistencia-20261127-2130-pm25-plc2"
+    with pytest.raises(script.CampaignError, match="63"):
+        script.job_name("c" * 40, "x" * 30)
+
+
+# --- start -------------------------------------------------------------------
+def test_start_escribe_campana_y_lanza(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    write_sinca(store, "validated", _sinca("Padre Las Casas II", "2024-09-01", days=3))
+    sfn = _FakeSfn()
+    sts = _FakeSts()
+
+    result = _start(
+        script, _spec(tmp_path), store, datetime(2026, 11, 27, 21, 30), sfn, sts
+    )
+
+    campana = "persistencia-20261127-2130"
+    assert result["campana"] == campana
+    assert result["state_machine"].endswith(":stateMachine:sinca-campaign")
+    assert result["ejecucion"].endswith(f":execution:sinca-campaign:{campana}")
+
+    doc = store.read_json(f"training/{campana}/campaign.json")
+    assert doc["campana"] == campana
+    assert doc["image_tag"] == "abc123def456"
+    assert doc["modelo"] == "persistencia"
+    assert doc["series"] == "todas"
+    assert doc["validated"]["pm25-plc2"] == {
+        "ultimo": pd.Timestamp("2024-09-03 23:00", tz=TZ).isoformat(),
+        "filas": 72,
+    }
+    assert doc["validated"]["pm10-plc2"]["filas"] == 72
+    assert doc["validated"]["pm25-nie"] == {"ultimo": None, "filas": 0}
+
+    table = store.read_parquet(f"training/{campana}/partition.parquet")
+    assert len(table) == 75
+
+    execution = sfn.calls[0]
+    assert execution["name"] == campana
+    payload = json.loads(execution["input"])
+    assert payload["campana"] == campana
+    assert payload["image_tag"] == "abc123def456"
+    assert len(payload["corridas"]) == 6
+    assert payload["corridas"][0] == {
+        "run": "pm25-plc2",
+        "instancia": "ml.m5.large",
+        "spot": False,
+        "max_runtime_s": 1800,
+    }
+
+
+def test_start_rechaza_prefijo_existente(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    campana = "persistencia-20261127-2130"
+    store.write_json(f"training/{campana}/campaign.json", {"campana": campana})
+    sfn = _FakeSfn()
+
+    with pytest.raises(script.CampaignError, match="ya existe"):
+        _start(
+            script, _spec(tmp_path), store, datetime(2026, 11, 27, 21, 30), sfn
+        )
+
+    assert sfn.calls == []
+
+
+def test_start_expande_las_corridas_explicitas(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    spec = _spec(
+        tmp_path,
+        name="fallo",
+        corridas=[
+            {"run": "pm25-plc2", "modelo": "persistencia"},
+            {"run": "pm10-plc2", "modelo": "inexistente"},
+        ],
+    )
+    sfn = _FakeSfn()
+
+    result = _start(
+        script, spec, store, datetime(2026, 11, 27, 21, 31), sfn
+    )
+
+    assert [item["run"] for item in result["corridas"]] == ["pm25-plc2", "pm10-plc2"]
+    doc = store.read_json(f"training/{result['campana']}/campaign.json")
+    assert doc["corridas"][1]["modelo"] == "inexistente"
+    assert len(json.loads(sfn.calls[0]["input"])["corridas"]) == 2
+
+
+def test_start_falla_si_la_spec_no_tiene_nombre(tmp_path):
+    script = _load_script()
+    path = tmp_path / "sin-nombre.json"
+    path.write_text(json.dumps({"modelo": "persistencia"}), encoding="utf-8")
+
+    with pytest.raises(script.CampaignError, match="nombre"):
+        script.load_spec(path)
+

@@ -1,26 +1,59 @@
-"""CLI de campanas de entrenamiento (`build`; design 9).
+"""CLI de campanas de entrenamiento (`build`, `start`, `status`; design 9).
 
-Solo libreria estandar: `build` corre en el host, sin dependencias del
+`build` usa solo la libreria estandar: corre en el host, sin dependencias del
 proyecto. Construye `sinca-train:<sha>` con `GIT_SHA` y falla si el arbol de
-git tiene cambios sin commitear. Los comandos de push quedan para el operador.
+git tiene cambios sin commitear.
+
+`start` y `status` corren en el contenedor dev: leen `validated/` y escriben
+en S3 con las llaves de `sinca-local`, y usan la state machine `sinca-campaign`.
+El Account ID se arma con `sts get-caller-identity`; nunca se escribe en un
+archivo.
 """
 from __future__ import annotations
 
 import argparse
+import json
+import os
+import re
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 IMAGE = "sinca-train"
 DOCKERFILE = "docker/train.Dockerfile"
 TAG_LENGTH = 12
 ROOT = Path(__file__).resolve().parents[1]
 
+STATE_MACHINE = "sinca-campaign"
+DEFAULT_BUCKET = "sinca-data"
+DEFAULT_INSTANCE = "ml.m5.large"
+DEFAULT_RUNTIME_S = 1800
+CAMPAIGN_FILE = "campaign.json"
+PARTITION_FILE = "partition.parquet"
+ID_MAX = 40
+JOB_MAX = 63
+TZ = "America/Santiago"
+STAMP_FORMAT = "%Y%m%d-%H%M"
+NAME_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
+SPEC_FIELDS = (
+    "nombre",
+    "modelo",
+    "params",
+    "series",
+    "corridas",
+    "instancia",
+    "spot",
+    "max_runtime_s",
+)
+
 
 class CampaignError(RuntimeError):
-    """Falla previa a construir (arbol sucio, sin git)."""
+    """Falla previa a lanzar o a construir (arbol sucio, id repetido, spec)."""
 
 
+# --- Build -------------------------------------------------------------------
 def git(*args: str) -> str:
     result = subprocess.run(
         ["git", *args], cwd=ROOT, capture_output=True, text=True, check=True
@@ -69,22 +102,242 @@ def build(sha: str | None = None, dirty: bool | None = None, run=subprocess.run)
     return sha
 
 
+# --- Nombres (D18) -----------------------------------------------------------
+def campaign_id(nombre: str, now: datetime | None = None) -> str:
+    """Id `<nombre>-<yyyymmdd>-<hhmm>` en hora local; valida largo y caracteres."""
+    nombre = str(nombre)
+    if not NAME_PATTERN.match(nombre):
+        raise CampaignError(
+            f"campo 'nombre': {nombre!r} solo admite minusculas, digitos y guiones"
+        )
+    now = now or datetime.now(ZoneInfo(TZ))
+    ident = f"{nombre}-{now.strftime(STAMP_FORMAT)}"
+    if len(ident) > ID_MAX:
+        raise CampaignError(f"campo 'nombre': {ident!r} supera {ID_MAX} caracteres")
+    return ident
+
+
+def job_name(campana: str, run: str) -> str:
+    """`sinca-<campana>-<slug>`; SageMaker admite 63 caracteres."""
+    name = f"sinca-{campana}-{run}"
+    if len(name) > JOB_MAX:
+        raise CampaignError(f"nombre de job {name!r} supera {JOB_MAX} caracteres")
+    return name
+
+
+# --- Spec --------------------------------------------------------------------
+def load_spec(path: str | Path) -> dict:
+    """Lee `campaigns/<nombre>.json` (solo lectura de configuracion)."""
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(doc, dict):
+        raise CampaignError(f"campo 'spec': {path} no es un objeto JSON")
+    if not doc.get("nombre"):
+        raise CampaignError("campo 'nombre': falta en la spec")
+    return doc
+
+
+def _runtime(value) -> int:
+    try:
+        seconds = int(value if value is not None else DEFAULT_RUNTIME_S)
+    except (TypeError, ValueError):
+        raise CampaignError(f"campo 'max_runtime_s': {value!r} no es un entero")
+    if seconds <= 0:
+        raise CampaignError("campo 'max_runtime_s': debe ser mayor que 0")
+    return seconds
+
+
+def spec_corridas(spec: dict) -> list[dict]:
+    """Corridas que recibe la state machine, con el largo de job ya validado."""
+    from sinca.train import config as train_config
+
+    base = {
+        "instancia": spec.get("instancia") or DEFAULT_INSTANCE,
+        "spot": bool(spec.get("spot", False)),
+        "max_runtime_s": _runtime(spec.get("max_runtime_s")),
+    }
+    corridas: list[dict] = []
+    for item in train_config.campaign_runs(spec):
+        run = item.get("run")
+        if not run:
+            raise CampaignError("campo 'corridas': cada corrida necesita 'run'")
+        corridas.append({"run": run, **base})
+    if not corridas:
+        raise CampaignError("campo 'corridas': la campana no tiene corridas")
+    runs = [item["run"] for item in corridas]
+    if len(set(runs)) != len(runs):
+        raise CampaignError("campo 'corridas': hay series repetidas")
+    return corridas
+
+
+# --- AWS ---------------------------------------------------------------------
+def region_name(region: str | None = None) -> str:
+    return (
+        region
+        or os.environ.get("AWS_DEFAULT_REGION")
+        or os.environ.get("AWS_REGION")
+        or "us-east-1"
+    )
+
+
+def client(name: str, region: str | None = None):
+    import boto3
+
+    return boto3.client(name, region_name=region_name(region))
+
+
+def default_store():
+    from sinca.ingest.store import Store
+
+    bucket = os.environ.get("DATA_BUCKET", DEFAULT_BUCKET)
+    return Store(f"s3://{bucket}")
+
+
+def state_machine_arn(sts_client, region: str | None = None) -> str:
+    """ARN de `sinca-campaign`; el Account ID sale de `sts`, no de un archivo."""
+    account = sts_client.get_caller_identity()["Account"]
+    return (
+        f"arn:aws:states:{region_name(region)}:{account}"
+        f":stateMachine:{STATE_MACHINE}"
+    )
+
+
+# --- Start -------------------------------------------------------------------
+def validated_snapshot(store, runs: list[str]) -> dict:
+    """Ultimo timestamp y filas no nulas de cada serie en `validated/`."""
+    import pandas as pd
+
+    from sinca.ingest.config import STATIONS
+    from sinca.ingest.store import DATA_FILE
+    from sinca.train.config import SERIES
+
+    frames: dict = {}
+    snapshot: dict = {}
+    for run in runs:
+        pair = SERIES.get(run)
+        if pair is None:
+            snapshot[run] = {"ultimo": None, "filas": 0}
+            continue
+        estacion, pollutant = pair
+        if estacion not in frames:
+            prefix = f"validated/sinca/estacion={STATIONS[estacion]['slug']}/"
+            keys = [key for key in store.list(prefix) if key.endswith(DATA_FILE)]
+            parts = [store.read_parquet(key) for key in keys]
+            parts = [part for part in parts if not part.empty]
+            frames[estacion] = pd.concat(parts, ignore_index=True) if parts else None
+        frame = frames[estacion]
+        if (
+            frame is None
+            or pollutant not in frame.columns
+            or "timestamp" not in frame.columns
+        ):
+            snapshot[run] = {"ultimo": None, "filas": 0}
+            continue
+        values = (
+            frame[["timestamp", pollutant]]
+            .dropna()
+            .drop_duplicates("timestamp", keep="last")
+        )
+        snapshot[run] = {
+            "ultimo": (
+                pd.Timestamp(values["timestamp"].max()).isoformat()
+                if len(values)
+                else None
+            ),
+            "filas": int(len(values)),
+        }
+    return snapshot
+
+
+def write_partition(store, key: str) -> None:
+    """Sube la particion compartida (D15); el job no la recalcula."""
+    from sinca.train.partition import partition_table
+
+    store.write_parquet(key, partition_table())
+
+
+def campaign_doc(spec: dict, campana: str, image_tag: str, snapshot: dict) -> dict:
+    """`campaign.json` que lee el job: config por corrida, tag y foto de datos."""
+    doc = {key: spec[key] for key in SPEC_FIELDS if key in spec}
+    doc.update(
+        {
+            "campana": campana,
+            "image_tag": image_tag,
+            "sha": image_tag,
+            "validated": snapshot,
+            "creado": datetime.now(ZoneInfo(TZ)).isoformat(timespec="seconds"),
+        }
+    )
+    return doc
+
+
+def start(
+    spec_path: str | Path,
+    image_tag: str,
+    store=None,
+    sfn_client=None,
+    sts_client=None,
+    region: str | None = None,
+    now: datetime | None = None,
+) -> dict:
+    """Sube `campaign.json` y `partition.parquet` e inicia la ejecucion."""
+    spec = load_spec(spec_path)
+    campana = campaign_id(spec["nombre"], now=now)
+    corridas = spec_corridas(spec)
+    for item in corridas:
+        job_name(campana, item["run"])
+
+    store = store or default_store()
+    prefix = f"training/{campana}/"
+    if store.list(prefix):
+        raise CampaignError(
+            f"el prefijo {prefix} ya existe: espera un minuto antes de reintentar"
+        )
+
+    snapshot = validated_snapshot(store, [item["run"] for item in corridas])
+    store.write_json(
+        f"{prefix}{CAMPAIGN_FILE}", campaign_doc(spec, campana, image_tag, snapshot)
+    )
+    write_partition(store, f"{prefix}{PARTITION_FILE}")
+
+    arn = state_machine_arn(sts_client or client("sts", region), region)
+    payload = {"campana": campana, "image_tag": image_tag, "corridas": corridas}
+    execution = (sfn_client or client("stepfunctions", region)).start_execution(
+        stateMachineArn=arn,
+        name=campana,
+        input=json.dumps(payload, ensure_ascii=False),
+    )
+    return {
+        "campana": campana,
+        "state_machine": arn,
+        "ejecucion": execution.get("executionArn"),
+        "corridas": corridas,
+    }
+
+
+# --- CLI ---------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Campanas de entrenamiento.")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("build", help="construye sinca-train:<sha> y imprime el push")
+    start_parser = sub.add_parser("start", help="lanza una campana en AWS")
+    start_parser.add_argument("spec", help="campaigns/<nombre>.json")
+    start_parser.add_argument("--image-tag", required=True, help="tag del build")
     args = parser.parse_args(argv)
 
-    if args.command == "build":
-        try:
+    try:
+        if args.command == "build":
             sha = build()
-        except (CampaignError, OSError, subprocess.CalledProcessError) as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return 1
-        print(f"imagen {IMAGE}:{sha}")
-        print("push (operador):")
-        for line in push_commands(sha):
-            print(f"  {line}")
+            print(f"imagen {IMAGE}:{sha}")
+            print("push (operador):")
+            for line in push_commands(sha):
+                print(f"  {line}")
+        else:
+            result = start(args.spec, args.image_tag)
+            print(f"campana {result['campana']}")
+            print(f"ejecucion {result['ejecucion']}")
+    except Exception as exc:  # noqa: BLE001 - build/start reportan y salen 1
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
