@@ -13,9 +13,12 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
   - Peso: `w = 1 + α·max(0, y − umbral)`, con `α = 1`.
   - `umbral`: ancla ICAP 100 (MP10 = 150, MP2.5 = 50).
 - **Partición (compartida por todos los modelos, D15):**
-  - **Test fijo:** 2026-01-01 → 2026-11-30. No se usa para elegir nada. El análisis por tramos del test se hace después, sobre las predicciones guardadas.
-  - **Ventanas deslizantes** sobre 2021-01 → 2025-12: train 2 años, valid 1 mes, avance 1 mes (~36 ventanas).
-  - Métricas por ventana (train y valid), su agregado (media ± desviación) y test.
+  - **Test fijo:** 2026-01-01 → 2026-11-22 (último día con datos). No se usa para elegir nada. El análisis por tramos del test se hace después, sobre las predicciones guardadas.
+  - **Ventanas deslizantes** sobre 2021-01 → 2025-12: train 2 años, valid 1 mes, avance 1 mes. La primera valid es 2023-01, así que son 36 ventanas.
+  - **Corte de 24 h:** el train termina 24 h antes del inicio de valid y de test (el target de la fila `t` mira hasta `t+24h`; sin corte, el train vería parte del futuro).
+  - **Ajuste para el test:** con los 24 meses previos (2024-01 → 2025-12, menos el corte), no con toda la historia: los episodios han bajado con los años y la historia larga mete ruido.
+  - **Tramo de referencia (informativo, D8):** 2026-07-01 → 2026-10-04, dentro del test.
+- **Métricas (tabla larga `metricas.parquet`, D17):** `rmse`, `rmse_pond`, `mae` y `sesgo`, por serie y por ventana (train y valid), su agregado (media ± desviación), test y tramo de referencia. A nivel campaña: promedio de las 6 series y métricas del `ICAP_zona`.
 
 ## 2. Datos
 
@@ -38,7 +41,7 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 | Ingesta | Local | Contenedor dev: `python -m sinca.ingest --out s3://sinca-data`, a mano. Escribe en `sinca-data` con las llaves de `sinca-local`. Producción: decisión abierta (O1) |
 | Entrenamiento | AWS | SageMaker Training Job (solo eso). **Un job por serie** (6 por campaña); la búsqueda de hiperparámetros corre dentro del job. `ml.m5.large` **on-demand** por defecto, spot configurable por campaña. Imagen ECR `sinca-train` (separada de `dev`, solo el extra `train`), tag = SHA del commit. En local solo pruebas cortas (`make train-smoke`) |
 | Campañas de experimentos | AWS | Step Functions `sinca-campaign`: entrada {campaña, image_tag, corridas} → `Map` (`MaxConcurrency` 6) con `createTrainingJob.sync`. Una corrida que falla no tumba la campaña. Al final escribe solo `resumen.json` (estado por corrida) con integración S3 nativa. **Sin Lambda** mientras no haga falta |
-| Resultados de entrenamiento | S3 → local | Fuente de verdad: `s3://sinca-data/training/<campaña>/` con `campaign.json`, `resumen.json`, `partition.parquet` y por run `params.json` (con SHA), `metrics.json`, `predictions.parquet` y `model.tar.gz`. `scripts/import_run.py` los baja y los registra en el MLflow local (experimento por campaña, run por serie; idempotente). MLflow se puede reconstruir desde S3 |
+| Resultados de entrenamiento | S3 → local | Fuente de verdad: `s3://sinca-data/training/<campaña>/` con `campaign.json` (registra, por serie, último timestamp y filas de `validated/` al lanzar), `resumen.json`, `partition.parquet`, `metricas.parquet` y por run `params.json` (con SHA), `metrics.json`, `predictions.parquet` y `model.tar.gz`. `scripts/import_run.py` los baja, calcula los resúmenes y el `ICAP_zona` (D17), escribe `metricas.parquet` y registra en el MLflow local (experimento por campaña, run por serie y un run `_campaña`; idempotente). MLflow se puede reconstruir desde S3. Logs de los Training Jobs: retención de 30 días |
 | Tracking | Local | MLflow en Docker (`./mlruns`) |
 | Datos locales | Local | `scripts/pull_data.py` copia `validated/` y `quarantine/` de S3 a `data/` (solo lectura, no toca `raw/`) |
 | Análisis | Local | Dashboard Streamlit + Plotly en Docker (`make dashboard`), lee `data/`. Un único dashboard: cada etapa agrega páginas. Sin servicio en AWS |
@@ -57,7 +60,7 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 - **Host:** usa el profile `desareca_dev` (Terraform y CLI).
 - **Contenedores:** usan las llaves del usuario IAM `sinca-local` (mínimo privilegio), guardadas en `.env`.
 - **Estado de Terraform:** bucket `desareca-tfstate`, key `forecast-sinca-aws/terraform.tfstate`, con `use_lockfile` nativo de S3. Sin tabla de locks. El bucket de estado y las llaves de `sinca-local` se crean fuera de Terraform.
-- **IAM (002):** `sinca-local` sin `DeleteObject` y sin ECR/ECS; `iam:PassRole` solo del rol `sinca-training`. El rol `sinca-training` lee `validated/*` y lee/escribe `training/*`. Sus permisos se ajustan en 005 si hace falta.
+- **IAM (002, ajustada en 005):** `sinca-local` sin `DeleteObject` y sin ECR/ECS. Desde 005 no crea Training Jobs ni pasa roles: puede iniciar y consultar solo la state machine `sinca-campaign` (`StartExecution`, `DescribeExecution`) y hacer `Describe`/`Stop` de los jobs `sinca-*`. El rol `sinca-training` lee `validated/*` (con `ListBucket` condicionado a ese prefijo, que cubre el chequeo de existencia del `Store`) y lee/escribe `training/*`. El rol de la state machine puede crear/consultar/detener jobs `sinca-*`, pasar `sinca-training` y escribir `training/*/resumen.json`.
 
 ## 5. Código
 
@@ -82,8 +85,10 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 | D12 | Streamlit + Plotly como herramienta de análisis local: un único dashboard con páginas por etapa, que lee `data/` (copia de S3 vía `pull_data.py`). Sin notebooks de análisis ni servicio en AWS | 2026-11-23 |
 | D13 | Los changes de dashboard son exploratorios: tramo base acotado + `## Iteraciones` que el operador llena y el implementador ejecuta sin pasar por el arquitecto (reglas en `AGENTS.md`). Una página, fuente de datos o dependencia nueva sí pasa por el arquitecto | 2026-11-23 |
 | D14 | `004-dashboard-datos` cerrado (tag `004-dashboard-datos`). Hallazgos del EDA (`docs/eda.md`), a considerar en 005: **H1** cobertura de covariables desigual por estación (temperatura Padre Las Casas II 39 %; humedad PLC II 36 % y Las Encinas 4 %; radiación casi nula salvo Ñielol 24 %; NO/NO2/NOx solo PLC II; CO no está en Ñielol); **H2** huecos largos del target en Las Encinas (724 h dic-2022/ene-2023, 291 h ene/feb-2024, 118 h ago-2026, este último dentro de la ventana de test de D8); **H3** `ICAP_zona` lo origina MP2,5 de Padre Las Casas II en 297 de 360 días > 100 (82,5 %); MP10 en ninguno. El dashboard no imputa; imputar o excluir se decide en 006 | 2026-11-27 |
-| D15 | Partición compartida: test fijo 2026-01-01 → 2026-11-30 (la fecha final se puede ajustar antes de correr); ventanas deslizantes 2021-01 → 2025-12 (train 2 años, valid 1 mes, avance 1 mes) | 2026-11-27 |
+| D15 | Partición compartida: test fijo 2026-01-01 → 2026-11-22 (último día con datos; sin incremental previo); ventanas deslizantes 2021-01 → 2025-12 (train 2 años, valid 1 mes, avance 1 mes; 36 ventanas desde 2023-01). El train termina 24 h antes de valid y de test. El modelo del test se ajusta con los 24 meses previos (2024-01 → 2025-12, menos el corte): los episodios han bajado con los años y entrenar con toda la historia mete ruido (ajustada 2026-11-27) | 2026-11-27 |
 | D16 | Entrenamiento: un Training Job por serie, on-demand por defecto (spot configurable), sin Lambda; tuning nativo de SageMaker como opción futura si la búsqueda crece | 2026-11-27 |
+| D17 | Métricas en tabla larga `metricas.parquet` (`campaña, serie, ventana, tramo, métrica, valor, n`), tramo ∈ {train, valid, test, ref}; métricas iniciales `rmse`, `rmse_pond`, `mae`, `sesgo` (extensible). Cada job escribe sus filas en `metrics.json`; `import_run.py` las junta y agrega: por serie (media ± sd de ventanas y test), por campaña (promedio de las 6 series en valid y test) y por ventana (promedio de las 6 series), y la guarda en S3 y en el run `_campaña` de MLflow. **`ICAP_zona` de campaña** (serie `icap_zona`, en valid, test y ref): `sinca.ingest.icap` sobre real y predicho, solo en horas con las 6 series completas (si una corrida falló, no se calcula y se anota); `rmse` del `ICAP_zona` horario y, por día (`ICAP_zona > 100`, definición de `dashboard/calc/episodes.py`), recall y precisión de episodios | 2026-11-27 |
+| D18 | Nombres: id de campaña `<nombre>-<yyyymmdd>-<hhmm>` (minúsculas, dígitos y guiones; máx. 40 caracteres), usado como nombre de la ejecución de Step Functions y prefijo `training/<campaña>/`. Run = slug de serie: `pm25-plc2`, `pm10-plc2`, `pm25-nie`, `pm10-nie`, `pm25-enc`, `pm10-enc`. Training Job = `sinca-<campaña>-<slug>` (máx. 56 de los 63 permitidos). Prefijo `sinca-` obligatorio: los permisos IAM se atan a `sinca-*` | 2026-11-27 |
 
 ## 7. Decisiones abiertas
 
