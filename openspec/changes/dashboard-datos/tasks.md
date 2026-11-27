@@ -63,7 +63,16 @@ Change exploratorio: tramos base (1-6), revisión del operador (6.3), `## Iterac
 
 > Reglas en `AGENTS.md` ("Changes exploratorios"). El operador agrega ítems abajo con el formato `- [ ] I<n> [<página o módulo>] <qué>`; el implementador toma 1 a 3 por sesión, en orden, y marca `[x]` con el hash del commit. Un commit por ítem, `make test` en verde. Una página nueva, una fuente de datos o una dependencia nueva pasa por el arquitecto. Tras unos 4 ítems hechos, el implementador pregunta si seguir o cerrar.
 
-> Traspaso:
+- [x] I1 [Calidad] Heatmap mensual: filas más juntas, tooltip de completitud con 1 decimal y escala azul en vez de verde. (`a4701a2`)
+- [x] I2 [Series] Puntos rojos de outliers (fuera de 1,5 × IQR) en la serie diaria. (`115a2da`)
+- [x] I3 [Series] Banda intercuartil en los perfiles de línea y rango de error en el de barras. (`115a2da`)
+- [x] I4 [Series] Distribución por estación en violinplot, agrupada por ventana GEC/resto. (`115a2da`)
+- [ ] I5 [Episodios] Gráfico que cruce días de episodio por año y tramo con el origen del máximo de la zona.
+- [ ] I6 [Relaciones] Matriz de correlación entre series más cuadrada (ancho/alto).
+- [ ] I7 [Relaciones] Agregar ICAP (zona) a las relaciones.
+- [ ] I8 [Relaciones] Selector general del tipo de correlación (Pearson/Spearman/Kendall).
+
+> Traspaso: I1-I4 hechos (I2-I4 comparten commit por tocar los mismos archivos). Correlación actual: **Pearson**, el default de `.corr()` de pandas, en matriz entre series, ACF, cruces y features vs target. 144 tests verdes; dashboard levantado para revisar Calidad y Series. Pausa tras 4 ítems: siguen I5 (Episodios), I6-I8 (Relaciones, con el selector que responde la consulta). ¿Sigo o cierro iteraciones?
 
 ## Tramo 7 - Cierre
 
