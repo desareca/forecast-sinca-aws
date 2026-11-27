@@ -69,12 +69,21 @@ def _diaria(long: pd.DataFrame, serie: str, pollutant: str, k: float) -> None:
     )
 
 
+def _tema_oscuro() -> bool:
+    """Tema activo de Streamlit (`st.context.theme`, desde 1.46); claro si no hay dato."""
+    try:
+        return st.context.theme.type == "dark"
+    except Exception:
+        return False
+
+
 def _perfil(long: pd.DataFrame, serie: str, by: str, chart: str) -> None:
     out = calc.profile(long, serie, by)
     if out.empty:
         st.info("Sin datos para el perfil.")
         return
     label = {"hora": "Hora del día", "dia_semana": "Día", "mes": "Mes"}[by]
+    error_color = "#FFFFFF" if _tema_oscuro() else "#000000"
     fig = go.Figure()
     for grupo, part in out.groupby("grupo", sort=True):
         color = GROUP_COLORS.get(str(grupo))
@@ -88,13 +97,14 @@ def _perfil(long: pd.DataFrame, serie: str, by: str, chart: str) -> None:
                     type="data",
                     array=part["q3"] - part["valor"],
                     arrayminus=part["valor"] - part["q1"],
-                    color=color,
+                    color=error_color,
                 ),
             )
             continue
         # Banda intercuartil con opacidad baja y la media encima.
+        eje = part["eje"] if by == "hora" else part["eje"].astype(str)
         fig.add_scatter(
-            x=part["eje"],
+            x=eje,
             y=part["q3"],
             mode="lines",
             line=dict(width=0),
@@ -102,7 +112,7 @@ def _perfil(long: pd.DataFrame, serie: str, by: str, chart: str) -> None:
             showlegend=False,
         )
         fig.add_scatter(
-            x=part["eje"],
+            x=eje,
             y=part["q1"],
             mode="lines",
             line=dict(width=0),
@@ -112,7 +122,7 @@ def _perfil(long: pd.DataFrame, serie: str, by: str, chart: str) -> None:
             showlegend=False,
         )
         fig.add_scatter(
-            x=part["eje"],
+            x=eje,
             y=part["valor"],
             mode="lines",
             name=str(grupo),
@@ -126,6 +136,7 @@ def _perfil(long: pd.DataFrame, serie: str, by: str, chart: str) -> None:
         yaxis_title="Concentración media (ug/m3)",
         legend_title_text="Ventana",
     )
+
     st.plotly_chart(fig, use_container_width=True)
 
 
