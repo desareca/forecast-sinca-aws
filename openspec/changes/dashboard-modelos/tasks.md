@@ -33,7 +33,7 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 
 - [x] 4.1 Crear `dashboard/calc/model_episodes.py` (design 5): `aggregate.zone_frame` sobre las predicciones, filtrado a las 23:00 como `aggregate.episode_rows`; matriz de confusión diaria por modelo y tramo, KPIs (recall, precisión, F1, accuracy, tasa de falsas alarmas, conteos), franja y días con fallo. Tests: TP 8 / FN 2 / FP 4 / TN 86 da 0.80 / 0.667 / 0.727 / 0.94 y 4/90; recall y precisión coinciden con las filas `icap_zona` de `metricas.parquet` en "todas" (fixture y, si existe, datos reales).
 - [x] 4.2 Crear la página Episodios: KPIs por modelo, franja diaria (acierto, perdido, falsa alarma, normal), tabla de días con fallo filtrable por modelo y filtro de tramo (valid | test). Aviso si una campaña no tiene `icap_zona`.
-- [ ] 4.3 Crear `dashboard/calc/diagnostics.py`: importancia normalizada a % por serie, excluidas con cobertura y tabla de configuraciones por puntaje con la elegida marcada. Tests: 50 / 30 / 20 suman 100 %; orden por puntaje y elegida marcada.
+- [x] 4.3 Crear `dashboard/calc/diagnostics.py`: importancia normalizada a % por serie, excluidas con cobertura y tabla de configuraciones por puntaje con la elegida marcada. Tests: 50 / 30 / 20 suman 100 %; orden por puntaje y elegida marcada.
 - [ ] 4.4 Crear la página Diagnóstico: solo campañas con `diagnostico.json`, cada bloque solo si el json lo trae (importancia lado a lado, excluidas con cobertura, configuraciones), filtro de serie. Sin la persistencia y sin análisis DMD/Koopman. `make test` en verde.
 
 > Traspaso:
