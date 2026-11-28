@@ -131,3 +131,152 @@ def test_menos_de_168_filas_tras_quitar_target_nulo():
     frame.loc[frame.index[10:], "target"] = np.nan
 
     assert lgbm.fit(frame, ini, fin, list(FEATURE_COLUMNS), CONFIG, "pm25") is None
+
+
+# --- Espacio y muestreo ------------------------------------------------------
+def test_configuraciones_distintas_y_reproducibles():
+    first = lgbm.sample_configs(20, seed=0)
+    second = lgbm.sample_configs(20, seed=0)
+
+    assert first == second
+    assert len(first) == 20
+    assert len({tuple(sorted(item.items())) for item in first}) == 20
+    for item in first:
+        assert set(item) == set(lgbm.SPACE)
+        for name, value in item.items():
+            assert value in lgbm.SPACE[name]
+
+
+def test_otra_semilla_cambia_la_lista():
+    assert lgbm.sample_configs(20, seed=0) != lgbm.sample_configs(20, seed=1)
+
+
+def test_muestreo_no_depende_de_las_features():
+    assert lgbm.sample_configs(5, seed=3) == lgbm.sample_configs(5, seed=3)
+
+
+def test_n_configs_mayor_que_el_espacio():
+    with pytest.raises(ValueError, match="n_configs"):
+        lgbm.sample_configs(10_000, seed=0)
+
+
+# --- Seleccion ---------------------------------------------------------------
+class _FakeBooster:
+    """Booster de prueba: predice un valor fijo y devuelve importancias fijas."""
+
+    def __init__(self, value: float = 0.0, gains=None):
+        self.value = value
+        self.gains = gains
+
+    def predict(self, block):
+        return np.full(len(block), self.value)
+
+    def feature_importance(self, importance_type="gain"):
+        return np.asarray(self.gains if self.gains is not None else [], dtype=float)
+
+
+def _long_frame() -> pd.DataFrame:
+    index = pd.date_range("2021-01-01", "2026-11-22 23:00", freq="h", tz=TZ)
+    return pd.DataFrame({"target": 0.0, "value": 0.0, "lag_1h": 0.0}, index=index)
+
+
+def test_seleccion_elige_el_menor_y_salta_ventanas_sin_filas(monkeypatch):
+    frame = _long_frame()
+    # Ventana sin target en valid: no entra en la media.
+    empty = partition.window_ranges("2023-01")["valid"]
+    frame.loc[(frame.index >= empty[0]) & (frame.index <= empty[1]), "target"] = np.nan
+    # Ventana con train corto: `fit` no devuelve modelo.
+    no_fit = partition.window_ranges("2024-02")["train"]
+
+    def fake_fit(frame, ini, fin, features, config, pollutant, seed=0):
+        if ini == no_fit[0]:
+            return None
+        return _FakeBooster(value=float(config["n_estimators"]))
+
+    monkeypatch.setattr(lgbm, "fit", fake_fit)
+    configs = [{"n_estimators": 1}, {"n_estimators": 2}]
+
+    chosen, rows = lgbm.select_config(frame, ["lag_1h"], configs, "pm25")
+
+    assert chosen == configs[0]
+    assert rows[0]["puntaje"] == pytest.approx(1.0)
+    assert rows[1]["puntaje"] == pytest.approx(2.0)
+    assert rows[0]["ventanas"] == 34  # 36 menos la vacia y la sin ajuste
+    assert rows[0]["config"] == configs[0]
+
+
+def test_el_modelo_del_test_no_usa_filas_de_2026(monkeypatch):
+    frame = _long_frame()
+    calls = []
+
+    def fake_fit(frame, ini, fin, features, config, pollutant, seed=0):
+        calls.append((ini, fin))
+        return _FakeBooster()
+
+    monkeypatch.setattr(lgbm, "fit", fake_fit)
+
+    predictions, booster = lgbm.window_predictions(
+        frame, ["lag_1h"], {"n_estimators": 1}, "pm25"
+    )
+
+    test_train = partition.window_ranges("test")["train"]
+    assert calls[-1] == test_train
+    assert test_train[0] == pd.Timestamp("2024-01-01 00:00", tz=TZ)
+    assert test_train[1] < pd.Timestamp("2026-01-01", tz=TZ)
+    assert set(predictions) == {
+        (ventana, tramo)
+        for ventana in partition.windows()
+        for tramo in ("train", "valid")
+    } | {("test", "train"), ("test", "test")}
+    assert booster is not None
+
+
+# --- Diagnostico -------------------------------------------------------------
+def _full_frame() -> pd.DataFrame:
+    frame = _long_frame()
+    for name in FEATURE_COLUMNS:
+        frame[name] = 1.0
+    frame["met_glob_lag24"] = np.nan
+    return frame
+
+
+def _patch_fit(monkeypatch):
+    def fake_fit(frame, ini, fin, features, config, pollutant, seed=0):
+        return _FakeBooster(gains=np.arange(len(features), dtype=float))
+
+    monkeypatch.setattr(lgbm, "fit", fake_fit)
+
+
+def test_diagnostico_de_a(monkeypatch):
+    frame = _full_frame()
+    _patch_fit(monkeypatch)
+
+    predictions, diagnostic = lgbm.model_a(
+        frame, partition.partition_table(), {"n_configs": 2, "seed": 0}, "pm25"
+    )
+
+    assert diagnostic["features_usadas"] == list(FEATURE_COLUMNS)
+    assert diagnostic["features_excluidas"] == []
+    assert set(diagnostic["cobertura"]) == set(FEATURE_COLUMNS)
+    assert diagnostic["cobertura"]["met_glob_lag24"] == 0.0
+    assert len(diagnostic["configs"]) == 2
+    assert all("config" in row and "puntaje" in row for row in diagnostic["configs"])
+    assert diagnostic["elegida"] == diagnostic["configs"][0]["config"]
+    assert set(diagnostic["importancia"]) == set(FEATURE_COLUMNS)
+    assert len(predictions) == 2 * len(partition.windows()) + 2
+
+
+def test_diagnostico_de_b_excluye_la_feature_sin_datos(monkeypatch):
+    frame = _full_frame()
+    _patch_fit(monkeypatch)
+
+    _, diagnostic = lgbm.model_b(
+        frame,
+        partition.partition_table(),
+        {"n_configs": 2, "seed": 0, "min_cobertura": 0.5},
+        "pm25",
+    )
+
+    assert diagnostic["features_excluidas"] == ["met_glob_lag24"]
+    assert "met_glob_lag24" not in diagnostic["features_usadas"]
+    assert len(diagnostic["importancia"]) == len(diagnostic["features_usadas"])

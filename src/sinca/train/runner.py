@@ -179,6 +179,8 @@ def run(
         "particion": {"origen": origen, "filas": int(len(table))},
         "creado": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    if diagnostic is not None and "features_excluidas" in diagnostic:
+        params_doc["features_excluidas"] = diagnostic["features_excluidas"]
     metrics_doc = {
         "campana": cfg["campana"],
         "serie": cfg["serie"],
