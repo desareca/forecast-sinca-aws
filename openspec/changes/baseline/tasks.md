@@ -98,9 +98,11 @@
   ```
   El chequeo contra `metricas.parquet` debe pasar.
 - [x] 6.4 Escribir la entrada de `EXPERIMENT-LOG.md` (plantilla): tabla resumen del `.md` (todas y comunes, promedio, `icap_zona`), `rmse_pond` de `ref` frente a 26.62 (persistencia) y 28.36 (LightGBM de la referencia, solo informativo), y la conclusión: A frente a B, ambos frente a la persistencia en comunes, picos y sesgo, `icap_zona`, test frente a valid. Anotar como `HALLAZGO:` en las notas lo que afecte features, partición o decisiones (incluidas las configuraciones elegidas en el borde del espacio y el hueco de `blh`), sin recomendaciones de modelado.
-- [ ] 6.5 Verificar el criterio de cierre (campañas terminadas solas, métricas completas, tabla con conclusión) y anotarlo en el traspaso. Correr `make test`.
+- [x] 6.5 Verificar el criterio de cierre (campañas terminadas solas, métricas completas, tabla con conclusión) y anotarlo en el traspaso. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 6 cerrado y criterio de cierre cumplido: persistencia, A y B terminaron solas en AWS (12 jobs `Completed`), `metricas.parquet` de cada una con las 8 métricas y 0 nulos, y `data/comparacion/baseline.md` con la tabla (todas y comunes) resumida en `EXPERIMENT-LOG.md`.
+> Resultado: `rmse_pond` `ref` en comunes 26.62 persistencia, 23.85 A, 23.57 B; B gana por poco y las dos superan a la persistencia en test/ref y en picos de MP2.5, pierden en valid y en el rmse del ICAP de valid/test. `make test`: 266 passed.
+> El tope de 1860 s cortó el primer intento; con `ml.m5.2xlarge` y 3600 s quedó resuelto. `HALLAZGO:` campaña `SUCCEEDED` con jobs fallidos, configs elegidas en el borde del espacio y `blh` con 75 % de cobertura.
 
 ## Notas de implementación
 
