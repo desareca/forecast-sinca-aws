@@ -68,9 +68,10 @@
             "Retry": [
               {
                 "ErrorEquals": [
+                  "SageMaker.AmazonSageMakerException",
                   "SageMaker.ThrottlingException"
                 ],
-                "IntervalSeconds": 5,
+                "IntervalSeconds": 10,
                 "MaxAttempts": 4,
                 "BackoffRate": 2
               }
@@ -128,9 +129,10 @@
             "Retry": [
               {
                 "ErrorEquals": [
+                  "SageMaker.AmazonSageMakerException",
                   "SageMaker.ThrottlingException"
                 ],
-                "IntervalSeconds": 5,
+                "IntervalSeconds": 10,
                 "MaxAttempts": 4,
                 "BackoffRate": 2
               }
