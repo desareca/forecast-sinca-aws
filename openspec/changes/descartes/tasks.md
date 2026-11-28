@@ -77,7 +77,7 @@
   docker compose run --rm dev python -c "from mlflow.tracking import MlflowClient; print([e.name for e in MlflowClient('http://mlflow:5000').search_experiments()])"
   docker compose run --rm dev python scripts/import_run.py lightgbm-a-20261128-0016
   ```
-- [ ] 5.4 [OPERADOR] Probar el flag en `compare` con la campaña de prueba (descartarla con un motivo claro). Reimportar antes la persistencia para que tenga su copia local de descartes (si no, `compare` avisa). Sin flag debe fallar por quedar menos de 2 campañas; con flag debe comparar solo `pm25-plc2`, sin promedio ni `icap_zona` en las comunes. Pasar la salida:
+- [x] 5.4 [OPERADOR] Probar el flag en `compare` con la campaña de prueba (descartarla con un motivo claro). Reimportar antes la persistencia para que tenga su copia local de descartes (si no, `compare` avisa). Sin flag debe fallar por quedar menos de 2 campañas; con flag debe comparar solo `pm25-plc2`, sin promedio ni `icap_zona` en las comunes. Pasar la salida:
   ```powershell
   docker compose run --rm dev python scripts/import_run.py persistencia-20261127-2352
   docker compose run --rm dev python scripts/campaign.py descartar <pers-corta> --motivo "campaña de verificación de descartes"
