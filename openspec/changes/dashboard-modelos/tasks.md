@@ -44,7 +44,7 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 
 ## Tramo 5 — Cierre
 
-- [ ] 5.1 Correr las 5 páginas con `data/training/` real (runner del smoke con `SINCA_DATA_DIR=data`) y anotar tiempos y errores.
+- [x] 5.1 Correr las 5 páginas con `data/training/` real (runner del smoke con `SINCA_DATA_DIR=data`) y anotar tiempos y errores.
 - [ ] 5.2 [OPERADOR] Levantar el dashboard, recorrer las 5 páginas con la selección por defecto y agregar a `## Iteraciones` los ítems que quiera:
   ```powershell
   make dashboard   # http://localhost:8501
@@ -52,7 +52,7 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 - [ ] 5.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) las 5 páginas cargan con la selección por defecto sin error; (2) Resumen en comunes coincide con `baseline.md`; (3) una descartada no aparece en el selector; (4) recall y precisión de Episodios coinciden con `metricas.parquet`; (5) `make test` en verde.
 - [ ] 5.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva el promedio de picos "x (k/6)" (D25) y los `HALLAZGO:` a `decisions.md`, actualiza `README.md` y el spec, y el implementador corre `/opsx-archive` y crea el tag `008-dashboard-modelos`.
 
-> Traspaso:
+> Traspaso: 5.1 hecho: las 5 páginas cargan sin error con `data/` real y la selección por defecto (resumen 5.2 s, ventanas 2.6 s, test 1.3 s, episodios 1.6 s, diagnóstico 0.3 s; sin caché previa). Queda 5.2 `[OPERADOR]`: `make dashboard` y recorrer las 5 páginas. Después 5.3 (criterio de cierre) y 5.4. Sin desvíos.
 
 ## Notas de implementación
 
@@ -60,4 +60,5 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 - La sd de valid que muestra Resumen es la dispersión entre las 36 ventanas (no la incertidumbre de la media), y es grande con datos reales: 15-18 en `rmse_pond` porque el error de invierno (jun-ago) triplica al de verano.
 - 2.2 y 2.3 comparten un solo commit: son el mismo archivo de página.
 - El día de Episodios se guarda como texto `YYYY-MM-DD`: normalizar la medianoche en Santiago falla en el salto DST (2024-09-08 00:00 no existe).
+- 5.1: sin excepciones; Streamlit avisa que `use_container_width` está deprecado (afecta a Datos y Modelos por igual).
 - Los `diagnostico.json` reales de LightGBM traen `features_excluidas` vacío: el bloque de excluidas se oculta solo.
