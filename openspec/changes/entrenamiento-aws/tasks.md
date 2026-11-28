@@ -66,7 +66,7 @@
   ```powershell
   python scripts/campaign.py build
   ```
-- [ ] 7.3 [OPERADOR] Empujar la imagen. Confirmar al terminar:
+- [x] 7.3 [OPERADOR] Empujar la imagen. Confirmar al terminar:
   ```powershell
   $repo = terraform -chdir=infra output -raw ecr_train_url
   aws ecr get-login-password --region us-east-1 --profile desareca_dev | docker login --username AWS --password-stdin $repo.Split('/')[0]
