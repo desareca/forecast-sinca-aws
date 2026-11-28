@@ -54,13 +54,20 @@ def _metrics_doc(nombre: str, serie: str, frame: pd.DataFrame, pollutant: str) -
     return {"campana": nombre, "serie": serie, "modelo": "persistencia", "metricas": rows}
 
 
-def _write_campaign(root: Path, nombre: str, frames: dict[str, pd.DataFrame]) -> Path:
+def _write_campaign(
+    root: Path, nombre: str, frames: dict[str, pd.DataFrame], series=None
+) -> Path:
     """Campana importada: campaign.json, por run params/predictions y metricas.parquet."""
     folder = Path(root) / nombre
     folder.mkdir(parents=True)
     (folder / "campaign.json").write_text(
         json.dumps(
-            {"campana": nombre, "modelo": "persistencia", "params": {}, "series": "todas"}
+            {
+                "campana": nombre,
+                "modelo": "persistencia",
+                "params": {},
+                "series": "todas" if series is None else series,
+            }
         ),
         encoding="utf-8",
     )
@@ -96,6 +103,20 @@ def _write_campaign(root: Path, nombre: str, frames: dict[str, pd.DataFrame]) ->
 def _frames(drop=()) -> dict[str, pd.DataFrame]:
     rows = [row for row in BASE_ROWS if row[HOUR] not in drop]
     return {serie: _frame(rows) for serie in ALL_SERIES}
+
+
+def _write_descartes(folder: Path, campana: bool = False, runs=()) -> Path:
+    fecha = "2026-11-28T12:00:00"
+    (folder / "descartes.json").write_text(
+        json.dumps(
+            {
+                "campana": {"motivo": "timeout", "fecha": fecha} if campana else None,
+                "runs": {run: {"motivo": "timeout", "fecha": fecha} for run in runs},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return folder
 
 
 def _get(table: pd.DataFrame, serie, ventana, tramo, metrica, base=compare.TODAS):
@@ -273,3 +294,88 @@ def test_script_falla_con_una_sola_campana(tmp_path):
         ["cmp-a", "--nombre", "prueba", "--data", str(tmp_path), "--out", str(tmp_path)]
     )
     assert code == 1
+
+
+# --- Descartes (D24) ---------------------------------------------------------
+def test_campana_descartada_se_excluye_con_aviso(tmp_path):
+    for nombre in ("cmp-a", "cmp-b", "cmp-c"):
+        folder = _write_campaign(tmp_path, nombre, _frames())
+    _write_descartes(folder, campana=True)
+
+    comparison = compare.build(
+        ["cmp-a", "cmp-b", "cmp-c"], data_dir=tmp_path, nombre="prueba"
+    )
+
+    assert comparison.campanas == ("cmp-a", "cmp-b")
+    assert set(comparison.tabla["campana"]) == {"cmp-a", "cmp-b"}
+    assert any("cmp-c" in aviso and "descartada" in aviso for aviso in comparison.avisos)
+
+    completo = compare.build(
+        ["cmp-a", "cmp-b", "cmp-c"],
+        data_dir=tmp_path,
+        nombre="prueba",
+        incluir_descartes=True,
+    )
+    assert set(completo.campanas) == {"cmp-a", "cmp-b", "cmp-c"}
+    assert set(completo.tabla["campana"]) == {"cmp-a", "cmp-b", "cmp-c"}
+
+
+def test_menos_de_dos_campanas_tras_excluir_falla(tmp_path):
+    _write_campaign(tmp_path, "cmp-a", _frames())
+    folder = _write_campaign(tmp_path, "cmp-b", _frames())
+    _write_descartes(folder, campana=True)
+
+    with pytest.raises(compare.CompareError, match="descart"):
+        compare.build(["cmp-a", "cmp-b"], data_dir=tmp_path, nombre="prueba")
+
+
+def test_run_descartado_sale_de_las_predicciones_y_de_las_comunes(tmp_path):
+    a = _write_campaign(tmp_path, "cmp-a", _frames())
+    _write_campaign(tmp_path, "cmp-b", _frames())
+    _write_descartes(a, runs=["pm25-enc"])
+
+    comparison = compare.build(["cmp-a", "cmp-b"], data_dir=tmp_path, nombre="prueba")
+    table = comparison.tabla
+    solo_a = table[table["campana"] == "cmp-a"]
+    solo_b = table[table["campana"] == "cmp-b"]
+
+    assert _get(solo_a, "pm25-enc", "media", "valid", "rmse") is None
+    assert _get(solo_a, "pm25-enc", "test", "test", "rmse") is None
+    assert _get(solo_a, aggregate.CAMPANA_SERIES, "media", "valid", "rmse") is None
+    assert _get(solo_a, aggregate.ICAP_SERIES, "test", "test", "rmse") is None
+    # La serie descartada sale de las horas comunes de todas las campanas.
+    comun = _get(solo_b, "pm25-enc", "test", "test", "rmse", base=compare.COMUNES)
+    assert comun is None or (pd.isna(comun["valor"]) and comun["n"] == 0)
+    assert _get(solo_b, "pm25-enc", "test", "test", "rmse") is not None
+    assert comparison.comunes == 30
+
+    completo = compare.build(
+        ["cmp-a", "cmp-b"], data_dir=tmp_path, nombre="prueba", incluir_descartes=True
+    )
+    assert _get(completo.tabla, "pm25-enc", "media", "valid", "rmse") is not None
+    assert completo.comunes > comparison.comunes
+
+
+def test_copia_local_de_descartes_ausente_avisa_sin_excluir(tmp_path):
+    _write_campaign(tmp_path, "cmp-a", _frames())
+    _write_campaign(tmp_path, "cmp-b", _frames())
+
+    comparison = compare.build(["cmp-a", "cmp-b"], data_dir=tmp_path, nombre="prueba")
+
+    assert comparison.campanas == ("cmp-a", "cmp-b")
+    assert any(
+        "cmp-a" in aviso and "import_run.py cmp-a" in aviso
+        for aviso in comparison.avisos
+    )
+    assert any("cmp-b" in aviso and "import_run.py cmp-b" in aviso for aviso in comparison.avisos)
+
+
+def test_copia_local_de_descartes_vacia_no_avisa(tmp_path):
+    for nombre in ("cmp-a", "cmp-b"):
+        _write_descartes(_write_campaign(tmp_path, nombre, _frames()))
+
+    comparison = compare.build(["cmp-a", "cmp-b"], data_dir=tmp_path, nombre="prueba")
+
+    assert comparison.avisos == ()
+    assert comparison.campanas == ("cmp-a", "cmp-b")
+

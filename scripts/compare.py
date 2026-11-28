@@ -4,6 +4,9 @@
 `data/comparacion/<nombre>.md` (tabla resumen) y `<nombre>.parquet` (tabla
 larga, con `base`). Las campanas se leen de `data/training/` ya importadas con
 `scripts/import_run.py`.
+
+Por defecto excluye lo descartado segun el `descartes.json` local; con
+`--incluir-descartes` no filtra nada (D24).
 """
 from __future__ import annotations
 
@@ -24,13 +27,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--nombre", required=True, help="nombre de la salida")
     parser.add_argument("--data", default=str(DATA_DIR), help="carpeta con las campanas")
     parser.add_argument("--out", default=str(OUT_DIR), help="carpeta de salida")
+    parser.add_argument(
+        "--incluir-descartes",
+        action="store_true",
+        help="considera campanas y runs descartados",
+    )
     args = parser.parse_args(argv)
 
     try:
-        comparison = compare.build(args.campanas, data_dir=args.data, nombre=args.nombre)
+        comparison = compare.build(
+            args.campanas,
+            data_dir=args.data,
+            nombre=args.nombre,
+            incluir_descartes=args.incluir_descartes,
+        )
     except compare.CompareError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+
+    for aviso in comparison.avisos:
+        print(f"AVISO: {aviso}", file=sys.stderr)
 
     paths = compare.save(comparison, args.out)
     print(f"{comparison.nombre}: {len(comparison.tabla)} filas, {comparison.comunes} comunes")

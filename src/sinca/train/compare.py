@@ -13,6 +13,11 @@ las 6 de D17+D21 (`valid` = media de las ventanas con filas, `test` y `ref`
 sobre todas sus filas), mas el promedio de las 6 series y el `ICAP_zona`, que
 se reusan de `aggregate`. Las metricas de `todas` se verifican contra
 `metricas.parquet`.
+
+D24: por defecto se excluyen las campanas descartadas (con aviso) y los runs
+descartados, segun el `descartes.json` local de cada campana. Con
+`incluir_descartes=True` no se filtra nada. Si falta `descartes.json` en la
+copia local, se avisa sin excluir nada.
 """
 from __future__ import annotations
 
@@ -23,7 +28,7 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 
-from . import aggregate, config, metrics, partition as partitions
+from . import aggregate, config, descartes, metrics, partition as partitions
 
 TODAS = "todas"
 COMUNES = "comunes"
@@ -72,21 +77,45 @@ class Comparison(NamedTuple):
     tabla: pd.DataFrame
     comunes: int
     campanas: tuple[str, ...]
+    avisos: tuple[str, ...] = ()
 
 
 # --- Carga -------------------------------------------------------------------
-def load_campaign(data_dir: str | Path, campana: str) -> Campaign:
-    """Predicciones y `metricas.parquet` de una campana importada."""
+def load_descartes(data_dir: str | Path, campana: str) -> tuple[dict, bool]:
+    """`descartes.json` local de una campana y si existia el archivo."""
+    folder = Path(data_dir) / campana
+    if not (folder / descartes.FILE).is_file():
+        return descartes.empty(), False
+    return descartes.load(folder), True
+
+
+def load_campaign(
+    data_dir: str | Path,
+    campana: str,
+    doc_descartes: dict | None = None,
+    incluir_descartes: bool = False,
+) -> Campaign:
+    """Predicciones y `metricas.parquet` de una campana importada.
+
+    Sin el flag, los runs descartados no entran en las predicciones.
+    """
     folder = Path(data_dir) / campana
     campaign_path = folder / "campaign.json"
     if not campaign_path.is_file():
         raise CompareError(f"falta {campaign_path}: importa la campana primero")
     doc = json.loads(campaign_path.read_text(encoding="utf-8"))
+    descartados = (
+        set()
+        if incluir_descartes or doc_descartes is None
+        else descartes.runs_descartados(doc_descartes)
+    )
 
     frames: list[pd.DataFrame] = []
     pollutants: dict[str, str] = {}
     for item in config.campaign_runs(doc):
         run = str(item.get("run"))
+        if run in descartados:
+            continue
         path = folder / run / "predictions.parquet"
         if not path.is_file():
             continue
@@ -301,12 +330,41 @@ def check_metricas(campaign: Campaign, rows: list[dict]) -> None:
 
 
 # --- Construccion ------------------------------------------------------------
-def build(campanas, data_dir: str | Path, nombre: str) -> Comparison:
-    """Compara 2 o mas campanas importadas; devuelve la tabla larga."""
+def build(
+    campanas, data_dir: str | Path, nombre: str, incluir_descartes: bool = False
+) -> Comparison:
+    """Compara 2 o mas campanas importadas; devuelve la tabla larga.
+
+    Sin `incluir_descartes`, excluye las campanas descartadas (con aviso) y los
+    runs descartados. Si falta `descartes.json` local, avisa y no excluye.
+    """
     campanas = [str(name) for name in campanas]
     if len(set(campanas)) < 2:
         raise CompareError("se necesitan 2 o mas campanas distintas")
-    campaigns = [load_campaign(data_dir, name) for name in campanas]
+
+    avisos: list[str] = []
+    seleccion: list[tuple[str, dict]] = []
+    for name in campanas:
+        doc_descartes, existe = load_descartes(data_dir, name)
+        if not existe and not incluir_descartes:
+            avisos.append(
+                f"{name}: falta {descartes.FILE} en la copia local; "
+                f"corre scripts/import_run.py {name}"
+            )
+        if not incluir_descartes and descartes.campana_descartada(doc_descartes):
+            avisos.append(f"{name} descartada: queda fuera de la comparacion")
+            continue
+        seleccion.append((name, doc_descartes))
+
+    if len(seleccion) < 2:
+        raise CompareError(
+            "se necesitan 2 o mas campanas sin descartar; usa --incluir-descartes"
+        )
+
+    campaigns = [
+        load_campaign(data_dir, name, doc_descartes, incluir_descartes)
+        for name, doc_descartes in seleccion
+    ]
     keys = common_keys(campaigns)
     check_target(campaigns, keys)
 
@@ -331,7 +389,8 @@ def build(campanas, data_dir: str | Path, nombre: str) -> Comparison:
         nombre=str(nombre),
         tabla=table,
         comunes=int(len(keys)),
-        campanas=tuple(campanas),
+        campanas=tuple(name for name, _ in seleccion),
+        avisos=tuple(avisos),
     )
 
 
