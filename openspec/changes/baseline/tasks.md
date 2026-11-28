@@ -78,7 +78,7 @@
 
 ## Tramo 6 - Campañas A y B, comparación y cierre
 
-- [x] 6.1 [OPERADOR] Lanzar A y B (pueden ir a la vez: 12 jobs, cuota de 20). Confirmar y pasar los dos ids impresos:
+- [ ] 6.1 [OPERADOR] Lanzar A y B (pueden ir a la vez: 12 jobs, cuota de 20). Confirmar y pasar los dos ids impresos:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py start campaigns/lightgbm-a.json --image-tag <sha>
   docker compose run --rm dev python scripts/campaign.py start campaigns/lightgbm-b.json --image-tag <sha>
@@ -105,5 +105,6 @@
 ## Notas de implementación
 
 - Tramo 4: 4.1 a 4.4 quedaron en un solo commit por compartir `compare.py` y su test; el `.md` agrega la columna `ref` (la tabla del spec pide `valid` y `test`).
-- Tramo 6: 6.1 lanzado el 2026-11-28: `lightgbm-a-20261128-0016` y `lightgbm-b-20261128-0018` (imagen `cf89362057ef`). Ambas ejecuciones terminaron `SUCCEEDED` en ~37 min (00:54 y 00:56) con 6 jobs cada una (`Stopped`, sin `FailureReason`; A/pm25-plc2 2146 s). Sigue 6.2 (importar).
+- Tramo 6: 6.1 lanzado el 2026-11-28: `lightgbm-a-20261128-0016` y `lightgbm-b-20261128-0018` (imagen `cf89362057ef`). Las 12 corridas terminaron `MaxRuntimeExceeded` a los ~1860 s (`max_runtime_s` fijado en 5.6); sin `predictions.parquet`, `params.json` ni `diagnostico.json` en S3, así que la importación solo trajo `campaign.json`, `metricas.parquet`, `partition.parquet` y `resumen.json`. 6.1 sigue abierto: hay que subir el tope y relanzar.
+- Tramo 6: `HALLAZGO:` la campaña figura `SUCCEEDED` en Step Functions aunque sus 6 jobs fallaron; `campaign.py status` no distingue `MaxRuntimeExceeded` (el `TrainingJobStatus` es `Stopped`, igual que una corrida buena).
 
