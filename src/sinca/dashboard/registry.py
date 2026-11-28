@@ -11,6 +11,8 @@ from typing import Callable
 
 from .pages import proximamente
 from .pages.datos import calidad, episodios, relaciones, series
+from .pages.modelos import diagnostico, episodios as modelos_episodios
+from .pages.modelos import resumen, test, ventanas
 
 
 @dataclass(frozen=True)
@@ -41,7 +43,23 @@ def sections() -> tuple[Section, ...]:
         ),
         Section(
             "Modelos",
-            (Page("modelos", "Modelos", proximamente.RANGO, proximamente.render),),
+            (
+                Page("modelos_resumen", resumen.TITLE, resumen.RANGO, resumen.render),
+                Page("modelos_ventanas", ventanas.TITLE, ventanas.RANGO, ventanas.render),
+                Page("modelos_test", test.TITLE, test.RANGO, test.render),
+                Page(
+                    "modelos_episodios",
+                    modelos_episodios.TITLE,
+                    modelos_episodios.RANGO,
+                    modelos_episodios.render,
+                ),
+                Page(
+                    "modelos_diagnostico",
+                    diagnostico.TITLE,
+                    diagnostico.RANGO,
+                    diagnostico.render,
+                ),
+            ),
         ),
         Section(
             "Fase 4",

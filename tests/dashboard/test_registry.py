@@ -19,8 +19,22 @@ def test_secciones_y_paginas():
 
 def test_modelos_y_fase4_estan():
     ids = {page.id for page in all_pages()}
-    assert {"modelos", "fase4"} <= ids
-    assert find("modelos").title == "Modelos"
+    assert {
+        "modelos_resumen",
+        "modelos_ventanas",
+        "modelos_test",
+        "modelos_episodios",
+        "modelos_diagnostico",
+        "fase4",
+    } <= ids
+    modelos = next(section for section in sections() if section.title == "Modelos")
+    assert [page.title for page in modelos.pages] == [
+        "Resumen",
+        "Ventanas",
+        "Test",
+        "Episodios",
+        "Diagnóstico",
+    ]
 
 
 def test_ids_unicos():
