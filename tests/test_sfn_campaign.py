@@ -1,0 +1,119 @@
+"""Definicion de la state machine de campanas (`infra/sfn/campaign.asl.json.tftpl`).
+
+Se renderiza la plantilla con valores falsos y se revisa la estructura que
+Terraform no valida: destinos existentes y las tres ramas del estado global.
+"""
+
+import json
+import re
+from pathlib import Path
+
+TEMPLATE = (
+    Path(__file__).resolve().parents[1] / "infra" / "sfn" / "campaign.asl.json.tftpl"
+)
+PLACEHOLDER = re.compile(r"\$\{[a-z_]+\}")
+
+
+def render() -> dict:
+    """Plantilla con los `${...}` reemplazados por un texto cualquiera."""
+    return json.loads(PLACEHOLDER.sub("x", TEMPLATE.read_text(encoding="utf-8")))
+
+
+def scopes(doc: dict) -> list[tuple[str, dict]]:
+    """Cada bloque `States` con su `StartAt`: el principal y los anidados."""
+    found = [(doc["StartAt"], doc["States"])]
+    for estado in doc["States"].values():
+        processor = estado.get("ItemProcessor")
+        if processor:
+            found += scopes(processor)
+    return found
+
+
+def destinos(estado: dict) -> list[str]:
+    """Nombres a los que apunta un estado."""
+    out = []
+    for key in ("Next", "Default"):
+        if isinstance(estado.get(key), str):
+            out.append(estado[key])
+    for item in estado.get("Catch") or []:
+        out.append(item["Next"])
+    for choice in estado.get("Choices") or []:
+        out += _destinos_choice(choice)
+    return out
+
+
+def _destinos_choice(choice: dict) -> list[str]:
+    out = []
+    if choice.get("Next"):
+        out.append(choice["Next"])
+    for item in choice.get("And") or []:
+        out += _destinos_choice(item)
+    for item in choice.get("Or") or []:
+        out += _destinos_choice(item)
+    return out
+
+
+def test_plantilla_carga():
+    doc = render()
+
+    assert doc["StartAt"] == "Corridas"
+    assert len(scopes(doc)) == 2
+    for start_at, block in scopes(doc):
+        assert start_at in block
+
+
+def test_destinos_existen():
+    for _, block in scopes(render()):
+        nombres = set(block)
+        for nombre, estado in block.items():
+            faltan = [destino for destino in destinos(estado) if destino not in nombres]
+            assert not faltan, f"{nombre} apunta a {faltan}"
+            if estado["Type"] not in ("Succeed", "Fail"):
+                assert destinos(estado) or estado.get("End"), f"{nombre} sin salida"
+
+
+def test_tres_ramas_desde_corridas():
+    estados = render()["States"]
+    ramas = {
+        "ResumenFallida": "FALLIDA",
+        "ResumenParcial": "PARCIAL",
+        "ResumenCompleta": "COMPLETA",
+    }
+
+    assert estados["Corridas"]["Next"] == "Estados"
+    assert estados["Estados"]["Next"] == "Banderas"
+    assert estados["Banderas"]["Next"] == "PorEstado"
+
+    choice = estados["PorEstado"]
+    assert choice["Type"] == "Choice"
+    assert choice["Default"] == "ResumenCompleta"
+    assert [
+        (c["Variable"], c["BooleanEquals"], c["Next"]) for c in choice["Choices"]
+    ] == [
+        ("$.banderas.exito", False, "ResumenFallida"),
+        ("$.banderas.fallo", True, "ResumenParcial"),
+    ]
+
+    for nombre, etiqueta in ramas.items():
+        estado = estados[nombre]
+        assert estado["Type"] == "Pass"
+        assert estado["Parameters"]["estado"] == etiqueta
+        assert estado["Parameters"]["campana.$"] == "$.campana"
+        assert estado["Parameters"]["corridas.$"] == "$.resultados"
+        assert estado["ResultPath"] == "$.resumen"
+        assert estado["Next"] == "EscribirResumen"
+
+    assert estados["EscribirResumen"]["Next"] == "SUCCEEDED"
+    assert estados["SUCCEEDED"]["Type"] == "Succeed"
+
+
+def test_estados_y_banderas():
+    estados = render()["States"]
+
+    assert estados["Estados"]["Parameters"] == {"estados.$": "$.resultados[*].estado"}
+    assert estados["Estados"]["ResultPath"] == "$.estados"
+    assert estados["Banderas"]["Parameters"] == {
+        "fallo.$": "States.ArrayContains($.estados, 'FAILED')",
+        "exito.$": "States.ArrayContains($.estados, 'SUCCEEDED')",
+    }
+    assert estados["Banderas"]["ResultPath"] == "$.banderas"
