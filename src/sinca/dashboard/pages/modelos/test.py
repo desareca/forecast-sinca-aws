@@ -16,7 +16,7 @@ from ....train import compare, config, metrics
 TITLE = "Test"
 RANGO = "completo"
 
-REAL_COLOR = "#111827"
+REAL_COLOR = "#6b7280"
 
 SERIE_LABEL = {
     serie: f"{estacion} {filters.POLLUTANT_LABELS.get(pollutant, pollutant)}"
@@ -66,10 +66,13 @@ def _horario(data: pd.DataFrame, serie: str) -> None:
         yaxis_title="Concentración (ug/m3)",
         legend_title_text="Modelo",
     )
-    fig.update_xaxes(rangeslider_visible=True)
+    fig.update_xaxes(
+        rangeslider_visible=True,
+        rangeslider=dict(bgcolor="#f3f4f6", bordercolor="#9ca3af", borderwidth=1),
+    )
     st.plotly_chart(fig, use_container_width=True)
     st.caption(
-        "Línea negra: valor real. Línea punteada: umbral del contaminante "
+        "Línea gris: valor real. Línea punteada: umbral del contaminante "
         "(concentración del ancla ICAP 100). Desliza la barra para acercar."
     )
 
