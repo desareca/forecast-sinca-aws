@@ -1,0 +1,399 @@
+"""Importa una campana de S3 a MLflow (design 12).
+
+`python scripts/import_run.py <campana> [--forzar]`:
+
+1. baja `training/<campana>/` a `data/training/<campana>/` (sin `_sagemaker/`
+   ni `model.tar.gz`);
+2. calcula `metricas.parquet` con `sinca.train.aggregate` y lo sube a S3: si
+   ya existe y es igual no escribe, y si difiere falla salvo `--forzar`
+   (sobrescribir es del operador);
+3. registra en MLflow el experimento de la campana, un run por serie y el run
+   `_campana` (idempotente por el tag `sinca.run_key`), y un run `FAILED` por
+   cada corrida fallida de `resumen.json`.
+
+Corre en el contenedor dev: lee S3 con las llaves de `sinca-local` y usa el
+`MLFLOW_TRACKING_URI` de `.env` (`http://mlflow:5000`).
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA_DIR = ROOT / "data"
+DEFAULT_BUCKET = "sinca-data"
+DEFAULT_MLFLOW = "http://mlflow:5000"
+
+CAMPAIGN_FILE = "campaign.json"
+SUMMARY_FILE = "resumen.json"
+PARAMS_FILE = "params.json"
+METRICS_FILE = "metrics.json"
+PREDICTIONS_FILE = "predictions.parquet"
+METRICAS_FILE = "metricas.parquet"
+
+RUN_KEY_TAG = "sinca.run_key"
+CAMPANA_RUN = "_campana"
+SKIP_PREFIXES = ("_sagemaker/",)
+SKIP_SUFFIXES = ("model.tar.gz",)
+PARAM_MAX = 500
+
+
+class ImportRunError(RuntimeError):
+    """Falla del import (campana inexistente, `metricas.parquet` distinto)."""
+
+
+# --- S3 ----------------------------------------------------------------------
+def default_store():
+    from sinca.ingest.store import Store
+
+    bucket = os.environ.get("DATA_BUCKET", DEFAULT_BUCKET)
+    return Store(f"s3://{bucket}")
+
+
+def fetch(store, campana: str, dest: Path) -> Path:
+    """Baja `training/<campana>/` sin `_sagemaker/` ni `model.tar.gz`."""
+    prefix = f"training/{campana}/"
+    keys = store.list(prefix)
+    if not keys:
+        raise ImportRunError(f"no existe {prefix} en el almacen")
+    dest = Path(dest)
+    for key in keys:
+        relative = key[len(prefix):]
+        if not relative or relative.startswith(SKIP_PREFIXES):
+            continue
+        if relative.endswith(SKIP_SUFFIXES):
+            continue
+        data = store.get(key)
+        if data is None:
+            continue
+        target = dest / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    return dest
+
+
+def read_json(path: Path, default=None):
+    path = Path(path)
+    if not path.is_file():
+        return default
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+# --- Carga -------------------------------------------------------------------
+def load_runs(campana: str, dest: Path, campaign_doc: dict):
+    """`RunData` de las corridas OK y los fallos declarados en `resumen.json`."""
+    from sinca.train import aggregate, config
+
+    summary = read_json(dest / SUMMARY_FILE, {}) or {}
+    estados = {item.get("run"): item for item in summary.get("corridas") or []}
+    runs: dict[str, aggregate.RunData] = {}
+    fallos: dict[str, dict] = {}
+    for item in config.campaign_runs(campaign_doc):
+        run = item.get("run")
+        info = estados.get(run) or {}
+        if info.get("estado") == "FAILED":
+            fallos[run] = info
+            continue
+        params = read_json(dest / run / PARAMS_FILE)
+        metrics_doc = read_json(dest / run / METRICS_FILE)
+        if params is None or metrics_doc is None:
+            continue
+        predictions_path = dest / run / PREDICTIONS_FILE
+        predictions = (
+            pd.read_parquet(predictions_path)
+            if predictions_path.is_file()
+            else None
+        )
+        runs[run] = aggregate.RunData(
+            metricas=metrics_doc,
+            pollutant=params.get("pollutant"),
+            predictions=predictions,
+        )
+    return runs, fallos
+
+
+def save_metricas(dest: Path, table: pd.DataFrame) -> Path:
+    path = Path(dest) / METRICAS_FILE
+    table.to_parquet(path, index=False)
+    return path
+
+
+def _same_table(stored: pd.DataFrame, table: pd.DataFrame) -> bool:
+    try:
+        left = stored.reset_index(drop=True)
+        right = table.reset_index(drop=True)[list(stored.columns)]
+        pd.testing.assert_frame_equal(left, right, check_dtype=False)
+        return True
+    except (AssertionError, KeyError):
+        return False
+
+
+def upload_metricas(store, campana: str, table: pd.DataFrame, forzar: bool = False) -> str:
+    """Sube `metricas.parquet` sin sobrescribir; devuelve el estado."""
+    key = f"training/{campana}/{METRICAS_FILE}"
+    existing = store.get(key)
+    if existing is None:
+        store.write_parquet(key, table)
+        return "escrito"
+    stored = pd.read_parquet(io.BytesIO(existing))
+    if _same_table(stored, table):
+        return "sin_cambios"
+    if not forzar:
+        raise ImportRunError(
+            f"{key} ya existe y difiere: revisa o usa --forzar (operador)"
+        )
+    store.write_parquet(key, table)
+    return "sobrescrito"
+
+
+# --- MLflow ------------------------------------------------------------------
+def default_client():
+    import mlflow
+
+    uri = os.environ.get("MLFLOW_TRACKING_URI", DEFAULT_MLFLOW)
+    mlflow.set_tracking_uri(uri)
+    return mlflow.tracking.MlflowClient(tracking_uri=uri)
+
+
+def _experiment_id(client, campana: str) -> str:
+    experiment = client.get_experiment_by_name(campana)
+    if experiment is None:
+        return client.create_experiment(campana)
+    return experiment.experiment_id
+
+
+def _exists(client, experiment_id: str, key: str) -> bool:
+    runs = client.search_runs(
+        [experiment_id],
+        filter_string=f"tags.`{RUN_KEY_TAG}` = '{key}'",
+        max_results=1,
+    )
+    return len(runs) > 0
+
+
+def _log_params(client, run_id: str, values: dict) -> None:
+    for name, value in values.items():
+        if value is None:
+            continue
+        if isinstance(value, (dict, list)):
+            value = json.dumps(value, ensure_ascii=False)
+        client.log_param(run_id, name, str(value)[:PARAM_MAX])
+
+
+def _run_params(params_doc: dict) -> dict:
+    """Params del run a partir de `params.json`."""
+    values = {
+        name: params_doc.get(name)
+        for name in ("campana", "serie", "estacion", "pollutant", "modelo", "image_tag", "sha")
+    }
+    if params_doc.get("particion"):
+        values["particion"] = params_doc["particion"]
+    for name, value in (params_doc.get("params") or {}).items():
+        values[f"param.{name}"] = value
+    return values
+
+
+def log_metricas(client, run_id: str, table: pd.DataFrame, prefix: str = "") -> int:
+    """Agregados como escalares y cada ventana como serie por paso."""
+    from sinca.train import partition
+
+    steps = {name: index for index, name in enumerate(partition.windows())}
+    logged = 0
+    for row in table.itertuples(index=False):
+        if row.valor is None or pd.isna(row.valor):
+            continue
+        ventana = str(row.ventana)
+        if ventana in steps:
+            client.log_metric(
+                run_id, f"{prefix}{row.tramo}.{row.metrica}", float(row.valor), step=steps[ventana]
+            )
+        else:
+            client.log_metric(
+                run_id, f"{prefix}{row.tramo}.{ventana}.{row.metrica}", float(row.valor)
+            )
+        logged += 1
+    return logged
+
+
+def _create_run(client, experiment_id: str, key: str, campana: str, name: str, tags=None) -> str:
+    run = client.create_run(
+        experiment_id,
+        run_name=name,
+        tags={RUN_KEY_TAG: key, "campana": campana, **(tags or {})},
+    )
+    return run.info.run_id
+
+
+def register(
+    campana: str,
+    dest: Path,
+    campaign_doc: dict,
+    aggregation,
+    fallos: dict,
+    client,
+    metricas_path: Path | None,
+) -> dict:
+    """Registra los runs de la campana; repetir el import no duplica."""
+    from sinca.train import aggregate, config
+
+    experiment_id = _experiment_id(client, campana)
+    table = aggregation.tabla
+    creados: list[str] = []
+    omitidos: list[str] = []
+
+    for item in config.campaign_runs(campaign_doc):
+        run = item.get("run")
+        key = f"{campana}/{run}"
+        if _exists(client, experiment_id, key):
+            omitidos.append(run)
+            continue
+        if run in fallos:
+            info = fallos[run]
+            run_id = _create_run(
+                client,
+                experiment_id,
+                key,
+                campana,
+                run,
+                tags={
+                    "serie": run,
+                    "modelo": str(item.get("modelo") or ""),
+                    "error": str(info.get("error") or ""),
+                    "causa": str(info.get("causa") or ""),
+                },
+            )
+            client.set_terminated(run_id, "FAILED")
+            creados.append(run)
+            continue
+
+        params_doc = read_json(dest / run / PARAMS_FILE) or {}
+        run_id = _create_run(
+            client,
+            experiment_id,
+            key,
+            campana,
+            run,
+            tags={
+                "serie": run,
+                "modelo": str(params_doc.get("modelo") or item.get("modelo") or ""),
+                "sha": str(params_doc.get("sha") or ""),
+            },
+        )
+        _log_params(client, run_id, _run_params(params_doc))
+        log_metricas(client, run_id, table[table["serie"] == run])
+        if metricas_path is not None:
+            client.log_artifact(run_id, str(metricas_path))
+        client.set_terminated(run_id, "FINISHED")
+        creados.append(run)
+
+    key = f"{campana}/{CAMPANA_RUN}"
+    if _exists(client, experiment_id, key):
+        omitidos.append(CAMPANA_RUN)
+    else:
+        tags = {"modelo": str(campaign_doc.get("modelo") or "")}
+        if aggregation.incompleta:
+            tags["incompleta"] = aggregation.incompleta
+        if aggregation.sin_icap:
+            tags["sin_icap"] = aggregation.sin_icap
+        run_id = _create_run(client, experiment_id, key, campana, CAMPANA_RUN, tags=tags)
+        _log_params(
+            client,
+            run_id,
+            {
+                "campana": campana,
+                "modelo": campaign_doc.get("modelo"),
+                "image_tag": campaign_doc.get("image_tag"),
+                "sha": campaign_doc.get("sha"),
+                "series": len(config.campaign_runs(campaign_doc)),
+                "fallos": len(fallos),
+            },
+        )
+        log_metricas(
+            client, run_id, table[table["serie"] == aggregate.CAMPANA_SERIES], prefix="campana."
+        )
+        log_metricas(
+            client, run_id, table[table["serie"] == aggregate.ICAP_SERIES], prefix="icap_zona."
+        )
+        if metricas_path is not None:
+            client.log_artifact(run_id, str(metricas_path))
+        client.set_terminated(run_id, "FINISHED")
+        creados.append(CAMPANA_RUN)
+
+    return {"runs_creados": creados, "runs_omitidos": omitidos}
+
+
+# --- Import ------------------------------------------------------------------
+def import_campaign(
+    campana: str,
+    store=None,
+    dest: Path | None = None,
+    client=None,
+    forzar: bool = False,
+) -> dict:
+    """Baja, agrega, sube y registra la campana (pasos del design 12)."""
+    from sinca.train import aggregate
+
+    store = store or default_store()
+    dest = Path(dest) if dest else DATA_DIR / "training" / campana
+    fetch(store, campana, dest)
+
+    campaign_doc = read_json(dest / CAMPAIGN_FILE)
+    if not campaign_doc:
+        raise ImportRunError(f"falta {CAMPAIGN_FILE} en {dest}")
+
+    runs, fallos = load_runs(campana, dest, campaign_doc)
+    aggregation = aggregate.build(campana, runs)
+    metricas_path = save_metricas(dest, aggregation.tabla)
+    estado_s3 = upload_metricas(store, campana, aggregation.tabla, forzar=forzar)
+
+    client = client or default_client()
+    registro = register(
+        campana, dest, campaign_doc, aggregation, fallos, client, metricas_path
+    )
+    return {
+        "campana": campana,
+        "destino": str(dest),
+        "filas": int(len(aggregation.tabla)),
+        "incompleta": aggregation.incompleta,
+        "sin_icap": aggregation.sin_icap,
+        "s3": estado_s3,
+        **registro,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Importa una campana a MLflow.")
+    parser.add_argument("campana", help="id de la campana")
+    parser.add_argument(
+        "--forzar",
+        action="store_true",
+        help="sobrescribe metricas.parquet en S3 si difiere (operador)",
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        result = import_campaign(args.campana, forzar=args.forzar)
+    except Exception as exc:  # noqa: BLE001 - reporta y sale 1
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"campana {result['campana']}: {result['filas']} filas en {METRICAS_FILE} ({result['s3']})")
+    print(
+        f"MLflow: {len(result['runs_creados'])} runs nuevos, "
+        f"{len(result['runs_omitidos'])} omitidos"
+    )
+    if result["incompleta"]:
+        print(f"incompleta: {result['incompleta']}")
+    if result["sin_icap"]:
+        print(f"sin_icap: {result['sin_icap']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

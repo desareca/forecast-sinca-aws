@@ -1,0 +1,196 @@
+"""Tests de `scripts/import_run.py` con un Store local y MLflow en carpeta temporal."""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import pandas as pd
+import pytest
+from mlflow.tracking import MlflowClient
+
+from sinca.ingest.store import Store
+from sinca.train.config import ALL_SERIES
+
+ROOT = Path(__file__).resolve().parents[1]
+TZ = "America/Santiago"
+CAMPANA = "persistencia-20260101-0000"
+FAILED = "pm10-plc2"
+
+
+def _load_script():
+    path = ROOT / "scripts" / "import_run.py"
+    spec = importlib.util.spec_from_file_location("import_run", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _metric_rows(index: int) -> list[dict]:
+    return [
+        {"ventana": "2023-01", "tramo": "valid", "metrica": "rmse_pond", "valor": 10.0 + index, "n": 5},
+        {"ventana": "2023-02", "tramo": "valid", "metrica": "rmse_pond", "valor": 12.0 + index, "n": 5},
+        {"ventana": "test", "tramo": "test", "metrica": "rmse_pond", "valor": 30.0 + index, "n": 5},
+        {"ventana": "test", "tramo": "ref", "metrica": "rmse_pond", "valor": 31.0 + index, "n": 5},
+    ]
+
+
+def _write_campaign(store: Store, series=ALL_SERIES, fallos=()):
+    store.write_json(
+        f"training/{CAMPANA}/campaign.json",
+        {
+            "campana": CAMPANA,
+            "modelo": "persistencia",
+            "params": {},
+            "series": "todas" if list(series) == list(ALL_SERIES) else list(series),
+            "image_tag": "abc123def456",
+            "sha": "abc123def456",
+        },
+    )
+    for index, serie in enumerate(series):
+        pollutant = "pm25" if serie.startswith("pm25") else "pm10"
+        store.write_json(
+            f"training/{CAMPANA}/{serie}/params.json",
+            {
+                "campana": CAMPANA,
+                "serie": serie,
+                "estacion": "Nielol",
+                "pollutant": pollutant,
+                "modelo": "persistencia",
+                "params": {},
+                "image_tag": "abc123def456",
+                "sha": "abc123def456",
+                "particion": {"origen": "campana", "filas": 75},
+            },
+        )
+        store.write_json(
+            f"training/{CAMPANA}/{serie}/metrics.json",
+            {"campana": CAMPANA, "serie": serie, "metricas": _metric_rows(index)},
+        )
+        stamp = pd.Timestamp("2026-02-10 23:00", tz=TZ)
+        store.write_parquet(
+            f"training/{CAMPANA}/{serie}/predictions.parquet",
+            pd.DataFrame(
+                {
+                    "ventana": ["test"],
+                    "tramo": ["test"],
+                    "timestamp": [stamp],
+                    "y_true": [200.0],
+                    "y_pred": [200.0],
+                }
+            ),
+        )
+        store.put(f"training/{CAMPANA}/{serie}/model.tar.gz", b"modelo")
+
+    store.put(f"training/{CAMPANA}/_sagemaker/job/output/model.tar.gz", b"modelo")
+    store.write_json(
+        f"training/{CAMPANA}/resumen.json",
+        {
+            "campana": CAMPANA,
+            "corridas": [
+                {
+                    "run": serie,
+                    "estado": "FAILED" if serie in fallos else "SUCCEEDED",
+                    "job": f"sinca-{CAMPANA}-{serie}",
+                    "error": "ValidationException" if serie in fallos else None,
+                    "causa": "campo 'modelo': 'inexistente' no existe" if serie in fallos else None,
+                }
+                for serie in series
+            ],
+        },
+    )
+
+
+def _client(tmp_path) -> MlflowClient:
+    return MlflowClient(tracking_uri=(tmp_path / "mlruns").as_uri())
+
+
+def _runs(client, campana=CAMPANA):
+    experiment = client.get_experiment_by_name(campana)
+    return client.search_runs([experiment.experiment_id])
+
+
+def test_import_completo_e_idempotente(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_campaign(store)
+    dest = tmp_path / "local" / CAMPANA
+    client = _client(tmp_path)
+
+    first = script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+
+    assert first["s3"] == "escrito"
+    assert len(first["runs_creados"]) == 7
+    assert (dest / script.METRICAS_FILE).is_file()
+    assert not (dest / "_sagemaker").exists()
+    assert not (dest / "pm25-plc2" / "model.tar.gz").exists()
+
+    runs = _runs(client)
+    assert len(runs) == 7
+    tags = {run.data.tags["sinca.run_key"] for run in runs}
+    assert tags == {f"{CAMPANA}/{serie}" for serie in ALL_SERIES} | {f"{CAMPANA}/_campana"}
+    metricas = pd.read_parquet(dest / script.METRICAS_FILE)
+    assert set(metricas["serie"]) >= {"pm25-plc2", "_campana", "icap_zona"}
+
+    second = script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+
+    assert second["runs_creados"] == []
+    assert len(second["runs_omitidos"]) == 7
+    assert second["s3"] == "sin_cambios"
+    assert len(_runs(client)) == 7
+
+
+def test_corrida_fallida_queda_como_run_failed(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    series = ["pm25-plc2", FAILED]
+    _write_campaign(store, series=series, fallos={FAILED})
+    client = _client(tmp_path)
+
+    result = script.import_campaign(
+        CAMPANA, store=store, dest=tmp_path / "local" / CAMPANA, client=client
+    )
+
+    assert len(result["runs_creados"]) == 3
+    runs = {run.data.tags["sinca.run_key"]: run for run in _runs(client)}
+    failed = runs[f"{CAMPANA}/{FAILED}"]
+    assert failed.info.status == "FAILED"
+    assert failed.data.tags["error"] == "ValidationException"
+    assert "inexistente" in failed.data.tags["causa"]
+
+    campana_run = runs[f"{CAMPANA}/_campana"]
+    assert FAILED in campana_run.data.tags["incompleta"]
+    assert not [run for run in runs if run.startswith(f"{CAMPANA}/icap_zona")]
+
+
+def test_metricas_distintas_fallan_sin_forzar(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    table = pd.DataFrame(
+        {
+            "campana": [CAMPANA],
+            "serie": ["pm25-plc2"],
+            "ventana": ["test"],
+            "tramo": ["test"],
+            "metrica": ["rmse"],
+            "valor": [1.0],
+            "n": [5],
+        }
+    )
+    store.write_parquet(f"training/{CAMPANA}/{script.METRICAS_FILE}", table)
+    other = table.assign(valor=[2.0])
+
+    with pytest.raises(script.ImportRunError, match="forzar"):
+        script.upload_metricas(store, CAMPANA, other)
+
+    assert script.upload_metricas(store, CAMPANA, table) == "sin_cambios"
+    assert script.upload_metricas(store, CAMPANA, other, forzar=True) == "sobrescrito"
+    stored = store.read_parquet(f"training/{CAMPANA}/{script.METRICAS_FILE}")
+    assert stored["valor"].iloc[0] == 2.0
+
+
+def test_campana_sin_objetos_falla(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+
+    with pytest.raises(script.ImportRunError, match="no existe"):
+        script.fetch(store, "no-existe-20260101-0000", tmp_path / "local")
