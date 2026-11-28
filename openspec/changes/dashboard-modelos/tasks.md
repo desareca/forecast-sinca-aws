@@ -24,7 +24,7 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 
 - [x] 3.1 Crear `dashboard/calc/windows.py`: serie por ventana (serie o promedio, métrica), banda GEC (`sinca.features.build`) y las 5 ventanas de mayor error (sesgo por valor absoluto). Tests con errores conocidos y orden.
 - [x] 3.2 Crear la página Ventanas: línea por modelo en las 36 ventanas valid con banda GEC, filtros de serie (+ promedio) y métrica, y tabla de las 5 ventanas de mayor error.
-- [ ] 3.3 Crear `dashboard/calc/test_series.py`: real vs predicho horario por serie y modelo, umbral del contaminante, y `rmse_pond` por mes del test con `sinca.train.metrics`. Tests: un valor por mes y modelo; coincide con `metrics` sobre las mismas filas.
+- [x] 3.3 Crear `dashboard/calc/test_series.py`: real vs predicho horario por serie y modelo, umbral del contaminante, y `rmse_pond` por mes del test con `sinca.train.metrics`. Tests: un valor por mes y modelo; coincide con `metrics` sobre las mismas filas.
 - [ ] 3.4 Crear la página Test: real vs predicho horario (`scattergl`, rangeslider/barra de rango, línea de umbral), filtro de serie, y barras de error por mes y modelo. `make test` en verde.
 
 > Traspaso:

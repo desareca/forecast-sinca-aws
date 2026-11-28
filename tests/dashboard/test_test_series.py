@@ -1,0 +1,88 @@
+"""Tests de `dashboard/calc/test_series.py` (design 5)."""
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+import streamlit as st
+
+from sinca.dashboard import models
+from sinca.dashboard.calc import test_series
+from sinca.ingest.config import TIMEZONE
+from sinca.train import config, metrics
+
+
+@pytest.fixture(autouse=True)
+def cache_limpia():
+    st.cache_data.clear()
+    yield
+    st.cache_data.clear()
+
+
+def _frame(campana: str, filas) -> pd.DataFrame:
+    rows = [
+        {
+            "serie": config.ALL_SERIES[0],
+            "ventana": "test",
+            "tramo": tramo,
+            "timestamp": pd.Timestamp(stamp, tz=TIMEZONE),
+            "y_true": real,
+            "y_pred": pred,
+        }
+        for tramo, stamp, real, pred in filas
+    ]
+    return pd.DataFrame(rows)
+
+
+def test_hourly_filtra_la_serie_y_el_test():
+    por_campana = {
+        "a": _frame(
+            "a",
+            [
+                ("valid", "2026-02-01 00:00", 10.0, 11.0),
+                ("test", "2026-02-02 00:00", 20.0, 22.0),
+                ("test", "2026-02-01 00:00", 30.0, 33.0),
+            ],
+        )
+    }
+
+    out = test_series.hourly(por_campana, config.ALL_SERIES[0])
+
+    assert list(out.columns) == list(test_series.HOURLY_COLUMNS)
+    assert list(out["timestamp"]) == [
+        pd.Timestamp("2026-02-01 00:00", tz=TIMEZONE),
+        pd.Timestamp("2026-02-02 00:00", tz=TIMEZONE),
+    ]
+
+
+def test_monthly_error_un_valor_por_mes_y_modelo(datos_sinteticos):
+    campanas = tuple(datos_sinteticos["training"]["baseline"])
+    predicciones = models.load_predictions(campanas, "todas")
+    serie = config.ALL_SERIES[0]
+
+    out = test_series.monthly_error(predicciones.por_campana, serie)
+
+    assert not out.empty
+    assert set(out["campana"].unique()) == set(campanas)
+    assert out.duplicated(["campana", "mes"]).sum() == 0
+    assert {"2026-02", "2026-08"} <= set(out["mes"])
+
+
+def test_monthly_error_coincide_con_metrics(datos_sinteticos):
+    campanas = tuple(datos_sinteticos["training"]["baseline"])
+    predicciones = models.load_predictions(campanas, "todas")
+    serie = config.ALL_SERIES[0]
+    pollutant = config.SERIES[serie][1]
+
+    out = test_series.monthly_error(predicciones.por_campana, serie)
+    horas = test_series.hourly(predicciones.por_campana, serie)
+    horas["mes"] = (
+        pd.DatetimeIndex(horas["timestamp"]).tz_convert(TIMEZONE).strftime("%Y-%m")
+    )
+
+    for row in out.itertuples(index=False):
+        block = horas[(horas["campana"] == row.campana) & (horas["mes"] == row.mes)]
+        value, n = metrics.evaluate(block["y_true"], block["y_pred"], pollutant)[
+            test_series.METRICA
+        ]
+        assert row.valor == pytest.approx(value)
+        assert row.n == n
