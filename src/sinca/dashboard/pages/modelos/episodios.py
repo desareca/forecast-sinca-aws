@@ -55,17 +55,20 @@ def _kpis(out: pd.DataFrame) -> None:
 
 ALTO_BASE = 60
 ALTO_POR_MODELO = 24
-ALTO_BASE_LEYENDA = 50
-ALTO_POR_ESTADO = 22
+ALTO_BASE_LEYENDA = 20
+ALTO_POR_FILA = 30
 
 
 def _alto(data: pd.DataFrame) -> int:
-    """La regla por modelo, pero nunca menos que el alto de la leyenda."""
+    """La regla por modelo, pero nunca menos que el alto de la leyenda.
+
+    La leyenda lleva una fila por estado más la del título "Estado".
+    """
     modelos = int(data["campana"].nunique())
-    estados = int(data["estado"].nunique())
+    filas = int(data["estado"].nunique()) + 1
     return max(
         ALTO_BASE + ALTO_POR_MODELO * modelos,
-        ALTO_BASE_LEYENDA + ALTO_POR_ESTADO * estados,
+        ALTO_BASE_LEYENDA + ALTO_POR_FILA * filas,
     )
 
 
