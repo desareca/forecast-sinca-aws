@@ -1,0 +1,275 @@
+"""Tests de `sinca.train.compare` y del script de comparacion (design 6)."""
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from sinca.train import aggregate, compare, metrics, partition as partitions
+from sinca.train.config import ALL_SERIES
+
+ROOT = Path(__file__).resolve().parents[2]
+TZ = "America/Santiago"
+
+# (ventana, tramo, timestamp, y_true, y_pred)
+BASE_ROWS: list[tuple[str, str, str, float, float]] = [
+    ("2023-01", "valid", "2023-01-10 00:00", 10.0, 12.0),
+    ("2023-01", "valid", "2023-01-10 01:00", 10.0, 8.0),
+    ("2023-02", "valid", "2023-02-10 00:00", 10.0, 10.0),
+    ("2023-02", "valid", "2023-02-10 01:00", 10.0, 10.0),
+    ("test", "test", "2026-02-10 00:00", 20.0, 25.0),
+    ("test", "test", "2026-08-10 00:00", 40.0, 30.0),
+]
+HOUR = 2  # indice de la columna timestamp en BASE_ROWS
+
+
+def _frame(rows=BASE_ROWS) -> pd.DataFrame:
+    frame = pd.DataFrame(rows, columns=["ventana", "tramo", "timestamp", "y_true", "y_pred"])
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"]).dt.tz_localize(TZ)
+    return frame
+
+
+def _metrics_doc(nombre: str, serie: str, frame: pd.DataFrame, pollutant: str) -> dict:
+    """`metrics.json` como lo escribe el runner: una fila por tramo de la tabla."""
+    rows: list[dict] = []
+    for item in partitions.partition_table().itertuples(index=False):
+        mask = (frame["timestamp"] >= item.ini) & (frame["timestamp"] <= item.fin)
+        values = metrics.evaluate(
+            frame.loc[mask, "y_true"], frame.loc[mask, "y_pred"], pollutant
+        )
+        for name, (value, n) in values.items():
+            rows.append(
+                {
+                    "ventana": item.ventana,
+                    "tramo": item.tramo,
+                    "metrica": name,
+                    "valor": None if pd.isna(value) else float(value),
+                    "n": int(n),
+                }
+            )
+    return {"campana": nombre, "serie": serie, "modelo": "persistencia", "metricas": rows}
+
+
+def _write_campaign(root: Path, nombre: str, frames: dict[str, pd.DataFrame]) -> Path:
+    """Campana importada: campaign.json, por run params/predictions y metricas.parquet."""
+    folder = Path(root) / nombre
+    folder.mkdir(parents=True)
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {"campana": nombre, "modelo": "persistencia", "params": {}, "series": "todas"}
+        ),
+        encoding="utf-8",
+    )
+    runs: dict[str, aggregate.RunData] = {}
+    for serie, frame in frames.items():
+        pollutant = "pm25" if serie.startswith("pm25") else "pm10"
+        run = folder / serie
+        run.mkdir()
+        frame[["ventana", "tramo", "timestamp", "y_true", "y_pred"]].to_parquet(
+            run / "predictions.parquet", index=False
+        )
+        (run / "params.json").write_text(
+            json.dumps(
+                {
+                    "campana": nombre,
+                    "serie": serie,
+                    "pollutant": pollutant,
+                    "modelo": "persistencia",
+                    "params": {},
+                }
+            ),
+            encoding="utf-8",
+        )
+        runs[serie] = aggregate.RunData(
+            metricas=_metrics_doc(nombre, serie, frame, pollutant),
+            pollutant=pollutant,
+            predictions=frame,
+        )
+    aggregate.build(nombre, runs).tabla.to_parquet(folder / "metricas.parquet", index=False)
+    return folder
+
+
+def _frames(drop=()) -> dict[str, pd.DataFrame]:
+    rows = [row for row in BASE_ROWS if row[HOUR] not in drop]
+    return {serie: _frame(rows) for serie in ALL_SERIES}
+
+
+def _get(table: pd.DataFrame, serie, ventana, tramo, metrica, base=compare.TODAS):
+    rows = table[
+        (table["base"] == base)
+        & (table["serie"] == serie)
+        & (table["ventana"] == ventana)
+        & (table["tramo"] == tramo)
+        & (table["metrica"] == metrica)
+    ]
+    return rows.iloc[0] if len(rows) else None
+
+
+def _load_script():
+    path = ROOT / "scripts" / "compare.py"
+    spec = importlib.util.spec_from_file_location("compare_script", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# --- Horas comunes -----------------------------------------------------------
+def test_hora_que_falta_en_una_campana_queda_fuera_de_las_comunes(tmp_path):
+    _write_campaign(tmp_path, "cmp-a", _frames())
+    _write_campaign(tmp_path, "cmp-b", _frames(drop=("2023-01-10 01:00",)))
+
+    comparison = compare.build(["cmp-a", "cmp-b"], data_dir=tmp_path, nombre="prueba")
+    table = comparison.tabla
+
+    todas = _get(table, "pm25-plc2", "2023-01", "valid", "rmse")
+    comunes = _get(table, "pm25-plc2", "2023-01", "valid", "rmse", base=compare.COMUNES)
+    assert todas["n"] == 2
+    assert comunes["n"] == 1
+    assert comunes["valor"] == pytest.approx(2.0)
+    # 6 series x 5 filas: la hora que pierde la campana b no es comun.
+    assert comparison.comunes == 30
+
+
+def test_y_true_distinto_en_hora_comun_falla(tmp_path):
+    _write_campaign(tmp_path, "cmp-a", _frames())
+    changed = list(BASE_ROWS)
+    changed[0] = (*changed[0][:3], 11.0, changed[0][4])
+    _write_campaign(tmp_path, "cmp-b", {serie: _frame(changed) for serie in ALL_SERIES})
+
+    with pytest.raises(compare.CompareError, match="y_true"):
+        compare.build(["cmp-a", "cmp-b"], data_dir=tmp_path, nombre="prueba")
+
+
+def test_icap_zona_usa_solo_las_horas_comunes(tmp_path):
+    _write_campaign(tmp_path, "cmp-a", _frames())
+    _write_campaign(tmp_path, "cmp-b", _frames(drop=("2026-02-10 00:00",)))
+
+    table = compare.build(["cmp-a", "cmp-b"], data_dir=tmp_path, nombre="prueba").tabla
+
+    todas = _get(table, aggregate.ICAP_SERIES, "test", "test", "rmse")
+    comunes = _get(
+        table, aggregate.ICAP_SERIES, "test", "test", "rmse", base=compare.COMUNES
+    )
+    assert todas["n"] == 2
+    assert comunes["n"] == 1
+
+
+# --- Metricas ----------------------------------------------------------------
+def test_metricas_por_serie_y_base(tmp_path):
+    for nombre in ("cmp-a", "cmp-b"):
+        _write_campaign(tmp_path, nombre, _frames())
+
+    table = compare.build(["cmp-a", "cmp-b"], data_dir=tmp_path, nombre="prueba").tabla
+
+    media = _get(table, "pm25-plc2", "media", "valid", "rmse")
+    assert media["valor"] == pytest.approx(1.0) and media["n"] == 2
+    assert _get(table, "pm25-plc2", "media", "valid", "mae")["valor"] == pytest.approx(1.0)
+    assert _get(table, "pm25-plc2", "media", "valid", "sesgo")["valor"] == pytest.approx(0.0)
+    # Sin picos: no hay media de picos.
+    assert _get(table, "pm25-plc2", "media", "valid", "rmse_picos") is None
+
+    test = _get(table, "pm25-plc2", "test", "test", "rmse")
+    assert test["valor"] == pytest.approx(np.sqrt(62.5))
+    assert _get(table, "pm25-plc2", "test", "test", "sesgo")["valor"] == pytest.approx(-2.5)
+    ref = _get(table, "pm25-plc2", "test", "ref", "rmse")
+    assert ref["valor"] == pytest.approx(10.0) and ref["n"] == 1
+    assert _get(table, "pm25-plc2", "test", "ref", "sesgo")["valor"] == pytest.approx(-10.0)
+
+    promedio = _get(table, aggregate.CAMPANA_SERIES, "media", "valid", "rmse")
+    assert promedio["valor"] == pytest.approx(1.0) and promedio["n"] == 2
+    promedio_test = _get(table, aggregate.CAMPANA_SERIES, "media", "test", "rmse")
+    assert promedio_test["valor"] == pytest.approx(np.sqrt(62.5))
+    assert promedio_test["n"] == 6
+
+
+def test_valid_ignora_ventanas_sin_filas_comunes(tmp_path):
+    """Una ventana sin filas comunes no entra en la media de `valid`."""
+    _write_campaign(tmp_path, "cmp-a", _frames())
+    _write_campaign(
+        tmp_path,
+        "cmp-b",
+        _frames(drop=("2023-02-10 00:00", "2023-02-10 01:00")),
+    )
+
+    table = compare.build(["cmp-a", "cmp-b"], data_dir=tmp_path, nombre="prueba").tabla
+
+    media = _get(table, "pm25-plc2", "media", "valid", "rmse", base=compare.COMUNES)
+    assert media["valor"] == pytest.approx(2.0) and media["n"] == 1
+
+
+# --- Consistencia con metricas.parquet ---------------------------------------
+def test_chequeo_contra_metricas_parquet_pasa(tmp_path):
+    for nombre in ("cmp-a", "cmp-b"):
+        _write_campaign(tmp_path, nombre, _frames())
+
+    comparison = compare.build(["cmp-a", "cmp-b"], data_dir=tmp_path, nombre="prueba")
+    assert not comparison.tabla.empty
+
+
+def test_chequeo_que_difiere_nombra_campana_serie_y_metrica(tmp_path):
+    for nombre in ("cmp-a", "cmp-b"):
+        _write_campaign(tmp_path, nombre, _frames())
+
+    path = tmp_path / "cmp-a" / "metricas.parquet"
+    table = pd.read_parquet(path)
+    mask = (
+        (table["serie"] == "pm25-plc2")
+        & (table["ventana"] == "media")
+        & (table["tramo"] == "valid")
+        & (table["metrica"] == "rmse_pond")
+    )
+    table.loc[mask, "valor"] = 99.0
+    table.to_parquet(path, index=False)
+
+    with pytest.raises(compare.CompareError, match="cmp-a.*pm25-plc2.*rmse_pond"):
+        compare.build(["cmp-a", "cmp-b"], data_dir=tmp_path, nombre="prueba")
+
+
+# --- Script ------------------------------------------------------------------
+def test_script_escribe_md_y_parquet(tmp_path):
+    for nombre, offset in (("cmp-a", 0.0), ("cmp-b", 1.0), ("cmp-c", -1.0)):
+        rows = [(*row[:4], row[4] + offset) for row in BASE_ROWS]
+        _write_campaign(tmp_path, nombre, {serie: _frame(rows) for serie in ALL_SERIES})
+
+    out = tmp_path / "comparacion"
+    code = _load_script().main(
+        [
+            "cmp-a",
+            "cmp-b",
+            "cmp-c",
+            "--nombre",
+            "prueba",
+            "--data",
+            str(tmp_path),
+            "--out",
+            str(out),
+        ]
+    )
+    assert code == 0
+
+    markdown = (out / "prueba.md").read_text(encoding="utf-8")
+    assert "## rmse_pond" in markdown
+    assert "## ICAP_zona" in markdown
+    assert "| cmp-a valid | cmp-a test | cmp-a ref |" in markdown
+    for serie in ALL_SERIES:
+        assert f"| {serie} |" in markdown
+    assert "| promedio |" in markdown
+
+    table = pd.read_parquet(out / "prueba.parquet")
+    assert list(table.columns) == list(compare.COLUMNS)
+    assert set(table["campana"]) == {"cmp-a", "cmp-b", "cmp-c"}
+    assert set(table["base"]) == {compare.TODAS, compare.COMUNES}
+    assert set(table["serie"]) >= {*ALL_SERIES, aggregate.CAMPANA_SERIES, aggregate.ICAP_SERIES}
+
+
+def test_script_falla_con_una_sola_campana(tmp_path):
+    _write_campaign(tmp_path, "cmp-a", _frames())
+
+    code = _load_script().main(
+        ["cmp-a", "--nombre", "prueba", "--data", str(tmp_path), "--out", str(tmp_path)]
+    )
+    assert code == 1
