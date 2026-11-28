@@ -13,12 +13,12 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 
 ## Tramo 2 — Resumen
 
-- [ ] 2.1 Crear `dashboard/calc/model_summary.py` (design 5): sd de valid por serie y métrica desde las ventanas (`ddof=1`), fila promedio "x (k/6)" con su sd, diferencia contra la persistencia y mejor por fila y tramo (sesgo: más cerca de 0). Tests: sd conocida, promedio de picos con 4 de 6 series, mejor en sesgo con -3 / +1 / +8.
-- [ ] 2.2 Crear la página Resumen: tarjeta por campaña (estado, `rmse_pond` de test, diferencia contra persistencia y valid) y tabla de `rmse_pond` (6 series y promedio; por modelo, valid media ± sd y test) con el mejor resaltado.
-- [ ] 2.3 Agregar a Resumen la grilla de `rmse`, `mae`, `sesgo`, `rmse_picos` y `sesgo_picos` y el bloque `icap_zona` (rmse, recall y precisión; sin `ref`).
-- [ ] 2.4 Test contra los datos reales (se salta si falta `data/training/`): `rmse_pond` promedio en comunes, valid 18.46 / 19.41 / 19.28 y test 25.11 / 23.58 / 23.26. El mismo flujo se prueba con el fixture sintético. `make test` en verde.
+- [x] 2.1 Crear `dashboard/calc/model_summary.py` (design 5): sd de valid por serie y métrica desde las ventanas (`ddof=1`), fila promedio "x (k/6)" con su sd, diferencia contra la persistencia y mejor por fila y tramo (sesgo: más cerca de 0). Tests: sd conocida, promedio de picos con 4 de 6 series, mejor en sesgo con -3 / +1 / +8.
+- [x] 2.2 Crear la página Resumen: tarjeta por campaña (estado, `rmse_pond` de test, diferencia contra persistencia y valid) y tabla de `rmse_pond` (6 series y promedio; por modelo, valid media ± sd y test) con el mejor resaltado.
+- [x] 2.3 Agregar a Resumen la grilla de `rmse`, `mae`, `sesgo`, `rmse_picos` y `sesgo_picos` y el bloque `icap_zona` (rmse, recall y precisión; sin `ref`).
+- [x] 2.4 Test contra los datos reales (se salta si falta `data/training/`): `rmse_pond` promedio en comunes, valid 18.46 / 19.41 / 19.28 y test 25.11 / 23.58 / 23.26. El mismo flujo se prueba con el fixture sintético. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 2 hecho (2.1-2.4): `calc/model_summary.py` (media y sd ddof=1, promedio "x (k/6)", mejor por fila y `icap_zona`) y la página Resumen con tarjetas, tabla de `rmse_pond`, grilla de 5 métricas y bloque ICAP. Comunes con datos reales igual a `baseline.md` (valid 18.46/19.41/19.28, test 25.11/23.58/23.26); `pytest -q`: 332 passed. Sigue el Tramo 3 (Ventanas y Test).
 
 ## Tramo 3 — Ventanas y Test
 
@@ -57,3 +57,5 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 ## Notas de implementación
 
 - HALLAZGO: `resumen.json` está doble codificado (un string JSON que contiene el JSON) y las campañas previas a 007 no traen `estado`. El dashboard lo decodifica y deriva el estado; no se corrige el origen en este change.
+- La sd de valid que muestra Resumen es la dispersión entre las 36 ventanas (no la incertidumbre de la media), y es grande con datos reales: 15-18 en `rmse_pond` porque el error de invierno (jun-ago) triplica al de verano.
+- 2.2 y 2.3 comparten un solo commit: son el mismo archivo de página.
