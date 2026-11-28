@@ -28,7 +28,7 @@
 
 ## Tramo 4 - Estado en AWS (COMPLETA, PARCIAL y FALLIDA)
 
-- [ ] 4.1 [OPERADOR] Aplicar la state machine. Confirmar al terminar:
+- [x] 4.1 [OPERADOR] Aplicar la state machine. Confirmar al terminar:
   ```powershell
   cd infra; terraform apply
   ```

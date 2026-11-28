@@ -177,65 +177,18 @@
     },
     "Estados": {
       "Type": "Pass",
-      "Parameters": {
-        "estados.$": "$.resultados[*].estado"
-      },
-      "ResultPath": "$.estados",
-      "Next": "Banderas"
-    },
-    "Banderas": {
-      "Type": "Pass",
-      "Parameters": {
-        "fallo.$": "States.ArrayContains($.estados, 'FAILED')",
-        "exito.$": "States.ArrayContains($.estados, 'SUCCEEDED')"
-      },
-      "ResultPath": "$.banderas",
-      "Next": "PorEstado"
-    },
-    "PorEstado": {
-      "Type": "Choice",
-      "Choices": [
-        {
-          "Variable": "$.banderas.exito",
-          "BooleanEquals": false,
-          "Next": "ResumenFallida"
-        },
-        {
-          "Variable": "$.banderas.fallo",
-          "BooleanEquals": true,
-          "Next": "ResumenParcial"
+      "QueryLanguage": "JSONata",
+      "Output": {
+        "campana": "{% $states.input.campana %}",
+        "image_tag": "{% $states.input.image_tag %}",
+        "corridas": "{% $states.input.corridas %}",
+        "resultados": "{% $states.input.resultados %}",
+        "resumen": {
+          "campana": "{% $states.input.campana %}",
+          "estado": "{% ($r := $states.input.resultados; $f := $count($r[estado = 'FAILED']); $n := $count($r); $f = $n ? 'FALLIDA' : $f > 0 ? 'PARCIAL' : 'COMPLETA') %}",
+          "corridas": "{% $states.input.resultados %}"
         }
-      ],
-      "Default": "ResumenCompleta"
-    },
-    "ResumenFallida": {
-      "Type": "Pass",
-      "Parameters": {
-        "campana.$": "$.campana",
-        "estado": "FALLIDA",
-        "corridas.$": "$.resultados"
       },
-      "ResultPath": "$.resumen",
-      "Next": "EscribirResumen"
-    },
-    "ResumenParcial": {
-      "Type": "Pass",
-      "Parameters": {
-        "campana.$": "$.campana",
-        "estado": "PARCIAL",
-        "corridas.$": "$.resultados"
-      },
-      "ResultPath": "$.resumen",
-      "Next": "EscribirResumen"
-    },
-    "ResumenCompleta": {
-      "Type": "Pass",
-      "Parameters": {
-        "campana.$": "$.campana",
-        "estado": "COMPLETA",
-        "corridas.$": "$.resultados"
-      },
-      "ResultPath": "$.resumen",
       "Next": "EscribirResumen"
     },
     "EscribirResumen": {

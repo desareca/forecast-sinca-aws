@@ -1,7 +1,7 @@
 """Definicion de la state machine de campanas (`infra/sfn/campaign.asl.json.tftpl`).
 
 Se renderiza la plantilla con valores falsos y se revisa la estructura que
-Terraform no valida: destinos existentes y las tres ramas del estado global.
+Terraform no valida: destinos existentes y el resumen del estado global.
 """
 
 import json
@@ -72,48 +72,23 @@ def test_destinos_existen():
                 assert destinos(estado) or estado.get("End"), f"{nombre} sin salida"
 
 
-def test_tres_ramas_desde_corridas():
+def test_resumen_desde_corridas():
     estados = render()["States"]
-    ramas = {
-        "ResumenFallida": "FALLIDA",
-        "ResumenParcial": "PARCIAL",
-        "ResumenCompleta": "COMPLETA",
-    }
 
     assert estados["Corridas"]["Next"] == "Estados"
-    assert estados["Estados"]["Next"] == "Banderas"
-    assert estados["Banderas"]["Next"] == "PorEstado"
+    estados_sfn = estados["Estados"]
+    assert estados_sfn["Type"] == "Pass"
+    assert estados_sfn["QueryLanguage"] == "JSONata"
+    assert estados_sfn["Next"] == "EscribirResumen"
+    assert "Banderas" not in estados and "PorEstado" not in estados
 
-    choice = estados["PorEstado"]
-    assert choice["Type"] == "Choice"
-    assert choice["Default"] == "ResumenCompleta"
-    assert [
-        (c["Variable"], c["BooleanEquals"], c["Next"]) for c in choice["Choices"]
-    ] == [
-        ("$.banderas.exito", False, "ResumenFallida"),
-        ("$.banderas.fallo", True, "ResumenParcial"),
-    ]
+    expresion = estados_sfn["Output"]["resumen"]["estado"]
+    for etiqueta in ("FALLIDA", "PARCIAL", "COMPLETA"):
+        assert etiqueta in expresion
+    assert "$count(" in expresion
 
-    for nombre, etiqueta in ramas.items():
-        estado = estados[nombre]
-        assert estado["Type"] == "Pass"
-        assert estado["Parameters"]["estado"] == etiqueta
-        assert estado["Parameters"]["campana.$"] == "$.campana"
-        assert estado["Parameters"]["corridas.$"] == "$.resultados"
-        assert estado["ResultPath"] == "$.resumen"
-        assert estado["Next"] == "EscribirResumen"
-
+    assert estados["EscribirResumen"]["Parameters"]["Body.$"] == (
+        "States.JsonToString($.resumen)"
+    )
     assert estados["EscribirResumen"]["Next"] == "SUCCEEDED"
     assert estados["SUCCEEDED"]["Type"] == "Succeed"
-
-
-def test_estados_y_banderas():
-    estados = render()["States"]
-
-    assert estados["Estados"]["Parameters"] == {"estados.$": "$.resultados[*].estado"}
-    assert estados["Estados"]["ResultPath"] == "$.estados"
-    assert estados["Banderas"]["Parameters"] == {
-        "fallo.$": "States.ArrayContains($.estados, 'FAILED')",
-        "exito.$": "States.ArrayContains($.estados, 'SUCCEEDED')",
-    }
-    assert estados["Banderas"]["ResultPath"] == "$.banderas"
