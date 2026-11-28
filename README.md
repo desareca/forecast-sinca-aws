@@ -2,7 +2,7 @@
 
 Pronóstico a 24 h de MP2.5 y MP10 (y del `ICAP_zona`) en la zona saturada de Temuco y Padre Las Casas, a partir de los datos públicos de SINCA.
 
-**Estado:** en desarrollo. Hechos: bootstrap, infra de datos (`002`), ingesta (`003`), dashboard de datos (`004`), entrenamiento en AWS (`005`), baseline LightGBM (`006`) y descartes (`007`). Sigue el dashboard de modelos (`008`).
+**Estado:** en desarrollo. Hechos: bootstrap, infra de datos (`002`), ingesta (`003`), dashboard de datos (`004`), entrenamiento en AWS (`005`), baseline LightGBM (`006`) y descartes (`007`) y dashboard de modelos (`008`). Sigue la fase 4 (AE + DMD/Koopman) y luego producción.
 
 ## Cómo está armado
 
@@ -20,16 +20,17 @@ make up                # MLflow en http://localhost:5000
 make down
 ```
 
-## Dashboard de datos
+## Dashboard
 
-Lee `data/`, una copia local de `validated/` y `quarantine/`. Las conclusiones del EDA están en [`docs/eda.md`](docs/eda.md).
+Lee `data/`: una copia local de `validated/` y `quarantine/`, y las campañas importadas en `data/training/`. Las conclusiones del EDA están en [`docs/eda.md`](docs/eda.md).
 
 ```bash
 docker compose run --rm dev python scripts/pull_data.py   # solo lectura de S3
 make dashboard                                            # http://localhost:8501
 ```
 
-Páginas de Datos: Calidad, Series, Episodios y Relaciones.
+- **Datos:** Calidad, Series, Episodios y Relaciones.
+- **Modelos:** Resumen, Ventanas, Test, Episodios y Diagnóstico. Se eligen campañas en la barra lateral (las descartadas no aparecen) y se compara por horas comunes (D23) o con todas las horas.
 
 ## Ingesta (manual)
 
