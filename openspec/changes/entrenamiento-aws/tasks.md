@@ -73,7 +73,7 @@
   docker tag sinca-train:<sha> "${repo}:<sha>"
   docker push "${repo}:<sha>"
   ```
-- [ ] 7.4 [OPERADOR] Lanzar la campaña de fallo (2 jobs). Confirmar y pasar el id de campaña impreso:
+- [x] 7.4 [OPERADOR] Lanzar la campaña de fallo (2 jobs). Confirmar y pasar el id de campaña impreso:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py start campaigns/fallo.json --image-tag <sha>
   ```
@@ -107,4 +107,6 @@
 - `metricas.parquet` usa nombres ASCII (`campana`, `metrica`; el spec los acentúa) por consistencia con el resto del código.
 - En `_campana`, `test` y `ref` van como `ventana = media` (promedio de las 6 series); en los agregados `n` es la cantidad de valores promediados, no las filas evaluadas. Las filas base conservan el `n` del run.
 - `import_run.py` compara `metricas.parquet` sin exigir dtypes; si la agregación cambia, el re-import falla y pide `--forzar` (operador). `mlflow` corre con `MLFLOW_TRACKING_URI` y los tests usan un file store en carpeta temporal.
+- La definición de la state machine necesitó `ResultPath: $.job` en las tareas `createTrainingJob.sync`: sin eso el resultado del job reemplaza la entrada y `CorridaOk` no veía `$.corrida.run` (la primera campaña de fallo terminó en `States.Runtime`).
+- `aws-sdk:s3:putObject` escribe el `Body` como string JSON escapado, así que `resumen.json` queda doblemente codificado; `import_run.py` lo desenvuelve al leer.
 
