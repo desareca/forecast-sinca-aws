@@ -1,12 +1,13 @@
 ## Tramo 1 - Métricas de picos y modelo por ventana
 
-- [ ] 1.1 `src/sinca/train/metrics.py` (design 2): `rmse_picos` y `sesgo_picos` sobre `y > umbral` (estricto), `evaluate` devuelve `{métrica: (valor, n)}` y se expone `weights(y, umbral)`. Tests: caso del spec (real `[10, 200, 60]`, predicho `[10, 100, 60]`), real igual al umbral y sin picos (valor nulo, `n` 0).
-- [ ] 1.2 `config.py` y `runner.py` (design 1): el modelo pasa a `(frame, tabla, params, pollutant) -> (predicciones por (ventana, tramo), diagnóstico)`. Adaptar la persistencia (predice una vez y recorta), escribir el `n` de cada métrica y `diagnostico.json` si el modelo lo entrega. Test con un modelo falso que ajusta una predicción distinta por ventana.
-- [ ] 1.3 `aggregate.py`: comprobar que los valores nulos no entran en `media` ni `sd`. Test: 10 de 36 ventanas con picos dan `media` de 10 y `n` = 10; `_campana` sigue exigiendo las 6 series.
-- [ ] 1.4 Regresión de la persistencia: correr el runner sobre `data/` con las 6 series (salida local) y verificar `rmse_pond` medio en `ref` = 26.62 (por serie 23.51, 30.40, 19.24, 29.05, 25.23 y 32.31). Anotar las 6 cifras y las de picos en el traspaso.
-- [ ] 1.5 Correr `make test`.
+- [x] 1.1 `src/sinca/train/metrics.py` (design 2): `rmse_picos` y `sesgo_picos` sobre `y > umbral` (estricto), `evaluate` devuelve `{métrica: (valor, n)}` y se expone `weights(y, umbral)`. Tests: caso del spec (real `[10, 200, 60]`, predicho `[10, 100, 60]`), real igual al umbral y sin picos (valor nulo, `n` 0).
+- [x] 1.2 `config.py` y `runner.py` (design 1): el modelo pasa a `(frame, tabla, params, pollutant) -> (predicciones por (ventana, tramo), diagnóstico)`. Adaptar la persistencia (predice una vez y recorta), escribir el `n` de cada métrica y `diagnostico.json` si el modelo lo entrega. Test con un modelo falso que ajusta una predicción distinta por ventana.
+- [x] 1.3 `aggregate.py`: comprobar que los valores nulos no entran en `media` ni `sd`. Test: 10 de 36 ventanas con picos dan `media` de 10 y `n` = 10; `_campana` sigue exigiendo las 6 series.
+- [x] 1.4 Regresión de la persistencia: correr el runner sobre `data/` con las 6 series (salida local) y verificar `rmse_pond` medio en `ref` = 26.62 (por serie 23.51, 30.40, 19.24, 29.05, 25.23 y 32.31). Anotar las 6 cifras y las de picos en el traspaso.
+- [x] 1.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 1 cerrado: métricas de picos con `n` propio, runner por ventana con `diagnostico.json` y regresión de la persistencia. `rmse_pond` ref por serie: pm10-enc 23.51, pm25-enc 30.40, pm10-nie 19.24, pm25-nie 29.05, pm10-plc2 25.23, pm25-plc2 32.31 (media 26.62); picos solo en MP2.5: PLC II 31.94 (n=395), Ñielol 34.45 (215), Las Encinas 30.79 (346), sesgo_picos -16 a -20; MP10 sin picos.
+> `make test` no existe en el host PowerShell: se corrió `docker compose run --rm dev pytest -q` (225 passed). Sigue el Tramo 2 (LightGBM: imagen, features y ajuste).
 
 ## Tramo 2 - LightGBM: imagen, features y ajuste
 
