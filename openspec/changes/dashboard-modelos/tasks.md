@@ -43,12 +43,12 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 > Reglas en `AGENTS.md` ("Changes exploratorios"). El operador agrega ítems abajo con el formato `- [ ] I<n> [<página o módulo>] <qué>`; el implementador toma 1 a 3 por sesión, en orden, un commit por ítem y `make test` en verde. Una página nueva, una fuente de datos o una dependencia nueva pasa por el arquitecto. Tras unos 4 ítems hechos, el implementador pregunta si seguir o cerrar. Las iteraciones no cambian el criterio de cierre.
 
 - [x] I1 [resumen] El verde de "mejor" tiene poco contraste con el texto blanco en tema oscuro; fijar color de texto legible en ambos temas. (84a8017)
-- [ ] I2 [resumen] En la fila promedio, valid: mostrar la cantidad de ventanas con valor en vez del promedio (o además). Toca D25: lo decide el arquitecto.
+- [x] I2 [resumen] En la fila promedio, valid: mostrar la cantidad de ventanas con valor en vez del promedio (o además). Toca D25: lo decide el arquitecto. (descartado por el operador)
 - [x] I3 [resumen] Transponer la tabla de `rmse_pond`: filas campaña (primero todos los test, luego los valid), columnas series + promedio. (84a8017)
 - [x] I4 [resumen] "Otras métricas": una métrica por fila, cada una en un expander que se despliegue y oculte. (84a8017)
-- [ ] I5 [ventanas] Transponer la tabla de las 5 ventanas de mayor error, para cuando haya más modelos.
-- [ ] I6 [test] El rangeslider del gráfico real contra predicho se pierde en tema oscuro; darle colores visibles en ambos temas.
-- [ ] I7 [episodios] Franja diaria: barra más gruesa y modelos más juntos, lo más parecido a un heatmap sin cambiar el gráfico.
+- [x] I5 [ventanas] Transponer la tabla de las 5 ventanas de mayor error, para cuando haya más modelos. (3c179e5)
+- [x] I6 [test] El rangeslider del gráfico real contra predicho se pierde en tema oscuro; darle colores visibles en ambos temas. (78e8959)
+- [x] I7 [episodios] Franja diaria: barra más gruesa y modelos más juntos, lo más parecido a un heatmap sin cambiar el gráfico. (20e9c1c)
 
 ## Tramo 5 — Cierre
 
@@ -70,5 +70,6 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 - El día de Episodios se guarda como texto `YYYY-MM-DD`: normalizar la medianoche en Santiago falla en el salto DST (2024-09-08 00:00 no existe).
 - 5.1: sin excepciones; Streamlit avisa que `use_container_width` está deprecado (afecta a Datos y Modelos por igual).
 - I1, I3 e I4 comparten un commit (`84a8017`): son el mismo archivo de página. El resaltado ahora es verde oscuro con texto blanco, legible en ambos temas.
-- I2 no se hizo: cambiar la fila promedio de valid afecta D25 (el "x (k/6)" es el número de series, no de ventanas). Lo decide el arquitecto.
+- I2 no se hizo: el operador dejó así la fila promedio (el "x (k/6)" es el número de series, no de ventanas).
+- I6 cambia la línea del valor real a gris medio (`#6b7280`) para que se vea en ambos temas; el rangeslider queda con fondo gris claro y borde.
 - Los `diagnostico.json` reales de LightGBM traen `features_excluidas` vacío: el bloque de excluidas se oculta solo.
