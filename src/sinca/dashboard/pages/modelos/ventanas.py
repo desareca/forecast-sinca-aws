@@ -82,8 +82,9 @@ def _mayores(tabla: pd.DataFrame, metrica: str, serie: str) -> None:
         st.info("Sin ventanas para rankear.")
         return
     out = out.assign(puesto=out.groupby("campana").cumcount() + 1)
-    display = out.pivot(index="puesto", columns="campana", values="valor")
-    display.index.name = "#"
+    display = out.pivot(index="campana", columns="puesto", values="valor")
+    display.columns = [f"#{puesto}" for puesto in display.columns]
+    display.index.name = "Modelo"
     st.dataframe(display.round(2), use_container_width=True)
 
 
