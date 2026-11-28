@@ -1,11 +1,11 @@
 ## Tramo 1 - Descartes: módulo y comando
 
-- [ ] 1.1 `src/sinca/train/descartes.py` (design 1): `load(folder)` y `load_s3(store, campaña)` (ausente = vacío), `add(doc, run|None, motivo, fecha)`, `campana_descartada(doc)`, `runs_descartados(doc)`. Tests: archivo ausente, campaña entera, un run, suma sin perder ítems previos.
-- [ ] 1.2 `scripts/campaign.py`, función `descartar(campaña, motivo, run=None, store=None, now=None)` (design 2): lee `campaign.json` y el `descartes.json` previo, suma el ítem y escribe solo ese archivo en S3. `fecha` ISO local con segundos. Falla si falta `campaign.json`, si `run` no es una corrida de la campaña o si el ítem ya está descartado (no pisa el motivo). Tests con un `Store` local: descartar un run, la campaña, ya descartado, run inexistente; `campaign.json` queda igual.
-- [ ] 1.3 `scripts/campaign.py`, CLI: subcomando `descartar <campaña> [--run <slug>] --motivo "..."` (`--motivo` obligatorio). Al terminar imprime el ítem descartado y recuerda correr `import_run.py <campaña>` para reconciliar `data/` y MLflow. Test del parser y de la salida.
-- [ ] 1.4 Correr `make test`.
+- [x] 1.1 `src/sinca/train/descartes.py` (design 1): `load(folder)` y `load_s3(store, campaña)` (ausente = vacío), `add(doc, run|None, motivo, fecha)`, `campana_descartada(doc)`, `runs_descartados(doc)`. Tests: archivo ausente, campaña entera, un run, suma sin perder ítems previos.
+- [x] 1.2 `scripts/campaign.py`, función `descartar(campaña, motivo, run=None, store=None, now=None)` (design 2): lee `campaign.json` y el `descartes.json` previo, suma el ítem y escribe solo ese archivo en S3. `fecha` ISO local con segundos. Falla si falta `campaign.json`, si `run` no es una corrida de la campaña o si el ítem ya está descartado (no pisa el motivo). Tests con un `Store` local: descartar un run, la campaña, ya descartado, run inexistente; `campaign.json` queda igual.
+- [x] 1.3 `scripts/campaign.py`, CLI: subcomando `descartar <campaña> [--run <slug>] --motivo "..."` (`--motivo` obligatorio). Al terminar imprime el ítem descartado y recuerda correr `import_run.py <campaña>` para reconciliar `data/` y MLflow. Test del parser y de la salida.
+- [x] 1.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 1 listo. `src/sinca/train/descartes.py` (load, load_s3, add, campana_descartada, runs_descartados) y `campaign.py descartar` + CLI, con tests. `make test`: 281 en verde. Sigue Tramo 2 (import_run y compare); sin desvíos.
 
 ## Tramo 2 - import_run y compare ignoran lo descartado
 
