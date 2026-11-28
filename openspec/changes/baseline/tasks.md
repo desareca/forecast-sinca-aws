@@ -45,7 +45,7 @@
 
 ## Tramo 5 - Imagen, persistencia y corrida corta en AWS
 
-- [ ] 5.1 Crear `campaigns/lightgbm-a.json` y `lightgbm-b.json` (`modelo` `lightgbm_a` / `lightgbm_b`, `params` `{"n_configs": 20, "seed": 0}`, B con `"min_cobertura": 0.5`, 6 series, `ml.m5.large` on-demand, `max_runtime_s` provisorio 14400) y `campaigns/lightgbm-corto.json` (nombre `lgbm-corto`, A, `{"n_configs": 1, "seed": 0}`, `series` `["pm25-plc2"]`, `max_runtime_s` 3600). Commitear todo el código antes del build (el árbol debe estar limpio).
+- [x] 5.1 Crear `campaigns/lightgbm-a.json` y `lightgbm-b.json` (`modelo` `lightgbm_a` / `lightgbm_b`, `params` `{"n_configs": 20, "seed": 0}`, B con `"min_cobertura": 0.5`, 6 series, `ml.m5.large` on-demand, `max_runtime_s` provisorio 14400) y `campaigns/lightgbm-corto.json` (nombre `lgbm-corto`, A, `{"n_configs": 1, "seed": 0}`, `series` `["pm25-plc2"]`, `max_runtime_s` 3600). Commitear todo el código antes del build (el árbol debe estar limpio).
 - [ ] 5.2 Construir la imagen y anotar el tag impreso:
   ```powershell
   python scripts/campaign.py build

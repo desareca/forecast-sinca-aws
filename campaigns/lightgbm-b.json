@@ -1,0 +1,9 @@
+{
+  "nombre": "lightgbm-b",
+  "modelo": "lightgbm_b",
+  "params": {"n_configs": 20, "seed": 0, "min_cobertura": 0.5},
+  "series": "todas",
+  "instancia": "ml.m5.large",
+  "spot": false,
+  "max_runtime_s": 14400
+}
