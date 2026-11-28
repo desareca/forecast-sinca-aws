@@ -140,6 +140,39 @@ def test_corrida_faltante_omite_campana_e_icap():
     assert result.sin_icap is None
 
 
+def test_media_de_picos_ignora_ventanas_sin_picos():
+    """Solo 10 de las 36 ventanas tienen picos: la media es de esas 10."""
+    from sinca.train.partition import windows
+
+    names = windows()
+    rows_in = [(name, "valid", 10.0, 4) for name in names[:10]]
+    rows_none = [(name, "valid", None, 0) for name in names[10:]]
+    doc = _doc(rows_in + rows_none, metrica="rmse_picos")
+
+    rows = aggregate.series_rows(CAMPANA, "pm25-plc2", doc)
+
+    media = _find(rows, "pm25-plc2", "media", "valid", "rmse_picos")
+    assert media["valor"] == 10.0 and media["n"] == 10
+    sd = _find(rows, "pm25-plc2", "sd", "valid", "rmse_picos")
+    assert sd["valor"] == 0.0 and sd["n"] == 10
+
+
+def test_campana_de_picos_exige_las_6_series_en_la_ventana():
+    runs = {}
+    for index, serie in enumerate(ALL_SERIES):
+        media = None if serie == ALL_SERIES[-1] else 5.0
+        runs[serie] = aggregate.RunData(
+            metricas=_doc([("2023-01", "valid", media, 0)], metrica="rmse_picos")
+        )
+
+    result = aggregate.build(CAMPANA, runs)
+    rows = result.tabla.to_dict("records")
+
+    assert result.incompleta is None
+    assert _find(rows, aggregate.CAMPANA_SERIES, "2023-01", "valid", "rmse_picos") is None
+    assert _find(rows, aggregate.CAMPANA_SERIES, "media", "valid", "rmse_picos") is None
+
+
 # --- ICAP_zona ---------------------------------------------------------------
 def _icap(rows, ventana, tramo, metrica):
     return _find(rows, aggregate.ICAP_SERIES, ventana, tramo, metrica)
