@@ -1,0 +1,59 @@
+Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (tramo 5). Reglas en `AGENTS.md` ("Changes exploratorios"). Tag al cerrar: `008-dashboard-modelos`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test`. Solo lectura de `data/training/`; todo es local.
+
+## Tramo 1 — Carga de campañas, comunes y sidebar
+
+- [ ] 1.1 Crear `dashboard/calc/campaigns.py` (design 2): listar `data_dir()/training`, leer `resumen.json` (decodifica mientras el resultado sea `str`), estado leído o derivado de `corridas`, descartes con `sinca.train.descartes`, y filtrar (`metricas.parquet` + `resumen.json`, sin descartar campaña ni run, no FALLIDA). Tests con carpetas en `tmp_path`: descartada, sin `resumen.json`, estado derivado `PARCIAL`, `resumen.json` doble codificado y `resumen.json` ilegible.
+- [ ] 1.2 Fixture sintético de `training/` en `tests/dashboard/conftest.py` (design 7): persistencia, A y B con `diagnostico.json`, 6 series, pocas ventanas, una campaña descartada, una sin `resumen.json` y una con `resumen.json` doble codificado.
+- [ ] 1.3 Crear `dashboard/models.py` (design 3): cargas con `st.cache_data` (clave: campañas y `mtime` de `metricas.parquet`/`descartes.json`) de la tabla por base (`todas` = `metricas.parquet`; `comunes` = `compare.build` con 2 o más campañas, igual a `todas` con 1) y de las predicciones por base (`compare.load_campaign` + `common_predictions`), más `diagnostico.json` por run. `CompareError` sale como un objeto de error, no como excepción. Sin cambiar `compare` salvo un refactor mínimo, anotado.
+- [ ] 1.4 Agregar a `filters.py` `models_sidebar()` (design 4): multiselect de campañas (por defecto las tres del baseline si existen) y radio de horas (comunes | todas), con claves fijas, que devuelve una `Seleccion`. Sin campañas o sin `data/training/`: `st.info`.
+- [ ] 1.5 Crear el paquete `pages/modelos/` con las 5 páginas como esqueleto (`resumen`, `ventanas`, `test`, `episodios`, `diagnostico`: `TITLE`, `RANGO = "completo"` y `render()` que llama a `models_sidebar()` y muestra el título), registrarlas (reemplazan `modelos`) y actualizar el test del registro. El smoke las recorre con el fixture. `make test` en verde.
+- [ ] 1.6 Medir con `data/training/` real la carga de `comunes` con la selección por defecto y el selector (campañas listadas) y anotar los tiempos en el traspaso. Sin optimizar.
+
+> Traspaso:
+
+## Tramo 2 — Resumen
+
+- [ ] 2.1 Crear `dashboard/calc/model_summary.py` (design 5): sd de valid por serie y métrica desde las ventanas (`ddof=1`), fila promedio "x (k/6)" con su sd, diferencia contra la persistencia y mejor por fila y tramo (sesgo: más cerca de 0). Tests: sd conocida, promedio de picos con 4 de 6 series, mejor en sesgo con -3 / +1 / +8.
+- [ ] 2.2 Crear la página Resumen: tarjeta por campaña (estado, `rmse_pond` de test, diferencia contra persistencia y valid) y tabla de `rmse_pond` (6 series y promedio; por modelo, valid media ± sd y test) con el mejor resaltado.
+- [ ] 2.3 Agregar a Resumen la grilla de `rmse`, `mae`, `sesgo`, `rmse_picos` y `sesgo_picos` y el bloque `icap_zona` (rmse, recall y precisión; sin `ref`).
+- [ ] 2.4 Test contra los datos reales (se salta si falta `data/training/`): `rmse_pond` promedio en comunes, valid 18.46 / 19.41 / 19.28 y test 25.11 / 23.58 / 23.26. El mismo flujo se prueba con el fixture sintético. `make test` en verde.
+
+> Traspaso:
+
+## Tramo 3 — Ventanas y Test
+
+- [ ] 3.1 Crear `dashboard/calc/windows.py`: serie por ventana (serie o promedio, métrica), banda GEC (`sinca.features.build`) y las 5 ventanas de mayor error (sesgo por valor absoluto). Tests con errores conocidos y orden.
+- [ ] 3.2 Crear la página Ventanas: línea por modelo en las 36 ventanas valid con banda GEC, filtros de serie (+ promedio) y métrica, y tabla de las 5 ventanas de mayor error.
+- [ ] 3.3 Crear `dashboard/calc/test_series.py`: real vs predicho horario por serie y modelo, umbral del contaminante, y `rmse_pond` por mes del test con `sinca.train.metrics`. Tests: un valor por mes y modelo; coincide con `metrics` sobre las mismas filas.
+- [ ] 3.4 Crear la página Test: real vs predicho horario (`scattergl`, rangeslider/barra de rango, línea de umbral), filtro de serie, y barras de error por mes y modelo. `make test` en verde.
+
+> Traspaso:
+
+## Tramo 4 — Episodios y Diagnóstico
+
+- [ ] 4.1 Crear `dashboard/calc/model_episodes.py` (design 5): `aggregate.zone_frame` sobre las predicciones, filtrado a las 23:00 como `aggregate.episode_rows`; matriz de confusión diaria por modelo y tramo, KPIs (recall, precisión, F1, accuracy, tasa de falsas alarmas, conteos), franja y días con fallo. Tests: TP 8 / FN 2 / FP 4 / TN 86 da 0.80 / 0.667 / 0.727 / 0.94 y 4/90; recall y precisión coinciden con las filas `icap_zona` de `metricas.parquet` en "todas" (fixture y, si existe, datos reales).
+- [ ] 4.2 Crear la página Episodios: KPIs por modelo, franja diaria (acierto, perdido, falsa alarma, normal), tabla de días con fallo filtrable por modelo y filtro de tramo (valid | test). Aviso si una campaña no tiene `icap_zona`.
+- [ ] 4.3 Crear `dashboard/calc/diagnostics.py`: importancia normalizada a % por serie, excluidas con cobertura y tabla de configuraciones por puntaje con la elegida marcada. Tests: 50 / 30 / 20 suman 100 %; orden por puntaje y elegida marcada.
+- [ ] 4.4 Crear la página Diagnóstico: solo campañas con `diagnostico.json`, cada bloque solo si el json lo trae (importancia lado a lado, excluidas con cobertura, configuraciones), filtro de serie. Sin la persistencia y sin análisis DMD/Koopman. `make test` en verde.
+
+> Traspaso:
+
+## Iteraciones
+
+> Reglas en `AGENTS.md` ("Changes exploratorios"). El operador agrega ítems abajo con el formato `- [ ] I<n> [<página o módulo>] <qué>`; el implementador toma 1 a 3 por sesión, en orden, un commit por ítem y `make test` en verde. Una página nueva, una fuente de datos o una dependencia nueva pasa por el arquitecto. Tras unos 4 ítems hechos, el implementador pregunta si seguir o cerrar. Las iteraciones no cambian el criterio de cierre.
+
+## Tramo 5 — Cierre
+
+- [ ] 5.1 Correr las 5 páginas con `data/training/` real (runner del smoke con `SINCA_DATA_DIR=data`) y anotar tiempos y errores.
+- [ ] 5.2 [OPERADOR] Levantar el dashboard, recorrer las 5 páginas con la selección por defecto y agregar a `## Iteraciones` los ítems que quiera:
+  ```powershell
+  make dashboard   # http://localhost:8501
+  ```
+- [ ] 5.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) las 5 páginas cargan con la selección por defecto sin error; (2) Resumen en comunes coincide con `baseline.md`; (3) una descartada no aparece en el selector; (4) recall y precisión de Episodios coinciden con `metricas.parquet`; (5) `make test` en verde.
+- [ ] 5.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva el promedio de picos "x (k/6)" (D25) y los `HALLAZGO:` a `decisions.md`, actualiza `README.md` y el spec, y el implementador corre `/opsx-archive` y crea el tag `008-dashboard-modelos`.
+
+> Traspaso:
+
+## Notas de implementación
+
+- HALLAZGO: `resumen.json` está doble codificado (un string JSON que contiene el JSON) y las campañas previas a 007 no traen `estado`. El dashboard lo decodifica y deriva el estado; no se corrige el origen en este change.
