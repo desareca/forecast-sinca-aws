@@ -53,6 +53,22 @@ def _kpis(out: pd.DataFrame) -> None:
     st.dataframe(display, use_container_width=True)
 
 
+ALTO_BASE = 60
+ALTO_POR_MODELO = 24
+ALTO_BASE_LEYENDA = 50
+ALTO_POR_ESTADO = 22
+
+
+def _alto(data: pd.DataFrame) -> int:
+    """La regla por modelo, pero nunca menos que el alto de la leyenda."""
+    modelos = int(data["campana"].nunique())
+    estados = int(data["estado"].nunique())
+    return max(
+        ALTO_BASE + ALTO_POR_MODELO * modelos,
+        ALTO_BASE_LEYENDA + ALTO_POR_ESTADO * estados,
+    )
+
+
 def _franja(dias: pd.DataFrame) -> None:
     if dias.empty:
         st.info("Sin días de las 23:00 para el tramo elegido.")
@@ -69,7 +85,7 @@ def _franja(dias: pd.DataFrame) -> None:
     )
     fig.update_traces(marker=dict(symbol="square", size=16))
     fig.update_layout(
-        height=60 + 24 * data["campana"].nunique(),
+        height=_alto(data),
         margin=dict(l=0, r=0, t=10, b=0),
         xaxis_title="Día",
         yaxis_title="",
