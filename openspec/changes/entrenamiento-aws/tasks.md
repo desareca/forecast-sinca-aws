@@ -62,7 +62,7 @@
   ```powershell
   cd infra; terraform apply
   ```
-- [ ] 7.2 Construir la imagen y anotar el tag impreso (`<sha>`):
+- [x] 7.2 Construir la imagen y anotar el tag impreso (`2c996d41ab1d`):
   ```powershell
   python scripts/campaign.py build
   ```
