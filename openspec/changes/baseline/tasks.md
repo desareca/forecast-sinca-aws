@@ -1,0 +1,101 @@
+## Tramo 1 - Métricas de picos y modelo por ventana
+
+- [ ] 1.1 `src/sinca/train/metrics.py` (design 2): `rmse_picos` y `sesgo_picos` sobre `y > umbral` (estricto), `evaluate` devuelve `{métrica: (valor, n)}` y se expone `weights(y, umbral)`. Tests: caso del spec (real `[10, 200, 60]`, predicho `[10, 100, 60]`), real igual al umbral y sin picos (valor nulo, `n` 0).
+- [ ] 1.2 `config.py` y `runner.py` (design 1): el modelo pasa a `(frame, tabla, params, pollutant) -> (predicciones por (ventana, tramo), diagnóstico)`. Adaptar la persistencia (predice una vez y recorta), escribir el `n` de cada métrica y `diagnostico.json` si el modelo lo entrega. Test con un modelo falso que ajusta una predicción distinta por ventana.
+- [ ] 1.3 `aggregate.py`: comprobar que los valores nulos no entran en `media` ni `sd`. Test: 10 de 36 ventanas con picos dan `media` de 10 y `n` = 10; `_campana` sigue exigiendo las 6 series.
+- [ ] 1.4 Regresión de la persistencia: correr el runner sobre `data/` con las 6 series (salida local) y verificar `rmse_pond` medio en `ref` = 26.62 (por serie 23.51, 30.40, 19.24, 29.05, 25.23 y 32.31). Anotar las 6 cifras y las de picos en el traspaso.
+- [ ] 1.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 2 - LightGBM: imagen, features y ajuste
+
+- [ ] 2.1 Agregar `lightgbm>=4.3,<5` al extra `train` de `pyproject.toml`; `docker/dev.Dockerfile` instala también `train`; `libgomp1` en `dev.Dockerfile` y `train.Dockerfile` (`apt-get install -y --no-install-recommends`). Reconstruir (`make build`) y verificar `python -c "import lightgbm"` en dev.
+- [ ] 2.2 `src/sinca/train/lgbm.py`, features (design 3): `excluded_features(frame, ini, fin, min_cobertura)` por código sobre todas las `FEATURE_COLUMNS`, con la cobertura de cada una. Tests: cobertura 0, 0,1 y 0,75 con un frame sintético; solo cuentan filas entre 2024-01-01 y 2025-12-31 00:00.
+- [ ] 2.3 `lgbm.py`, ajuste de una ventana (design 4): `lgb.train` con pesos `metrics.weights`, `bagging_freq=1`, `seed`, `deterministic`, `force_row_wise`, NaN sin imputar, sin validación. Menos de 168 filas de train: sin predicción. Tests: dos ajustes iguales dan las mismas predicciones; el ajuste no usa filas de valid.
+- [ ] 2.4 Registrar `lightgbm_a` y `lightgbm_b` en `config.MODELS` y validar sus params (`n_configs`, `seed`, `min_cobertura` solo en B) antes de leer datos; el error nombra el campo. Tests.
+- [ ] 2.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 3 - Búsqueda, diagnóstico y corrida local
+
+- [ ] 3.1 `lgbm.py`, espacio y muestreo (design 4): `n_configs` configuraciones distintas con `seed`, sin reposición e independientes de las features. Tests: A y B reciben la misma lista; sin repetidas.
+- [ ] 3.2 `lgbm.py`, selección (design 4): `rmse_pond` por ventana valid para cada configuración, media de las ventanas con filas, elegir la menor; repasar las 36 ventanas con la elegida (`train` y `valid`) y ajustar el modelo del test (`train` 2024-2025, sin filas de 2026). Test: la elegida tiene el menor puntaje y la ventana sin filas no entra en la media.
+- [ ] 3.3 `lgbm.py` y `runner.py`, `diagnostico.json` (design 5): features usadas y excluidas con cobertura, configuraciones con puntaje, la elegida e importancia `gain` del modelo del test; `params.json` guarda las excluidas. Test del contenido.
+- [ ] 3.4 Test de integración con datos sintéticos (`tests/conftest.py`) para A y B con `n_configs = 2`: salida completa, 6 métricas en 36 ventanas, `test` y `ref`, B excluye la feature sin datos.
+- [ ] 3.5 Corrida local de `pm25-plc2` con A y `n_configs = 1` sobre `data/` y salida local. Anotar en el traspaso el tiempo total, el tiempo por ajuste y la lista de excluidas de B para PLC II (esperadas: temp, rhum y glob).
+- [ ] 3.6 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 4 - Comparación por horas comunes
+
+- [ ] 4.1 `src/sinca/train/compare.py` (design 6): cargar `predictions.parquet` y `params.json` de campañas importadas en `data/training/`, calcular las horas comunes (serie, ventana, tramo, `timestamp`) y fallar si el `y_true` difiere en una hora común. Tests: una hora que la persistencia no predice queda fuera de las comunes.
+- [ ] 4.2 `compare.py`: métricas por campaña, serie y base (todas y comunes): `valid` = media de ventanas con filas, `test` y `ref` sobre todas las filas; fila de promedio de las 6 series; `icap_zona` con `aggregate.icap_rows` sobre las predicciones de cada base. Tests con casos conocidos.
+- [ ] 4.3 `compare.py`: chequeo de "todas" contra `metricas.parquet` de cada campaña; error que nombra campaña, serie y métrica. Tests: coincide y difiere.
+- [ ] 4.4 `scripts/compare.py <campaña>... --nombre <n>` (design 6): escribe `data/comparacion/<n>.md` (por serie y modelo, `valid` y `test`, todas y comunes, promedio e `icap_zona`) y `.parquet` largo. Test de estructura con 3 campañas sintéticas.
+- [ ] 4.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 5 - Imagen, persistencia y corrida corta en AWS
+
+- [ ] 5.1 Crear `campaigns/lightgbm-a.json` y `lightgbm-b.json` (`modelo` `lightgbm_a` / `lightgbm_b`, `params` `{"n_configs": 20, "seed": 0}`, B con `"min_cobertura": 0.5`, 6 series, `ml.m5.large` on-demand, `max_runtime_s` provisorio 14400) y `campaigns/lightgbm-corto.json` (nombre `lgbm-corto`, A, `{"n_configs": 1, "seed": 0}`, `series` `["pm25-plc2"]`, `max_runtime_s` 3600). Commitear todo el código antes del build (el árbol debe estar limpio).
+- [ ] 5.2 Construir la imagen y anotar el tag impreso:
+  ```powershell
+  python scripts/campaign.py build
+  ```
+- [ ] 5.3 [OPERADOR] Empujar la imagen. Confirmar al terminar:
+  ```powershell
+  $repo = terraform -chdir=infra output -raw ecr_train_url
+  aws ecr get-login-password --region us-east-1 --profile desareca_dev | docker login --username AWS --password-stdin $repo.Split('/')[0]
+  docker tag sinca-train:<sha> "${repo}:<sha>"
+  docker push "${repo}:<sha>"
+  ```
+- [ ] 5.4 [OPERADOR] Lanzar la persistencia de nuevo (6 jobs), esperar a que termine sola e importarla. Confirmar y pasar el id impreso:
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py start campaigns/persistencia.json --image-tag <sha>
+  docker compose run --rm dev python scripts/campaign.py status <campaña>
+  docker compose up -d mlflow
+  docker compose run --rm dev python scripts/import_run.py <campaña>
+  ```
+  Verificar 6 `SUCCEEDED`, `metricas.parquet` con `rmse_picos` y `sesgo_picos`, y `rmse_pond` medio en `ref` cercano a 26.62 (la diferencia solo puede venir de datos nuevos en `validated/`).
+- [ ] 5.5 [OPERADOR] Lanzar la corrida corta y pasar el id impreso. Al terminar, leer el tiempo del job:
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py start campaigns/lightgbm-corto.json --image-tag <sha>
+  docker compose run --rm dev python scripts/campaign.py status <campaña>
+  aws sagemaker describe-training-job --training-job-name sinca-<campaña>-pm25-plc2 --profile desareca_dev --query "[TrainingTimeInSeconds,BillableTimeInSeconds]"
+  ```
+- [ ] 5.6 Fijar en `lightgbm-a.json` y `lightgbm-b.json` el `max_runtime_s` (tiempo de la corrida corta × 10 × 1,5, redondeado hacia arriba) y la instancia. Si el estimado supera unas 3 h por job, pausar y consultar al operador (`ml.m5.xlarge` o recortar). Commitear los specs. Correr `make test`.
+
+> Traspaso:
+
+## Tramo 6 - Campañas A y B, comparación y cierre
+
+- [ ] 6.1 [OPERADOR] Lanzar A y B (pueden ir a la vez: 12 jobs, cuota de 20). Confirmar y pasar los dos ids impresos:
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py start campaigns/lightgbm-a.json --image-tag <sha>
+  docker compose run --rm dev python scripts/campaign.py start campaigns/lightgbm-b.json --image-tag <sha>
+  docker compose run --rm dev python scripts/campaign.py status <campaña-a>
+  docker compose run --rm dev python scripts/campaign.py status <campaña-b>
+  ```
+  Verificar que cada una termina sola con 6 `SUCCEEDED` (criterio 1).
+- [ ] 6.2 [OPERADOR] Importar A y B. Confirmar al terminar:
+  ```powershell
+  docker compose run --rm dev python scripts/import_run.py <campaña-a>
+  docker compose run --rm dev python scripts/import_run.py <campaña-b>
+  ```
+  Verificar `metricas.parquet` con las 6 métricas, `_campana` e `icap_zona` (criterio 2). Verificar que `params.json` de B excluye exactamente: PLC II temp, rhum y glob; Las Encinas rhum y glob; Ñielol glob.
+- [ ] 6.3 Comparar persistencia, A y B:
+  ```powershell
+  docker compose run --rm dev python scripts/compare.py <persistencia> <campaña-a> <campaña-b> --nombre baseline
+  ```
+  El chequeo contra `metricas.parquet` debe pasar.
+- [ ] 6.4 Escribir la entrada de `EXPERIMENT-LOG.md` (plantilla): tabla resumen del `.md` (todas y comunes, promedio, `icap_zona`), `rmse_pond` de `ref` frente a 26.62 (persistencia) y 28.36 (LightGBM de la referencia, solo informativo), y la conclusión: A frente a B, ambos frente a la persistencia en comunes, picos y sesgo, `icap_zona`, test frente a valid. Anotar como `HALLAZGO:` en las notas lo que afecte features, partición o decisiones (incluidas las configuraciones elegidas en el borde del espacio y el hueco de `blh`), sin recomendaciones de modelado.
+- [ ] 6.5 Verificar el criterio de cierre (campañas terminadas solas, métricas completas, tabla con conclusión) y anotarlo en el traspaso. Correr `make test`.
+
+> Traspaso:
+
+## Notas de implementación
+
