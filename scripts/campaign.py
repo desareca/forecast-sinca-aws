@@ -367,6 +367,49 @@ def status(
     }
 
 
+# --- Descartar (D24) ---------------------------------------------------------
+def descartar(
+    campana: str,
+    motivo: str,
+    run: str | None = None,
+    store=None,
+    now: datetime | None = None,
+) -> dict:
+    """Suma un item a `descartes.json` y escribe solo ese archivo en S3.
+
+    No toca `campaign.json`, `data/` ni MLflow: lo reconcilia `import_run.py`.
+    """
+    from sinca.train import config as train_config
+    from sinca.train import descartes
+
+    if not str(motivo).strip():
+        raise CampaignError("falta el motivo del descarte")
+
+    store = store or default_store()
+    doc = store.read_json(f"training/{campana}/{CAMPAIGN_FILE}")
+    if doc is None:
+        raise CampaignError(f"no existe training/{campana}/{CAMPAIGN_FILE}")
+
+    if run is not None:
+        runs = [item.get("run") for item in train_config.campaign_runs(doc)]
+        if run not in runs:
+            raise CampaignError(f"el run {run!r} no esta en la campana {campana}")
+
+    previo = store.read_json(descartes.key(campana))
+    fecha = (now or datetime.now(ZoneInfo(TZ))).isoformat(timespec="seconds")
+    try:
+        nuevo = descartes.add(previo, run, motivo, fecha)
+    except descartes.DescartesError as exc:
+        raise CampaignError(str(exc))
+    store.write_json(descartes.key(campana), nuevo)
+    return {
+        "campana": campana,
+        "run": run,
+        "motivo": str(motivo),
+        "fecha": fecha,
+    }
+
+
 # --- CLI ---------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Campanas de entrenamiento.")

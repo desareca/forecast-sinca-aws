@@ -369,3 +369,98 @@ def test_status_sin_campaign_json_falla(tmp_path):
             sts_client=_FakeSts(),
             region="us-east-1",
         )
+
+
+# --- descartar ---------------------------------------------------------------
+CAMPANA = "persistencia-20261127-2130"
+NOW = datetime(2026, 11, 28, 12, 0, 0)
+
+
+def _con_campana(tmp_path: Path, campana: str = CAMPANA) -> Store:
+    store = Store(str(tmp_path / "data"))
+    store.write_json(
+        f"training/{campana}/campaign.json",
+        _campaign_doc(campana, ["pm25-plc2", "pm10-plc2"]),
+    )
+    return store
+
+
+def test_descartar_un_run_escribe_desde_cero(tmp_path):
+    script = _load_script()
+    store = _con_campana(tmp_path)
+    antes = store.get(f"training/{CAMPANA}/campaign.json")
+
+    result = script.descartar(
+        CAMPANA, "timeout", run="pm25-plc2", store=store, now=NOW
+    )
+
+    assert result["run"] == "pm25-plc2"
+    doc = store.read_json(f"training/{CAMPANA}/descartes.json")
+    assert doc == {
+        "campana": None,
+        "runs": {"pm25-plc2": {"motivo": "timeout", "fecha": "2026-11-28T12:00:00"}},
+    }
+    assert store.get(f"training/{CAMPANA}/campaign.json") == antes
+
+
+def test_descartar_la_campana(tmp_path):
+    script = _load_script()
+    store = _con_campana(tmp_path)
+    antes = store.get(f"training/{CAMPANA}/campaign.json")
+
+    script.descartar(CAMPANA, "MaxRuntimeExceeded", store=store, now=NOW)
+
+    doc = store.read_json(f"training/{CAMPANA}/descartes.json")
+    assert doc == {
+        "campana": {
+            "motivo": "MaxRuntimeExceeded",
+            "fecha": "2026-11-28T12:00:00",
+        },
+        "runs": {},
+    }
+    assert store.get(f"training/{CAMPANA}/campaign.json") == antes
+
+
+def test_descartar_suma_sin_perder_items_previos(tmp_path):
+    script = _load_script()
+    store = _con_campana(tmp_path)
+
+    script.descartar(CAMPANA, "timeout", run="pm25-plc2", store=store, now=NOW)
+    script.descartar(CAMPANA, "sin datos", run="pm10-plc2", store=store, now=NOW)
+
+    doc = store.read_json(f"training/{CAMPANA}/descartes.json")
+    assert set(doc["runs"]) == {"pm25-plc2", "pm10-plc2"}
+    assert doc["runs"]["pm25-plc2"]["motivo"] == "timeout"
+
+
+def test_descartar_ya_descartado_no_pisa_el_motivo(tmp_path):
+    script = _load_script()
+    store = _con_campana(tmp_path)
+    script.descartar(CAMPANA, "timeout", run="pm25-plc2", store=store, now=NOW)
+
+    with pytest.raises(script.CampaignError, match="ya esta descartado"):
+        script.descartar(
+            CAMPANA, "otro motivo", run="pm25-plc2", store=store, now=NOW
+        )
+
+    doc = store.read_json(f"training/{CAMPANA}/descartes.json")
+    assert doc["runs"]["pm25-plc2"]["motivo"] == "timeout"
+
+
+def test_descartar_run_inexistente_no_escribe(tmp_path):
+    script = _load_script()
+    store = _con_campana(tmp_path)
+
+    with pytest.raises(script.CampaignError, match="no esta en la campana"):
+        script.descartar(CAMPANA, "timeout", run="pm25-nie", store=store, now=NOW)
+
+    assert store.get(f"training/{CAMPANA}/descartes.json") is None
+
+
+def test_descartar_sin_campaign_json_falla(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+
+    with pytest.raises(script.CampaignError, match="campaign.json"):
+        script.descartar("no-existe-20261127-2130", "timeout", store=store, now=NOW)
+
