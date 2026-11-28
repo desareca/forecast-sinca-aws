@@ -16,7 +16,7 @@ from ....train import compare, config, metrics
 TITLE = "Test"
 RANGO = "completo"
 
-REAL_COLOR = "#6b7280"
+REAL_COLOR = "#a855f7"
 
 SERIE_LABEL = {
     serie: f"{estacion} {filters.POLLUTANT_LABELS.get(pollutant, pollutant)}"
@@ -42,7 +42,7 @@ def _horario(data: pd.DataFrame, serie: str) -> None:
         y=real["y_true"],
         mode="lines",
         name="real",
-        line=dict(color=REAL_COLOR, width=1.5),
+        line=dict(color=REAL_COLOR, width=2),
     )
     for campana, block in data.groupby("campana", sort=False):
         block = block.sort_values("timestamp")
@@ -72,7 +72,7 @@ def _horario(data: pd.DataFrame, serie: str) -> None:
     )
     st.plotly_chart(fig, use_container_width=True)
     st.caption(
-        "Línea gris: valor real. Línea punteada: umbral del contaminante "
+        "Línea violeta: valor real. Línea punteada: umbral del contaminante "
         "(concentración del ancla ICAP 100). Desliza la barra para acercar."
     )
 
