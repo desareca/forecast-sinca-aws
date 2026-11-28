@@ -5,5 +5,5 @@
   "series": "todas",
   "instancia": "ml.m5.large",
   "spot": false,
-  "max_runtime_s": 14400
+  "max_runtime_s": 1860
 }
