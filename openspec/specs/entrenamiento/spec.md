@@ -36,18 +36,30 @@ La persistencia SHALL predecir en `t` el promedio de las 24 horas `t−23 … t`
 - **THEN** la fila no tiene predicción y no cuenta en `n`
 
 ### Requirement: Evaluación sobre la partición compartida
-El runner SHALL evaluar cada ventana (`train` y `valid`), el test y el tramo `ref` con la partición de la campaña, y guardar en `predictions.parquet` las predicciones de `valid` y `test`.
+El runner SHALL evaluar cada ventana (`train` y `valid`), el test y el tramo `ref` con la partición de la campaña, y guardar en `predictions.parquet` las predicciones de `valid` y `test`. Un modelo SHALL entregar sus predicciones por ventana y tramo, para que pueda ajustarse una vez por ventana. Un modelo que predice la serie entera (persistencia) SHALL dar las mismas cifras que antes del cambio. Si el modelo entrega diagnóstico, el runner SHALL escribirlo en `diagnostico.json`.
 
 #### Scenario: Cobertura de la evaluación
-- **WHEN** termina una corrida de persistencia
-- **THEN** `metrics.json` trae filas para las 36 ventanas en `train` y `valid`, para `test` y para `ref`, con las 4 métricas
+- **WHEN** termina una corrida de persistencia o de LightGBM
+- **THEN** `metrics.json` trae filas para las 36 ventanas en `train` y `valid`, para `test` y para `ref`, con las 6 métricas
+
+#### Scenario: Persistencia sin cambios
+- **WHEN** se corre la persistencia sobre `data/` con las 6 series
+- **THEN** el `rmse_pond` medio de las 6 en `ref` es 26.62 (por serie 23.51, 30.40, 19.24, 29.05, 25.23 y 32.31)
+
+#### Scenario: Modelo por ventana
+- **WHEN** un modelo ajusta uno distinto en cada ventana
+- **THEN** las predicciones de `train` y `valid` de una ventana salen del modelo ajustado con su train
 
 ### Requirement: Imagen de entrenamiento
-La imagen `sinca-train` SHALL construirse desde `docker/train.Dockerfile` con solo el extra `train` (sin pandera ni requests), etiquetada con el SHA del commit, y cumplir el contrato de SageMaker: leer `/opt/ml/input/config/hyperparameters.json`, terminar con código distinto de 0 si falla y escribir el motivo en `/opt/ml/output/failure`. `make train-smoke` SHALL correrla en local.
+La imagen `sinca-train` SHALL construirse desde `docker/train.Dockerfile` con solo el extra `train` (que incluye `lightgbm`; sin pandera ni requests) y con `libgomp1` instalado, etiquetada con el SHA del commit, y cumplir el contrato de SageMaker: leer `/opt/ml/input/config/hyperparameters.json`, terminar con código distinto de 0 si falla y escribir el motivo en `/opt/ml/output/failure`. `make train-smoke` SHALL correrla en local.
 
 #### Scenario: Smoke en local
 - **WHEN** se corre `make train-smoke`
 - **THEN** la imagen termina con código 0 y deja la salida de una serie en la carpeta local
+
+#### Scenario: LightGBM disponible
+- **WHEN** se importa `lightgbm` dentro de la imagen
+- **THEN** no hay error de librerías
 
 #### Scenario: Falla con motivo
 - **WHEN** la imagen corre con una config inválida
