@@ -46,18 +46,18 @@
 ## Tramo 5 - Imagen, persistencia y corrida corta en AWS
 
 - [x] 5.1 Crear `campaigns/lightgbm-a.json` y `lightgbm-b.json` (`modelo` `lightgbm_a` / `lightgbm_b`, `params` `{"n_configs": 20, "seed": 0}`, B con `"min_cobertura": 0.5`, 6 series, `ml.m5.large` on-demand, `max_runtime_s` provisorio 14400) y `campaigns/lightgbm-corto.json` (nombre `lgbm-corto`, A, `{"n_configs": 1, "seed": 0}`, `series` `["pm25-plc2"]`, `max_runtime_s` 3600). Commitear todo el código antes del build (el árbol debe estar limpio).
-- [ ] 5.2 Construir la imagen y anotar el tag impreso:
+- [x] 5.2 Construir la imagen y anotar el tag impreso:
   ```powershell
   python scripts/campaign.py build
   ```
-- [ ] 5.3 [OPERADOR] Empujar la imagen. Confirmar al terminar:
+- [x] 5.3 [OPERADOR] Empujar la imagen. Confirmar al terminar:
   ```powershell
   $repo = terraform -chdir=infra output -raw ecr_train_url
   aws ecr get-login-password --region us-east-1 --profile desareca_dev | docker login --username AWS --password-stdin $repo.Split('/')[0]
   docker tag sinca-train:<sha> "${repo}:<sha>"
   docker push "${repo}:<sha>"
   ```
-- [ ] 5.4 [OPERADOR] Lanzar la persistencia de nuevo (6 jobs), esperar a que termine sola e importarla. Confirmar y pasar el id impreso:
+- [x] 5.4 [OPERADOR] Lanzar la persistencia de nuevo (6 jobs), esperar a que termine sola e importarla. Confirmar y pasar el id impreso:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py start campaigns/persistencia.json --image-tag <sha>
   docker compose run --rm dev python scripts/campaign.py status <campaña>
@@ -65,15 +65,16 @@
   docker compose run --rm dev python scripts/import_run.py <campaña>
   ```
   Verificar 6 `SUCCEEDED`, `metricas.parquet` con `rmse_picos` y `sesgo_picos`, y `rmse_pond` medio en `ref` cercano a 26.62 (la diferencia solo puede venir de datos nuevos en `validated/`).
-- [ ] 5.5 [OPERADOR] Lanzar la corrida corta y pasar el id impreso. Al terminar, leer el tiempo del job:
+- [x] 5.5 [OPERADOR] Lanzar la corrida corta y pasar el id impreso. Al terminar, leer el tiempo del job:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py start campaigns/lightgbm-corto.json --image-tag <sha>
   docker compose run --rm dev python scripts/campaign.py status <campaña>
   aws sagemaker describe-training-job --training-job-name sinca-<campaña>-pm25-plc2 --profile desareca_dev --query "[TrainingTimeInSeconds,BillableTimeInSeconds]"
   ```
-- [ ] 5.6 Fijar en `lightgbm-a.json` y `lightgbm-b.json` el `max_runtime_s` (tiempo de la corrida corta × 10 × 1,5, redondeado hacia arriba) y la instancia. Si el estimado supera unas 3 h por job, pausar y consultar al operador (`ml.m5.xlarge` o recortar). Commitear los specs. Correr `make test`.
+- [x] 5.6 Fijar en `lightgbm-a.json` y `lightgbm-b.json` el `max_runtime_s` (tiempo de la corrida corta × 10 × 1,5, redondeado hacia arriba) y la instancia. Si el estimado supera unas 3 h por job, pausar y consultar al operador (`ml.m5.xlarge` o recortar). Commitear los specs. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 5 cerrado: specs `lightgbm-a`/`lightgbm-b`/`lgbm-corto`, imagen `sinca-train:cf89362057ef` (push con `cmd /c` por el pipe de PowerShell), persistencia `persistencia-20261127-2352` importada con `ref` 26.62 y picos iguales al Tramo 1, y corrida corta `lgbm-corto-20261128-0008` en 124 s.
+> `max_runtime_s` fijado en 1860 (124 × 10 × 1,5) con `ml.m5.large`: ~31 min por job, sin pasar a xlarge. `make test` no existe en host: `docker compose run --rm dev pytest -q` (266 passed). Sigue el Tramo 6 (lanzar A y B, importar, comparar y `EXPERIMENT-LOG`).
 
 ## Tramo 6 - Campañas A y B, comparación y cierre
 
