@@ -66,10 +66,7 @@ def _horario(data: pd.DataFrame, serie: str) -> None:
         yaxis_title="Concentración (ug/m3)",
         legend_title_text="Modelo",
     )
-    fig.update_xaxes(
-        rangeslider_visible=True,
-        rangeslider=dict(bgcolor="#f3f4f6", bordercolor="#9ca3af", borderwidth=1),
-    )
+    fig.update_xaxes(rangeslider_visible=True)
     st.plotly_chart(fig, use_container_width=True)
     st.caption(
         "Línea violeta: valor real. Línea punteada: umbral del contaminante "
