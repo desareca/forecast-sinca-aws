@@ -19,12 +19,12 @@
 
 ## Tramo 3 - Estado COMPLETA, PARCIAL o FALLIDA en la state machine
 
-- [ ] 3.1 `infra/sfn/campaign.asl.json.tftpl` (design 5): tras `Corridas`, `Estados` (Pass con `$.resultados[*].estado`), `Banderas` (Pass con `fallo` y `exito` por `States.ArrayContains(..., 'FAILED')` y `'SUCCEEDED'`), un `Choice` (`exito == false` → FALLIDA; `fallo == true` → PARCIAL; si no, COMPLETA) y tres `Pass` (`ResumenFallida`, `ResumenParcial`, `ResumenCompleta`) que arman `$.resumen` con `campana`, `estado` y `corridas`, y siguen a `EscribirResumen`. Si el comodín `[*]` no se puede usar dentro del intrínseco, parar (caso 2) y proponer JSONata.
-- [ ] 3.2 Test de la plantilla en `tests/`: reemplazar los `${...}`, validar que el JSON carga, que todo `Next`, `Default` y `Choices[].Next` apunta a un estado existente, y que desde `Corridas` se llega a `EscribirResumen` por las tres ramas.
-- [ ] 3.3 Specs de verificación en `campaigns/`: `persistencia-corta.json` (nombre `pers-corta`, modelo `persistencia`, `series` `["pm25-plc2"]`, `ml.m5.large` on-demand, `max_runtime_s` 1800, mismo formato que `lightgbm-corto.json`) y `fallo-total.json` (nombre `fallo-total`, `corridas` con solo `{"run": "pm25-plc2", "modelo": "inexistente"}`, mismo formato que `fallo.json`).
-- [ ] 3.4 `terraform fmt -check`, `validate` y `plan` en `infra/`: el plan solo debe cambiar `definition` de `aws_sfn_state_machine.campaign` (sin IAM). Anotar el resumen del plan en el traspaso. Correr `make test`.
+- [x] 3.1 `infra/sfn/campaign.asl.json.tftpl` (design 5): tras `Corridas`, `Estados` (Pass con `$.resultados[*].estado`), `Banderas` (Pass con `fallo` y `exito` por `States.ArrayContains(..., 'FAILED')` y `'SUCCEEDED'`), un `Choice` (`exito == false` → FALLIDA; `fallo == true` → PARCIAL; si no, COMPLETA) y tres `Pass` (`ResumenFallida`, `ResumenParcial`, `ResumenCompleta`) que arman `$.resumen` con `campana`, `estado` y `corridas`, y siguen a `EscribirResumen`. Si el comodín `[*]` no se puede usar dentro del intrínseco, parar (caso 2) y proponer JSONata.
+- [x] 3.2 Test de la plantilla en `tests/`: reemplazar los `${...}`, validar que el JSON carga, que todo `Next`, `Default` y `Choices[].Next` apunta a un estado existente, y que desde `Corridas` se llega a `EscribirResumen` por las tres ramas.
+- [x] 3.3 Specs de verificación en `campaigns/`: `persistencia-corta.json` (nombre `pers-corta`, modelo `persistencia`, `series` `["pm25-plc2"]`, `ml.m5.large` on-demand, `max_runtime_s` 1800, mismo formato que `lightgbm-corto.json`) y `fallo-total.json` (nombre `fallo-total`, `corridas` con solo `{"run": "pm25-plc2", "modelo": "inexistente"}`, mismo formato que `fallo.json`).
+- [x] 3.4 `terraform fmt -check`, `validate` y `plan` en `infra/`: el plan solo debe cambiar `definition` de `aws_sfn_state_machine.campaign` (sin IAM). Anotar el resumen del plan en el traspaso. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 3 listo. `Estados`/`Banderas`/`PorEstado` y los 3 `Resumen*` (COMPLETA/PARCIAL/FALLIDA) en la plantilla; test `tests/test_sfn_campaign.py`; `campaigns/persistencia-corta.json` y `fallo-total.json`. `fmt -check` y `validate` OK, `pytest` 298 en verde. Plan: `definition` del state machine + reescritura in-place de la política de `sinca-local` con el mismo contenido (la doc depende del ARN del state machine; sin cambios de permisos). El comodín `[*]` en `Parameters` no se puede probar sin `apply`: lo confirma el 4.2. Sigue Tramo 4 (`[OPERADOR]`).
 
 ## Tramo 4 - Estado en AWS (COMPLETA, PARCIAL y FALLIDA)
 
