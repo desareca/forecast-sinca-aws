@@ -51,14 +51,11 @@ Si falta `descartes.json` en la copia local de una campaña (no se ha reimportad
 
 **5. `estado` en `resumen.json`.** En `campaign.asl.json.tftpl`, tras el `Map`:
 ```
-Corridas → Estados (Pass: $.resultados[*].estado)
-         → Banderas (Pass: fallo = ArrayContains(estados, 'FAILED'),
-                           exito = ArrayContains(estados, 'SUCCEEDED'))
-         → Choice: exito == false → ResumenFallida
-                   fallo == true  → ResumenParcial
-                   default        → ResumenCompleta   (Pass) → EscribirResumen
+Corridas → Estados (Pass, QueryLanguage JSONata) → EscribirResumen
 ```
-`estado` = `COMPLETA` (ninguna falló), `PARCIAL` (falló alguna y otra terminó bien) o `FALLIDA` (no terminó bien ninguna; es el caso de las campañas de timeout). El detalle sigue por corrida. El estado de la ejecución no cambia. Las campañas viejas no se reescriben: sin `estado` se lee como desconocido. IAM y `sinca-local` no cambian.
+`Estados` arma `$.resumen` y calcula `estado` en una expresión JSONata: si fallan todas → `FALLIDA`; si falla alguna → `PARCIAL`; si no → `COMPLETA`. El detalle sigue por corrida. El estado de la ejecución no cambia. Las campañas viejas no se reescriben: sin `estado` se lee como desconocido. IAM y `sinca-local` no cambian.
+
+Nota (ajustada al cerrar): el diseño original usaba `$.resultados[*].estado` con `States.ArrayContains` en JSONPath. Al implementar, el comodín dentro de `Parameters` no produjo un array y se pasó a JSONata (riesgo previsto abajo).
 
 ## Risks / Trade-offs
 

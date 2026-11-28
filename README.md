@@ -2,7 +2,7 @@
 
 Pronóstico a 24 h de MP2.5 y MP10 (y del `ICAP_zona`) en la zona saturada de Temuco y Padre Las Casas, a partir de los datos públicos de SINCA.
 
-**Estado:** en desarrollo. Hechos: bootstrap, infra de datos (`002`), ingesta (`003`), dashboard de datos (`004`) y entrenamiento en AWS (`005`). Sigue LightGBM (`006`).
+**Estado:** en desarrollo. Hechos: bootstrap, infra de datos (`002`), ingesta (`003`), dashboard de datos (`004`), entrenamiento en AWS (`005`), baseline LightGBM (`006`) y descartes (`007`). Sigue el dashboard de modelos (`008`).
 
 ## Cómo está armado
 
@@ -58,4 +58,13 @@ s3://sinca-data/
 ├── raw/          # tal como llega
 ├── validated/    # pasó pandera (6 series MP desde 2021-01-01)
 └── quarantine/   # rechazadas, con reason.json
+```
+
+## Descartar campañas
+
+Las campañas en `s3://sinca-data/training/` nunca se borran: se descartan (D24). Lo descartado no aparece en MLflow ni en `compare.py`, salvo con `--incluir-descartes`.
+
+```bash
+docker compose run --rm dev python scripts/campaign.py descartar <campaña> [--run <slug>] --motivo "..."
+docker compose run --rm dev python scripts/import_run.py <campaña>   # reconcilia data/ y MLflow
 ```
