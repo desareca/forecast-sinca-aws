@@ -65,7 +65,7 @@
   docker compose run --rm dev python scripts/campaign.py descartar lightgbm-a-20261128-0016 --motivo "MaxRuntimeExceeded: tope 1860 s con ml.m5.large"
   docker compose run --rm dev python scripts/campaign.py descartar lightgbm-b-20261128-0018 --motivo "MaxRuntimeExceeded: tope 1860 s con ml.m5.large"
   ```
-- [ ] 5.2 [OPERADOR] Reimportar las 2 y verificar que su experimento ya no aparece en MLflow (criterio 1). Pasar la salida del segundo comando:
+- [x] 5.2 [OPERADOR] Reimportar las 2 y verificar que su experimento ya no aparece en MLflow (criterio 1). Pasar la salida del segundo comando:
   ```powershell
   docker compose run --rm dev python scripts/import_run.py lightgbm-a-20261128-0016
   docker compose run --rm dev python scripts/import_run.py lightgbm-b-20261128-0018
