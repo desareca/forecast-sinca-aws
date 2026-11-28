@@ -49,6 +49,13 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 - [x] I5 [ventanas] Transponer la tabla de las 5 ventanas de mayor error, para cuando haya más modelos. (3c179e5)
 - [x] I6 [test] El rangeslider del gráfico real contra predicho se pierde en tema oscuro; darle colores visibles en ambos temas. (78e8959)
 - [x] I7 [episodios] Franja diaria: barra más gruesa y modelos más juntos, lo más parecido a un heatmap sin cambiar el gráfico. (20e9c1c)
+- [x] I8 [resumen, ventanas] Quitar los textos "Horas comunes: …" y los avisos de `descartes.json` faltante. (5f56300)
+- [x] I9 [resumen] Icono de tooltip en cada métrica con cómo se calcula, lacónico. (5f56300)
+- [x] I10 [resumen] Quitar "Sin `ref`." del texto de ICAP_zona. (5f56300)
+- [ ] I11 [test] La línea del valor real con un color de buen contraste en modo claro y oscuro (no solo el fondo del selector).
+- [ ] I12 [episodios] Juntar un poco más los modelos en la franja diaria.
+- [ ] I13 [diagnostico] Quitar el aviso "Sin `diagnostico.json`: <campaña>".
+- [ ] I14 [diagnostico] Quitar el "Sin análisis DMD/Koopman." de Configuraciones.
 
 ## Tramo 5 — Cierre
 
@@ -72,4 +79,5 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 - I1, I3 e I4 comparten un commit (`84a8017`): son el mismo archivo de página. El resaltado ahora es verde oscuro con texto blanco, legible en ambos temas.
 - I2 no se hizo: el operador dejó así la fila promedio (el "x (k/6)" es el número de series, no de ventanas).
 - I6 cambia la línea del valor real a gris medio (`#6b7280`) para que se vea en ambos temas; el rangeslider queda con fondo gris claro y borde.
+- I8, I9 e I10 comparten un commit (`5f56300`): tocan `resumen.py`. El tooltip va en un icono `:material/info:` a la derecha de cada expander.
 - Los `diagnostico.json` reales de LightGBM traen `features_excluidas` vacío: el bloque de excluidas se oculta solo.
