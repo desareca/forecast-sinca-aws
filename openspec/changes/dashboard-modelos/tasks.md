@@ -47,7 +47,7 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 - [x] 5.1 Correr las 5 páginas con `data/training/` real (runner del smoke con `SINCA_DATA_DIR=data`) y anotar tiempos y errores.
 - [ ] 5.2 [OPERADOR] Levantar el dashboard, recorrer las 5 páginas con la selección por defecto y agregar a `## Iteraciones` los ítems que quiera:
   ```powershell
-  make dashboard   # http://localhost:8501
+  docker compose up dashboard   # http://localhost:8501
   ```
 - [ ] 5.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) las 5 páginas cargan con la selección por defecto sin error; (2) Resumen en comunes coincide con `baseline.md`; (3) una descartada no aparece en el selector; (4) recall y precisión de Episodios coinciden con `metricas.parquet`; (5) `make test` en verde.
 - [ ] 5.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva el promedio de picos "x (k/6)" (D25) y los `HALLAZGO:` a `decisions.md`, actualiza `README.md` y el spec, y el implementador corre `/opsx-archive` y crea el tag `008-dashboard-modelos`.
