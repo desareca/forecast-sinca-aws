@@ -48,13 +48,13 @@
 
 ## Tramo 6 - `import_run.py`, resúmenes e `ICAP_zona`
 
-- [ ] 6.1 Crear `src/sinca/train/aggregate.py` (design 5): resúmenes por serie (`media`/`sd`), por ventana y de campaña (`_campana`), solo con las 6 series; salida en tabla larga de `metricas.parquet`. Tests con métricas sintéticas, incluido el caso de corrida faltante.
-- [ ] 6.2 Agregar a `aggregate.py` el `ICAP_zona` (design 6): `rmse` horario, y `recall` y `precision` de episodios por día (fila de las 23:00 locales). Tests con casos conocidos (acierto, falso positivo, falso negativo, denominador 0).
-- [ ] 6.3 Agregar `mlflow==3.1.0` al extra `dev` y reconstruir la imagen (`make build`).
-- [ ] 6.4 Crear `scripts/import_run.py` (design 12): baja la campaña a `data/training/<campaña>/`, calcula y sube `metricas.parquet` (sin sobrescribir; `--forzar` si difiere), y registra experimento, runs por serie y `_campaña` con el tag `sinca.run_key`; runs `FAILED` desde `resumen.json`. Tests sobre un almacén MLflow en carpeta temporal: idempotencia (dos imports, mismos runs) y corrida fallida.
-- [ ] 6.5 Correr `make test`.
+- [x] 6.1 Crear `src/sinca/train/aggregate.py` (design 5): resúmenes por serie (`media`/`sd`), por ventana y de campaña (`_campana`), solo con las 6 series; salida en tabla larga de `metricas.parquet`. Tests con métricas sintéticas, incluido el caso de corrida faltante.
+- [x] 6.2 Agregar a `aggregate.py` el `ICAP_zona` (design 6): `rmse` horario, y `recall` y `precision` de episodios por día (fila de las 23:00 locales). Tests con casos conocidos (acierto, falso positivo, falso negativo, denominador 0).
+- [x] 6.3 Agregar `mlflow==3.1.0` al extra `dev` y reconstruir la imagen (`make build`).
+- [x] 6.4 Crear `scripts/import_run.py` (design 12): baja la campaña a `data/training/<campaña>/`, calcula y sube `metricas.parquet` (sin sobrescribir; `--forzar` si difiere), y registra experimento, runs por serie y `_campaña` con el tag `sinca.run_key`; runs `FAILED` desde `resumen.json`. Tests sobre un almacén MLflow en carpeta temporal: idempotencia (dos imports, mismos runs) y corrida fallida.
+- [x] 6.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 6 listo: `aggregate.py` (filas base, `media`/`sd` por serie, `_campana` y `ICAP_zona` con rmse y episodios por dia) y `import_run.py` (baja de S3, `metricas.parquet` sin sobrescribir salvo `--forzar`, MLflow idempotente por `sinca.run_key`, runs `FAILED` desde `resumen.json`); `mlflow==3.1.0` en dev. 217 tests en verde (host sin `make`: `docker compose run --rm dev pytest -q`); prueba sobre `data/training/smoke` (1 serie): 316 filas y `_campana` con `incompleta`. Sigue el Tramo 7, casi todo `[OPERADOR]`.
 
 ## Tramo 7 - Ejecución en AWS y cierre
 
@@ -104,4 +104,7 @@
 - La definición arma `campaign_uri` (`s3://<bucket>/training/<campaña>`) y el prefijo `_sagemaker/` desde el bucket de Terraform; la ejecución solo recibe `campana`, `image_tag` y `corridas`.
 - `causa` del resumen se corta en el primer salto de línea: JSONPath no tiene truncado por longitud. `error` va sin recortar.
 - `campaign.py`: los imports de `sinca` y `boto3` son diferidos para que `build` siga corriendo en el host sin dependencias. `start` no valida modelo ni serie (lo hace el job, para que la campaña de fallo pruebe el circuito real); guarda `validated` por serie (`ultimo`, `filas`) y `sha` = `image_tag`.
+- `metricas.parquet` usa nombres ASCII (`campana`, `metrica`; el spec los acentúa) por consistencia con el resto del código.
+- En `_campana`, `test` y `ref` van como `ventana = media` (promedio de las 6 series); en los agregados `n` es la cantidad de valores promediados, no las filas evaluadas. Las filas base conservan el `n` del run.
+- `import_run.py` compara `metricas.parquet` sin exigir dtypes; si la agregación cambia, el re-import falla y pide `--forzar` (operador). `mlflow` corre con `MLFLOW_TRACKING_URI` y los tests usan un file store en carpeta temporal.
 
