@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -186,6 +187,23 @@ def test_metricas_distintas_fallan_sin_forzar(tmp_path):
     assert script.upload_metricas(store, CAMPANA, other, forzar=True) == "sobrescrito"
     stored = store.read_parquet(f"training/{CAMPANA}/{script.METRICAS_FILE}")
     assert stored["valor"].iloc[0] == 2.0
+
+
+def test_resumen_escapado_por_step_functions(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_campaign(store, series=["pm25-plc2", FAILED], fallos={FAILED})
+    doc = store.read_json(f"training/{CAMPANA}/resumen.json")
+    store.put(f"training/{CAMPANA}/resumen.json", json.dumps(json.dumps(doc)).encode())
+    client = _client(tmp_path)
+
+    result = script.import_campaign(
+        CAMPANA, store=store, dest=tmp_path / "local" / CAMPANA, client=client
+    )
+
+    assert len(result["runs_creados"]) == 3
+    runs = {run.data.tags["sinca.run_key"]: run for run in _runs(client)}
+    assert runs[f"{CAMPANA}/{FAILED}"].info.status == "FAILED"
 
 
 def test_campana_sin_objetos_falla(tmp_path):

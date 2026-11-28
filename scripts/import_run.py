@@ -91,6 +91,9 @@ def load_runs(campana: str, dest: Path, campaign_doc: dict):
     from sinca.train import aggregate, config
 
     summary = read_json(dest / SUMMARY_FILE, {}) or {}
+    if isinstance(summary, str):
+        # Step Functions deja el cuerpo de `resumen.json` como string JSON escapado.
+        summary = json.loads(summary)
     estados = {item.get("run"): item for item in summary.get("corridas") or []}
     runs: dict[str, aggregate.RunData] = {}
     fallos: dict[str, dict] = {}
