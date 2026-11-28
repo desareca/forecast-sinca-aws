@@ -9,11 +9,11 @@
 
 ## Tramo 2 - import_run y compare ignoran lo descartado
 
-- [ ] 2.1 `scripts/import_run.py`, flag `--incluir-descartes` y campaña descartada (design 3): `fetch` ya baja `descartes.json`; si S3 no lo tiene, escribe uno vacío solo en `data/training/<campaña>/` (no se sube). Con la campaña descartada y sin flag: si el experimento existe y está activo, `delete_experiment`; no calcula ni sube `metricas.parquet`; no crea nada si nunca se importó. Con flag: si el experimento está borrado, `restore_experiment` y sigue el import normal. Tests con MLflow en carpeta temporal: borrar, no crear, restaurar sin duplicar runs, y copia local vacía cuando S3 no tiene `descartes.json` (sin subirla).
-- [ ] 2.2 `import_run.py`, runs descartados (design 3): `metricas.parquet` se calcula siempre con todos los runs. En MLflow, buscar con `ViewType.ALL`; sin flag, `delete_run` de cada run descartado activo y no registrarlo; con flag o sin descarte, `restore_run` si estaba borrado y crear si falta. El run `_campaña` se trata como descartado mientras haya runs descartados y no haya flag. Tests: descartar un run deja 5 runs de serie y ningún `_campaña`; con flag vuelven los 7; quitar el ítem de `descartes.json` y reimportar restaura.
-- [ ] 2.3 `src/sinca/train/compare.py` y `scripts/compare.py` (design 4): `build(..., incluir_descartes=False)` lee `descartes.json` local **antes** de cargar predicciones. Excluye las campañas descartadas con un aviso (si quedan menos de 2, `CompareError`) y saca los runs descartados de las predicciones; `--incluir-descartes` no filtra. Si falta `descartes.json` en la copia local de una campaña, avisa con una línea que nombra la campaña y pide correr `import_run.py`, sin excluir nada; un archivo vacío no avisa. Tests: campaña descartada (aviso, 2 restantes), run descartado (sin la serie, sin promedio ni `icap_zona`, fuera de las comunes), menos de 2, con flag, copia ausente (aviso) y copia vacía (sin aviso).
-- [ ] 2.4 `compare` con campañas de distintas series (design 4): test con una campaña de 6 series y otra de 1 (la serie `pm25-plc2`): sin errores, la serie en común se compara, las comunes no traen promedio ni `icap_zona`, `todas` de la de 6 sí, y `render` y `save` escriben el `.md` (celdas `-`) y el `.parquet`. Si el test falla, corregir `compare.py`.
-- [ ] 2.5 Correr `make test`.
+- [x] 2.1 `scripts/import_run.py`, flag `--incluir-descartes` y campaña descartada (design 3): `fetch` ya baja `descartes.json`; si S3 no lo tiene, escribe uno vacío solo en `data/training/<campaña>/` (no se sube). Con la campaña descartada y sin flag: si el experimento existe y está activo, `delete_experiment`; no calcula ni sube `metricas.parquet`; no crea nada si nunca se importó. Con flag: si el experimento está borrado, `restore_experiment` y sigue el import normal. Tests con MLflow en carpeta temporal: borrar, no crear, restaurar sin duplicar runs, y copia local vacía cuando S3 no tiene `descartes.json` (sin subirla).
+- [x] 2.2 `import_run.py`, runs descartados (design 3): `metricas.parquet` se calcula siempre con todos los runs. En MLflow, buscar con `ViewType.ALL`; sin flag, `delete_run` de cada run descartado activo y no registrarlo; con flag o sin descarte, `restore_run` si estaba borrado y crear si falta. El run `_campaña` se trata como descartado mientras haya runs descartados y no haya flag. Tests: descartar un run deja 5 runs de serie y ningún `_campaña`; con flag vuelven los 7; quitar el ítem de `descartes.json` y reimportar restaura.
+- [x] 2.3 `src/sinca/train/compare.py` y `scripts/compare.py` (design 4): `build(..., incluir_descartes=False)` lee `descartes.json` local **antes** de cargar predicciones. Excluye las campañas descartadas con un aviso (si quedan menos de 2, `CompareError`) y saca los runs descartados de las predicciones; `--incluir-descartes` no filtra. Si falta `descartes.json` en la copia local de una campaña, avisa con una línea que nombra la campaña y pide correr `import_run.py`, sin excluir nada; un archivo vacío no avisa. Tests: campaña descartada (aviso, 2 restantes), run descartado (sin la serie, sin promedio ni `icap_zona`, fuera de las comunes), menos de 2, con flag, copia ausente (aviso) y copia vacía (sin aviso).
+- [x] 2.4 `compare` con campañas de distintas series (design 4): test con una campaña de 6 series y otra de 1 (la serie `pm25-plc2`): sin errores, la serie en común se compara, las comunes no traen promedio ni `icap_zona`, `todas` de la de 6 sí, y `render` y `save` escriben el `.md` (celdas `-`) y el `.parquet`. Si el test falla, corregir `compare.py`.
+- [x] 2.5 Correr `make test`.
 
 > Traspaso:
 
@@ -87,7 +87,10 @@
   ```
 - [ ] 5.5 Verificar el criterio de cierre (las 2 campañas de timeout fuera de MLflow y de `compare`; con el flag vuelven a MLflow y `pers-corta` entra en `compare`; nada borrado de S3; `PARCIAL`, `FALLIDA` y `COMPLETA` verificados) y anotarlo en el traspaso. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 listo. `import_run` reconcilia MLflow desde `descartes.json` (campaña, runs y `_campana`; el flag restaura) y deja la copia local vacía sin subirla; `compare` filtra campañas/runs con avisos y acepta series distintas. `pytest -q` (Docker): 294 en verde. Sigue Tramo 3 (estado en la state machine); sin desvíos.
 
 ## Notas de implementación
+
+- `make` no está en el PATH de esta sesión: `make test` se corrió como `docker compose run --rm dev pytest -q`.
+- En `comunes`, una serie que no está en todas las campañas deja filas con `valor` NaN y `n=0` (se ven `-` en el `.md`), no desaparece la fila. El filtro de descartes sí la saca de las claves comunes.
 
