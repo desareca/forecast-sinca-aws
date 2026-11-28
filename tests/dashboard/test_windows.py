@@ -73,6 +73,12 @@ def test_gec_spans_con_las_36_ventanas():
     ]
 
 
+def test_gec_spans_acepta_un_index():
+    assert windows.gec_spans(pd.Index(["2023-04", "2023-10"])) == [
+        ("2023-04", "2023-04")
+    ]
+
+
 def test_mayor_error_ordena_de_mayor_a_menor():
     filas = [
         ("a", SERIE, ventana, "valid", "rmse", valor)

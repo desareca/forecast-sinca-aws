@@ -51,7 +51,7 @@ def en_gec(ventana: str) -> bool:
 
 def gec_spans(ventanas=None) -> list[tuple[str, str]]:
     """Tramos consecutivos de ventanas dentro de GEC, como `(primera, última)`."""
-    names = list(ventanas or WINDOWS)
+    names = list(WINDOWS if ventanas is None else ventanas)
     spans: list[tuple[str, str]] = []
     ini: str | None = None
     prev = ""
