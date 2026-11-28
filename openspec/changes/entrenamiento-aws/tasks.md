@@ -83,16 +83,17 @@
   docker compose run --rm dev python scripts/campaign.py start campaigns/persistencia.json --image-tag <sha>
   ```
   Verificar con `status` que termina sola con 6 `SUCCEEDED` (criterio 1).
-- [ ] 7.6 [OPERADOR] Importar a MLflow la campaña de persistencia y repetir el comando (el primero escribe `metricas.parquet` en S3). Confirmar al terminar:
+- [x] 7.6 [OPERADOR] Importar a MLflow la campaña de persistencia y repetir el comando (el primero escribe `metricas.parquet` en S3). Confirmar al terminar:
   ```powershell
   docker compose up -d mlflow
   docker compose run --rm dev python scripts/import_run.py <campaña>
   docker compose run --rm dev python scripts/import_run.py <campaña>
   ```
   Importar también la campaña de fallo. Verificar 7 runs sin duplicar (criterio 2).
-- [ ] 7.7 Verificar el criterio de cierre completo y anotar en el traspaso: ejecución terminada sola, runs en MLflow sin duplicar, `metricas.parquet` con ventanas, agregado, test, `ref` e `icap_zona`, cifra de `rmse_pond` promedio del tramo `ref` (referencia informativa: 31.09) y causa si difiere, y la campaña de fallo en `resumen.json`.
+- [x] 7.7 Verificar el criterio de cierre completo y anotar en el traspaso: ejecución terminada sola, runs en MLflow sin duplicar, `metricas.parquet` con ventanas, agregado, test, `ref` e `icap_zona`, cifra de `rmse_pond` promedio del tramo `ref` (referencia informativa: 31.09) y causa si difiere, y la campaña de fallo en `resumen.json`.
 
-> Traspaso:
+> Traspaso: Tramo 7 cerrado. `persistencia-20261127-2232` (imagen `2c996d41ab1d`) terminó sola con 6 `SUCCEEDED`; `fallo-20261127-2210` dejó la válida `SUCCEEDED` y la inválida `FAILED` en `resumen.json`; MLflow con 7 runs y el segundo import sin duplicar (fallo: 3, la inválida `FAILED`). `metricas.parquet` (2242 filas) trae `train`/`valid`/`test`/`ref`, `_campana` e `icap_zona`; `rmse_pond` promedio del `ref` = 26.62 (referencia 31.09, 4.5 menos, sin causa determinada: pm25-plc2 reproduce su 32.31 local).
+> Defectos corregidos: `ResultPath: $.job` y reintento de throttling en la state machine; `import_run.py` desenvuelve el `resumen.json` escapado. 218 tests en verde. Listo para archivar.
 
 ## Notas de implementación
 
