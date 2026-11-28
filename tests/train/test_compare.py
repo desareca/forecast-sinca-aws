@@ -379,3 +379,35 @@ def test_copia_local_de_descartes_vacia_no_avisa(tmp_path):
     assert comparison.avisos == ()
     assert comparison.campanas == ("cmp-a", "cmp-b")
 
+
+# --- Distintas series --------------------------------------------------------
+def test_campanas_con_distintas_series_comparan_la_comun(tmp_path):
+    _write_campaign(tmp_path, "cmp-seis", _frames())
+    _write_campaign(tmp_path, "cmp-una", {"pm25-plc2": _frame()}, series=["pm25-plc2"])
+
+    comparison = compare.build(["cmp-seis", "cmp-una"], data_dir=tmp_path, nombre="series")
+    table = comparison.tabla
+    seis = table[table["campana"] == "cmp-seis"]
+    una = table[table["campana"] == "cmp-una"]
+
+    assert comparison.comunes == len(BASE_ROWS)
+    assert _get(table, "pm25-plc2", "test", "test", "rmse") is not None
+    assert _get(table, "pm25-plc2", "test", "test", "rmse", base=compare.COMUNES) is not None
+
+    # `todas` de la de 6 series si trae promedio e `icap_zona`.
+    assert _get(seis, aggregate.CAMPANA_SERIES, "media", "valid", "rmse") is not None
+    assert _get(seis, aggregate.ICAP_SERIES, "test", "test", "rmse") is not None
+    # En las comunes (falta la serie en la de 1) no hay promedio ni `icap_zona`.
+    assert _get(seis, aggregate.CAMPANA_SERIES, "media", "valid", "rmse", base=compare.COMUNES) is None
+    assert _get(seis, aggregate.ICAP_SERIES, "test", "test", "rmse", base=compare.COMUNES) is None
+    # La de 1 serie nunca tiene promedio ni `icap_zona`.
+    for base in (compare.TODAS, compare.COMUNES):
+        assert _get(una, aggregate.CAMPANA_SERIES, "media", "valid", "rmse", base=base) is None
+        assert _get(una, aggregate.ICAP_SERIES, "test", "test", "rmse", base=base) is None
+
+    markdown = compare.render(comparison)
+    assert "| promedio | - | - | - | - | - | - |" in markdown
+
+    paths = compare.save(comparison, tmp_path / "out")
+    assert paths["md"].is_file() and paths["parquet"].is_file()
+    assert set(pd.read_parquet(paths["parquet"])["campana"]) == {"cmp-seis", "cmp-una"}
