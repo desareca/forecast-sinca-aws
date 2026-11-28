@@ -144,3 +144,18 @@ def test_baseline_existentes_sin_las_tres(tmp_path):
 
 def test_estado_derivado_sin_corridas_es_fallida():
     assert campaigns.estado({"corridas": []}) == campaigns.FALLIDA
+
+
+def test_fixture_training_lista_el_baseline(datos_sinteticos):
+    from sinca.dashboard.data import data_dir
+
+    inventario = campaigns.listar(data_dir())
+
+    assert sorted(item.nombre for item in inventario.campanas) == sorted(
+        datos_sinteticos["training"]["baseline"]
+    )
+    assert sorted(item.estado for item in inventario.campanas) == [
+        campaigns.COMPLETA,
+        campaigns.COMPLETA,
+        campaigns.COMPLETA,
+    ]

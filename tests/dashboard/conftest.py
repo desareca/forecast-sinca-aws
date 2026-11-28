@@ -6,16 +6,32 @@ carpeta y se apunta `SINCA_DATA_DIR` ahí.
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from sinca.ingest.config import STATIONS
 from sinca.ingest.store import Store, write_feriados, write_open_meteo, write_sinca
+from sinca.train import aggregate, config, metrics, partition
 
 TZ = "America/Santiago"
 START = "2024-12-01 00:00"
 END = "2026-01-03 23:00"
+
+# Campañas del fixture de `training/`: las tres del baseline más una
+# descartada y una sin `resumen.json`.
+PERSISTENCIA = "persistencia-20261127-2352"
+LGBM_A = "lightgbm-a-20261128-1127"
+LGBM_B = "lightgbm-b-20261128-1128"
+DESCARTADA = "descartada-20260101-0000"
+SIN_RESUMEN = "sin-resumen-20260101-0000"
+
+VALID_WINDOWS = ("2023-01", "2023-02")
+TEST_DAYS = ("2026-02-10", "2026-08-10")
+OFFSETS = {"persistencia": 3.0, "lightgbm_a": -1.0, "lightgbm_b": 0.5}
 
 
 def _index() -> pd.DatetimeIndex:
@@ -86,6 +102,183 @@ def _quarantine() -> pd.DataFrame:
     )
 
 
+def _training_frame(serie: str, offset: float) -> pd.DataFrame:
+    """Predicciones sintéticas de una serie: 2 ventanas valid y 2 días de test."""
+    pollutant = "pm25" if serie.startswith("pm25") else "pm10"
+    factor = list(config.SERIES).index(serie) // 2
+    base = (18.0 if pollutant == "pm25" else 55.0) + 8.0 * factor
+
+    rows: list[dict] = []
+    blocks = [(ventana, "valid", f"{ventana}-10") for ventana in VALID_WINDOWS]
+    blocks += [("test", "test", day) for day in TEST_DAYS]
+    for ventana, tramo, day in blocks:
+        index = pd.date_range(pd.Timestamp(day, tz=TZ), periods=24, freq="h")
+        hour = np.arange(len(index), dtype=float)
+        y_true = base + 6.0 * np.sin(2 * np.pi * hour / 24.0) + (40.0 if factor == 2 else 0.0)
+        y_pred = y_true + offset + 1.5 * np.sin(2 * np.pi * hour / 12.0 + 0.4)
+        for stamp, real, pred in zip(index, y_true, y_pred):
+            rows.append(
+                {
+                    "ventana": ventana,
+                    "tramo": tramo,
+                    "timestamp": stamp,
+                    "y_true": float(real),
+                    "y_pred": float(pred),
+                }
+            )
+    frame = pd.DataFrame(rows)
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"])
+    return frame
+
+
+def _metrics_doc(
+    nombre: str, serie: str, frame: pd.DataFrame, pollutant: str, modelo: str
+) -> dict:
+    """`metrics.json` como lo escribe el runner."""
+    rows: list[dict] = []
+    for item in partition.partition_table().itertuples(index=False):
+        mask = (frame["timestamp"] >= item.ini) & (frame["timestamp"] <= item.fin)
+        values = metrics.evaluate(
+            frame.loc[mask, "y_true"], frame.loc[mask, "y_pred"], pollutant
+        )
+        for name, (value, n) in values.items():
+            rows.append(
+                {
+                    "ventana": item.ventana,
+                    "tramo": item.tramo,
+                    "metrica": name,
+                    "valor": None if pd.isna(value) else float(value),
+                    "n": int(n),
+                }
+            )
+    return {"campana": nombre, "serie": serie, "modelo": modelo, "metricas": rows}
+
+
+def _diagnostico(serie: str) -> dict:
+    """`diagnostico.json` mínimo de LightGBM para una serie."""
+    return {
+        "features_usadas": ["lag_1h", "lag_24h", "blh"],
+        "features_excluidas": ["met_rhum_lag24"],
+        "cobertura": {"lag_1h": 0.99, "lag_24h": 0.98, "blh": 0.75, "met_rhum_lag24": 0.0},
+        "configs": [
+            {"config": {"n_estimators": 200, "num_leaves": 31}, "puntaje": 21.0, "ventanas": 2},
+            {"config": {"n_estimators": 500, "num_leaves": 63}, "puntaje": 19.0, "ventanas": 2},
+        ],
+        "elegida": {"n_estimators": 500, "num_leaves": 63},
+        "importancia": {"lag_1h": 50.0, "lag_24h": 30.0, "blh": 20.0, "serie": serie},
+    }
+
+
+def _write_training_campaign(
+    root: Path,
+    nombre: str,
+    modelo: str,
+    *,
+    resumen,
+    diagnostico: bool = False,
+) -> Path:
+    """Campaña importada: `campaign.json`, runs y `metricas.parquet`."""
+    folder = root / "training" / nombre
+    folder.mkdir(parents=True)
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "modelo": modelo,
+                "params": {},
+                "series": "todas",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (folder / "resumen.json").write_text(
+        resumen if isinstance(resumen, str) else json.dumps(resumen),
+        encoding="utf-8",
+    )
+    (folder / "descartes.json").write_text(
+        json.dumps({"campana": None, "runs": {}}), encoding="utf-8"
+    )
+
+    runs: dict[str, aggregate.RunData] = {}
+    offset = OFFSETS[modelo]
+    for serie in config.ALL_SERIES:
+        pollutant = config.SERIES[serie][1]
+        frame = _training_frame(serie, offset)
+        run = folder / serie
+        run.mkdir()
+        frame[["ventana", "tramo", "timestamp", "y_true", "y_pred"]].to_parquet(
+            run / "predictions.parquet", index=False
+        )
+        (run / "params.json").write_text(
+            json.dumps(
+                {
+                    "campana": nombre,
+                    "serie": serie,
+                    "pollutant": pollutant,
+                    "modelo": modelo,
+                    "params": {},
+                }
+            ),
+            encoding="utf-8",
+        )
+        if diagnostico:
+            (run / "diagnostico.json").write_text(
+                json.dumps(_diagnostico(serie)), encoding="utf-8"
+            )
+        runs[serie] = aggregate.RunData(
+            metricas=_metrics_doc(nombre, serie, frame, pollutant, modelo),
+            pollutant=pollutant,
+            predictions=frame,
+        )
+    aggregate.build(nombre, runs).tabla.to_parquet(folder / "metricas.parquet", index=False)
+    return folder
+
+
+def _write_training(root: Path) -> dict:
+    """`training/` sintético: baseline, una descartada y una sin resumen."""
+    corridas = [{"run": serie, "estado": "SUCCEEDED"} for serie in config.ALL_SERIES]
+    doble = json.dumps(json.dumps({"campana": PERSISTENCIA, "corridas": corridas}))
+    _write_training_campaign(root, PERSISTENCIA, "persistencia", resumen=doble)
+    _write_training_campaign(
+        root,
+        LGBM_A,
+        "lightgbm_a",
+        resumen={"campana": LGBM_A, "estado": "COMPLETA", "corridas": corridas},
+        diagnostico=True,
+    )
+    _write_training_campaign(
+        root, LGBM_B, "lightgbm_b", resumen={"campana": LGBM_B, "corridas": corridas}
+    )
+
+    descartada = _write_training_campaign(
+        root,
+        DESCARTADA,
+        "persistencia",
+        resumen={"campana": DESCARTADA, "corridas": corridas},
+    )
+    (descartada / "descartes.json").write_text(
+        json.dumps(
+            {
+                "campana": {"motivo": "fixture", "fecha": "2026-11-28"},
+                "runs": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    sin_resumen = root / "training" / SIN_RESUMEN
+    sin_resumen.mkdir(parents=True)
+    pd.DataFrame({"campana": [], "serie": []}).to_parquet(
+        sin_resumen / "metricas.parquet", index=False
+    )
+
+    return {
+        "baseline": [PERSISTENCIA, LGBM_A, LGBM_B],
+        "descartada": DESCARTADA,
+        "sin_resumen": SIN_RESUMEN,
+    }
+
+
 @pytest.fixture(scope="session")
 def sintetico(tmp_path_factory) -> dict:
     """Escribe las capas sintéticas una vez y devuelve la carpeta y los frames."""
@@ -111,6 +304,7 @@ def sintetico(tmp_path_factory) -> dict:
         "open_meteo": meteo,
         "feriados": feriados,
         "quarantine": quarantine,
+        "training": _write_training(root),
     }
 
 
