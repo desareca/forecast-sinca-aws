@@ -69,7 +69,7 @@ def _franja(dias: pd.DataFrame) -> None:
     )
     fig.update_traces(marker=dict(symbol="square", size=16))
     fig.update_layout(
-        height=70 + 30 * data["campana"].nunique(),
+        height=60 + 24 * data["campana"].nunique(),
         margin=dict(l=0, r=0, t=10, b=0),
         xaxis_title="Día",
         yaxis_title="",
