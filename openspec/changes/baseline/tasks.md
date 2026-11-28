@@ -34,13 +34,14 @@
 
 ## Tramo 4 - Comparación por horas comunes
 
-- [ ] 4.1 `src/sinca/train/compare.py` (design 6): cargar `predictions.parquet` y `params.json` de campañas importadas en `data/training/`, calcular las horas comunes (serie, ventana, tramo, `timestamp`) y fallar si el `y_true` difiere en una hora común. Tests: una hora que la persistencia no predice queda fuera de las comunes.
-- [ ] 4.2 `compare.py`: métricas por campaña, serie y base (todas y comunes): `valid` = media de ventanas con filas, `test` y `ref` sobre todas las filas; fila de promedio de las 6 series; `icap_zona` con `aggregate.icap_rows` sobre las predicciones de cada base. Tests con casos conocidos.
-- [ ] 4.3 `compare.py`: chequeo de "todas" contra `metricas.parquet` de cada campaña; error que nombra campaña, serie y métrica. Tests: coincide y difiere.
-- [ ] 4.4 `scripts/compare.py <campaña>... --nombre <n>` (design 6): escribe `data/comparacion/<n>.md` (por serie y modelo, `valid` y `test`, todas y comunes, promedio e `icap_zona`) y `.parquet` largo. Test de estructura con 3 campañas sintéticas.
-- [ ] 4.5 Correr `make test`.
+- [x] 4.1 `src/sinca/train/compare.py` (design 6): cargar `predictions.parquet` y `params.json` de campañas importadas en `data/training/`, calcular las horas comunes (serie, ventana, tramo, `timestamp`) y fallar si el `y_true` difiere en una hora común. Tests: una hora que la persistencia no predice queda fuera de las comunes.
+- [x] 4.2 `compare.py`: métricas por campaña, serie y base (todas y comunes): `valid` = media de ventanas con filas, `test` y `ref` sobre todas las filas; fila de promedio de las 6 series; `icap_zona` con `aggregate.icap_rows` sobre las predicciones de cada base. Tests con casos conocidos.
+- [x] 4.3 `compare.py`: chequeo de "todas" contra `metricas.parquet` de cada campaña; error que nombra campaña, serie y métrica. Tests: coincide y difiere.
+- [x] 4.4 `scripts/compare.py <campaña>... --nombre <n>` (design 6): escribe `data/comparacion/<n>.md` (por serie y modelo, `valid` y `test`, todas y comunes, promedio e `icap_zona`) y `.parquet` largo. Test de estructura con 3 campañas sintéticas.
+- [x] 4.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 4 cerrado: `compare.py` arma `todas` y `comunes` (interseccion por serie, ventana, tramo y `timestamp`; falla si difiere el `y_true`), reusa `aggregate` para promedio e `ICAP_zona` y verifica `todas` contra `metricas.parquet`; `scripts/compare.py` escribe `data/comparacion/<n>.md` y `.parquet`.
+> `make test` no existe en host: `docker compose run --rm dev pytest -q` (266 passed). Sanity local con persistencia-20261127-2232 y smoke: `ref` promedio 26.62, igual que la regresion. Sigue el Tramo 5 (specs de campanas, build de imagen y paradas `[OPERADOR]`).
 
 ## Tramo 5 - Imagen, persistencia y corrida corta en AWS
 
@@ -101,4 +102,6 @@
 > Traspaso:
 
 ## Notas de implementación
+
+- Tramo 4: 4.1 a 4.4 quedaron en un solo commit por compartir `compare.py` y su test; el `.md` agrega la columna `ref` (la tabla del spec pide `valid` y `test`).
 
