@@ -15,9 +15,10 @@
 - [x] 2.2 `src/sinca/train/lgbm.py`, features (design 3): `excluded_features(frame, ini, fin, min_cobertura)` por código sobre todas las `FEATURE_COLUMNS`, con la cobertura de cada una. Tests: cobertura 0, 0,1 y 0,75 con un frame sintético; solo cuentan filas entre 2024-01-01 y 2025-12-31 00:00.
 - [x] 2.3 `lgbm.py`, ajuste de una ventana (design 4): `lgb.train` con pesos `metrics.weights`, `bagging_freq=1`, `seed`, `deterministic`, `force_row_wise`, NaN sin imputar, sin validación. Menos de 168 filas de train: sin predicción. Tests: dos ajustes iguales dan las mismas predicciones; el ajuste no usa filas de valid.
 - [x] 2.4 Registrar `lightgbm_a` y `lightgbm_b` en `config.MODELS` y validar sus params (`n_configs`, `seed`, `min_cobertura` solo en B) antes de leer datos; el error nombra el campo. Tests.
-- [ ] 2.5 Correr `make test`.
+- [x] 2.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 cerrado: `lightgbm>=4.3,<5` (4.7.0) con `libgomp1` en dev y train, features A/B (`excluded_features` con cobertura) y ajuste por ventana (`fit`/`predict`, <168 filas sin prediccion), modelos `lightgbm_a`/`lightgbm_b` registrados con params validados. `make test` sigue sin existir en host: `docker compose run --rm dev pytest -q` (247 passed); 2.2 y 2.3 quedaron en un solo commit por compartir archivo.
+> `model_a`/`model_b` lanzan `NotImplementedError` a proposito: la busqueda, la seleccion y el diagnostico son del Tramo 3.
 
 ## Tramo 3 - Búsqueda, diagnóstico y corrida local
 
