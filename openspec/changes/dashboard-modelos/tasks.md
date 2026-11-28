@@ -9,7 +9,7 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 - [x] 1.5 Crear el paquete `pages/modelos/` con las 5 páginas como esqueleto (`resumen`, `ventanas`, `test`, `episodios`, `diagnostico`: `TITLE`, `RANGO = "completo"` y `render()` que llama a `models_sidebar()` y muestra el título), registrarlas (reemplazan `modelos`) y actualizar el test del registro. El smoke las recorre con el fixture. `make test` en verde.
 - [ ] 1.6 Medir con `data/training/` real la carga de `comunes` con la selección por defecto y el selector (campañas listadas) y anotar los tiempos en el traspaso. Sin optimizar.
 
-> Traspaso:
+> Traspaso: Tramo 1 hecho (1.1-1.5): selector de campañas y base comunes/todas con caché, 5 páginas esqueleto registradas y smoke en verde (`pytest -q`: 321 passed). Medido con `data/` real: selector 0.06 s (las 3 del baseline), tabla de comunes 2.3 s, predicciones comunes 0.8 s, diagnósticos 0.07 s; `rmse_pond` promedio 18.46/19.41/19.28 (valid) y 25.11/23.58/23.26 (test), igual a `baseline.md`. Sin cambios en `compare`. Sigue el Tramo 2 (Resumen); 1.6 quedó hecha pero sin marcar.
 
 ## Tramo 2 — Resumen
 
