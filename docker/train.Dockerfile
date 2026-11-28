@@ -11,6 +11,11 @@ ENV GIT_SHA=${GIT_SHA} \
 
 WORKDIR /app
 
+# `libgomp1` lo necesita LightGBM (la imagen slim no trae OpenMP).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY pyproject.toml ./
 COPY src ./src
 RUN pip install --no-cache-dir ".[train]"

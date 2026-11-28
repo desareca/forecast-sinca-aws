@@ -11,7 +11,7 @@
 
 ## Tramo 2 - LightGBM: imagen, features y ajuste
 
-- [ ] 2.1 Agregar `lightgbm>=4.3,<5` al extra `train` de `pyproject.toml`; `docker/dev.Dockerfile` instala también `train`; `libgomp1` en `dev.Dockerfile` y `train.Dockerfile` (`apt-get install -y --no-install-recommends`). Reconstruir (`make build`) y verificar `python -c "import lightgbm"` en dev.
+- [x] 2.1 Agregar `lightgbm>=4.3,<5` al extra `train` de `pyproject.toml`; `docker/dev.Dockerfile` instala también `train`; `libgomp1` en `dev.Dockerfile` y `train.Dockerfile` (`apt-get install -y --no-install-recommends`). Reconstruir (`make build`) y verificar `python -c "import lightgbm"` en dev.
 - [ ] 2.2 `src/sinca/train/lgbm.py`, features (design 3): `excluded_features(frame, ini, fin, min_cobertura)` por código sobre todas las `FEATURE_COLUMNS`, con la cobertura de cada una. Tests: cobertura 0, 0,1 y 0,75 con un frame sintético; solo cuentan filas entre 2024-01-01 y 2025-12-31 00:00.
 - [ ] 2.3 `lgbm.py`, ajuste de una ventana (design 4): `lgb.train` con pesos `metrics.weights`, `bagging_freq=1`, `seed`, `deterministic`, `force_row_wise`, NaN sin imputar, sin validación. Menos de 168 filas de train: sin predicción. Tests: dos ajustes iguales dan las mismas predicciones; el ajuste no usa filas de valid.
 - [ ] 2.4 Registrar `lightgbm_a` y `lightgbm_b` en `config.MODELS` y validar sus params (`n_configs`, `seed`, `min_cobertura` solo en B) antes de leer datos; el error nombra el campo. Tests.
