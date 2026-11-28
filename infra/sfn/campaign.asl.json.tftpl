@@ -65,6 +65,16 @@
               ]
             },
             "ResultPath": "$.job",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "SageMaker.ThrottlingException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 4,
+                "BackoffRate": 2
+              }
+            ],
             "Catch": [
               {
                 "ErrorEquals": [
@@ -115,6 +125,16 @@
               ]
             },
             "ResultPath": "$.job",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "SageMaker.ThrottlingException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 4,
+                "BackoffRate": 2
+              }
+            ],
             "Catch": [
               {
                 "ErrorEquals": [
