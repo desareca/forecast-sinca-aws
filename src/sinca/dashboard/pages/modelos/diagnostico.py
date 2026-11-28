@@ -53,8 +53,7 @@ def _configuraciones(por_campana: dict, serie: str) -> None:
         return
     st.subheader("Configuraciones")
     st.caption(
-        "Ordenadas por puntaje (menor = mejor); la elegida va marcada. Sin "
-        "análisis DMD/Koopman."
+        "Ordenadas por puntaje (menor = mejor); la elegida va marcada."
     )
     st.dataframe(
         out.assign(puntaje=out["puntaje"].round(2)),
@@ -82,9 +81,6 @@ def render() -> None:
             "La persistencia no lo genera."
         )
         return
-    faltan = [name for name in seleccion.campanas if name not in campanas]
-    if faltan:
-        st.caption("Sin `diagnostico.json`: " + ", ".join(faltan))
 
     series = diagnostics.series(por_campana)
     if not series:
