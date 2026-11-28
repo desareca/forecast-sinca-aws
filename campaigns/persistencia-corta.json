@@ -1,0 +1,9 @@
+{
+  "nombre": "pers-corta",
+  "modelo": "persistencia",
+  "params": {},
+  "series": ["pm25-plc2"],
+  "instancia": "ml.m5.large",
+  "spot": false,
+  "max_runtime_s": 1800
+}

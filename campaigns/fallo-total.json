@@ -1,0 +1,11 @@
+{
+  "nombre": "fallo-total",
+  "modelo": "persistencia",
+  "params": {},
+  "corridas": [
+    {"run": "pm25-plc2", "modelo": "inexistente"}
+  ],
+  "instancia": "ml.m5.large",
+  "spot": false,
+  "max_runtime_s": 1800
+}
