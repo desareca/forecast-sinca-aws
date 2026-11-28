@@ -22,7 +22,7 @@ from pathlib import Path
 import pandas as pd
 
 from ..ingest.store import Store, is_s3
-from . import persistence
+from . import lgbm, persistence
 
 # --- Series (D18) ------------------------------------------------------------
 SERIES: dict[str, tuple[str, str]] = {
@@ -52,7 +52,58 @@ def _persistencia(
     return persistence.window_predictions(prediction, table), None
 
 
-MODELS = {"persistencia": _persistencia}
+MODELS = {
+    "persistencia": _persistencia,
+    "lightgbm_a": lgbm.model_a,
+    "lightgbm_b": lgbm.model_b,
+}
+
+# --- Params de los modelos ----------------------------------------------------
+LGBM_MODELS: tuple[str, ...] = ("lightgbm_a", "lightgbm_b")
+LGBM_DEFAULTS: dict = {"n_configs": 20, "seed": 0, "min_cobertura": 0.5}
+
+
+def _int_param(params: dict, name: str, minimo: int) -> int:
+    value = params.get(name, LGBM_DEFAULTS[name])
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimo:
+        raise ConfigError(
+            f"campo 'params.{name}': debe ser un entero >= {minimo} (vino {value!r})"
+        )
+    return value
+
+
+def validate_params(modelo: str, params: dict) -> dict:
+    """Params validados del modelo, con los defaults aplicados (D22).
+
+    LightGBM acepta `n_configs` y `seed`; `min_cobertura` solo en B. El error
+    nombra el campo que fallo.
+    """
+    if modelo not in LGBM_MODELS:
+        return dict(params)
+
+    validated = dict(params)
+    validated["n_configs"] = _int_param(params, "n_configs", 1)
+    validated["seed"] = _int_param(params, "seed", 0)
+
+    if modelo == "lightgbm_a":
+        if "min_cobertura" in validated:
+            raise ConfigError(
+                "campo 'params.min_cobertura': no aplica a lightgbm_a (solo en lightgbm_b)"
+            )
+        return validated
+
+    cobertura = params.get("min_cobertura", LGBM_DEFAULTS["min_cobertura"])
+    if (
+        isinstance(cobertura, bool)
+        or not isinstance(cobertura, (int, float))
+        or not 0.0 <= float(cobertura) <= 1.0
+    ):
+        raise ConfigError(
+            f"campo 'params.min_cobertura': debe ser un numero entre 0 y 1 (vino {cobertura!r})"
+        )
+    validated["min_cobertura"] = float(cobertura)
+    return validated
+
 
 
 # --- Carga -------------------------------------------------------------------
@@ -151,4 +202,5 @@ def run_config(doc: dict, run: str) -> dict:
         "pollutant": pollutant,
         "campana": campaign_id(doc),
         "image_tag": doc.get("image_tag") or doc.get("sha"),
+        "params": validate_params(modelo, item["params"]),
     }

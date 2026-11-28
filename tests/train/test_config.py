@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from sinca.train import config
 from sinca.train.config import (
     ALL_SERIES,
     SERIES,
@@ -98,3 +99,47 @@ def test_load_campaign_desde_archivo(tmp_path):
     assert campaign_id(doc) == "persistencia-20261127-1810"
     # Tambien acepta la carpeta de la campana.
     assert load_campaign(str(tmp_path))["modelo"] == "persistencia"
+
+
+def test_modelos_lightgbm_registrados():
+    assert {"lightgbm_a", "lightgbm_b"} <= set(config.MODELS)
+
+
+def test_lightgbm_a_aplica_defaults():
+    cfg = run_config(_doc(modelo="lightgbm_a"), "pm25-plc2")
+    assert cfg["params"] == {"n_configs": 20, "seed": 0}
+
+
+def test_lightgbm_b_aplica_min_cobertura():
+    cfg = run_config(_doc(modelo="lightgbm_b"), "pm25-plc2")
+    assert cfg["params"] == {"n_configs": 20, "seed": 0, "min_cobertura": 0.5}
+
+    doc = _doc(modelo="lightgbm_b", params={"n_configs": 2, "seed": 7, "min_cobertura": 0.3})
+    assert run_config(doc, "pm25-plc2")["params"]["min_cobertura"] == 0.3
+
+
+def test_min_cobertura_solo_en_b():
+    doc = _doc(modelo="lightgbm_a", params={"min_cobertura": 0.5})
+    with pytest.raises(ConfigError, match="min_cobertura"):
+        run_config(doc, "pm25-plc2")
+
+
+@pytest.mark.parametrize("valor", [0, -1, "20", 2.5, True])
+def test_n_configs_invalido_menciona_el_campo(valor):
+    doc = _doc(modelo="lightgbm_a", params={"n_configs": valor})
+    with pytest.raises(ConfigError, match="n_configs"):
+        run_config(doc, "pm25-plc2")
+
+
+@pytest.mark.parametrize("valor", [-1, "0", 1.5])
+def test_seed_invalida_menciona_el_campo(valor):
+    doc = _doc(modelo="lightgbm_b", params={"seed": valor})
+    with pytest.raises(ConfigError, match="seed"):
+        run_config(doc, "pm25-plc2")
+
+
+@pytest.mark.parametrize("valor", [-0.1, 1.5, "0.5", None])
+def test_min_cobertura_invalida_menciona_el_campo(valor):
+    doc = _doc(modelo="lightgbm_b", params={"min_cobertura": valor})
+    with pytest.raises(ConfigError, match="min_cobertura"):
+        run_config(doc, "pm25-plc2")
