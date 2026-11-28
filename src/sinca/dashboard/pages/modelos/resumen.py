@@ -11,7 +11,6 @@ from ... import filters, models
 from ...calc import campaigns as calc_campaigns
 from ...calc import model_summary
 from ...data import data_dir
-from ....train import compare
 
 TITLE = "Resumen"
 RANGO = "completo"
@@ -120,10 +119,23 @@ def _tarjetas(resumen: pd.DataFrame, campanas, estados: dict[str, str]) -> None:
         )
 
 
+AYUDAS = {
+    "rmse": "Raíz del error cuadrático medio; media de las 36 ventanas valid.",
+    "mae": "Error absoluto medio; media de las ventanas.",
+    "sesgo": "Media de (predicho − real); más cerca de 0 es mejor.",
+    "rmse_picos": "`rmse` solo en las horas con real sobre el umbral ICAP 100.",
+    "sesgo_picos": "Sesgo solo en las horas con pico; más cerca de 0 es mejor.",
+}
+
+
 def _grilla(tabla: pd.DataFrame) -> None:
     for metrica in ("rmse", "mae", "sesgo", "rmse_picos", "sesgo_picos"):
-        with st.expander(metrica):
-            _muestra(model_summary.resumen(tabla, metrica), metrica)
+        titulo, ayuda = st.columns([0.96, 0.04], vertical_alignment="center")
+        with titulo:
+            with st.expander(metrica):
+                _muestra(model_summary.resumen(tabla, metrica), metrica)
+        with ayuda:
+            st.markdown(":material/info:", help=AYUDAS[metrica])
 
 
 def _icap(tabla: pd.DataFrame) -> None:
@@ -150,13 +162,6 @@ def _icap(tabla: pd.DataFrame) -> None:
     st.dataframe(display, use_container_width=True)
 
 
-def _cabecera(cargada, seleccion) -> None:
-    if seleccion.base == compare.COMUNES and len(seleccion.campanas) > 1:
-        st.caption(f"Horas comunes: {cargada.comunes} filas (serie, ventana, tramo y timestamp).")
-    for aviso in cargada.avisos:
-        st.caption(aviso)
-
-
 def render() -> None:
     st.title(TITLE)
     st.caption(
@@ -172,7 +177,6 @@ def render() -> None:
     if cargada.error:
         st.error(cargada.error)
         return
-    _cabecera(cargada, seleccion)
     tabla = cargada.tabla
     estados = {item.nombre: item.estado for item in calc_campaigns.listar(data_dir()).campanas}
 
@@ -196,6 +200,6 @@ def render() -> None:
 
     st.subheader("ICAP_zona")
     st.caption(
-        "`rmse` horario de la zona y episodios por día (`recall` y `precision`). Sin `ref`."
+        "`rmse` horario de la zona y episodios por día (`recall` y `precision`)."
     )
     _icap(tabla)

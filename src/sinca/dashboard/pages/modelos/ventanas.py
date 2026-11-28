@@ -103,10 +103,6 @@ def render() -> None:
     if cargada.error:
         st.error(cargada.error)
         return
-    if seleccion.base == compare.COMUNES and len(seleccion.campanas) > 1:
-        st.caption(f"Horas comunes: {cargada.comunes} filas (serie, ventana, tramo y timestamp).")
-    for aviso in cargada.avisos:
-        st.caption(aviso)
 
     serie, metrica = _filtros()
 
