@@ -71,7 +71,7 @@
   docker compose run --rm dev python scripts/import_run.py lightgbm-b-20261128-0018
   docker compose run --rm dev python -c "from mlflow.tracking import MlflowClient; print([e.name for e in MlflowClient('http://mlflow:5000').search_experiments()])"
   ```
-- [ ] 5.3 [OPERADOR] Probar el flag en MLflow: con `--incluir-descartes` el experimento de `-0016` vuelve con sus runs; luego reimportar sin flag y verificar que desaparece de nuevo (criterio 2). Confirmar al terminar:
+- [x] 5.3 [OPERADOR] Probar el flag en MLflow: con `--incluir-descartes` el experimento de `-0016` vuelve con sus runs; luego reimportar sin flag y verificar que desaparece de nuevo (criterio 2). Confirmar al terminar:
   ```powershell
   docker compose run --rm dev python scripts/import_run.py lightgbm-a-20261128-0016 --incluir-descartes
   docker compose run --rm dev python -c "from mlflow.tracking import MlflowClient; print([e.name for e in MlflowClient('http://mlflow:5000').search_experiments()])"
