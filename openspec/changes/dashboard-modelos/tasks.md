@@ -81,5 +81,5 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 - I6 cambia la línea del valor real a gris medio (`#6b7280`) para que se vea en ambos temas; el rangeslider queda con fondo gris claro y borde.
 - I8, I9 e I10 comparten un commit (`5f56300`): tocan `resumen.py`. El tooltip iba en un icono `:material/info:` a la derecha de cada expander; I9 se revirtió (`e5877ef`) porque el operador prefiere la grilla sin tooltips.
 - I11: la línea del valor real queda en violeta (`#a855f7`), legible sobre fondo claro y oscuro. El rangeslider vuelve al fondo por defecto (aeeb470): el color propio no era necesario con la línea visible.
-- I12: alto de la franja = máx(60 + 24 por modelo, 50 + 22 por estado de la leyenda), así no se corta la leyenda (23a9746).
+- I12: alto de la franja = máx(60 + 24 por modelo, 20 + 30 por fila de leyenda), contando el título "Estado" como una fila (3013ae4).
 - Los `diagnostico.json` reales de LightGBM traen `features_excluidas` vacío: el bloque de excluidas se oculta solo.
