@@ -9,23 +9,24 @@
 
 ## Tramo 2 - import_run y compare ignoran lo descartado
 
-- [ ] 2.1 `scripts/import_run.py`, flag `--incluir-descartes` y campaña descartada (design 3): `fetch` ya baja `descartes.json`. Con la campaña descartada y sin flag: si el experimento existe y está activo, `delete_experiment`; no calcula ni sube `metricas.parquet`; no crea nada si nunca se importó. Con flag: si el experimento está borrado, `restore_experiment` y sigue el import normal. Tests con MLflow en carpeta temporal: borrar, no crear, restaurar sin duplicar runs.
+- [ ] 2.1 `scripts/import_run.py`, flag `--incluir-descartes` y campaña descartada (design 3): `fetch` ya baja `descartes.json`; si S3 no lo tiene, escribe uno vacío solo en `data/training/<campaña>/` (no se sube). Con la campaña descartada y sin flag: si el experimento existe y está activo, `delete_experiment`; no calcula ni sube `metricas.parquet`; no crea nada si nunca se importó. Con flag: si el experimento está borrado, `restore_experiment` y sigue el import normal. Tests con MLflow en carpeta temporal: borrar, no crear, restaurar sin duplicar runs, y copia local vacía cuando S3 no tiene `descartes.json` (sin subirla).
 - [ ] 2.2 `import_run.py`, runs descartados (design 3): `metricas.parquet` se calcula siempre con todos los runs. En MLflow, buscar con `ViewType.ALL`; sin flag, `delete_run` de cada run descartado activo y no registrarlo; con flag o sin descarte, `restore_run` si estaba borrado y crear si falta. El run `_campaña` se trata como descartado mientras haya runs descartados y no haya flag. Tests: descartar un run deja 5 runs de serie y ningún `_campaña`; con flag vuelven los 7; quitar el ítem de `descartes.json` y reimportar restaura.
-- [ ] 2.3 `src/sinca/train/compare.py` y `scripts/compare.py` (design 4): `build(..., incluir_descartes=False)` lee `descartes.json` local **antes** de cargar predicciones. Excluye las campañas descartadas con un aviso (si quedan menos de 2, `CompareError`) y saca los runs descartados de las predicciones; `--incluir-descartes` no filtra. Tests: campaña descartada (aviso, 2 restantes), run descartado (sin la serie, sin promedio ni `icap_zona`, fuera de las comunes), menos de 2, con flag.
-- [ ] 2.4 Correr `make test`.
+- [ ] 2.3 `src/sinca/train/compare.py` y `scripts/compare.py` (design 4): `build(..., incluir_descartes=False)` lee `descartes.json` local **antes** de cargar predicciones. Excluye las campañas descartadas con un aviso (si quedan menos de 2, `CompareError`) y saca los runs descartados de las predicciones; `--incluir-descartes` no filtra. Si falta `descartes.json` en la copia local de una campaña, avisa con una línea que nombra la campaña y pide correr `import_run.py`, sin excluir nada; un archivo vacío no avisa. Tests: campaña descartada (aviso, 2 restantes), run descartado (sin la serie, sin promedio ni `icap_zona`, fuera de las comunes), menos de 2, con flag, copia ausente (aviso) y copia vacía (sin aviso).
+- [ ] 2.4 `compare` con campañas de distintas series (design 4): test con una campaña de 6 series y otra de 1 (la serie `pm25-plc2`): sin errores, la serie en común se compara, las comunes no traen promedio ni `icap_zona`, `todas` de la de 6 sí, y `render` y `save` escriben el `.md` (celdas `-`) y el `.parquet`. Si el test falla, corregir `compare.py`.
+- [ ] 2.5 Correr `make test`.
 
 > Traspaso:
 
-## Tramo 3 - Estado COMPLETA o PARCIAL en la state machine
+## Tramo 3 - Estado COMPLETA, PARCIAL o FALLIDA en la state machine
 
-- [ ] 3.1 `infra/sfn/campaign.asl.json.tftpl` (design 5): tras `Corridas`, `Estados` (Pass con `$.resultados[*].estado`), `HayFallo` (Pass con `States.ArrayContains(..., 'FAILED')`), un `Choice` y dos `Pass` (`ResumenParcial` y `ResumenCompleta`) que arman `$.resumen` con `campana`, `estado` y `corridas`, y siguen a `EscribirResumen`. Si el comodín `[*]` no se puede usar dentro del intrínseco, parar (caso 2) y proponer JSONata.
-- [ ] 3.2 Test de la plantilla en `tests/`: reemplazar los `${...}`, validar que el JSON carga, que todo `Next`, `Default` y `Choices[].Next` apunta a un estado existente, y que desde `Corridas` se llega a `EscribirResumen` por las dos ramas.
-- [ ] 3.3 `campaigns/persistencia-corta.json`: nombre `pers-corta`, modelo `persistencia`, `series` `["pm25-plc2"]`, `ml.m5.large` on-demand, `max_runtime_s` 1800 (mismo formato que `lightgbm-corto.json`).
+- [ ] 3.1 `infra/sfn/campaign.asl.json.tftpl` (design 5): tras `Corridas`, `Estados` (Pass con `$.resultados[*].estado`), `Banderas` (Pass con `fallo` y `exito` por `States.ArrayContains(..., 'FAILED')` y `'SUCCEEDED'`), un `Choice` (`exito == false` → FALLIDA; `fallo == true` → PARCIAL; si no, COMPLETA) y tres `Pass` (`ResumenFallida`, `ResumenParcial`, `ResumenCompleta`) que arman `$.resumen` con `campana`, `estado` y `corridas`, y siguen a `EscribirResumen`. Si el comodín `[*]` no se puede usar dentro del intrínseco, parar (caso 2) y proponer JSONata.
+- [ ] 3.2 Test de la plantilla en `tests/`: reemplazar los `${...}`, validar que el JSON carga, que todo `Next`, `Default` y `Choices[].Next` apunta a un estado existente, y que desde `Corridas` se llega a `EscribirResumen` por las tres ramas.
+- [ ] 3.3 Specs de verificación en `campaigns/`: `persistencia-corta.json` (nombre `pers-corta`, modelo `persistencia`, `series` `["pm25-plc2"]`, `ml.m5.large` on-demand, `max_runtime_s` 1800, mismo formato que `lightgbm-corto.json`) y `fallo-total.json` (nombre `fallo-total`, `corridas` con solo `{"run": "pm25-plc2", "modelo": "inexistente"}`, mismo formato que `fallo.json`).
 - [ ] 3.4 `terraform fmt -check`, `validate` y `plan` en `infra/`: el plan solo debe cambiar `definition` de `aws_sfn_state_machine.campaign` (sin IAM). Anotar el resumen del plan en el traspaso. Correr `make test`.
 
 > Traspaso:
 
-## Tramo 4 - Estado en AWS (COMPLETA y PARCIAL)
+## Tramo 4 - Estado en AWS (COMPLETA, PARCIAL y FALLIDA)
 
 - [ ] 4.1 [OPERADOR] Aplicar la state machine. Confirmar al terminar:
   ```powershell
@@ -47,6 +48,13 @@
   docker compose run --rm dev python scripts/import_run.py <campaña>
   ```
   Verificar `estado` `COMPLETA`. Esta campaña también sirve para probar el flag en `compare` (tarea 5.4).
+- [ ] 4.4 [OPERADOR] Lanzar `fallo-total` (1 corrida con modelo inexistente) y leer el resumen. Pasar el id impreso y el valor de `estado`:
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py start campaigns/fallo-total.json --image-tag cf89362057ef
+  docker compose run --rm dev python scripts/campaign.py status <campaña>
+  aws s3 cp s3://sinca-data/training/<campaña>/resumen.json - --profile desareca_dev
+  ```
+  Verificar `estado` `FALLIDA`.
 
 > Traspaso:
 
@@ -69,14 +77,15 @@
   docker compose run --rm dev python -c "from mlflow.tracking import MlflowClient; print([e.name for e in MlflowClient('http://mlflow:5000').search_experiments()])"
   docker compose run --rm dev python scripts/import_run.py lightgbm-a-20261128-0016
   ```
-- [ ] 5.4 [OPERADOR] Probar el flag en `compare` con la campaña de prueba (descartarla con un motivo claro). Sin flag debe fallar por quedar menos de 2 campañas; con flag debe comparar. Pasar la salida:
+- [ ] 5.4 [OPERADOR] Probar el flag en `compare` con la campaña de prueba (descartarla con un motivo claro). Reimportar antes la persistencia para que tenga su copia local de descartes (si no, `compare` avisa). Sin flag debe fallar por quedar menos de 2 campañas; con flag debe comparar solo `pm25-plc2`, sin promedio ni `icap_zona` en las comunes. Pasar la salida:
   ```powershell
+  docker compose run --rm dev python scripts/import_run.py persistencia-20261127-2352
   docker compose run --rm dev python scripts/campaign.py descartar <pers-corta> --motivo "campaña de verificación de descartes"
   docker compose run --rm dev python scripts/import_run.py <pers-corta>
   docker compose run --rm dev python scripts/compare.py persistencia-20261127-2352 <pers-corta> --nombre descartes-check
   docker compose run --rm dev python scripts/compare.py persistencia-20261127-2352 <pers-corta> --nombre descartes-check --incluir-descartes
   ```
-- [ ] 5.5 Verificar el criterio de cierre (las 2 campañas fuera de MLflow y de `compare`, con el flag vuelven, nada borrado de S3, `PARCIAL` y `COMPLETA` verificados) y anotarlo en el traspaso. Correr `make test`.
+- [ ] 5.5 Verificar el criterio de cierre (las 2 campañas de timeout fuera de MLflow y de `compare`; con el flag vuelven a MLflow y `pers-corta` entra en `compare`; nada borrado de S3; `PARCIAL`, `FALLIDA` y `COMPLETA` verificados) y anotarlo en el traspaso. Correr `make test`.
 
 > Traspaso:
 
