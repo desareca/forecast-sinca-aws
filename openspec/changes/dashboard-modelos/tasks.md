@@ -65,9 +65,9 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
   docker compose up dashboard   # http://localhost:8501
   ```
 - [x] 5.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) las 5 páginas cargan con la selección por defecto sin error; (2) Resumen en comunes coincide con `baseline.md`; (3) una descartada no aparece en el selector; (4) recall y precisión de Episodios coinciden con `metricas.parquet`; (5) `make test` en verde.
-- [ ] 5.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva el promedio de picos "x (k/6)" (D25) y los `HALLAZGO:` a `decisions.md`, actualiza `README.md` y el spec, y el implementador corre `/opsx-archive` y crea el tag `008-dashboard-modelos`.
+- [x] 5.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva el promedio de picos "x (k/6)" (D25) y los `HALLAZGO:` a `decisions.md`, actualiza `README.md` y el spec, y el implementador corre `/opsx-archive` y crea el tag `008-dashboard-modelos`.
 
-> Traspaso: 5.1 y 5.3 hechos. Las 5 páginas cargan sin error con `data/` real y la selección por defecto (resumen 4.9 s, ventanas 2.5 s, test 1.4 s, episodios 1.6 s, diagnóstico 0.3 s; sin caché previa). Resumen en comunes igual a `baseline.md` (test 25.11 / 23.58 / 23.26); las 5 campañas descartadas quedan fuera del selector; recall y precisión de Episodios iguales a `metricas.parquet` en valid y test; `pytest -q`: 351 passed. Iteraciones I1 a I14 cerradas (I2 descartada, I9 revertida). Queda 5.4: confirmar el cierre; después el arquitecto actualiza `decisions.md`, `README.md` y el spec, y se corre `/opsx-archive` con el tag `008-dashboard-modelos`.
+> Traspaso: Tramo 5 cerrado; el operador confirmó el cierre (5.4). Las 22 tareas están hechas y las iteraciones I1 a I14 cerradas (I2 descartada, I9 revertida). Las 5 páginas cargan sin error con `data/` real; Resumen en comunes igual a `baseline.md`; descartadas fuera del selector; recall y precisión de Episodios iguales a `metricas.parquet`; `pytest -q`: 351 passed. Queda solo lo del arquitecto (D25 "x (k/6)", `HALLAZGO:` del doble encode, `README.md` y spec) y después `/opsx-archive` con el tag `008-dashboard-modelos`.
 
 ## Notas de implementación
 
