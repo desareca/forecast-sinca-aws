@@ -67,9 +67,9 @@ def _franja(dias: pd.DataFrame) -> None:
         category_orders={"estado": ORDEN},
         hover_data={"icap_real": ":.0f", "icap_pred": ":.0f", "estado": False},
     )
-    fig.update_traces(marker=dict(symbol="square", size=8))
+    fig.update_traces(marker=dict(symbol="square", size=16))
     fig.update_layout(
-        height=140 + 40 * data["campana"].nunique(),
+        height=70 + 30 * data["campana"].nunique(),
         margin=dict(l=0, r=0, t=10, b=0),
         xaxis_title="Día",
         yaxis_title="",
