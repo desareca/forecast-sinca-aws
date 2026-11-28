@@ -6,13 +6,27 @@ pull.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import pandas as pd
 import streamlit as st
 
 from ..ingest.config import STATIONS, TARGET_VARS, TIMEZONE
-from .data import pull_info
+from .calc import campaigns as calc_campaigns
+from .data import data_dir, pull_info
 
 POLLUTANT_LABELS = {"pm25": "MP2.5", "pm10": "MP10"}
+
+# Base de horas de la sección Modelos (design 3).
+HORAS = {"Comunes (horas comunes)": "comunes", "Todas las horas": "todas"}
+
+
+@dataclass(frozen=True)
+class Seleccion:
+    """Campañas y base elegidas en la barra lateral de Modelos."""
+
+    campanas: tuple[str, ...]
+    base: str
 
 # Sin scipy no hay Kendall; ver `calc/relations.py`.
 CORRELATION_METHODS = {"Pearson": "pearson", "Spearman": "spearman"}
@@ -54,6 +68,42 @@ def correlation_select(key: str = "correlacion") -> str:
         help="Spearman es el rango: menos sensible a valores extremos.",
     )
     return CORRELATION_METHODS[label]
+
+
+def models_sidebar() -> Seleccion | None:
+    """Selector global de Modelos: campañas y horas comunes o todas.
+
+    Sin campañas importadas devuelve `None`; sin ninguna seleccionada,
+    devuelve la `Seleccion` vacía para que la página se detenga.
+    """
+    inventario = calc_campaigns.listar(data_dir())
+    nombres = [item.nombre for item in inventario.campanas]
+    with st.sidebar:
+        st.subheader("Modelos")
+        if not nombres:
+            st.info(
+                "Sin campañas importadas en `data/training/`. "
+                "Corre `scripts/import_run.py <campaña>`."
+            )
+            return None
+        campanas = st.multiselect(
+            "Campañas",
+            nombres,
+            default=calc_campaigns.baseline_existentes(nombres),
+            key="modelos_campanas",
+        )
+        etiqueta = st.radio(
+            "Horas",
+            list(HORAS),
+            key="modelos_horas",
+            help="Comunes compara solo las horas presentes en todas las campañas (D23).",
+        )
+        for aviso in inventario.avisos:
+            st.caption(aviso)
+    seleccion = Seleccion(tuple(campanas), HORAS[etiqueta])
+    if not seleccion.campanas:
+        st.info("Elige al menos una campaña en la barra lateral.")
+    return seleccion
 
 
 def date_range(timestamps: pd.Series, key: str = "fechas"):
