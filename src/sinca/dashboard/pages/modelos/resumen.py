@@ -119,23 +119,10 @@ def _tarjetas(resumen: pd.DataFrame, campanas, estados: dict[str, str]) -> None:
         )
 
 
-AYUDAS = {
-    "rmse": "Raíz del error cuadrático medio; media de las 36 ventanas valid.",
-    "mae": "Error absoluto medio; media de las ventanas.",
-    "sesgo": "Media de (predicho − real); más cerca de 0 es mejor.",
-    "rmse_picos": "`rmse` solo en las horas con real sobre el umbral ICAP 100.",
-    "sesgo_picos": "Sesgo solo en las horas con pico; más cerca de 0 es mejor.",
-}
-
-
 def _grilla(tabla: pd.DataFrame) -> None:
     for metrica in ("rmse", "mae", "sesgo", "rmse_picos", "sesgo_picos"):
-        titulo, ayuda = st.columns([0.96, 0.04], vertical_alignment="center")
-        with titulo:
-            with st.expander(metrica):
-                _muestra(model_summary.resumen(tabla, metrica), metrica)
-        with ayuda:
-            st.markdown(":material/info:", help=AYUDAS[metrica])
+        with st.expander(metrica):
+            _muestra(model_summary.resumen(tabla, metrica), metrica)
 
 
 def _icap(tabla: pd.DataFrame) -> None:
