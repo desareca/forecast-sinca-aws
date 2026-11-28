@@ -57,10 +57,10 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
   ```powershell
   docker compose up dashboard   # http://localhost:8501
   ```
-- [ ] 5.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) las 5 páginas cargan con la selección por defecto sin error; (2) Resumen en comunes coincide con `baseline.md`; (3) una descartada no aparece en el selector; (4) recall y precisión de Episodios coinciden con `metricas.parquet`; (5) `make test` en verde.
+- [x] 5.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) las 5 páginas cargan con la selección por defecto sin error; (2) Resumen en comunes coincide con `baseline.md`; (3) una descartada no aparece en el selector; (4) recall y precisión de Episodios coinciden con `metricas.parquet`; (5) `make test` en verde.
 - [ ] 5.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva el promedio de picos "x (k/6)" (D25) y los `HALLAZGO:` a `decisions.md`, actualiza `README.md` y el spec, y el implementador corre `/opsx-archive` y crea el tag `008-dashboard-modelos`.
 
-> Traspaso: 5.1 hecho: las 5 páginas cargan sin error con `data/` real y la selección por defecto (resumen 5.2 s, ventanas 2.6 s, test 1.3 s, episodios 1.6 s, diagnóstico 0.3 s; sin caché previa). Queda 5.2 `[OPERADOR]`: `make dashboard` y recorrer las 5 páginas. Después 5.3 (criterio de cierre) y 5.4. Sin desvíos.
+> Traspaso: 5.1 y 5.3 hechos. Las 5 páginas cargan sin error con `data/` real y la selección por defecto (resumen 4.9 s, ventanas 2.5 s, test 1.4 s, episodios 1.6 s, diagnóstico 0.3 s; sin caché previa). Resumen en comunes igual a `baseline.md` (test 25.11 / 23.58 / 23.26); las 5 campañas descartadas quedan fuera del selector; recall y precisión de Episodios iguales a `metricas.parquet` en valid y test; `pytest -q`: 351 passed. Iteraciones I1 a I7 cerradas (I2 descartada por el operador). Queda 5.4: confirmar el cierre; después el arquitecto actualiza `decisions.md`, `README.md` y el spec, y se corre `/opsx-archive` con el tag `008-dashboard-modelos`.
 
 ## Notas de implementación
 
