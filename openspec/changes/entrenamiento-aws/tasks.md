@@ -58,7 +58,7 @@
 
 ## Tramo 7 - Ejecución en AWS y cierre
 
-- [ ] 7.1 [OPERADOR] Aplicar la infraestructura. Confirmar al terminar:
+- [x] 7.1 [OPERADOR] Aplicar la infraestructura. Confirmar al terminar:
   ```powershell
   cd infra; terraform apply
   ```
