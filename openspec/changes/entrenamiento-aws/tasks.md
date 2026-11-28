@@ -78,7 +78,7 @@
   docker compose run --rm dev python scripts/campaign.py start campaigns/fallo.json --image-tag <sha>
   ```
   Luego verificar con `status` y `resumen.json` (criterio 4): la corrida válida `SUCCEEDED`, la inválida `FAILED`, ejecución terminada.
-- [ ] 7.5 [OPERADOR] Lanzar la campaña de persistencia (6 jobs). Confirmar y pasar el id impreso:
+- [x] 7.5 [OPERADOR] Lanzar la campaña de persistencia (6 jobs). Confirmar y pasar el id impreso:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py start campaigns/persistencia.json --image-tag <sha>
   ```
@@ -109,4 +109,5 @@
 - `import_run.py` compara `metricas.parquet` sin exigir dtypes; si la agregación cambia, el re-import falla y pide `--forzar` (operador). `mlflow` corre con `MLFLOW_TRACKING_URI` y los tests usan un file store en carpeta temporal.
 - La definición de la state machine necesitó `ResultPath: $.job` en las tareas `createTrainingJob.sync`: sin eso el resultado del job reemplaza la entrada y `CorridaOk` no veía `$.corrida.run` (la primera campaña de fallo terminó en `States.Runtime`).
 - `aws-sdk:s3:putObject` escribe el `Body` como string JSON escapado, así que `resumen.json` queda doblemente codificado; `import_run.py` lo desenvuelve al leer.
+- Con 6 `CreateTrainingJob` a la vez SageMaker responde `Rate exceeded` como `SageMaker.AmazonSageMakerException`; la definición reintenta ese error y `SageMaker.ThrottlingException` (4 intentos, espera 10 s con duplicación). Una corrida que nunca creó el job figura `no_iniciado` en `status`.
 
