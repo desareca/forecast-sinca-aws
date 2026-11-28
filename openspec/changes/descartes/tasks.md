@@ -60,7 +60,7 @@
 
 ## Tramo 5 - Descartar las campañas de timeout y cierre
 
-- [ ] 5.1 [OPERADOR] Descartar las 2 campañas de timeout (escribe `descartes.json` en S3, no borra nada). Confirmar al terminar:
+- [x] 5.1 [OPERADOR] Descartar las 2 campañas de timeout (escribe `descartes.json` en S3, no borra nada). Confirmar al terminar:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py descartar lightgbm-a-20261128-0016 --motivo "MaxRuntimeExceeded: tope 1860 s con ml.m5.large"
   docker compose run --rm dev python scripts/campaign.py descartar lightgbm-b-20261128-0018 --motivo "MaxRuntimeExceeded: tope 1860 s con ml.m5.large"
