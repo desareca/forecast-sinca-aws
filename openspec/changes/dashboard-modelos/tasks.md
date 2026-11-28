@@ -36,7 +36,7 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 - [x] 4.3 Crear `dashboard/calc/diagnostics.py`: importancia normalizada a % por serie, excluidas con cobertura y tabla de configuraciones por puntaje con la elegida marcada. Tests: 50 / 30 / 20 suman 100 %; orden por puntaje y elegida marcada.
 - [x] 4.4 Crear la página Diagnóstico: solo campañas con `diagnostico.json`, cada bloque solo si el json lo trae (importancia lado a lado, excluidas con cobertura, configuraciones), filtro de serie. Sin la persistencia y sin análisis DMD/Koopman. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 4 hecho (4.1-4.4): `calc/model_episodes.py` (confusión diaria de `ICAP_zona`, KPIs, franja y días con fallo; recall y precisión iguales a `metricas.parquet` en "todas", fixture y datos reales) con la página Episodios; `calc/diagnostics.py` (importancia %, excluidas y configuraciones) con la página Diagnóstico. `pytest -q`: 351 passed. Sigue el Tramo 5: 5.1 (correr las 5 páginas con `data/` real) y luego las paradas [OPERADOR] 5.2 y 5.4.
 
 ## Iteraciones
 
@@ -59,3 +59,5 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 - HALLAZGO: `resumen.json` está doble codificado (un string JSON que contiene el JSON) y las campañas previas a 007 no traen `estado`. El dashboard lo decodifica y deriva el estado; no se corrige el origen en este change.
 - La sd de valid que muestra Resumen es la dispersión entre las 36 ventanas (no la incertidumbre de la media), y es grande con datos reales: 15-18 en `rmse_pond` porque el error de invierno (jun-ago) triplica al de verano.
 - 2.2 y 2.3 comparten un solo commit: son el mismo archivo de página.
+- El día de Episodios se guarda como texto `YYYY-MM-DD`: normalizar la medianoche en Santiago falla en el salto DST (2024-09-08 00:00 no existe).
+- Los `diagnostico.json` reales de LightGBM traen `features_excluidas` vacío: el bloque de excluidas se oculta solo.
