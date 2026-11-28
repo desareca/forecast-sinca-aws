@@ -7,9 +7,12 @@ y las corridas (una por serie, o explicitas para la campana de fallo).
 Slugs de serie (D18): `pm25-plc2` -> Padre Las Casas II, `pm10-nie` -> Nielol,
 `pm25-enc` -> Las Encinas. El run de un Training Job es el slug.
 
-Cada modelo es una funcion `(frame, params) -> prediccion` registrada en
-`MODELS`; `frame` esta indexado por timestamp horario con una columna `value`
-(la concentracion en `t`).
+Cada modelo es una funcion
+`(frame, tabla, params, pollutant) -> (predicciones, diagnostico)`, donde
+`predicciones[(ventana, tramo)]` es la serie de predicho de ese tramo (y
+`diagnostico` un dict o `None`), registrada en `MODELS`; `frame` esta indexado
+por timestamp horario con una columna `value` (la concentracion en `t`) y
+`target` (el promedio movil de 24 h a `t+24h`).
 """
 from __future__ import annotations
 
@@ -41,8 +44,12 @@ class ConfigError(ValueError):
 
 
 # --- Modelos -----------------------------------------------------------------
-def _persistencia(frame: pd.DataFrame, params: dict) -> pd.Series:
-    return persistence.persistence_prediction(frame["value"])
+def _persistencia(
+    frame: pd.DataFrame, table: pd.DataFrame, params: dict, pollutant: str
+) -> tuple[dict[tuple[str, str], pd.Series], dict | None]:
+    """Predice una vez y recorta por `(ventana, tramo)`; sin diagnostico."""
+    prediction = persistence.persistence_prediction(frame["value"])
+    return persistence.window_predictions(prediction, table), None
 
 
 MODELS = {"persistencia": _persistencia}

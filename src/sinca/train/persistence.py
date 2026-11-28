@@ -43,3 +43,20 @@ def persistence_prediction(
     regular = values.reindex(hourly_grid(values.index))
     prediction = regular.rolling(hours, min_periods=hours).mean()
     return prediction.rename(PREDICTION_COLUMN)
+
+
+def window_predictions(
+    prediction: pd.Series, table: pd.DataFrame
+) -> dict[tuple[str, str], pd.Series]:
+    """Recorta una prediccion unica a cada `(ventana, tramo)` de la particion.
+
+    `ref` queda fuera: el runner lo recorta del bloque `test`.
+    """
+    result: dict[tuple[str, str], pd.Series] = {}
+    for row in table.itertuples(index=False):
+        if row.tramo == "ref":
+            continue
+        result[(row.ventana, row.tramo)] = prediction.loc[
+            (prediction.index >= row.ini) & (prediction.index <= row.fin)
+        ]
+    return result

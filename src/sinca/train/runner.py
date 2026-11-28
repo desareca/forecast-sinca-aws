@@ -26,6 +26,7 @@ PARAMS_FILE = "params.json"
 METRICS_FILE = "metrics.json"
 PREDICTIONS_FILE = "predictions.parquet"
 PARTITION_FILE = "partition.parquet"
+DIAGNOSTIC_FILE = "diagnostico.json"
 
 PREDICTION_TRAMOS = ("valid", "test")
 PREDICTION_COLUMNS = ("ventana", "tramo", "timestamp", "y_true", "y_pred")
@@ -70,25 +71,40 @@ def git_sha() -> str:
 
 
 # --- Evaluacion --------------------------------------------------------------
+def _block_prediction(
+    predictions: dict[tuple[str, str], pd.Series],
+    ventana: str,
+    tramo: str,
+    index: pd.Index,
+) -> pd.Series:
+    """Prediccion de un tramo; `ref` se recorta del bloque `test`."""
+    series = predictions.get((ventana, tramo))
+    if series is None and tramo == "ref":
+        series = predictions.get((ventana, "test"))
+    if series is None:
+        return pd.Series(float("nan"), index=index)
+    return pd.Series(series).reindex(index).astype(float)
+
+
 def evaluate(
     frame: pd.DataFrame,
     table: pd.DataFrame,
     model,
     params: dict,
     pollutant: str,
-) -> tuple[list[dict], list[dict], pd.DataFrame]:
-    """Metricas por tramo, conteo de filas y predicciones de valid y test."""
-    prediction = model(frame, params).reindex(frame.index).astype(float)
-    work = frame.assign(y_pred=prediction)
+) -> tuple[list[dict], list[dict], pd.DataFrame, dict | None]:
+    """Metricas por tramo, conteo de filas, predicciones y diagnostico."""
+    predictions, diagnostic = model(frame, table, params, pollutant)
 
     metric_rows: list[dict] = []
     count_rows: list[dict] = []
     blocks: list[pd.DataFrame] = []
     for row in table.itertuples(index=False):
-        mask = (work.index >= row.ini) & (work.index <= row.fin)
-        block = work.loc[mask]
-        values, n = metrics.evaluate(block["target"], block["y_pred"], pollutant)
-        for name, value in values.items():
+        mask = (frame.index >= row.ini) & (frame.index <= row.fin)
+        block = frame.loc[mask]
+        y_pred = _block_prediction(predictions, row.ventana, row.tramo, block.index)
+        values = metrics.evaluate(block["target"], y_pred, pollutant)
+        for name, (value, n) in values.items():
             metric_rows.append(
                 {
                     "ventana": row.ventana,
@@ -103,11 +119,13 @@ def evaluate(
                 "ventana": row.ventana,
                 "tramo": row.tramo,
                 "total": int(len(pd.date_range(row.ini, row.fin, freq="h"))),
-                "evaluadas": int(n),
+                "evaluadas": int(values["rmse"][1]),
             }
         )
         if row.tramo in PREDICTION_TRAMOS:
-            usable = block[["target", "y_pred"]].dropna()
+            usable = pd.DataFrame(
+                {"target": block["target"], "y_pred": y_pred}
+            ).dropna()
             if not usable.empty:
                 blocks.append(
                     pd.DataFrame(
@@ -121,12 +139,12 @@ def evaluate(
                     )
                 )
 
-    predictions = (
+    predictions_table = (
         pd.concat(blocks, ignore_index=True)
         if blocks
         else pd.DataFrame(columns=list(PREDICTION_COLUMNS))
     )
-    return metric_rows, count_rows, predictions
+    return metric_rows, count_rows, predictions_table, diagnostic
 
 
 def run(
@@ -142,7 +160,7 @@ def run(
     frame = data.load_frame(
         Store(data_target), cfg["estacion"], cfg["pollutant"]
     )
-    metric_rows, count_rows, predictions = evaluate(
+    metric_rows, count_rows, predictions, diagnostic = evaluate(
         frame, table, config.MODELS[cfg["modelo"]], cfg["params"], cfg["pollutant"]
     )
 
@@ -172,6 +190,8 @@ def run(
     out.write_json(f"{prefix}/{PARAMS_FILE}", params_doc)
     out.write_parquet(f"{prefix}/{PREDICTIONS_FILE}", predictions)
     out.write_json(f"{prefix}/{METRICS_FILE}", metrics_doc)
+    if diagnostic is not None:
+        out.write_json(f"{prefix}/{DIAGNOSTIC_FILE}", diagnostic)
 
     log.info(
         "run %s: %s filas de metricas, %s predicciones en %s",
