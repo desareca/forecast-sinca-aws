@@ -105,4 +105,5 @@
 ## Notas de implementación
 
 - Tramo 4: 4.1 a 4.4 quedaron en un solo commit por compartir `compare.py` y su test; el `.md` agrega la columna `ref` (la tabla del spec pide `valid` y `test`).
+- Tramo 6: 6.1 lanzado el 2026-11-28: `lightgbm-a-20261128-0016` y `lightgbm-b-20261128-0018` (imagen `cf89362057ef`). Corren solas; al retomar, `campaign.py status` de ambas y seguir con 6.2.
 
