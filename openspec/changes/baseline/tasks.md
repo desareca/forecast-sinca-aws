@@ -86,7 +86,7 @@
   docker compose run --rm dev python scripts/campaign.py status <campaña-b>
   ```
   Verificar que cada una termina sola con 6 `SUCCEEDED` (criterio 1).
-- [ ] 6.2 [OPERADOR] Importar A y B. Confirmar al terminar:
+- [x] 6.2 [OPERADOR] Importar A y B. Confirmar al terminar:
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña-a>
   docker compose run --rm dev python scripts/import_run.py <campaña-b>
@@ -106,5 +106,7 @@
 
 - Tramo 4: 4.1 a 4.4 quedaron en un solo commit por compartir `compare.py` y su test; el `.md` agrega la columna `ref` (la tabla del spec pide `valid` y `test`).
 - Tramo 6: 6.1 cerrado. Primer intento (`lightgbm-a-20261128-0016` / `b-20261128-0018`, `ml.m5.large`, tope 1860 s): las 12 corridas `MaxRuntimeExceeded`, sin archivos por serie en S3. Segundo intento (`lightgbm-a-20261128-1127` / `b-20261128-1128`, `ml.m5.2xlarge`, tope 3600 s): 12 jobs `Completed` en 1352–1479 s.
+- Tramo 6: 6.2 cerrado: A y B importadas (3266 filas, 8 métricas, 0 nulos; 20 configs por serie). Excluidas de B son las esperadas: PLC II temp, rhum y glob; Las Encinas rhum y glob; Ñielol glob.
+- Tramo 6: las campañas fallidas (`lightgbm-a-20261128-0016` / `b-20261128-0018`) no dejaron artefactos de job en S3 (sin prefijo `_sagemaker/`); solo campaña, partición, resumen y un `metricas.parquet` vacío que subió la importación. Sin uso.
 - Tramo 6: `HALLAZGO:` la campaña figura `SUCCEEDED` en Step Functions aunque sus 6 jobs fallen; `campaign.py status` no distingue `MaxRuntimeExceeded` (`TrainingJobStatus` `Stopped`, igual que una corrida buena). `max_runtime_s` 1860 se quedó corto con 2 vCPU; con 8 vCPU el job bajó a ~23–25 min.
 
