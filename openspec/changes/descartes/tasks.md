@@ -32,14 +32,14 @@
   ```powershell
   cd infra; terraform apply
   ```
-- [ ] 4.2 [OPERADOR] Lanzar `fallo` (una corrida buena y una mala, con la imagen de `006`), esperar a que termine y leer el resumen. Pasar el id impreso y el valor de `estado`:
+- [x] 4.2 [OPERADOR] Lanzar `fallo` (una corrida buena y una mala, con la imagen de `006`), esperar a que termine y leer el resumen. Pasar el id impreso y el valor de `estado`:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py start campaigns/fallo.json --image-tag cf89362057ef
   docker compose run --rm dev python scripts/campaign.py status <campaña>
   aws s3 cp s3://sinca-data/training/<campaña>/resumen.json - --profile desareca_dev
   ```
   Verificar `estado` `PARCIAL` (criterio 3).
-- [ ] 4.3 [OPERADOR] Lanzar `pers-corta` (1 corrida), esperar e importarla. Pasar el id impreso y el valor de `estado`:
+- [x] 4.3 [OPERADOR] Lanzar `pers-corta` (1 corrida), esperar e importarla. Pasar el id impreso y el valor de `estado`:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py start campaigns/persistencia-corta.json --image-tag cf89362057ef
   docker compose run --rm dev python scripts/campaign.py status <campaña>
@@ -48,7 +48,7 @@
   docker compose run --rm dev python scripts/import_run.py <campaña>
   ```
   Verificar `estado` `COMPLETA`. Esta campaña también sirve para probar el flag en `compare` (tarea 5.4).
-- [ ] 4.4 [OPERADOR] Lanzar `fallo-total` (1 corrida con modelo inexistente) y leer el resumen. Pasar el id impreso y el valor de `estado`:
+- [x] 4.4 [OPERADOR] Lanzar `fallo-total` (1 corrida con modelo inexistente) y leer el resumen. Pasar el id impreso y el valor de `estado`:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py start campaigns/fallo-total.json --image-tag cf89362057ef
   docker compose run --rm dev python scripts/campaign.py status <campaña>
@@ -56,7 +56,7 @@
   ```
   Verificar `estado` `FALLIDA`.
 
-> Traspaso:
+> Traspaso: Tramo 4 listo. `fallo-20261128-1316` PARCIAL, `pers-corta-20261128-1322` COMPLETA (importada), `fallo-total-20261128-1328` FALLIDA. Desvío: el comodín `[*]` en `Parameters` no funciona (el 4.2 falló en `Banderas`), así que `Estados`, `Banderas`, `PorEstado` y los `Resumen*` quedaron en un solo `Pass` JSONata (commit `d3053af`, aprobado por el operador; el test del tramo 3 ya lo refleja). `pytest`: 297 en verde. Sigue Tramo 5 (`[OPERADOR]`).
 
 ## Tramo 5 - Descartar las campañas de timeout y cierre
 
@@ -93,4 +93,7 @@
 
 - `make` no está en el PATH de esta sesión: `make test` se corrió como `docker compose run --rm dev pytest -q`.
 - En `comunes`, una serie que no está en todas las campañas deja filas con `valor` NaN y `n=0` (se ven `-` en el `.md`), no desaparece la fila. El filtro de descartes sí la saca de las claves comunes.
+- HALLAZGO: el comodín `$.resultados[*].estado` dentro de `Parameters` no produce array; `States.ArrayContains` falla. `Estados` es ahora un `Pass` con `QueryLanguage: JSONata`. `design.md` (design 5) sigue describiendo `Banderas`/`PorEstado`/`Resumen*`.
+- HALLAZGO: en `resumen.json`, `causa` guarda el error de SageMaker completo en una línea (el `.Cause` es un JSON serializado con `\n` escapados, así que el split por `\n` no corta).
+- HALLAZGO: `import_run` avisa `incompleta: faltan series…` con campañas de menos series (`aggregate.py` espera las 6).
 
