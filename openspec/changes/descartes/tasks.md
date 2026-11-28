@@ -15,7 +15,7 @@
 - [x] 2.4 `compare` con campañas de distintas series (design 4): test con una campaña de 6 series y otra de 1 (la serie `pm25-plc2`): sin errores, la serie en común se compara, las comunes no traen promedio ni `icap_zona`, `todas` de la de 6 sí, y `render` y `save` escriben el `.md` (celdas `-`) y el `.parquet`. Si el test falla, corregir `compare.py`.
 - [x] 2.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 listo. `import_run` reconcilia MLflow desde `descartes.json` (campaña, runs y `_campana`; el flag restaura) y deja la copia local vacía sin subirla; `compare` filtra campañas/runs con avisos y acepta series distintas. `pytest -q` (Docker): 294 en verde. Sigue Tramo 3 (estado en la state machine); sin desvíos.
 
 ## Tramo 3 - Estado COMPLETA, PARCIAL o FALLIDA en la state machine
 
@@ -85,9 +85,9 @@
   docker compose run --rm dev python scripts/compare.py persistencia-20261127-2352 <pers-corta> --nombre descartes-check
   docker compose run --rm dev python scripts/compare.py persistencia-20261127-2352 <pers-corta> --nombre descartes-check --incluir-descartes
   ```
-- [ ] 5.5 Verificar el criterio de cierre (las 2 campañas de timeout fuera de MLflow y de `compare`; con el flag vuelven a MLflow y `pers-corta` entra en `compare`; nada borrado de S3; `PARCIAL`, `FALLIDA` y `COMPLETA` verificados) y anotarlo en el traspaso. Correr `make test`.
+- [x] 5.5 Verificar el criterio de cierre (las 2 campañas de timeout fuera de MLflow y de `compare`; con el flag vuelven a MLflow y `pers-corta` entra en `compare`; nada borrado de S3; `PARCIAL`, `FALLIDA` y `COMPLETA` verificados) y anotarlo en el traspaso. Correr `make test`.
 
-> Traspaso: Tramo 2 listo. `import_run` reconcilia MLflow desde `descartes.json` (campaña, runs y `_campana`; el flag restaura) y deja la copia local vacía sin subirla; `compare` filtra campañas/runs con avisos y acepta series distintas. `pytest -q` (Docker): 294 en verde. Sigue Tramo 3 (estado en la state machine); sin desvíos.
+> Traspaso: Tramo 5 listo; criterio de cierre cumplido. `lightgbm-a-20261128-0016` y `lightgbm-b-20261128-0018` descartadas: fuera de MLflow y de `compare`; con `--incluir-descartes` vuelven a MLflow y `pers-corta-20261128-1322` entra en `compare`. Nada borrado de S3 (`resumen.json` intactos); PARCIAL, FALLIDA y COMPLETA ya verificados en el tramo 4. `pers-corta` queda descartada en S3 con el motivo de verificación. `pytest`: 297 en verde. Listo para `/opsx-archive`.
 
 ## Notas de implementación
 
