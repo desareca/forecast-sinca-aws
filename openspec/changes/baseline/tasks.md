@@ -22,14 +22,15 @@
 
 ## Tramo 3 - Búsqueda, diagnóstico y corrida local
 
-- [ ] 3.1 `lgbm.py`, espacio y muestreo (design 4): `n_configs` configuraciones distintas con `seed`, sin reposición e independientes de las features. Tests: A y B reciben la misma lista; sin repetidas.
-- [ ] 3.2 `lgbm.py`, selección (design 4): `rmse_pond` por ventana valid para cada configuración, media de las ventanas con filas, elegir la menor; repasar las 36 ventanas con la elegida (`train` y `valid`) y ajustar el modelo del test (`train` 2024-2025, sin filas de 2026). Test: la elegida tiene el menor puntaje y la ventana sin filas no entra en la media.
-- [ ] 3.3 `lgbm.py` y `runner.py`, `diagnostico.json` (design 5): features usadas y excluidas con cobertura, configuraciones con puntaje, la elegida e importancia `gain` del modelo del test; `params.json` guarda las excluidas. Test del contenido.
-- [ ] 3.4 Test de integración con datos sintéticos (`tests/conftest.py`) para A y B con `n_configs = 2`: salida completa, 6 métricas en 36 ventanas, `test` y `ref`, B excluye la feature sin datos.
-- [ ] 3.5 Corrida local de `pm25-plc2` con A y `n_configs = 1` sobre `data/` y salida local. Anotar en el traspaso el tiempo total, el tiempo por ajuste y la lista de excluidas de B para PLC II (esperadas: temp, rhum y glob).
-- [ ] 3.6 Correr `make test`.
+- [x] 3.1 `lgbm.py`, espacio y muestreo (design 4): `n_configs` configuraciones distintas con `seed`, sin reposición e independientes de las features. Tests: A y B reciben la misma lista; sin repetidas.
+- [x] 3.2 `lgbm.py`, selección (design 4): `rmse_pond` por ventana valid para cada configuración, media de las ventanas con filas, elegir la menor; repasar las 36 ventanas con la elegida (`train` y `valid`) y ajustar el modelo del test (`train` 2024-2025, sin filas de 2026). Test: la elegida tiene el menor puntaje y la ventana sin filas no entra en la media.
+- [x] 3.3 `lgbm.py` y `runner.py`, `diagnostico.json` (design 5): features usadas y excluidas con cobertura, configuraciones con puntaje, la elegida e importancia `gain` del modelo del test; `params.json` guarda las excluidas. Test del contenido.
+- [x] 3.4 Test de integración con datos sintéticos (`tests/conftest.py`) para A y B con `n_configs = 2`: salida completa, 6 métricas en 36 ventanas, `test` y `ref`, B excluye la feature sin datos.
+- [x] 3.5 Corrida local de `pm25-plc2` con A y `n_configs = 1` sobre `data/` y salida local. Anotar en el traspaso el tiempo total, el tiempo por ajuste y la lista de excluidas de B para PLC II (esperadas: temp, rhum y glob).
+- [x] 3.6 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 3 cerrado: busqueda (espacio de 8x3, muestreo sin reposicion con `seed`), seleccion por media de `rmse_pond` en las 36 valid, repaso de ventanas y modelo del test, `diagnostico.json` (cobertura, configs, elegida, `gain`) y excluidas en `params.json`. Corrida local A/pm25-plc2 `n_configs=1`: 172 s totales (~11 s de carga), ~2,2 s por ajuste (73); elegida 200 arboles lr 0,01; ref `rmse_pond` 24.33 (picos 25.51, sesgo 12.46), test 22.64. B excluye PLC II `met_temp_lag24` (0,1 %), `met_rhum_lag24` (0 %) y `met_glob_lag24` (0,4 %). `make test` no existe en host: `docker compose run --rm dev pytest -q` (257 passed). Sigue el Tramo 4 (comparacion).
+> El test de integracion achica `lgbm.SPACE` (5-10 arboles) para correr en ~15 s; el circuito no cambia.
 
 ## Tramo 4 - Comparación por horas comunes
 
