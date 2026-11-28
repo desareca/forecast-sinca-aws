@@ -7,9 +7,9 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 - [x] 1.3 Crear `dashboard/models.py` (design 3): cargas con `st.cache_data` (clave: campañas y `mtime` de `metricas.parquet`/`descartes.json`) de la tabla por base (`todas` = `metricas.parquet`; `comunes` = `compare.build` con 2 o más campañas, igual a `todas` con 1) y de las predicciones por base (`compare.load_campaign` + `common_predictions`), más `diagnostico.json` por run. `CompareError` sale como un objeto de error, no como excepción. Sin cambiar `compare` salvo un refactor mínimo, anotado.
 - [x] 1.4 Agregar a `filters.py` `models_sidebar()` (design 4): multiselect de campañas (por defecto las tres del baseline si existen) y radio de horas (comunes | todas), con claves fijas, que devuelve una `Seleccion`. Sin campañas o sin `data/training/`: `st.info`.
 - [x] 1.5 Crear el paquete `pages/modelos/` con las 5 páginas como esqueleto (`resumen`, `ventanas`, `test`, `episodios`, `diagnostico`: `TITLE`, `RANGO = "completo"` y `render()` que llama a `models_sidebar()` y muestra el título), registrarlas (reemplazan `modelos`) y actualizar el test del registro. El smoke las recorre con el fixture. `make test` en verde.
-- [ ] 1.6 Medir con `data/training/` real la carga de `comunes` con la selección por defecto y el selector (campañas listadas) y anotar los tiempos en el traspaso. Sin optimizar.
+- [x] 1.6 Medir con `data/training/` real la carga de `comunes` con la selección por defecto y el selector (campañas listadas) y anotar los tiempos en el traspaso. Sin optimizar.
 
-> Traspaso: Tramo 1 hecho (1.1-1.5): selector de campañas y base comunes/todas con caché, 5 páginas esqueleto registradas y smoke en verde (`pytest -q`: 321 passed). Medido con `data/` real: selector 0.06 s (las 3 del baseline), tabla de comunes 2.3 s, predicciones comunes 0.8 s, diagnósticos 0.07 s; `rmse_pond` promedio 18.46/19.41/19.28 (valid) y 25.11/23.58/23.26 (test), igual a `baseline.md`. Sin cambios en `compare`. Sigue el Tramo 2 (Resumen); 1.6 quedó hecha pero sin marcar.
+> Traspaso: Tramo 1 hecho (1.1-1.5): selector de campañas y base comunes/todas con caché, 5 páginas esqueleto registradas y smoke en verde (`pytest -q`: 321 passed). Medido con `data/` real: selector 0.06 s (las 3 del baseline), tabla de comunes 2.3 s, predicciones comunes 0.8 s, diagnósticos 0.07 s; `rmse_pond` promedio 18.46/19.41/19.28 (valid) y 25.11/23.58/23.26 (test), igual a `baseline.md`. Sin cambios en `compare`. Sigue el Tramo 2 (Resumen).
 
 ## Tramo 2 — Resumen
 
@@ -22,7 +22,7 @@ Change exploratorio (D13): tramos base 1-4, `## Iteraciones` abierta y cierre (t
 
 ## Tramo 3 — Ventanas y Test
 
-- [ ] 3.1 Crear `dashboard/calc/windows.py`: serie por ventana (serie o promedio, métrica), banda GEC (`sinca.features.build`) y las 5 ventanas de mayor error (sesgo por valor absoluto). Tests con errores conocidos y orden.
+- [x] 3.1 Crear `dashboard/calc/windows.py`: serie por ventana (serie o promedio, métrica), banda GEC (`sinca.features.build`) y las 5 ventanas de mayor error (sesgo por valor absoluto). Tests con errores conocidos y orden.
 - [ ] 3.2 Crear la página Ventanas: línea por modelo en las 36 ventanas valid con banda GEC, filtros de serie (+ promedio) y métrica, y tabla de las 5 ventanas de mayor error.
 - [ ] 3.3 Crear `dashboard/calc/test_series.py`: real vs predicho horario por serie y modelo, umbral del contaminante, y `rmse_pond` por mes del test con `sinca.train.metrics`. Tests: un valor por mes y modelo; coincide con `metrics` sobre las mismas filas.
 - [ ] 3.4 Crear la página Test: real vs predicho horario (`scattergl`, rangeslider/barra de rango, línea de umbral), filtro de serie, y barras de error por mes y modelo. `make test` en verde.
