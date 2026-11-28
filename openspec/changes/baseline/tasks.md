@@ -97,7 +97,7 @@
   docker compose run --rm dev python scripts/compare.py <persistencia> <campaña-a> <campaña-b> --nombre baseline
   ```
   El chequeo contra `metricas.parquet` debe pasar.
-- [ ] 6.4 Escribir la entrada de `EXPERIMENT-LOG.md` (plantilla): tabla resumen del `.md` (todas y comunes, promedio, `icap_zona`), `rmse_pond` de `ref` frente a 26.62 (persistencia) y 28.36 (LightGBM de la referencia, solo informativo), y la conclusión: A frente a B, ambos frente a la persistencia en comunes, picos y sesgo, `icap_zona`, test frente a valid. Anotar como `HALLAZGO:` en las notas lo que afecte features, partición o decisiones (incluidas las configuraciones elegidas en el borde del espacio y el hueco de `blh`), sin recomendaciones de modelado.
+- [x] 6.4 Escribir la entrada de `EXPERIMENT-LOG.md` (plantilla): tabla resumen del `.md` (todas y comunes, promedio, `icap_zona`), `rmse_pond` de `ref` frente a 26.62 (persistencia) y 28.36 (LightGBM de la referencia, solo informativo), y la conclusión: A frente a B, ambos frente a la persistencia en comunes, picos y sesgo, `icap_zona`, test frente a valid. Anotar como `HALLAZGO:` en las notas lo que afecte features, partición o decisiones (incluidas las configuraciones elegidas en el borde del espacio y el hueco de `blh`), sin recomendaciones de modelado.
 - [ ] 6.5 Verificar el criterio de cierre (campañas terminadas solas, métricas completas, tabla con conclusión) y anotarlo en el traspaso. Correr `make test`.
 
 > Traspaso:
@@ -109,4 +109,6 @@
 - Tramo 6: 6.2 cerrado: A y B importadas (3266 filas, 8 métricas, 0 nulos; 20 configs por serie). Excluidas de B son las esperadas: PLC II temp, rhum y glob; Las Encinas rhum y glob; Ñielol glob.
 - Tramo 6: las campañas fallidas (`lightgbm-a-20261128-0016` / `b-20261128-0018`) no dejaron artefactos de job en S3 (sin prefijo `_sagemaker/`); solo campaña, partición, resumen y un `metricas.parquet` vacío que subió la importación. Sin uso.
 - Tramo 6: `HALLAZGO:` la campaña figura `SUCCEEDED` en Step Functions aunque sus 6 jobs fallen; `campaign.py status` no distingue `MaxRuntimeExceeded` (`TrainingJobStatus` `Stopped`, igual que una corrida buena). `max_runtime_s` 1860 se quedó corto con 2 vCPU; con 8 vCPU el job bajó a ~23–25 min.
+- Tramo 6: `HALLAZGO:` las configuraciones elegidas caen en el borde del espacio (valores extremos de `SPACE`): `n_estimators` 200 (A: pm25-enc, pm25-plc2, pm10-nie), `learning_rate` 0.01 (5 de 6 en A), `reg_lambda` 0.0 y `reg_alpha` 1.0 en varias series, `min_child_samples` 20 en B/pm10-enc. Solo se muestrean 20 de 6561 combinaciones y A repite la misma config elegida en pm25-enc y pm25-plc2.
+- Tramo 6: `HALLAZGO:` `blh` y `blh_lag24` tienen cobertura ~0,75 en 2024-2025, así que pasan el corte de B y quedan en el modelo con 25 % de filas sin dato. MP2.5 Ñielol es la única serie donde la persistencia gana a A y B en `ref` (29.05 frente a 34.14).
 
