@@ -128,6 +128,10 @@ def _runs_all(client, campana=CAMPANA):
     return client.search_runs([experiment.experiment_id], run_view_type=ViewType.ALL)
 
 
+def _keys(runs) -> set[str]:
+    return {run.data.tags["sinca.run_key"] for run in runs}
+
+
 def test_import_completo_e_idempotente(tmp_path):
     script = _load_script()
     store = Store(str(tmp_path / "data"))
@@ -306,4 +310,68 @@ def test_flag_restaura_experimento_sin_duplicar_runs(tmp_path):
     assert result["descartada"] is False
     assert client.get_experiment_by_name(CAMPANA).lifecycle_stage == "active"
     assert len(_runs(client)) == 7
+    assert len(_runs_all(client)) == 7
+
+
+def test_run_descartado_borra_el_run_y_oculta_la_campana(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_campaign(store)
+    dest = tmp_path / "local" / CAMPANA
+    client = _client(tmp_path)
+    script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+
+    descartado = ALL_SERIES[0]
+    _write_descartes(store, runs=[descartado])
+    result = script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+
+    runs = _runs(client)
+    assert len(runs) == 5
+    assert f"{CAMPANA}/{descartado}" not in _keys(runs)
+    assert f"{CAMPANA}/_campana" not in _keys(runs)
+    assert descartado in result["runs_borrados"]
+    assert script.CAMPANA_RUN in result["runs_borrados"]
+    assert len(_runs_all(client)) == 7
+
+
+def test_flag_restaura_runs_y_campana(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_campaign(store)
+    dest = tmp_path / "local" / CAMPANA
+    client = _client(tmp_path)
+    script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+    descartado = ALL_SERIES[0]
+    _write_descartes(store, runs=[descartado])
+    script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+
+    script.import_campaign(
+        CAMPANA, store=store, dest=dest, client=client, incluir_descartes=True
+    )
+
+    runs = _runs(client)
+    assert len(runs) == 7
+    assert f"{CAMPANA}/{descartado}" in _keys(runs)
+    assert f"{CAMPANA}/_campana" in _keys(runs)
+    assert len(_runs_all(client)) == 7
+
+
+def test_quitar_el_descarte_restaura_al_reimportar(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_campaign(store)
+    dest = tmp_path / "local" / CAMPANA
+    client = _client(tmp_path)
+    script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+    descartado = ALL_SERIES[0]
+    _write_descartes(store, runs=[descartado])
+    script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+
+    _write_descartes(store)
+    script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+
+    runs = _runs(client)
+    assert len(runs) == 7
+    assert f"{CAMPANA}/{descartado}" in _keys(runs)
+    assert f"{CAMPANA}/_campana" in _keys(runs)
     assert len(_runs_all(client)) == 7

@@ -13,7 +13,9 @@
    cada corrida fallida de `resumen.json`.
 
 Descartes: sin `--incluir-descartes`, una campana descartada borra su
-experimento y no calcula nada; con el flag se restaura.
+experimento y no calcula nada, y un run descartado se borra de MLflow (con sus
+runs descartados, tampoco se publica `_campana`). Con el flag, lo borrado por
+descarte se restaura. `metricas.parquet` se calcula siempre con todos los runs.
 
 Corre en el contenedor dev: lee S3 con las llaves de `sinca-local` y usa el
 `MLFLOW_TRACKING_URI` de `.env` (`http://mlflow:5000`).
@@ -189,13 +191,17 @@ def _experiment_id(client, campana: str) -> str:
     return experiment.experiment_id
 
 
-def _exists(client, experiment_id: str, key: str) -> bool:
+def _find_run(client, experiment_id: str, key: str):
+    """Run con el tag `sinca.run_key`, incluidos los borrados; `None` si falta."""
+    from mlflow.entities import ViewType
+
     runs = client.search_runs(
         [experiment_id],
         filter_string=f"tags.`{RUN_KEY_TAG}` = '{key}'",
+        run_view_type=ViewType.ALL,
         max_results=1,
     )
-    return len(runs) > 0
+    return runs[0] if runs else None
 
 
 def _log_params(client, run_id: str, values: dict) -> None:
@@ -259,19 +265,38 @@ def register(
     fallos: dict,
     client,
     metricas_path: Path | None,
+    descartados=None,
+    incluir_descartes: bool = False,
 ) -> dict:
-    """Registra los runs de la campana; repetir el import no duplica."""
+    """Registra los runs de la campana; repetir el import no duplica.
+
+    Sin el flag, los runs descartados se borran y no se registran; con runs
+    descartados tampoco se publica `_campana`. Con el flag (o sin descartes),
+    lo borrado se restaura y lo que falta se crea.
+    """
     from sinca.train import aggregate, config
 
+    descartados = set(descartados or ())
     experiment_id = _experiment_id(client, campana)
     table = aggregation.tabla
     creados: list[str] = []
     omitidos: list[str] = []
+    borrados: list[str] = []
 
     for item in config.campaign_runs(campaign_doc):
         run = item.get("run")
         key = f"{campana}/{run}"
-        if _exists(client, experiment_id, key):
+        found = _find_run(client, experiment_id, key)
+        if run in descartados and not incluir_descartes:
+            if found is not None and found.info.lifecycle_stage != "deleted":
+                client.delete_run(found.info.run_id)
+                borrados.append(run)
+            else:
+                omitidos.append(run)
+            continue
+        if found is not None:
+            if found.info.lifecycle_stage == "deleted":
+                client.restore_run(found.info.run_id)
             omitidos.append(run)
             continue
         if run in fallos:
@@ -313,8 +338,20 @@ def register(
         client.set_terminated(run_id, "FINISHED")
         creados.append(run)
 
+    # D17: con un run descartado no hay promedio de las 6 series, asi que el
+    # run `_campana` se oculta mientras haya descartes y no venga el flag.
     key = f"{campana}/{CAMPANA_RUN}"
-    if _exists(client, experiment_id, key):
+    found = _find_run(client, experiment_id, key)
+    ocultar_campana = bool(descartados) and not incluir_descartes
+    if ocultar_campana:
+        if found is not None and found.info.lifecycle_stage != "deleted":
+            client.delete_run(found.info.run_id)
+            borrados.append(CAMPANA_RUN)
+        else:
+            omitidos.append(CAMPANA_RUN)
+    elif found is not None:
+        if found.info.lifecycle_stage == "deleted":
+            client.restore_run(found.info.run_id)
         omitidos.append(CAMPANA_RUN)
     else:
         tags = {"modelo": str(campaign_doc.get("modelo") or "")}
@@ -346,7 +383,11 @@ def register(
         client.set_terminated(run_id, "FINISHED")
         creados.append(CAMPANA_RUN)
 
-    return {"runs_creados": creados, "runs_omitidos": omitidos}
+    return {
+        "runs_creados": creados,
+        "runs_omitidos": omitidos,
+        "runs_borrados": borrados,
+    }
 
 
 # --- Import ------------------------------------------------------------------
@@ -389,6 +430,7 @@ def import_campaign(
             "experimento_borrado": borrado,
             "runs_creados": [],
             "runs_omitidos": [],
+            "runs_borrados": [],
         }
 
     experiment = client.get_experiment_by_name(campana)
@@ -401,7 +443,15 @@ def import_campaign(
     estado_s3 = upload_metricas(store, campana, aggregation.tabla, forzar=forzar)
 
     registro = register(
-        campana, dest, campaign_doc, aggregation, fallos, client, metricas_path
+        campana,
+        dest,
+        campaign_doc,
+        aggregation,
+        fallos,
+        client,
+        metricas_path,
+        descartados=descartes.runs_descartados(doc_descartes),
+        incluir_descartes=incluir_descartes,
     )
     return {
         "campana": campana,
@@ -452,6 +502,8 @@ def main(argv: list[str] | None = None) -> int:
         f"MLflow: {len(result['runs_creados'])} runs nuevos, "
         f"{len(result['runs_omitidos'])} omitidos"
     )
+    if result["runs_borrados"]:
+        print(f"runs borrados por descarte: {', '.join(result['runs_borrados'])}")
     if result["incompleta"]:
         print(f"incompleta: {result['incompleta']}")
     if result["sin_icap"]:
