@@ -1,0 +1,170 @@
+"""Cargas cacheadas de Modelos: tabla y predicciones por base (design 3).
+
+`todas` usa `metricas.parquet` y las predicciones de cada campaña. `comunes`
+calcula al vuelo con `sinca.train.compare`; con una sola campaña equivale a
+`todas`. Los errores de `compare` viajan como objeto (`error`), no como
+excepción, para que la página los muestre con `st.error`.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import NamedTuple
+
+import pandas as pd
+import streamlit as st
+
+from ..train import compare, config, descartes
+from .calc.campaigns import METRICAS_FILE, TRAINING_DIR
+from .data import data_dir
+
+NOMBRE = "dashboard"
+
+
+class Tabla(NamedTuple):
+    """Tabla larga de una base, o el error de `compare`."""
+
+    base: str
+    tabla: pd.DataFrame
+    error: str | None = None
+    avisos: tuple[str, ...] = ()
+    comunes: int = 0
+
+
+class Predicciones(NamedTuple):
+    """Predicciones por campaña en la base elegida, o el error de `compare`."""
+
+    base: str
+    por_campana: dict[str, pd.DataFrame]
+    error: str | None = None
+
+
+def empty_table() -> pd.DataFrame:
+    return pd.DataFrame(columns=list(compare.COLUMNS)).astype(
+        {"valor": float, "n": int}
+    )
+
+
+def _folder(nombre: str) -> Path:
+    return data_dir() / TRAINING_DIR / nombre
+
+
+def _training_dir() -> Path:
+    """Carpeta de campañas; es lo que espera `sinca.train.compare`."""
+    return data_dir() / TRAINING_DIR
+
+
+def _mtime(path: Path) -> int:
+    return path.stat().st_mtime_ns if path.is_file() else 0
+
+
+def cache_key(campanas) -> str:
+    """Clave de caché: campañas ordenadas y `mtime` de sus archivos de origen."""
+    names = tuple(sorted(dict.fromkeys(str(name) for name in campanas)))
+    parts: list[str] = []
+    for name in names:
+        folder = _folder(name)
+        for fname in (METRICAS_FILE, descartes.FILE):
+            parts.append(f"{name}/{fname}:{_mtime(folder / fname)}")
+    return "|".join(parts)
+
+
+def _read_metricas(folder: Path) -> pd.DataFrame:
+    frame = pd.read_parquet(folder / METRICAS_FILE)
+    for column in ("campana", "serie", "ventana", "tramo", "metrica"):
+        frame[column] = frame[column].astype(str)
+    return frame
+
+
+@st.cache_data(show_spinner=False)
+def _todas(campanas: tuple[str, ...], key: str, base: str) -> Tabla:
+    frames = [
+        _read_metricas(_folder(name)).assign(base=base) for name in campanas
+    ]
+    if not frames:
+        return Tabla(base, empty_table())
+    tabla = pd.concat(frames, ignore_index=True)
+    return Tabla(base, tabla[list(compare.COLUMNS)].reset_index(drop=True))
+
+
+@st.cache_data(show_spinner="Calculando horas comunes…")
+def _comunes(campanas: tuple[str, ...], key: str) -> Tabla:
+    try:
+        comparison = compare.build(campanas, _training_dir(), NOMBRE)
+    except compare.CompareError as exc:
+        return Tabla(compare.COMUNES, empty_table(), error=str(exc))
+    return Tabla(
+        compare.COMUNES,
+        comparison.tabla[comparison.tabla["base"] == compare.COMUNES].reset_index(
+            drop=True
+        ),
+        avisos=comparison.avisos,
+        comunes=comparison.comunes,
+    )
+
+
+def load_table(campanas, base: str = compare.COMUNES) -> Tabla:
+    """Tabla larga de la selección en la base pedida."""
+    names = tuple(sorted(dict.fromkeys(str(name) for name in campanas)))
+    if not names:
+        return Tabla(base, empty_table(), error="sin campañas seleccionadas")
+    key = cache_key(names)
+    if base == compare.COMUNES and len(names) > 1:
+        return _comunes(names, key)
+    return _todas(names, key, base)
+
+
+@st.cache_data(show_spinner="Cargando predicciones…")
+def _predictions(campanas: tuple[str, ...], key: str, base: str) -> Predicciones:
+    try:
+        loaded = [compare.load_campaign(_training_dir(), name) for name in campanas]
+    except compare.CompareError as exc:
+        return Predicciones(base, {}, error=str(exc))
+
+    if base == compare.COMUNES and len(loaded) > 1:
+        keys = compare.common_keys(loaded)
+        try:
+            compare.check_target(loaded, keys)
+        except compare.CompareError as exc:
+            return Predicciones(base, {}, error=str(exc))
+        return Predicciones(
+            base,
+            {campaign.campana: compare.common_predictions(campaign, keys) for campaign in loaded},
+        )
+    return Predicciones(base, {campaign.campana: campaign.predictions for campaign in loaded})
+
+
+def load_predictions(campanas, base: str = compare.COMUNES) -> Predicciones:
+    """Predicciones por campaña en la base pedida."""
+    names = tuple(sorted(dict.fromkeys(str(name) for name in campanas)))
+    if not names:
+        return Predicciones(base, {}, error="sin campañas seleccionadas")
+    return _predictions(names, cache_key(names), base)
+
+
+@st.cache_data(show_spinner=False)
+def _diagnostics(campanas: tuple[str, ...], key: str) -> dict[str, dict[str, dict]]:
+    out: dict[str, dict[str, dict]] = {}
+    for name in campanas:
+        folder = _folder(name)
+        campaign_path = folder / "campaign.json"
+        if not campaign_path.is_file():
+            continue
+        doc = json.loads(campaign_path.read_text(encoding="utf-8"))
+        runs: dict[str, dict] = {}
+        for item in config.campaign_runs(doc):
+            run = str(item.get("run"))
+            path = folder / run / "diagnostico.json"
+            if path.is_file():
+                runs[run] = json.loads(path.read_text(encoding="utf-8"))
+        if runs:
+            out[name] = runs
+    return out
+
+
+def load_diagnostics(campanas) -> dict[str, dict[str, dict]]:
+    """`diagnostico.json` por campaña y run; solo las campañas que lo traen."""
+    names = tuple(sorted(dict.fromkeys(str(name) for name in campanas)))
+    if not names:
+        return {}
+    return _diagnostics(names, cache_key(names))

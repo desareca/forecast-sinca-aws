@@ -1,0 +1,107 @@
+"""Tests de `dashboard/models.py`: tabla, predicciones y diagnóstico (design 3)."""
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+import streamlit as st
+
+from sinca.dashboard import models
+from sinca.train import compare, config
+
+
+@pytest.fixture(autouse=True)
+def cache_limpia():
+    st.cache_data.clear()
+    yield
+    st.cache_data.clear()
+
+
+def _baseline(datos_sinteticos):
+    return tuple(datos_sinteticos["training"]["baseline"])
+
+
+def test_tabla_todas_trae_las_tres_campanas(datos_sinteticos):
+    campanas = _baseline(datos_sinteticos)
+
+    result = models.load_table(campanas, compare.TODAS)
+
+    assert result.error is None
+    assert result.base == compare.TODAS
+    assert set(result.tabla["campana"]) == set(campanas)
+    assert list(result.tabla.columns) == list(compare.COLUMNS)
+    assert set(result.tabla["serie"]) >= {
+        *config.ALL_SERIES,
+        "_campana",
+        "icap_zona",
+    }
+
+
+def test_una_campana_en_comunes_equivale_a_todas(datos_sinteticos):
+    campana = _baseline(datos_sinteticos)[0]
+
+    todas = models.load_table([campana], compare.TODAS).tabla
+    comunes = models.load_table([campana], compare.COMUNES).tabla
+
+    pd.testing.assert_frame_equal(
+        todas.drop(columns="base").sort_values(list(compare.COLUMNS[2:6])).reset_index(drop=True),
+        comunes.drop(columns="base").sort_values(list(compare.COLUMNS[2:6])).reset_index(drop=True),
+        check_dtype=False,
+    )
+
+
+def test_comunes_con_tres_campanas_usa_compare(datos_sinteticos):
+    campanas = _baseline(datos_sinteticos)
+
+    result = models.load_table(campanas, compare.COMUNES)
+
+    assert result.error is None
+    assert result.base == compare.COMUNES
+    assert result.comunes > 0
+    assert set(result.tabla["campana"]) == set(campanas)
+    assert set(result.tabla["base"]) == {compare.COMUNES}
+
+
+def test_error_de_compare_sale_como_objeto(datos_sinteticos):
+    campanas = (_baseline(datos_sinteticos)[0], datos_sinteticos["training"]["sin_resumen"])
+
+    result = models.load_table(campanas, compare.COMUNES)
+
+    assert result.error
+    assert result.tabla.empty
+
+
+def test_predicciones_todas_y_comunes(datos_sinteticos):
+    campanas = _baseline(datos_sinteticos)
+
+    todas = models.load_predictions(campanas, compare.TODAS)
+    comunes = models.load_predictions(campanas, compare.COMUNES)
+
+    assert todas.error is None and comunes.error is None
+    assert set(todas.por_campana) == set(campanas)
+    assert set(comunes.por_campana) == set(campanas)
+    expected = len(compare.common_keys(
+        [compare.load_campaign(models._training_dir(), name) for name in campanas]
+    ))
+    for frame in comunes.por_campana.values():
+        assert len(frame) == expected
+        assert list(frame.columns) == list(compare.KEYS + compare.VALUE_COLUMNS)
+
+
+def test_predicciones_con_campana_rota_devuelve_error(datos_sinteticos):
+    result = models.load_predictions(
+        [datos_sinteticos["training"]["sin_resumen"]], compare.TODAS
+    )
+
+    assert result.error
+    assert result.por_campana == {}
+
+
+def test_diagnostico_solo_lightgbm(datos_sinteticos):
+    campanas = _baseline(datos_sinteticos)
+
+    diagnosticos = models.load_diagnostics(campanas)
+
+    assert set(diagnosticos) == {campanas[1], campanas[2]}
+    for runs in diagnosticos.values():
+        assert set(runs) == set(config.ALL_SERIES)
+        assert set(runs["pm25-plc2"]) >= {"importancia", "configs", "elegida"}

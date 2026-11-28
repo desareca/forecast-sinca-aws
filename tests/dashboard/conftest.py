@@ -247,7 +247,11 @@ def _write_training(root: Path) -> dict:
         diagnostico=True,
     )
     _write_training_campaign(
-        root, LGBM_B, "lightgbm_b", resumen={"campana": LGBM_B, "corridas": corridas}
+        root,
+        LGBM_B,
+        "lightgbm_b",
+        resumen={"campana": LGBM_B, "corridas": corridas},
+        diagnostico=True,
     )
 
     descartada = _write_training_campaign(
