@@ -16,7 +16,7 @@ from ....train import compare
 TITLE = "Resumen"
 RANGO = "completo"
 
-RESALTADO = "background-color: #d1fae5; font-weight: 600"
+RESALTADO = "background-color: #166534; color: #ffffff; font-weight: 600"
 SERIE_LABEL = {model_summary.PROMEDIO: "promedio"}
 SERIE_DE = {etiqueta: serie for serie, etiqueta in SERIE_LABEL.items()}
 
@@ -37,41 +37,42 @@ def _celda(valor, desvio, k: int, promedio: bool) -> str:
 
 
 def _tabla(resumen: pd.DataFrame, metrica: str) -> pd.DataFrame:
-    """Filas por serie y columnas (campaña, tramo) ya formateadas."""
+    """Filas por (tramo, campaña), columnas las 6 series y el promedio.
+
+    Primero todas las filas del test y después las de valid, para que la tabla
+    se lea igual con más modelos.
+    """
     campanas = list(pd.unique(resumen["campana"]))
+    series = list(model_summary.SERIES)
     filas: dict[tuple[str, str], list[str]] = {}
-    for campana in campanas:
-        part = resumen[resumen["campana"] == campana].set_index("serie")
-        for tramo, columna in (("valid", "valid"), ("test", "k_test")):
+    for tramo in ("test", "valid"):
+        for campana in campanas:
+            part = resumen[resumen["campana"] == campana].set_index("serie")
             valores = []
-            for serie in model_summary.SERIES:
+            for serie in series:
                 if serie not in part.index:
                     valores.append("-")
                     continue
                 fila = part.loc[serie]
-                valores.append(
-                    _celda(
-                        fila[tramo],
-                        fila["sd"] if tramo == "valid" else float("nan"),
-                        fila[columna],
-                        serie == model_summary.PROMEDIO,
-                    )
-                )
-            filas[(campana, tramo)] = valores
-    display = pd.DataFrame(filas, index=list(model_summary.SERIES))
-    display.index = [SERIE_LABEL.get(serie, serie) for serie in model_summary.SERIES]
-    display.index.name = "Serie"
-    display.columns = pd.MultiIndex.from_tuples(display.columns, names=["Campaña", "Tramo"])
-    return display
+                es_promedio = serie == model_summary.PROMEDIO
+                desvio = fila["sd"] if tramo == "valid" else float("nan")
+                cuenta = fila["k_valid"] if tramo == "valid" else fila["k_test"]
+                valores.append(_celda(fila[tramo], desvio, int(cuenta), es_promedio))
+            filas[(tramo, campana)] = valores
+    return pd.DataFrame(
+        list(filas.values()),
+        index=pd.MultiIndex.from_tuples(filas, names=["Tramo", "Campaña"]),
+        columns=[SERIE_LABEL.get(serie, serie) for serie in series],
+    )
 
 
 def _resaltar(mejores: dict[tuple[str, str], str]):
-    def estilo(columna: pd.Series) -> list[str]:
-        campana, tramo = columna.name
+    def estilo(fila: pd.Series) -> list[str]:
+        tramo, campana = fila.name
         marcas = []
-        for etiqueta in columna.index:
+        for etiqueta in fila.index:
             serie = SERIE_DE.get(etiqueta, etiqueta)
-            mejor = mejores.get((str(serie), tramo)) == campana
+            mejor = mejores.get((str(serie), str(tramo))) == str(campana)
             marcas.append(RESALTADO if mejor else "")
         return marcas
 
@@ -82,7 +83,7 @@ def _muestra(resumen: pd.DataFrame, metrica: str) -> None:
     display = _tabla(resumen, metrica)
     mejores = model_summary.mejor(resumen, metrica)
     st.dataframe(
-        display.style.apply(_resaltar(mejores), axis=0),
+        display.style.apply(_resaltar(mejores), axis=1),
         use_container_width=True,
     )
 
@@ -120,10 +121,8 @@ def _tarjetas(resumen: pd.DataFrame, campanas, estados: dict[str, str]) -> None:
 
 
 def _grilla(tabla: pd.DataFrame) -> None:
-    columnas = st.columns(2)
-    for index, metrica in enumerate(("rmse", "mae", "sesgo", "rmse_picos", "sesgo_picos")):
-        with columnas[index % 2]:
-            st.markdown(f"**{metrica}**")
+    for metrica in ("rmse", "mae", "sesgo", "rmse_picos", "sesgo_picos"):
+        with st.expander(metrica):
             _muestra(model_summary.resumen(tabla, metrica), metrica)
 
 
@@ -183,8 +182,8 @@ def render() -> None:
 
     st.subheader("rmse_pond")
     st.caption(
-        "Valid: media de las ventanas ± desviación muestral (ddof=1). Test: sobre "
-        "todas sus filas. En negrita, el mejor por fila y tramo."
+        "Primero el test y después valid. Valid: media de las ventanas ± desviación "
+        "muestral (ddof=1). En negrita, el mejor por columna y tramo."
     )
     _muestra(resumen_pond, "rmse_pond")
 
