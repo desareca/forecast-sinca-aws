@@ -92,7 +92,7 @@
   docker compose run --rm dev python scripts/import_run.py <campaña-b>
   ```
   Verificar `metricas.parquet` con las 6 métricas, `_campana` e `icap_zona` (criterio 2). Verificar que `params.json` de B excluye exactamente: PLC II temp, rhum y glob; Las Encinas rhum y glob; Ñielol glob.
-- [ ] 6.3 Comparar persistencia, A y B:
+- [x] 6.3 Comparar persistencia, A y B:
   ```powershell
   docker compose run --rm dev python scripts/compare.py <persistencia> <campaña-a> <campaña-b> --nombre baseline
   ```
