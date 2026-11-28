@@ -464,3 +464,39 @@ def test_descartar_sin_campaign_json_falla(tmp_path):
     with pytest.raises(script.CampaignError, match="campaign.json"):
         script.descartar("no-existe-20261127-2130", "timeout", store=store, now=NOW)
 
+
+def test_cli_descartar_exige_motivo():
+    script = _load_script()
+
+    with pytest.raises(SystemExit):
+        script.main(["descartar", CAMPANA])
+
+
+def test_cli_descartar_imprime_el_item_y_recuerda_import_run(
+    monkeypatch, capsys
+):
+    script = _load_script()
+    llamadas = []
+
+    def fake(campana, motivo, run=None):
+        llamadas.append((campana, motivo, run))
+        return {
+            "campana": campana,
+            "run": run,
+            "motivo": motivo,
+            "fecha": "2026-11-28T12:00:00",
+        }
+
+    monkeypatch.setattr(script, "descartar", fake)
+
+    code = script.main(
+        ["descartar", CAMPANA, "--run", "pm25-plc2", "--motivo", "timeout"]
+    )
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert llamadas == [(CAMPANA, "timeout", "pm25-plc2")]
+    assert f"run pm25-plc2 de {CAMPANA}" in out
+    assert "timeout" in out
+    assert f"import_run.py {CAMPANA}" in out
+

@@ -420,6 +420,12 @@ def main(argv: list[str] | None = None) -> int:
     start_parser.add_argument("--image-tag", required=True, help="tag del build")
     status_parser = sub.add_parser("status", help="estado de la ejecucion y sus jobs")
     status_parser.add_argument("campana", help="id de la campana")
+    discard_parser = sub.add_parser(
+        "descartar", help="marca una campana o un run como descartado (solo S3)"
+    )
+    discard_parser.add_argument("campana", help="id de la campana")
+    discard_parser.add_argument("--run", help="slug de la corrida (omite: la campana)")
+    discard_parser.add_argument("--motivo", required=True, help="por que se descarta")
     args = parser.parse_args(argv)
 
     try:
@@ -433,6 +439,18 @@ def main(argv: list[str] | None = None) -> int:
             result = start(args.spec, args.image_tag)
             print(f"campana {result['campana']}")
             print(f"ejecucion {result['ejecucion']}")
+        elif args.command == "descartar":
+            result = descartar(args.campana, args.motivo, run=args.run)
+            que = (
+                f"run {result['run']} de {result['campana']}"
+                if result["run"]
+                else f"campana {result['campana']}"
+            )
+            print(f"descartado {que}: {result['motivo']} ({result['fecha']})")
+            print(
+                f"corre scripts/import_run.py {result['campana']}"
+                " para reconciliar data/ y MLflow"
+            )
         else:
             result = status(args.campana)
             print(f"campana {result['campana']}: {result['estado']}")
