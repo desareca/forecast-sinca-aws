@@ -101,6 +101,17 @@ def _write_campaign(store: Store, series=ALL_SERIES, fallos=()):
     )
 
 
+def _write_descartes(store: Store, campana=None, runs=()):
+    fecha = "2026-11-28T12:00:00"
+    store.write_json(
+        f"training/{CAMPANA}/descartes.json",
+        {
+            "campana": {"motivo": "timeout", "fecha": fecha} if campana else None,
+            "runs": {run: {"motivo": "timeout", "fecha": fecha} for run in runs},
+        },
+    )
+
+
 def _client(tmp_path) -> MlflowClient:
     return MlflowClient(tracking_uri=(tmp_path / "mlruns").as_uri())
 
@@ -108,6 +119,13 @@ def _client(tmp_path) -> MlflowClient:
 def _runs(client, campana=CAMPANA):
     experiment = client.get_experiment_by_name(campana)
     return client.search_runs([experiment.experiment_id])
+
+
+def _runs_all(client, campana=CAMPANA):
+    from mlflow.entities import ViewType
+
+    experiment = client.get_experiment_by_name(campana)
+    return client.search_runs([experiment.experiment_id], run_view_type=ViewType.ALL)
 
 
 def test_import_completo_e_idempotente(tmp_path):
@@ -212,3 +230,80 @@ def test_campana_sin_objetos_falla(tmp_path):
 
     with pytest.raises(script.ImportRunError, match="no existe"):
         script.fetch(store, "no-existe-20260101-0000", tmp_path / "local")
+
+
+# --- Descartes (D24) ---------------------------------------------------------
+def test_descartes_local_vacio_cuando_s3_no_lo_tiene(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_campaign(store)
+    dest = tmp_path / "local" / CAMPANA
+
+    script.import_campaign(CAMPANA, store=store, dest=dest, client=_client(tmp_path))
+
+    local = json.loads((dest / script.DESCARTES_FILE).read_text(encoding="utf-8"))
+    assert local == {"campana": None, "runs": {}}
+    assert store.get(f"training/{CAMPANA}/{script.DESCARTES_FILE}") is None
+
+
+def test_campana_descartada_borra_experimento_y_no_toca_metricas(tmp_path, monkeypatch):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_campaign(store)
+    dest = tmp_path / "local" / CAMPANA
+    client = _client(tmp_path)
+    script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+    antes = store.get(f"training/{CAMPANA}/{script.METRICAS_FILE}")
+
+    _write_descartes(store, campana=True)
+    monkeypatch.setattr(
+        script, "save_metricas", lambda *a, **k: pytest.fail("no debe guardar metricas")
+    )
+    monkeypatch.setattr(
+        script, "upload_metricas", lambda *a, **k: pytest.fail("no debe subir metricas")
+    )
+
+    result = script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+
+    assert result["descartada"] is True
+    assert result["experimento_borrado"] is True
+    assert result["runs_creados"] == []
+    assert client.get_experiment_by_name(CAMPANA).lifecycle_stage == "deleted"
+    assert store.get(f"training/{CAMPANA}/{script.METRICAS_FILE}") == antes
+
+
+def test_campana_descartada_nunca_importada_no_crea_nada(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_campaign(store)
+    _write_descartes(store, campana=True)
+    dest = tmp_path / "local" / CAMPANA
+    client = _client(tmp_path)
+
+    result = script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+
+    assert result["descartada"] is True
+    assert result["experimento_borrado"] is False
+    assert client.get_experiment_by_name(CAMPANA) is None
+    assert store.get(f"training/{CAMPANA}/{script.METRICAS_FILE}") is None
+    assert not (dest / script.METRICAS_FILE).exists()
+
+
+def test_flag_restaura_experimento_sin_duplicar_runs(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_campaign(store)
+    dest = tmp_path / "local" / CAMPANA
+    client = _client(tmp_path)
+    script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+    _write_descartes(store, campana=True)
+    script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+
+    result = script.import_campaign(
+        CAMPANA, store=store, dest=dest, client=client, incluir_descartes=True
+    )
+
+    assert result["descartada"] is False
+    assert client.get_experiment_by_name(CAMPANA).lifecycle_stage == "active"
+    assert len(_runs(client)) == 7
+    assert len(_runs_all(client)) == 7

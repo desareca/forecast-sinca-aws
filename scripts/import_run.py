@@ -1,15 +1,19 @@
-"""Importa una campana de S3 a MLflow (design 12).
+"""Importa una campana de S3 a MLflow (design 12 y D24).
 
-`python scripts/import_run.py <campana> [--forzar]`:
+`python scripts/import_run.py <campana> [--forzar] [--incluir-descartes]`:
 
 1. baja `training/<campana>/` a `data/training/<campana>/` (sin `_sagemaker/`
-   ni `model.tar.gz`);
+   ni `model.tar.gz`); el `descartes.json` se baja si existe y, si no, se deja
+   uno vacio solo en `data/` (no se sube);
 2. calcula `metricas.parquet` con `sinca.train.aggregate` y lo sube a S3: si
    ya existe y es igual no escribe, y si difiere falla salvo `--forzar`
    (sobrescribir es del operador);
 3. registra en MLflow el experimento de la campana, un run por serie y el run
    `_campana` (idempotente por el tag `sinca.run_key`), y un run `FAILED` por
    cada corrida fallida de `resumen.json`.
+
+Descartes: sin `--incluir-descartes`, una campana descartada borra su
+experimento y no calcula nada; con el flag se restaura.
 
 Corre en el contenedor dev: lee S3 con las llaves de `sinca-local` y usa el
 `MLFLOW_TRACKING_URI` de `.env` (`http://mlflow:5000`).
@@ -32,6 +36,7 @@ DEFAULT_MLFLOW = "http://mlflow:5000"
 
 CAMPAIGN_FILE = "campaign.json"
 SUMMARY_FILE = "resumen.json"
+DESCARTES_FILE = "descartes.json"
 PARAMS_FILE = "params.json"
 METRICS_FILE = "metrics.json"
 PREDICTIONS_FILE = "predictions.parquet"
@@ -57,7 +62,13 @@ def default_store():
 
 
 def fetch(store, campana: str, dest: Path) -> Path:
-    """Baja `training/<campana>/` sin `_sagemaker/` ni `model.tar.gz`."""
+    """Baja `training/<campana>/` sin `_sagemaker/` ni `model.tar.gz`.
+
+    Si S3 no tiene `descartes.json`, deja uno vacio solo en `dest/` (no se
+    sube): sirve para que `compare` distinga "sin descartes" de "copia vieja".
+    """
+    from sinca.train import descartes
+
     prefix = f"training/{campana}/"
     keys = store.list(prefix)
     if not keys:
@@ -75,6 +86,13 @@ def fetch(store, campana: str, dest: Path) -> Path:
         target = dest / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
+    if f"{prefix}{DESCARTES_FILE}" not in keys:
+        target = dest / DESCARTES_FILE
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(descartes.empty(), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
     return dest
 
 
@@ -338,9 +356,10 @@ def import_campaign(
     dest: Path | None = None,
     client=None,
     forzar: bool = False,
+    incluir_descartes: bool = False,
 ) -> dict:
-    """Baja, agrega, sube y registra la campana (pasos del design 12)."""
-    from sinca.train import aggregate
+    """Baja, agrega, sube y registra la campana (design 12 y D24)."""
+    from sinca.train import aggregate, descartes
 
     store = store or default_store()
     dest = Path(dest) if dest else DATA_DIR / "training" / campana
@@ -350,12 +369,37 @@ def import_campaign(
     if not campaign_doc:
         raise ImportRunError(f"falta {CAMPAIGN_FILE} en {dest}")
 
+    doc_descartes = descartes.load(dest)
+    client = client or default_client()
+
+    if descartes.campana_descartada(doc_descartes) and not incluir_descartes:
+        experiment = client.get_experiment_by_name(campana)
+        borrado = False
+        if experiment is not None and experiment.lifecycle_stage != "deleted":
+            client.delete_experiment(experiment.experiment_id)
+            borrado = True
+        return {
+            "campana": campana,
+            "destino": str(dest),
+            "filas": 0,
+            "incompleta": None,
+            "sin_icap": None,
+            "s3": "omitido",
+            "descartada": True,
+            "experimento_borrado": borrado,
+            "runs_creados": [],
+            "runs_omitidos": [],
+        }
+
+    experiment = client.get_experiment_by_name(campana)
+    if experiment is not None and experiment.lifecycle_stage == "deleted":
+        client.restore_experiment(experiment.experiment_id)
+
     runs, fallos = load_runs(campana, dest, campaign_doc)
     aggregation = aggregate.build(campana, runs)
     metricas_path = save_metricas(dest, aggregation.tabla)
     estado_s3 = upload_metricas(store, campana, aggregation.tabla, forzar=forzar)
 
-    client = client or default_client()
     registro = register(
         campana, dest, campaign_doc, aggregation, fallos, client, metricas_path
     )
@@ -366,6 +410,8 @@ def import_campaign(
         "incompleta": aggregation.incompleta,
         "sin_icap": aggregation.sin_icap,
         "s3": estado_s3,
+        "descartada": False,
+        "experimento_borrado": False,
         **registro,
     }
 
@@ -378,13 +424,28 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="sobrescribe metricas.parquet en S3 si difiere (operador)",
     )
+    parser.add_argument(
+        "--incluir-descartes",
+        action="store_true",
+        help="considera campanas y runs descartados (los restaura en MLflow)",
+    )
     args = parser.parse_args(argv)
 
     try:
-        result = import_campaign(args.campana, forzar=args.forzar)
+        result = import_campaign(
+            args.campana,
+            forzar=args.forzar,
+            incluir_descartes=args.incluir_descartes,
+        )
     except Exception as exc:  # noqa: BLE001 - reporta y sale 1
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+
+    if result["descartada"]:
+        estado = "borrado" if result["experimento_borrado"] else "sin cambios"
+        print(f"campana {result['campana']} descartada: experimento MLflow {estado}")
+        print("nada se calculo ni se subio a S3; usa --incluir-descartes para restaurar")
+        return 0
 
     print(f"campana {result['campana']}: {result['filas']} filas en {METRICAS_FILE} ({result['s3']})")
     print(
