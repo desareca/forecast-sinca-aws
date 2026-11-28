@@ -92,7 +92,8 @@
   Importar también la campaña de fallo. Verificar 7 runs sin duplicar (criterio 2).
 - [x] 7.7 Verificar el criterio de cierre completo y anotar en el traspaso: ejecución terminada sola, runs en MLflow sin duplicar, `metricas.parquet` con ventanas, agregado, test, `ref` e `icap_zona`, cifra de `rmse_pond` promedio del tramo `ref` (referencia informativa: 31.09) y causa si difiere, y la campaña de fallo en `resumen.json`.
 
-> Traspaso: Tramo 7 cerrado. `persistencia-20261127-2232` (imagen `2c996d41ab1d`) terminó sola con 6 `SUCCEEDED`; `fallo-20261127-2210` dejó la válida `SUCCEEDED` y la inválida `FAILED` en `resumen.json`; MLflow con 7 runs y el segundo import sin duplicar (fallo: 3, la inválida `FAILED`). `metricas.parquet` (2242 filas) trae `train`/`valid`/`test`/`ref`, `_campana` e `icap_zona`; `rmse_pond` promedio del `ref` = 26.62 (referencia 31.09, 4.5 menos, sin causa determinada: pm25-plc2 reproduce su 32.31 local).
+> Traspaso: Tramo 7 cerrado. `persistencia-20261127-2232` (imagen `2c996d41ab1d`) terminó sola con 6 `SUCCEEDED`; `fallo-20261127-2210` dejó la válida `SUCCEEDED` y la inválida `FAILED` en `resumen.json`; MLflow con 7 runs y el segundo import sin duplicar (fallo: 3, la inválida `FAILED`). `metricas.parquet` (2242 filas) trae `train`/`valid`/`test`/`ref`, `_campana` e `icap_zona`; `rmse_pond` promedio del `ref` = 26.62.
+> Causa de la referencia 31.09: no es persistencia, es el DMD GRU s0 en test con filas comunes; la persistencia del ref da 27.14 (media simple test) y la nuestra 26.62 por diferencias de filas (11 289 vs 10 319). Detalle en `EXPERIMENT-LOG.md`.
 > Defectos corregidos: `ResultPath: $.job` y reintento de throttling en la state machine; `import_run.py` desenvuelve el `resumen.json` escapado. 218 tests en verde. Listo para archivar.
 
 ## Notas de implementación
