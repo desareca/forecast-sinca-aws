@@ -114,6 +114,75 @@ def test_bootstrap_sin_replicas():
     assert np.isnan(out.modulo.bajo) and np.isnan(out.modulo.alto)
 
 
+def _energias() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Cuatro modos (uno por banda) con energía conocida y un conjugado extra."""
+    diario = _lambda(24.0, 0.99)
+    semi = _lambda(12.0, 0.93)
+    otras = _lambda(8.0, 1.01)
+    filas = [
+        (0, diario.real, diario.imag),
+        (1, semi.real, semi.imag),
+        (2, 0.98, 0.0),
+        (3, otras.real, otras.imag),
+        (4, diario.real, -diario.imag),  # conjugado: no suma energía
+    ]
+    frame = pd.DataFrame(
+        [
+            {
+                "ventana": "2023-01",
+                "replica": 0,
+                "k": k,
+                "lambda_re": re,
+                "lambda_im": im,
+                "modulo": float(np.hypot(re, im)),
+            }
+            for k, re, im in filas
+        ]
+    )
+    energias = {0: (10.0, 0.0), 1: (6.0, 0.0), 2: (2.0, 2.0), 3: (0.0, 2.0), 4: (99.0, 0.0)}
+    temporada = pd.DataFrame(
+        [
+            {
+                "ventana": "2023-01",
+                "replica": 0,
+                "k": k,
+                "energia_gec": gec,
+                "energia_resto": resto,
+            }
+            for k, (gec, resto) in energias.items()
+        ]
+    )
+    return frame, temporada
+
+
+def test_gec_resto_del_modo():
+    _, temporada = _energias()
+
+    assert modes.gec_resto(temporada, "2023-01", 2) == (2.0, 2.0)
+    assert modes.gec_resto(temporada, "2023-01", 9) is None
+
+
+def test_reparto_por_banda_suma_cien():
+    frame, temporada = _energias()
+
+    out = modes.reparto(frame, temporada, "2023-01")
+
+    assert out["banda"].tolist() == list(modes.BANDAS)
+    assert out["pct"].sum() == pytest.approx(100.0)
+    diario = out.set_index("banda").loc[modes.DIARIO]
+    assert diario["energia"] == pytest.approx(10.0)
+    assert diario["pct"] == pytest.approx(100.0 * 10.0 / 22.0)
+
+
+def test_reparto_sin_energia_no_divide_por_cero():
+    frame, temporada = _energias()
+    temporada = temporada.assign(energia_gec=0.0, energia_resto=0.0)
+
+    out = modes.reparto(frame, temporada, "2023-01")
+
+    assert out["pct"].sum() == pytest.approx(0.0)
+
+
 def test_marca_inestable():
     frame = pd.DataFrame(
         {

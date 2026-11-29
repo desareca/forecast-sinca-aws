@@ -87,6 +87,53 @@ def modo_banda(
     return trabajo.iloc[posicion - 1]
 
 
+# --- Energía (design 5, D35) ---------------------------------------------------
+def gec_resto(
+    temporada: pd.DataFrame, ventana: str, k: int
+) -> tuple[float, float] | None:
+    """Energía media del modo `k` en la ventana GEC y en el resto; `None` sin fila."""
+    filas = temporada[
+        (temporada["ventana"] == ventana)
+        & (temporada["replica"] == 0)
+        & (temporada["k"].astype(int) == int(k))
+    ]
+    if not len(filas):
+        return None
+    fila = filas.iloc[0]
+    return float(fila["energia_gec"]), float(fila["energia_resto"])
+
+
+def reparto(frame: pd.DataFrame, temporada: pd.DataFrame, ventana: str) -> pd.DataFrame:
+    """Reparto de energía por banda (%), con las cuatro bandas y suma 100.
+
+    Solo modos con Im >= 0 (D34); la energía de cada modo es `energia_gec +
+    energia_resto` de `modos_temporada` (reparto relativo, sin ponderar horas).
+    """
+    modos_v = de_ventana(frame, ventana)
+    modos_v = con_banda(modos_v[modos_v["lambda_im"] >= 0])
+    temp = temporada[
+        (temporada["ventana"] == ventana) & (temporada["replica"] == 0)
+    ]
+    energia = (temp["energia_gec"].astype(float) + temp["energia_resto"].astype(float))
+    mapa = {
+        int(k): float(valor) for k, valor in zip(temp["k"], energia) if not pd.isna(valor)
+    }
+    modos_v = modos_v.assign(
+        energia=[mapa.get(int(k), 0.0) for k in modos_v["k"]]
+    )
+    total = float(modos_v["energia"].sum())
+    suma = modos_v.groupby("banda")["energia"].sum()
+    rows = [
+        {
+            "banda": nombre,
+            "energia": float(suma.get(nombre, 0.0)),
+            "pct": 100.0 * float(suma.get(nombre, 0.0)) / total if total > 0 else 0.0,
+        }
+        for nombre in BANDAS
+    ]
+    return pd.DataFrame(rows, columns=["banda", "energia", "pct"])
+
+
 # --- Bootstrap (design 3) -----------------------------------------------------
 @dataclass(frozen=True)
 class Intervalo:
