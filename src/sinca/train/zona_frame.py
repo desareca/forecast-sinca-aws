@@ -1,0 +1,131 @@
+"""Frame multiserie de las 6 series de MP para el DMD (design 2, D28).
+
+Una fila por hora en la grilla completa y una columna por slug, con la
+concentracion (`values`) y el target de `build_features` (`targets`, el mismo
+de los demas modelos). Los huecos internos de hasta `MAX_GAP_HOURS` se
+interpolan linealmente y quedan marcados en `observado`; los de mas horas y
+los del borde quedan enteros en NaN. El target nunca se interpola.
+
+El z-score por ventana (design 3) usa la media y la desviacion de los valores
+observados del `train` de la ventana; ningun dato de `valid` ni del test entra
+en esas cifras.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from ..ingest.store import Store
+from . import config, data, partition
+
+# Un hueco interno de hasta estas horas se interpola; uno mayor queda entero.
+MAX_GAP_HOURS = 4
+
+
+@dataclass
+class ZonaFrame:
+    """Grilla horaria multiserie: valores interpolados, mascara y targets."""
+
+    values: pd.DataFrame
+    observado: pd.DataFrame
+    targets: pd.DataFrame
+
+    @property
+    def index(self) -> pd.DatetimeIndex:
+        return self.values.index
+
+    @property
+    def slugs(self) -> tuple[str, ...]:
+        return tuple(self.values.columns)
+
+
+# --- Interpolacion ------------------------------------------------------------
+def interpolate_gaps(values: np.ndarray, max_gap: int = MAX_GAP_HOURS) -> np.ndarray:
+    """Rellena linealmente los huecos internos de hasta `max_gap` horas.
+
+    Un hueco del borde (sin valor real a un lado) queda en NaN. No toca los
+    valores reales.
+    """
+    out = np.asarray(values, dtype=float).copy()
+    total = len(out)
+    i = 0
+    while i < total:
+        if not np.isnan(out[i]):
+            i += 1
+            continue
+        j = i
+        while j < total and np.isnan(out[j]):
+            j += 1
+        largo = j - i
+        if i > 0 and j < total and largo <= max_gap:
+            ini, fin = float(out[i - 1]), float(out[j])
+            paso = (fin - ini) / (largo + 1)
+            out[i:j] = ini + paso * np.arange(1, largo + 1)
+        i = j
+    return out
+
+
+# --- Construccion -------------------------------------------------------------
+def _grid(series: list[pd.Series]) -> pd.DatetimeIndex:
+    """Grilla horaria desde el primer hasta el ultimo timestamp de las series."""
+    index = series[0].index
+    ini = min(serie.index.min() for serie in series)
+    fin = max(serie.index.max() for serie in series)
+    return pd.date_range(ini, fin, freq="h", tz=index.tz)
+
+
+def build(values: dict[str, pd.Series], targets: dict[str, pd.Series]) -> ZonaFrame:
+    """Arma el frame: grilla comun, interpolacion y mascara.
+
+    `values` es la concentracion real de cada serie (huecos en NaN) y
+    `targets` el target de `build_features`.
+    """
+    if not values:
+        raise ValueError("sin series para el frame multiserie")
+    slugs = list(values)
+    index = _grid([*values.values(), *targets.values()])
+    real = pd.DataFrame(
+        {slug: values[slug].reindex(index) for slug in slugs}, index=index
+    )
+    filled = pd.DataFrame(
+        {
+            slug: interpolate_gaps(real[slug].to_numpy())
+            for slug in slugs
+        },
+        index=index,
+    )
+    target = pd.DataFrame(
+        {slug: targets[slug].reindex(index) for slug in slugs}, index=index
+    )
+    return ZonaFrame(values=filled, observado=real.notna(), targets=target)
+
+
+def from_validated(
+    sinca: pd.DataFrame,
+    open_meteo: pd.DataFrame | None,
+    feriados: pd.DataFrame | None,
+    slugs: tuple[str, ...] = config.ALL_SERIES,
+) -> ZonaFrame:
+    """Frame de las series pedidas desde los datasets validados.
+
+    El target sale de `data.series_frame`; el valor, de la serie SINCA validada
+    (`series_frame` descarta las filas sin target y perderia horas reales del
+    estado).
+    """
+    values: dict[str, pd.Series] = {}
+    targets: dict[str, pd.Series] = {}
+    for slug in slugs:
+        estacion, pollutant = config.SERIES[slug]
+        frame = data.series_frame(sinca, open_meteo, feriados, estacion, pollutant)
+        values[slug] = data.values_series(sinca, estacion, pollutant)
+        targets[slug] = frame["target"]
+    return build(values, targets)
+
+
+def load(store: Store, slugs: tuple[str, ...] = config.ALL_SERIES) -> ZonaFrame:
+    """Lee `validated/` y arma el frame multiserie."""
+    estaciones = sorted({config.SERIES[slug][0] for slug in slugs})
+    sinca, open_meteo, feriados = data.load_validated(store, estaciones)
+    return from_validated(sinca, open_meteo, feriados, slugs=slugs)

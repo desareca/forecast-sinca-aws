@@ -45,6 +45,18 @@ def load_validated(
     )
 
 
+def values_series(sinca: pd.DataFrame, estacion: str, pollutant: str) -> pd.Series:
+    """Concentracion de una serie en la grilla de sus timestamps (huecos en NaN)."""
+    return (
+        sinca[sinca["estacion"] == estacion][["timestamp", pollutant]]
+        .dropna(subset=["timestamp"])
+        .drop_duplicates("timestamp", keep="last")
+        .sort_values("timestamp")
+        .set_index("timestamp")[pollutant]
+        .astype(float)
+    )
+
+
 def series_frame(
     sinca: pd.DataFrame,
     open_meteo: pd.DataFrame | None,
@@ -59,14 +71,7 @@ def series_frame(
     if features.empty:
         raise ValueError(f"sin filas para {estacion}/{pollutant} en validated/")
 
-    values = (
-        sinca[sinca["estacion"] == estacion][["timestamp", pollutant]]
-        .dropna(subset=["timestamp"])
-        .drop_duplicates("timestamp", keep="last")
-        .sort_values("timestamp")
-        .set_index("timestamp")[pollutant]
-        .astype(float)
-    )
+    values = values_series(sinca, estacion, pollutant)
     features["timestamp"] = pd.to_datetime(features["timestamp"])
     features["value"] = values.reindex(features["timestamp"]).to_numpy()
 
