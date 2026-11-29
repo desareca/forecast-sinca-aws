@@ -72,7 +72,7 @@
   docker tag sinca-train:<sha> "${repo}:<sha>"
   docker push "${repo}:<sha>"
   ```
-- [ ] 7.2 [OPERADOR] Reimportar persistencia, A y B con las métricas nuevas (sobrescribe `metricas.parquet` en S3, bucket versionado; las predicciones no cambian; los runs de MLflow ya existentes no se actualizan). Confirmar al terminar:
+- [x] 7.2 [OPERADOR] Reimportar persistencia, A y B con las métricas nuevas (sobrescribe `metricas.parquet` en S3, bucket versionado; las predicciones no cambian; los runs de MLflow ya existentes no se actualizan). Confirmar al terminar:
   ```powershell
   docker compose up -d mlflow
   docker compose run --rm dev python scripts/import_run.py persistencia-20261127-2352 --forzar
