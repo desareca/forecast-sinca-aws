@@ -52,9 +52,9 @@
 
 ## Tramo 6 - Clasificación del `ICAP_zona` y preparación de la imagen
 
-- [ ] 6.1 `aggregate.py` (design 9): `episode_rows` suma `tp`, `fp`, `fn`, `tn`, `accuracy` y `f1` con las `n` del spec. Tests: el caso de 10 días (`tp` 3, `fn` 1, `fp` 2, `tn` 4, `accuracy` 0.7, `recall` 0.75, `precision` 0.6, `f1` 0.667) y `f1` sin denominador.
-- [ ] 6.2 `compare.py`: el `.md` agrega el bloque de clasificación del `icap_zona` (matriz, `accuracy`, `recall`, `precision`, `f1`) por campaña y base; la consistencia con `metricas.parquet` incluye las métricas nuevas. Tests de estructura con 5 campañas sintéticas y de horas comunes.
-- [ ] 6.3 Regresión local sin tocar S3: recalcular `aggregate.build` sobre `data/training/` de persistencia (`persistencia-20261127-2352`), A (`lightgbm-a-20261128-1127`) y B (`lightgbm-b-20261128-1128`) y verificar que `recall` y `precision` no cambian y que las métricas nuevas aparecen. Anotar en el traspaso las matrices de las 3 en `test`.
+- [x] 6.1 `aggregate.py` (design 9): `episode_rows` suma `tp`, `fp`, `fn`, `tn`, `accuracy` y `f1` con las `n` del spec. Tests: el caso de 10 días (`tp` 3, `fn` 1, `fp` 2, `tn` 4, `accuracy` 0.7, `recall` 0.75, `precision` 0.6, `f1` 0.667) y `f1` sin denominador.
+- [x] 6.2 `compare.py`: el `.md` agrega el bloque de clasificación del `icap_zona` (matriz, `accuracy`, `recall`, `precision`, `f1`) por campaña y base; la consistencia con `metricas.parquet` incluye las métricas nuevas. Tests de estructura con 5 campañas sintéticas y de horas comunes.
+- [x] 6.3 Regresión local sin tocar S3: recalcular `aggregate.build` sobre `data/training/` de persistencia (`persistencia-20261127-2352`), A (`lightgbm-a-20261128-1127`) y B (`lightgbm-b-20261128-1128`) y verificar que `recall` y `precision` no cambian y que las métricas nuevas aparecen. Anotar en el traspaso las matrices de las 3 en `test`.
 - [ ] 6.4 Commitear todo (el árbol debe quedar limpio) y construir la imagen; anotar el tag impreso:
   ```powershell
   python scripts/campaign.py build
