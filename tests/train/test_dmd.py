@@ -155,6 +155,22 @@ def test_pesos_cambian_el_operador():
     assert not np.allclose(sin, con)
 
 
+def test_ridge_escala_con_sigma_uno_y_cambia_k():
+    rng = np.random.default_rng(5)
+    x0 = rng.normal(size=(120, 4))
+    x1 = rng.normal(size=(120, 4))
+    factor = dmd.factorize(x0, x1)
+
+    k_exacto = dmd.operator(factor, 4, "exacto")
+    k_ridge = dmd.operator(factor, 4, "ridge-1e-2")
+    # D29: lambda = epsilon * sigma_1^2, no epsilon a secas.
+    lam = 1e-2 * float(factor.s[0]) ** 2
+    esperado = factor.M[:4, :4].T * (factor.s[:4] / (factor.s[:4] ** 2 + lam))
+
+    assert np.allclose(k_ridge, esperado)
+    assert not np.allclose(k_ridge, k_exacto)
+
+
 # --- Rollout (2.3) ------------------------------------------------------------
 def test_k_identidad_devuelve_el_valor_actual_de_cada_serie():
     rng = np.random.default_rng(4)
@@ -298,6 +314,30 @@ def test_la_elegida_tiene_el_menor_puntaje_y_es_una_sola():
     assert all(row["celdas"] == 6 for row in rows)
 
 
+def _ventana_hueco() -> zona_frame.Ventana:
+    """`_ventana()` con 48 h en NaN dentro de `valid` (posiciones 250..297)."""
+    base = _ventana(n=400)
+    raw = base.raw.copy()
+    z = base.z.copy()
+    raw[250:298] = np.nan
+    z[250:298] = np.nan
+    observado = base.observado.copy()
+    observado[250:298] = False
+    target = 0.9 * raw + 1.0
+    return zona_frame.Ventana(
+        nombre="hueco",
+        index=base.index,
+        z=z,
+        raw=raw,
+        observado=observado,
+        target=target,
+        media=base.media,
+        desv=base.desv,
+        umbrales=base.umbrales,
+        tramos=base.tramos,
+    )
+
+
 def test_una_celda_sin_filas_no_entra_en_la_media():
     ventanas = [_ventana(), _ventana(sin_target=5)]
 
@@ -314,6 +354,32 @@ def test_una_celda_sin_filas_no_entra_en_la_media():
 
 
 # --- Modelo del test (3.2) ----------------------------------------------------
+def test_el_puntaje_usa_las_filas_comunes_de_la_ventana():
+    ventana = _ventana_hueco()
+    configs = [
+        {"h": 24, "r": 16, "control": "exacto"},
+        {"h": 72, "r": 16, "control": "exacto"},
+    ]
+
+    _, rows = dmd.select_config([ventana], configs=configs)
+    factores = {h: dmd.fit_ventana(ventana, h) for h in (24, 72)}
+    preds = dmd.valid_predictions(ventana, configs, factores)
+    filas = dmd.common_rows(preds)
+    propias = np.isfinite(preds[0]).all(axis=1)
+
+    assert filas.any()
+    assert filas.sum() < propias.sum()  # h=24 sola tendria mas filas
+    assert all(row["celdas"] == 6 for row in rows)
+    esperado = [
+        valor
+        for valor in dmd.score_valid(ventana, factores[24], configs[0], filas=filas)
+        if not np.isnan(valor)
+    ]
+    assert np.isclose(rows[0]["puntaje"], float(np.mean(esperado)))
+    propio = [v for v in dmd.score_valid(ventana, factores[24], configs[0]) if not np.isnan(v)]
+    assert not np.isclose(rows[0]["puntaje"], float(np.mean(propio)))
+
+
 def _frame_largo() -> zona_frame.ZonaFrame:
     """Frame de las 6 series del ajuste del test hasta el ultimo dia de datos."""
     index = pd.date_range("2024-01-01", "2026-11-22 23:00", freq="h", tz=TZ)

@@ -7,7 +7,8 @@ Matematica del Dynamic Mode Decomposition sobre las 6 series de MP:
 - pares `(x_t, x_{t+1})` del `train` con ambos estados finitos, y su peso
   opcional `w = max_s (1 + max(0, c_s(t+1) - umbral_s))` en ug/m3;
 - una SVD por `(ventana, h)` y, para cada `r` y control, el operador reducido
-  `K~ = M[:r,:r] * diag(s/(s^2+lambda))`, con `M = U^T X2 V`;
+  `K~ = M[:r,:r] * diag(s/(s^2+lambda))`, con `M = U^T X2 V` y
+  `lambda = epsilon * sigma_1^2` en `ridge` (`0` en `exacto` y `recorte`);
 - rollout de 24 pasos en el espacio reducido, que promedia las potencias de
   `K~` y se desnormaliza con la media y la desviacion de la ventana.
 
@@ -207,7 +208,8 @@ def operator(factor: Factorizacion, r: int, control: str = "exacto") -> np.ndarr
     if control not in RIDGE:
         raise ValueError(f"control desconocido: {control!r}")
     r_ef = reduced_rank(factor, r)
-    lam = RIDGE[control]
+    # D29: `lambda = epsilon * sigma_1^2`; sin polvo (s vacio) no hay escala.
+    lam = RIDGE[control] * (float(factor.s[0]) ** 2 if factor.s.size else 0.0)
     d = factor.s[:r_ef] / (factor.s[:r_ef] ** 2 + lam)
     K = factor.M[:r_ef, :r_ef].T * d
     return recorte(K) if control == "recorte" else K
@@ -332,19 +334,65 @@ def predict_range(
     return out
 
 
-def score_valid(
-    ventana: "Ventana", factor: Factorizacion, config: dict
+def valid_predictions(
+    ventana: "Ventana", configs: list[dict], factores: dict[int, "Factorizacion | None"]
+) -> list[np.ndarray | None]:
+    """Prediccion de cada configuracion en `valid`; `None` si no hay ajuste."""
+    ini, fin = ventana.tramos["valid"]
+    out: list[np.ndarray | None] = []
+    for config in configs:
+        factor = factores[config["h"]]
+        if factor is None:
+            out.append(None)
+            continue
+        K = operator(factor, config["r"], config["control"])
+        U = basis(factor, config["r"])
+        out.append(predict_range(ventana, K, U, config["h"], ini, fin))
+    return out
+
+
+def common_rows(preds: list[np.ndarray | None]) -> np.ndarray:
+    """Filas con prediccion finita en todas las configuraciones de la ventana.
+
+    La regla estricta de `t` observada depende de `h` (un estado mas largo topa
+    mas huecos), asi que sin esto cada configuracion se puntuaria con sus
+    propias filas.
+    """
+    validas = [pred for pred in preds if pred is not None and len(pred)]
+    if not validas:
+        return np.zeros(0, dtype=bool)
+    return np.logical_and.reduce([np.isfinite(pred).all(axis=1) for pred in validas])
+
+
+def _valid_scores(
+    pred: np.ndarray, target: np.ndarray, umbrales: np.ndarray
 ) -> list[float]:
-    """`rmse_pond` por serie en el tramo `valid`; NaN si la celda no tiene filas."""
+    """`rmse_pond` por serie; NaN si la celda no tiene filas."""
+    return [
+        metrics.rmse_pond(target[:, i], pred[:, i], umbrales[i])
+        for i in range(target.shape[1])
+    ]
+
+
+def score_valid(
+    ventana: "Ventana",
+    factor: Factorizacion,
+    config: dict,
+    filas: np.ndarray | None = None,
+) -> list[float]:
+    """`rmse_pond` por serie en el tramo `valid`; NaN si la celda no tiene filas.
+
+    `filas` restringe la evaluacion (las comunes de la ventana en la busqueda).
+    """
     ini, fin = ventana.tramos["valid"]
     K = operator(factor, config["r"], config["control"])
     U = basis(factor, config["r"])
     pred = predict_range(ventana, K, U, config["h"], ini, fin)
     target = ventana.target[ini : fin + 1]
-    return [
-        metrics.rmse_pond(target[:, i], pred[:, i], ventana.umbrales[i])
-        for i in range(target.shape[1])
-    ]
+    if filas is not None:
+        pred = pred[filas]
+        target = target[filas]
+    return _valid_scores(pred, target, ventana.umbrales)
 
 
 def select_config(
@@ -355,7 +403,9 @@ def select_config(
     """Configuracion de menor media de `rmse_pond` en las `valid`, y el detalle.
 
     El puntaje junta las celdas (serie, ventana) con filas evaluadas; una celda
-    sin filas no entra. Una sola configuracion para las 6 series; empate: la
+    sin filas no entra. Todas las configuraciones de una ventana se puntuan con
+    sus filas comunes (prediccion finita en las 48), para comparar sobre el
+    mismo conjunto. Una sola configuracion para las 6 series; empate: la
     primera en el orden `h`, `r`, control.
     """
     configs = list(CONFIGS if configs is None else configs)
@@ -364,11 +414,16 @@ def select_config(
         factores = {
             h: fit_ventana(ventana, h, pesos=pesos) for h in {c["h"] for c in configs}
         }
-        for i, config in enumerate(configs):
-            factor = factores[config["h"]]
-            if factor is None:
+        preds = valid_predictions(ventana, configs, factores)
+        filas = common_rows(preds)
+        if not filas.size or not filas.any():
+            continue
+        ini, fin = ventana.tramos["valid"]
+        target = ventana.target[ini : fin + 1][filas]
+        for i, pred in enumerate(preds):
+            if pred is None:
                 continue
-            for valor in score_valid(ventana, factor, config):
+            for valor in _valid_scores(pred[filas], target, ventana.umbrales):
                 if not np.isnan(valor):
                     valores[i].append(float(valor))
 
