@@ -54,3 +54,38 @@ Una entrada por experimento o change de modelado. Breve: lo que no cabe aquí va
   - `test` frente a `valid`: LightGBM 23.26 (B) en test contra 19.28 en valid; la persistencia 25.11 contra 18.46. La brecha de test es menor en LightGBM (3,9 puntos) que en la persistencia (6,7).
 - **Decisión / siguiente paso:** A y B quedan prácticamente empatadas (B entre 0,05 y 0,3 mejor). Las dos superan a la persistencia en `test` y `ref`, y en picos y sesgo de picos de MP2.5, y pierden en `valid` y en el `rmse` del ICAP de `valid`/`test` (recall alto, precision baja). El criterio de cierre no exige ganar. Sigue 007 (dashboard de modelos).
 - **Corrida fallida:** el primer intento (`lightgbm-a-20261128-0016`, `ml.m5.large`, `max_runtime_s` 1860) cortó los 12 jobs por tiempo (`MaxRuntimeExceeded`); con 8 vCPU el mismo job tarda 23–25 min.
+
+---
+
+## 2026-11-29 - dmd: DMD multiserie frente a la persistencia y LightGBM
+
+- **Hipótesis:** un solo sistema lineal dinámico (D28) sobre las 6 series, con un operador de retardo ajustado por DMD y rollout de 24 h del promedio, alcanza a la persistencia y a LightGBM en `rmse_pond` e `ICAP_zona`, y los pesos por pico (D22) mejoran los picos.
+- **Qué se probó:** 6 series, 36 ventanas `valid` (2024-2025), `test` 2026-07-01 a 2026-10-04 y `ref`. Espacio de 48 configuraciones (`h` 24/48/72 × `r` 16/32/64/128 × `exacto`/`recorte`/`ridge-1e-4`/`ridge-1e-2`), selección única por `rmse_pond` medio de las 36 `valid`, bootstrap de bloques de 168 h con 100 réplicas en `2023-01`, `2025-01` y `test`. Imagen `4c8dd69d9be5`. Campañas `dmd-sin-pesos-20261129-0044` (380 s de job, run `_campana` `9a5529a2c96e464bbb570fdf91e23af4`) y `dmd-con-pesos-20261129-0055` (176 s, run `_campana` `6f2f0d3ad4f54f5ab210937920930419`), ambas `COMPLETA`. Detalle en `data/comparacion/dmd.md`.
+- **Resultado (`rmse_pond` promedio de las 6 series, horas comunes de las 5 campañas):**
+
+| base | valid | test | ref |
+|---|---|---|---|
+| persistencia | 18.47 | 25.29 | 26.61 |
+| LightGBM A | 19.52 | 23.75 | 23.96 |
+| LightGBM B | 19.39 | 23.42 | 23.69 |
+| DMD sin pesos | 18.81 | 25.75 | 25.50 |
+| DMD con pesos | 22.57 | 26.67 | 28.44 |
+
+  - El DMD sin pesos queda entre la persistencia y LightGBM en `test` y `ref` (25.75 / 25.50 frente a 25.29 / 26.61 de la persistencia y 23.42 / 23.69 de B) y por delante de LightGBM en `valid` (18.81 frente a 19.39).
+  - Las comunes ahora son la intersección de 5 campañas, así que las cifras de A y B no coinciden con la entrada del 2026-11-28 (ahí eran 3 campañas): B pasa de 23.26 a 23.42 en `test`.
+  - `ICAP_zona` (comunes), `rmse` horario: el DMD sin pesos es el mejor en `valid` y `test` (45.18 y 46.64 frente a 48.66 / 54.14 de la persistencia y 62.83 / 57.46 de B); en `ref` 56.87 frente a 62.60 y 58.30.
+  - Clasificación por día del `ICAP_zona` (comunes; fuente `metricas.parquet`: el MLflow del baseline no tiene estas métricas):
+
+| base | test tp/fn/fp/tn | acc | recall | precision | f1 | ref tp/fn/fp/tn | acc | recall | precision | f1 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| persistencia | 20/11/13/147 | 0.87 | 0.65 | 0.61 | 0.62 | 7/4/4/38 | 0.85 | 0.64 | 0.64 | 0.64 |
+| LightGBM A | 28/3/25/135 | 0.85 | 0.90 | 0.53 | 0.67 | 11/0/11/31 | 0.79 | 1.00 | 0.50 | 0.67 |
+| LightGBM B | 29/2/25/135 | 0.86 | 0.94 | 0.54 | 0.68 | 11/0/11/31 | 0.79 | 1.00 | 0.50 | 0.67 |
+| DMD sin pesos | 20/11/13/147 | 0.87 | 0.65 | 0.61 | 0.62 | 8/3/6/36 | 0.83 | 0.73 | 0.57 | 0.64 |
+| DMD con pesos | 22/9/16/144 | 0.87 | 0.71 | 0.58 | 0.64 | 8/3/7/35 | 0.81 | 0.73 | 0.53 | 0.62 |
+
+  - En `valid` (comunes) el DMD sin pesos saca 79/31/37/440 (acc 0.88, f1 0.70) y el con pesos 84/26/44/433 (0.88, 0.71); la persistencia 79/31/40/437 (0.88, 0.69) y LightGBM B 103/7/137/340 (0.75, 0.59). El DMD y la persistencia aciertan los días sin episodio y dejan escapar los días con episodio; LightGBM hace lo contrario.
+  - Horas comunes: 145 016 filas (24 169 horas por serie, 78.4 % de las filas de LightGBM). El DMD entra con 154 080 filas sin pesos y 168 261 con pesos frente a 184 913 de cada LightGBM (pierde 16.7 % y 9.0 %).
+  - Configuración elegida: sin pesos `h=72`, `r=128`, `ridge-1e-2`, en el borde del espacio en `h` y `r`; con pesos `h=24`, `r=32`, `recorte`, lejos del borde. Las dos coinciden en que el control apenas mueve el puntaje.
+  - Efecto de los pesos: empeora `rmse_pond` sobre las filas propias de cada campaña (`test` 25.53 a 26.42, `ref` 25.37 a 28.13, `valid` 18.74 a 22.40) y deja sesgo de +2.71 en `ref`; mejora el `recall` de episodios en `test` (0.65 a 0.70, f1 0.62 a 0.64) y MP2.5 Ñielol de `ref` (30.66 a 27.20). Los modos de las dos campañas no se comparan como el mismo sistema: los modos con pesos son los del sistema ponderado.
+- **Decisión / siguiente paso:** el DMD sin pesos es un tercer comparable: no gana en `rmse_pond` (queda 0.46 por detrás de la persistencia en `test` y 1.11 en `ref`), pero es el mejor en el `rmse` horario del `ICAP_zona` de `valid` y `test` y empata con la persistencia en la clasificación por día. Los pesos por pico no compensan en `rmse_pond`; quedan como diagnóstico. El criterio de cierre no pide ganar.
