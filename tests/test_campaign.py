@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from sinca.ingest.store import Store, write_sinca
+from sinca.train.config import ALL_SERIES
 
 ROOT = Path(__file__).resolve().parents[1]
 TZ = "America/Santiago"
@@ -292,6 +293,55 @@ def test_start_falla_si_la_spec_no_tiene_nombre(tmp_path):
         script.load_spec(path)
 
 
+# --- Multiserie (Tramo 5) ----------------------------------------------------
+def test_start_multiserie_lanza_una_corrida_y_foto_por_serie(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    write_sinca(store, "validated", _sinca("Padre Las Casas II", "2024-09-01", days=2))
+    spec = _spec(
+        tmp_path,
+        name="dmd-sin-pesos",
+        modelo="dmd",
+        params={"pesos": False, "seed": 0, "n_boot": 0, "boot_seed": 0},
+        series="zona",
+        instancia="ml.m5.2xlarge",
+    )
+    sfn = _FakeSfn()
+
+    result = _start(
+        script, spec, store, datetime(2026, 11, 29, 10, 0), sfn
+    )
+
+    assert [item["run"] for item in result["corridas"]] == ["zona"]
+    doc = store.read_json(f"training/{result['campana']}/campaign.json")
+    assert doc["series"] == "zona" and doc["modelo"] == "dmd"
+    assert set(doc["validated"]) == set(ALL_SERIES)
+    assert doc["validated"]["pm25-plc2"] == {
+        "ultimo": pd.Timestamp("2024-09-02 23:00", tz=TZ).isoformat(),
+        "filas": 48,
+    }
+    assert doc["validated"]["pm10-enc"] == {"ultimo": None, "filas": 0}
+    payload = json.loads(sfn.calls[0]["input"])
+    assert [item["run"] for item in payload["corridas"]] == ["zona"]
+
+
+def test_specs_dmd_son_multiserie():
+    for nombre, pesos in (("dmd-sin-pesos", False), ("dmd-con-pesos", True)):
+        doc = json.loads((ROOT / "campaigns" / f"{nombre}.json").read_text("utf-8"))
+
+        assert doc["nombre"] == nombre
+        assert doc["modelo"] == "dmd" and doc["series"] == "zona"
+        assert doc["params"] == {
+            "pesos": pesos,
+            "seed": 0,
+            "n_boot": 100,
+            "boot_seed": 0,
+        }
+        assert doc["instancia"] == "ml.m5.2xlarge" and doc["spot"] is False
+        assert doc["max_runtime_s"] == 1200
+
+
+
 # --- status ------------------------------------------------------------------
 def _campaign_doc(campana: str, runs: list[str]) -> dict:
     return {"campana": campana, "modelo": "persistencia", "series": runs}
@@ -463,6 +513,38 @@ def test_descartar_sin_campaign_json_falla(tmp_path):
 
     with pytest.raises(script.CampaignError, match="campaign.json"):
         script.descartar("no-existe-20261127-2130", "timeout", store=store, now=NOW)
+
+
+def _con_multiserie(tmp_path: Path, campana: str = "dmd-20261129-1000") -> Store:
+    store = Store(str(tmp_path / "data"))
+    store.write_json(
+        f"training/{campana}/campaign.json",
+        {"campana": campana, "modelo": "dmd", "params": {}, "series": "zona"},
+    )
+    return store
+
+
+def test_descartar_un_run_de_multiserie_falla(tmp_path):
+    script = _load_script()
+    campana = "dmd-20261129-1000"
+    store = _con_multiserie(tmp_path, campana)
+
+    with pytest.raises(script.CampaignError, match="multiserie"):
+        script.descartar(campana, "timeout", run="pm25-enc", store=store, now=NOW)
+
+    assert store.get(f"training/{campana}/descartes.json") is None
+
+
+def test_descartar_la_campana_multiserie_entera(tmp_path):
+    script = _load_script()
+    campana = "dmd-20261129-1000"
+    store = _con_multiserie(tmp_path, campana)
+
+    script.descartar(campana, "timeout", store=store, now=NOW)
+
+    doc = store.read_json(f"training/{campana}/descartes.json")
+    assert doc["campana"]["motivo"] == "timeout"
+    assert doc["runs"] == {}
 
 
 def test_cli_descartar_exige_motivo():

@@ -285,6 +285,8 @@ def start(
     now: datetime | None = None,
 ) -> dict:
     """Sube `campaign.json` y `partition.parquet` e inicia la ejecucion."""
+    from sinca.train import config as train_config
+
     spec = load_spec(spec_path)
     campana = campaign_id(spec["nombre"], now=now)
     corridas = spec_corridas(spec)
@@ -298,7 +300,9 @@ def start(
             f"el prefijo {prefix} ya existe: espera un minuto antes de reintentar"
         )
 
-    snapshot = validated_snapshot(store, [item["run"] for item in corridas])
+    snapshot = validated_snapshot(
+        store, [item["run"] for item in train_config.series_runs(spec)]
+    )
     store.write_json(
         f"{prefix}{CAMPAIGN_FILE}", campaign_doc(spec, campana, image_tag, snapshot)
     )
@@ -391,6 +395,13 @@ def descartar(
         raise CampaignError(f"no existe training/{campana}/{CAMPAIGN_FILE}")
 
     if run is not None:
+        if any(
+            item.get("run") == train_config.ZONA
+            for item in train_config.campaign_runs(doc)
+        ):
+            raise CampaignError(
+                f"la campana {campana} es multiserie: se descarta entera"
+            )
         runs = [item.get("run") for item in train_config.campaign_runs(doc)]
         if run not in runs:
             raise CampaignError(f"el run {run!r} no esta en la campana {campana}")

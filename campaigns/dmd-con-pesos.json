@@ -1,0 +1,9 @@
+{
+  "nombre": "dmd-con-pesos",
+  "modelo": "dmd",
+  "params": {"pesos": true, "seed": 0, "n_boot": 100, "boot_seed": 0},
+  "series": "zona",
+  "instancia": "ml.m5.2xlarge",
+  "spot": false,
+  "max_runtime_s": 1200
+}
