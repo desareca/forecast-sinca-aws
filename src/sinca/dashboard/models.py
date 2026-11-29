@@ -11,14 +11,25 @@ import json
 from pathlib import Path
 from typing import NamedTuple
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
 from ..train import compare, config, descartes
-from .calc.campaigns import METRICAS_FILE, TRAINING_DIR
+from .calc import modes
+from .calc.campaigns import (
+    CONFIGS_FILE,
+    METRICAS_FILE,
+    MODOS_FILE,
+    OPERADORES_FILE,
+    TEMPORADA_FILE,
+    TRAINING_DIR,
+    ZONA_DIR,
+)
 from .data import data_dir
 
 NOMBRE = "dashboard"
+ZONA_FILES = (MODOS_FILE, TEMPORADA_FILE, CONFIGS_FILE, OPERADORES_FILE)
 
 
 class Tabla(NamedTuple):
@@ -140,6 +151,66 @@ def load_predictions(campanas, base: str = compare.COMUNES) -> Predicciones:
     if not names:
         return Predicciones(base, {}, error="sin campañas seleccionadas")
     return _predictions(names, cache_key(names), base)
+
+
+# --- Run `zona` (sección DMD, design 2) ---------------------------------------
+def _zona(nombre: str) -> Path:
+    return _folder(nombre) / ZONA_DIR
+
+
+def zona_key(nombre: str) -> str:
+    """Clave de caché del run `zona`: campaña y `mtime` de sus archivos."""
+    folder = _zona(nombre)
+    parts = [f"{nombre}/{ZONA_DIR}/{fname}:{_mtime(folder / fname)}" for fname in ZONA_FILES]
+    return "|".join(parts)
+
+
+@st.cache_data(show_spinner=False)
+def _modos(campana: str, key: str) -> pd.DataFrame:
+    return pd.read_parquet(_zona(campana) / MODOS_FILE)
+
+
+def load_modos(campana: str) -> pd.DataFrame:
+    """`zona/modos.parquet` de una campaña."""
+    return _modos(campana, zona_key(campana))
+
+
+@st.cache_data(show_spinner=False)
+def _temporada(campana: str, key: str) -> pd.DataFrame:
+    return pd.read_parquet(_zona(campana) / TEMPORADA_FILE)
+
+
+def load_temporada(campana: str) -> pd.DataFrame:
+    """`zona/modos_temporada.parquet` de una campaña."""
+    return _temporada(campana, zona_key(campana))
+
+
+@st.cache_data(show_spinner=False)
+def _configs(campana: str, key: str) -> dict:
+    path = _zona(campana) / CONFIGS_FILE
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_configs(campana: str) -> dict:
+    """`zona/configs.json` de una campaña."""
+    return _configs(campana, zona_key(campana))
+
+
+@st.cache_data(show_spinner="Calculando la condición de la matriz de modos…")
+def _condicion(campana: str, key: str) -> dict[str, float]:
+    path = _zona(campana) / OPERADORES_FILE
+    if not path.is_file():
+        return {}
+    with np.load(path) as data:
+        ventanas = sorted(name[:-2] for name in data.files if name.endswith("_K"))
+        return {ventana: modes.condicion(data[f"{ventana}_K"]) for ventana in ventanas}
+
+
+def load_condicion(campana: str) -> dict[str, float]:
+    """Condición de `W` por ventana, desde `zona/operadores.npz`."""
+    return _condicion(campana, zona_key(campana))
 
 
 @st.cache_data(show_spinner=False)

@@ -15,6 +15,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from ...train import modos as train_modos
+
 DIARIO = "diario"
 SEMIDIARIO = "semidiario"
 LENTO = "lento"
@@ -85,6 +87,19 @@ def modo_banda(
     if posicion < 1 or len(trabajo) < posicion:
         return None
     return trabajo.iloc[posicion - 1]
+
+
+# --- Condición de la matriz de modos (design 4, D35) ---------------------------
+def condicion(K: np.ndarray) -> float:
+    """Número de condición de `W`, con las columnas ordenadas como `modos.parquet`.
+
+    `W` no se guarda: se rehace con `eig(K)`; el orden de columnas es el de
+    `train.modos.ordered_indices`, que es el `k` del contrato.
+    """
+    valores, vectores = np.linalg.eig(np.asarray(K, dtype=float))
+    orden = train_modos.ordered_indices(valores)
+    with np.errstate(all="ignore"):
+        return float(np.linalg.cond(vectores[:, orden]))
 
 
 # --- Energía (design 5, D35) ---------------------------------------------------

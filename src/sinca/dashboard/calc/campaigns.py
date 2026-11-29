@@ -24,6 +24,8 @@ RESUMEN_FILE = "resumen.json"
 # Artefactos del run multiserie `zona` que necesita la sección DMD.
 ZONA_DIR = "zona"
 MODOS_FILE = "modos.parquet"
+TEMPORADA_FILE = "modos_temporada.parquet"
+CONFIGS_FILE = "configs.json"
 OPERADORES_FILE = "operadores.npz"
 
 COMPLETA = "COMPLETA"

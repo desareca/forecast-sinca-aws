@@ -20,6 +20,22 @@ def _baseline(datos_sinteticos):
     return tuple(datos_sinteticos["training"]["baseline"])
 
 
+def test_zona_carga_modos_temporada_configs_y_condicion(datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+
+    modos = models.load_modos(campana)
+    temporada = models.load_temporada(campana)
+    configs = models.load_configs(campana)
+    condicion = models.load_condicion(campana)
+
+    assert set(modos["ventana"]) == {"2023-01", "2023-02", "2023-03", "test"}
+    assert modos["replica"].max() == 6
+    assert len(temporada) == len(modos[modos["replica"] == 0])
+    assert configs["elegida"] == {"h": 2, "r": 4, "control": "ridge-1e-4"}
+    assert sorted(condicion) == ["2023-01", "2023-02", "2023-03", "test"]
+    assert all(valor == pytest.approx(1.0) for valor in condicion.values())
+
+
 def test_tabla_todas_trae_las_tres_campanas(datos_sinteticos):
     campanas = _baseline(datos_sinteticos)
 

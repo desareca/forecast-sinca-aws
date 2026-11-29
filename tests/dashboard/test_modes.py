@@ -183,6 +183,19 @@ def test_reparto_sin_energia_no_divide_por_cero():
     assert out["pct"].sum() == pytest.approx(0.0)
 
 
+def test_condicion_con_autovectores_ortogonales_es_uno():
+    K = np.diag(np.array([1.0, 0.99, 0.97, 0.95]))
+
+    assert modes.condicion(K) == pytest.approx(1.0)
+
+
+def test_condicion_crece_con_autovectores_casi_paralelos():
+    K = np.array([[1.0, 0.0], [0.0, 0.999]])
+    casi = np.array([[1.0, 1.0], [0.0, 1e-6]])
+
+    assert modes.condicion(casi @ K @ np.linalg.inv(casi)) > 1e5
+
+
 def test_marca_inestable():
     frame = pd.DataFrame(
         {
