@@ -22,7 +22,7 @@ from pathlib import Path
 import pandas as pd
 
 from ..ingest.store import Store, is_s3
-from . import lgbm, persistence
+from . import dmd, lgbm, persistence
 
 # --- Series (D18) ------------------------------------------------------------
 SERIES: dict[str, tuple[str, str]] = {
@@ -41,7 +41,7 @@ DEFAULT_MODEL = "persistencia"
 # Run multiserie (D30): un solo job para las 6 series. Solo lo aceptan los
 # modelos multiserie, y ellos solo corren con este run.
 ZONA = "zona"
-ZONE_MODELS: dict = {}
+ZONE_MODELS: dict = {"dmd": dmd.model}
 
 
 class ConfigError(ValueError):

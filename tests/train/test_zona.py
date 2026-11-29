@@ -1,0 +1,159 @@
+"""Integracion del run multiserie `zona` sobre `validated/` sintetico (3.3).
+
+Cubre la salida completa: 6 carpetas `<slug>/` con el formato de LightGBM (36
+ventanas con `train` y `valid`, `test` y `ref`) y `zona/` con la configuracion
+elegida y las probadas. El espacio de busqueda se achica para que el test corra
+rapido; no cambia el circuito.
+"""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from sinca.ingest.store import Store, write_open_meteo, write_sinca
+from sinca.train import config, dmd, partition, runner
+
+TZ = "America/Santiago"
+CAMPANA = "dmd-20260101-0000"
+STATIONS = ("Padre Las Casas II", "Nielol", "Las Encinas")
+SMALL_CONFIGS = [
+    {"h": 3, "r": 2, "control": "exacto"},
+    {"h": 3, "r": 3, "control": "recorte"},
+]
+METRICAS = {"rmse", "rmse_pond", "mae", "sesgo", "rmse_picos", "sesgo_picos"}
+
+
+@pytest.fixture(scope="module")
+def validated(tmp_path_factory) -> object:
+    """`validated/` sintetico de las 3 estaciones, 2021-01 a 2026-11."""
+    root = tmp_path_factory.mktemp("zona")
+    index = pd.date_range("2021-01-01", "2026-11-22 23:00", freq="h", tz=TZ)
+    h = np.arange(len(index), dtype=float)
+    parts = []
+    for i, estacion in enumerate(STATIONS):
+        parts.append(
+            pd.DataFrame(
+                {
+                    "timestamp": index,
+                    "estacion": estacion,
+                    "pm25": (
+                        20.0
+                        + 8.0 * np.sin(2 * np.pi * h / 24.0 + i)
+                        + 25.0 * (np.sin(2 * np.pi * h / (24.0 * 7.0)) > 0.9)
+                    ),
+                    "pm10": 30.0 + 12.0 * np.sin(2 * np.pi * h / 24.0 + i),
+                    "temp": 10.0 + 6.0 * np.sin(2 * np.pi * h / 24.0 - 0.8),
+                    "rhum": 70.0 + 10.0 * np.sin(2 * np.pi * h / 24.0 + 1.1),
+                    "pres": 1005.0 + 3.0 * np.cos(2 * np.pi * h / 24.0),
+                    "wspd": 2.0 + np.sin(2 * np.pi * h / 24.0 + 0.3),
+                }
+            )
+        )
+    store = Store(str(root / "data"))
+    write_sinca(store, "validated", pd.concat(parts, ignore_index=True))
+    write_open_meteo(
+        store,
+        "validated",
+        pd.DataFrame(
+            {
+                "timestamp": index,
+                "boundary_layer_height": 300.0 + 200.0 * np.sin(2 * np.pi * h / 24.0),
+            }
+        ),
+    )
+    return root
+
+
+def _campaign(root) -> str:
+    store = Store(str(root))
+    store.write_parquet(runner.PARTITION_FILE, partition.partition_table())
+    doc = {
+        "campana": CAMPANA,
+        "modelo": "dmd",
+        "params": {},
+        "series": config.ZONA,
+        "image_tag": "test",
+    }
+    path = root / "campaign.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return str(path)
+
+
+def _tramos_esperados() -> set[tuple[str, str]]:
+    return {
+        (ventana, tramo)
+        for ventana in partition.windows()
+        for tramo in ("train", "valid")
+    } | {
+        (partition.TEST_WINDOW, tramo) for tramo in ("train", "test", "ref")
+    }
+
+
+def test_zona_escribe_las_seis_series_y_su_configuracion(validated, monkeypatch):
+    monkeypatch.setattr(dmd, "CONFIGS", SMALL_CONFIGS)
+    out = validated / "out"
+    code = runner.main(
+        [
+            "--data", str(validated / "data"),
+            "--out", str(out),
+            "--campaign", _campaign(validated),
+            "--run", config.ZONA,
+        ]
+    )
+
+    assert code == 0
+    base = out / "training" / CAMPANA
+    esperados = _tramos_esperados()
+    elegida = None
+    for slug in config.ALL_SERIES:
+        folder = base / slug
+        params = json.loads((folder / runner.PARAMS_FILE).read_text(encoding="utf-8"))
+        metrics = json.loads((folder / runner.METRICS_FILE).read_text(encoding="utf-8"))
+        predictions = pd.read_parquet(folder / runner.PREDICTIONS_FILE)
+
+        # Mismo formato que LightGBM, con la configuracion elegida.
+        assert params["serie"] == slug
+        assert params["estacion"] == config.SERIES[slug][0]
+        assert params["modelo"] == "dmd"
+        assert params["sha"]
+        assert params["particion"]["origen"] == "campana"
+        assert params["params"] == config.DMD_DEFAULTS
+        if elegida is None:
+            elegida = params["config"]
+        assert params["config"] == elegida
+
+        # 6 metricas en las 36 ventanas y en `test` / `ref`.
+        assert {(row["ventana"], row["tramo"]) for row in metrics["metricas"]} == esperados
+        assert len(metrics["metricas"]) == len(esperados) * len(METRICAS)
+        assert {row["metrica"] for row in metrics["metricas"]} == METRICAS
+
+        assert list(predictions.columns) == list(runner.PREDICTION_COLUMNS)
+        assert set(predictions["tramo"]) == {"valid", "test"}
+        assert len(predictions) > 0
+        assert not predictions[["y_true", "y_pred"]].isna().any().any()
+
+    zona_params = json.loads(
+        (base / config.ZONA / runner.PARAMS_FILE).read_text(encoding="utf-8")
+    )
+    zona_configs = json.loads(
+        (base / config.ZONA / "configs.json").read_text(encoding="utf-8")
+    )
+    assert zona_params["run"] == config.ZONA
+    assert zona_params["params"]["pesos"] is False
+    assert zona_params["elegida"] == elegida
+    assert zona_params["seed"] == 0 and zona_params["boot_seed"] == 0
+    assert len(zona_configs["configs"]) == len(SMALL_CONFIGS)
+    assert sum(row["elegida"] for row in zona_configs["configs"]) == 1
+    assert zona_configs["elegida"] == elegida
+
+
+def test_zona_requiere_el_run_multiserie():
+    doc = {"campana": CAMPANA, "modelo": "dmd", "params": {}, "series": "zona"}
+    cfg = config.run_config(doc, config.ZONA)
+
+    assert config.ZONE_MODELS["dmd"] is dmd.model
+    assert cfg["modelo"] == "dmd"
+    assert "serie" not in cfg

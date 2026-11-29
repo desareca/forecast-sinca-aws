@@ -172,6 +172,10 @@ def run(
 ) -> dict:
     """Ejecuta una corrida y escribe su salida; devuelve el resumen."""
     cfg = config.run_config(campaign_doc, run)  # valida antes de leer datos
+    if run == config.ZONA:
+        from . import zona  # perezoso: `zona` importa este modulo
+
+        return zona.run(cfg, data_target, out_target, location)
     table, origen = load_partition(location)
     frame = data.load_frame(
         Store(data_target), cfg["estacion"], cfg["pollutant"]

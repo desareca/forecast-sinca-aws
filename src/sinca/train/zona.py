@@ -1,0 +1,98 @@
+"""Run multiserie `zona`: un job escribe las 6 carpetas `<slug>/` (D30, design 6).
+
+El modelo es el registrado en `config.ZONE_MODELS` (hoy `dmd`) y devuelve las
+predicciones de cada serie por `(ventana, tramo)`. La salida imita la de
+LightGBM para que `import_run`, `compare` y el dashboard lean las 6 carpetas
+sin cambios: `params.json`, `metrics.json` y `predictions.parquet` por serie, y
+en `zona/` la configuracion elegida y las probadas.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+
+import pandas as pd
+
+from ..ingest.store import Store
+from . import config, runner, zona_frame
+
+log = logging.getLogger(__name__)
+
+CONFIGS_FILE = "configs.json"
+
+
+def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
+    """Corre el run `zona` y escribe las 6 carpetas y la de `zona`."""
+    table, origen = runner.load_partition(location)
+    frame = zona_frame.load(Store(data_target))
+    predicciones, diagnostic = config.ZONE_MODELS[cfg["modelo"]](frame, cfg["params"])
+
+    out = Store(out_target)
+    prefix = f"training/{cfg['campana']}"
+    sha = runner.git_sha()
+    creado = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    particion = {"origen": origen, "filas": int(len(table))}
+
+    resumen: dict[str, dict] = {}
+    for slug in frame.slugs:
+        estacion, pollutant = config.SERIES[slug]
+        serie_frame = pd.DataFrame(
+            {"value": frame.values[slug], "target": frame.targets[slug]}
+        )
+        metric_rows, count_rows, predictions = runner.evaluate_predictions(
+            serie_frame, table, predicciones[slug], pollutant
+        )
+        params_doc = {
+            "campana": cfg["campana"],
+            "run": slug,
+            "serie": slug,
+            "estacion": estacion,
+            "pollutant": pollutant,
+            "modelo": cfg["modelo"],
+            "params": cfg["params"],
+            "image_tag": cfg["image_tag"],
+            "sha": sha,
+            "particion": particion,
+            "config": diagnostic["elegida"],
+            "creado": creado,
+        }
+        metrics_doc = {
+            "campana": cfg["campana"],
+            "serie": slug,
+            "modelo": cfg["modelo"],
+            "sha": sha,
+            "filas": count_rows,
+            "metricas": metric_rows,
+        }
+        out.write_json(f"{prefix}/{slug}/{runner.PARAMS_FILE}", params_doc)
+        out.write_json(f"{prefix}/{slug}/{runner.METRICS_FILE}", metrics_doc)
+        out.write_parquet(f"{prefix}/{slug}/{runner.PREDICTIONS_FILE}", predictions)
+        resumen[slug] = {"metricas": metric_rows, "filas": count_rows}
+
+    zona_params = {
+        "campana": cfg["campana"],
+        "run": config.ZONA,
+        "modelo": cfg["modelo"],
+        "params": cfg["params"],
+        "image_tag": cfg["image_tag"],
+        "sha": sha,
+        "particion": particion,
+        "elegida": diagnostic["elegida"],
+        "seed": cfg["params"].get("seed", 0),
+        "boot_seed": cfg["params"].get("boot_seed", 0),
+        "creado": creado,
+    }
+    out.write_json(f"{prefix}/{config.ZONA}/{runner.PARAMS_FILE}", zona_params)
+    out.write_json(
+        f"{prefix}/{config.ZONA}/{CONFIGS_FILE}",
+        {"elegida": diagnostic["elegida"], "configs": diagnostic["configs"]},
+    )
+
+    log.info(
+        "zona %s: %s series y %s configuraciones en %s",
+        cfg["campana"],
+        len(frame.slugs),
+        len(diagnostic["configs"]),
+        prefix,
+    )
+    return {"params": zona_params, "configs": diagnostic["configs"], "series": resumen}
