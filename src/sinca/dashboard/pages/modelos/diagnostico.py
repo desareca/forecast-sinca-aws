@@ -4,11 +4,13 @@ Solo grafica: los cálculos están en `dashboard/calc/diagnostics.py`.
 """
 from __future__ import annotations
 
+import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
 from ... import filters, models
 from ...calc import campaigns as calc_campaigns
-from ...calc import diagnostics
+from ...calc import diagnostics, dmd_shap
 from ...data import data_dir
 from ....train import config
 
@@ -111,9 +113,99 @@ def _campana_dmd() -> str | None:
     return st.selectbox("Campaña DMD", nombres, key=CLAVE_DMD)
 
 
+def _label(serie: str) -> str:
+    return SERIE_LABEL.get(serie, serie)
+
+
+def _heatmap(tabla: pd.DataFrame, entradas: list[str]) -> None:
+    salidas = list(dict.fromkeys(tabla["salida"]))
+    matriz = (
+        tabla.pivot(index="salida", columns="entrada", values="pct")
+        .reindex(index=salidas, columns=entradas)
+        .fillna(0.0)
+    )
+    fig = go.Figure(
+        go.Heatmap(
+            z=matriz.to_numpy(dtype=float),
+            x=[_label(entrada) for entrada in entradas],
+            y=[_label(salida) for salida in salidas],
+            colorscale="Blues",
+            colorbar=dict(title="%"),
+            hovertemplate=(
+                "Salida %{y}<br>Entrada %{x}<br>%{z:.1f} %<extra></extra>"
+            ),
+        )
+    )
+    fig.update_layout(
+        height=420,
+        margin=dict(l=0, r=0, t=10, b=0),
+        xaxis=dict(title="Serie de entrada", tickangle=-30),
+        yaxis=dict(title="Salida"),
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+
+def _retardos(tabla: pd.DataFrame) -> None:
+    retardos = list(dict.fromkeys(tabla["retardo"]))
+    fig = go.Figure()
+    for salida in dict.fromkeys(tabla["salida"]):
+        de_salida = tabla[tabla["salida"] == salida].set_index("retardo")
+        fig.add_bar(
+            x=retardos,
+            y=[float(de_salida["pct"].get(retardo, 0.0)) for retardo in retardos],
+            name=_label(salida),
+        )
+    fig.update_layout(
+        barmode="group",
+        height=420,
+        margin=dict(l=0, r=0, t=10, b=0),
+        xaxis=dict(title="Retardo (h)"),
+        yaxis=dict(title="% del aporte de la salida"),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02),
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+
+def _propias(tabla: pd.DataFrame) -> None:
+    out = dmd_shap.propia_vs_otras(tabla)
+    out = out.assign(salida=[_label(salida) for salida in out["salida"]])
+    out.columns = ["Salida", "% propia", "% otras", "µg/m³ propia", "µg/m³ otras"]
+    st.dataframe(out.round(1), use_container_width=True, hide_index=True)
+
+
 def _dmd() -> None:
-    if _campana_dmd() is None:
+    campana = _campana_dmd()
+    if campana is None:
         return
+
+    try:
+        shap = models.load_shap(campana)
+    except ValueError as exc:
+        st.error(f"Sin SHAP del test: {exc}")
+        return
+    if shap.shap.size == 0:
+        st.info("La ventana `test` no tiene horas usables para el SHAP.")
+        return
+    tabla = dmd_shap.aportes(shap)
+    entradas = list(dict.fromkeys(tabla["entrada"]))
+
+    st.subheader("Aporte por salida y serie de entrada")
+    _heatmap(dmd_shap.por_entrada(tabla), entradas)
+    st.caption(
+        "Aporte absoluto medio (% dentro de cada salida, sumando los retardos), "
+        "sobre las horas del test."
+    )
+
+    st.subheader("Aporte por grupo de retardo")
+    _retardos(dmd_shap.por_retardo(tabla))
+    st.caption("Cada salida reparte su aporte entre 0-5, 6-23, 24-47 y 48-71 h.")
+
+    st.subheader("Serie propia frente a las otras cinco")
+    _propias(tabla)
+    st.caption(
+        f"SHAP exacto por grupo serie × retardo sobre el test "
+        f"({len(shap.horas)} horas); LightGBM mide ganancia por variable y por serie."
+    )
 
 
 def render() -> None:

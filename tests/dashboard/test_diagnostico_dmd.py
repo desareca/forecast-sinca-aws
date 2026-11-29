@@ -47,6 +47,31 @@ def test_lightgbm_sigue_igual_con_el_fixture(datos_sinteticos, monkeypatch):
     assert at.selectbox(key="diagnostico_serie").options
 
 
+def test_dmd_muestra_los_graficos(datos_sinteticos, monkeypatch):
+    monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
+
+    at = _run()
+
+    assert not at.exception
+    assert len(at.get("plotly_chart")) == 2
+    propias = [
+        frame.value
+        for frame in at.dataframe
+        if "µg/m³ propia" in frame.value.columns
+    ]
+    assert len(propias) == 1
+    assert len(propias[0]) == 6
+
+
+def test_sin_validated_muestra_error(zona_campaign, monkeypatch):
+    monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
+
+    at = _run()
+
+    assert not at.exception
+    assert any("Sin SHAP" in item.value for item in at.error)
+
+
 def test_sin_campanas_dmd_avisa(monkeypatch, tmp_path):
     monkeypatch.setenv("SINCA_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
