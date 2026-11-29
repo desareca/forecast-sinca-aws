@@ -183,6 +183,37 @@ def test_reparto_sin_energia_no_divide_por_cero():
     assert out["pct"].sum() == pytest.approx(0.0)
 
 
+def test_energia_modo_por_ventana():
+    frame, temporada = _energias()
+
+    out = modes.energia_modo(frame, temporada, modes.DIARIO)
+
+    fila = out.iloc[0]
+    assert fila["ventana"] == "2023-01"
+    assert fila["k"] == 0
+    assert (fila["gec"], fila["resto"]) == pytest.approx((10.0, 0.0))
+    assert fila["pct_gec"] == pytest.approx(100.0)
+
+
+def test_reparto_ventanas_suma_cien():
+    frame, temporada = _energias()
+
+    out = modes.reparto_ventanas(frame, temporada)
+
+    assert out["ventana"].unique().tolist() == ["2023-01"]
+    assert out["banda"].tolist() == list(modes.BANDAS)
+    assert out["pct"].sum() == pytest.approx(100.0)
+
+
+def test_reparto_ventanas_sin_ventanas():
+    frame, temporada = _energias()
+
+    out = modes.reparto_ventanas(frame.iloc[0:0], temporada.iloc[0:0])
+
+    assert out.empty
+    assert list(out.columns) == list(modes.REPARTO_COLUMNS)
+
+
 def test_condicion_con_autovectores_ortogonales_es_uno():
     K = np.diag(np.array([1.0, 0.99, 0.97, 0.95]))
 

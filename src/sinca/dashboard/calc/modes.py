@@ -176,6 +176,58 @@ def reparto(frame: pd.DataFrame, temporada: pd.DataFrame, ventana: str) -> pd.Da
     return pd.DataFrame(rows, columns=["banda", "energia", "pct"])
 
 
+ENERGIA_COLUMNS: tuple[str, ...] = (
+    "ventana",
+    "k",
+    "gec",
+    "resto",
+    "total",
+    "pct_gec",
+)
+
+
+def energia_modo(
+    frame: pd.DataFrame, temporada: pd.DataFrame, nombre: str, posicion: int = 1
+) -> pd.DataFrame:
+    """GEC y resto del modo `posicion` de la banda, una fila por ventana."""
+    filas: list[dict] = []
+    for ventana in ventanas(frame):
+        base = frame[(frame["ventana"] == ventana) & (frame["replica"] == 0)]
+        fila = modo_banda(base, nombre, posicion)
+        if fila is None:
+            continue
+        valores = gec_resto(temporada, ventana, int(fila["k"]))
+        if valores is None:
+            continue
+        gec, resto = valores
+        total = gec + resto
+        filas.append(
+            {
+                "ventana": ventana,
+                "k": int(fila["k"]),
+                "gec": gec,
+                "resto": resto,
+                "total": total,
+                "pct_gec": 100.0 * gec / total if total > 0 else float("nan"),
+            }
+        )
+    return pd.DataFrame(filas, columns=list(ENERGIA_COLUMNS))
+
+
+REPARTO_COLUMNS: tuple[str, ...] = ("ventana", "banda", "pct")
+
+
+def reparto_ventanas(frame: pd.DataFrame, temporada: pd.DataFrame) -> pd.DataFrame:
+    """Reparto de energía por banda (%) en cada ventana, en formato largo."""
+    partes = [
+        reparto(frame, temporada, ventana)[["banda", "pct"]].assign(ventana=ventana)
+        for ventana in ventanas(frame)
+    ]
+    if not partes:
+        return pd.DataFrame(columns=list(REPARTO_COLUMNS))
+    return pd.concat(partes, ignore_index=True)[list(REPARTO_COLUMNS)]
+
+
 # --- Bootstrap (design 3) -----------------------------------------------------
 @dataclass(frozen=True)
 class Intervalo:

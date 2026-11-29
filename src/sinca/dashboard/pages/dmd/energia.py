@@ -4,14 +4,143 @@ Solo grafica: los cálculos están en `dashboard/calc/modes.py`.
 """
 from __future__ import annotations
 
+import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
-from ... import filters
+from ... import filters, models
+from ...calc import modes
 
 TITLE = "Energía y método"
 RANGO = "completo"
 
+COLORES = {
+    modes.DIARIO: "#1f77b4",
+    modes.SEMIDIARIO: "#ff7f0e",
+    modes.LENTO: "#2ca02c",
+    modes.OTRAS: "#9467bd",
+}
+
+
+def _eje_ventanas(fig: go.Figure, nombres: list[str]) -> None:
+    x = list(range(len(nombres)))
+    fig.update_layout(
+        height=400,
+        margin=dict(l=0, r=0, t=10, b=0),
+        xaxis=dict(
+            title="Ventana",
+            tickmode="array",
+            tickvals=x[::3],
+            ticktext=nombres[::3],
+            tickangle=-45,
+        ),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02),
+    )
+
+
+def _gec_resto(tabla: pd.DataFrame) -> None:
+    fig = go.Figure()
+    nombres = list(tabla["ventana"])
+    for columna, nombre, color in (
+        ("gec", "GEC", "#d62728"),
+        ("resto", "resto", "#7f7f7f"),
+    ):
+        fig.add_bar(
+            x=list(range(len(nombres))),
+            y=tabla[columna].to_numpy(),
+            name=nombre,
+            marker_color=color,
+            customdata=nombres,
+            hovertemplate="%{customdata}<br>%{y:.3f}<extra>" + nombre + "</extra>",
+        )
+    fig.update_layout(barmode="stack", yaxis_title="Energía media |b|²")
+    _eje_ventanas(fig, nombres)
+    st.plotly_chart(fig, use_container_width=True)
+    st.caption(
+        "Energía media de la amplitud del modo elegido en la ventana GEC y fuera "
+        "de ella. Barras apiladas por ventana."
+    )
+
+
+def _condicion(condicion: dict[str, float], nombres: list[str]) -> None:
+    valores = [condicion.get(nombre) for nombre in nombres]
+    fig = go.Figure()
+    fig.add_scatter(
+        x=list(range(len(nombres))),
+        y=valores,
+        mode="lines+markers",
+        name="condición de W",
+        customdata=nombres,
+        hovertemplate="%{customdata}<br>%{y:.3g}<extra></extra>",
+    )
+    fig.update_layout(
+        yaxis=dict(title="Número de condición", type="log"),
+    )
+    _eje_ventanas(fig, nombres)
+    st.plotly_chart(fig, use_container_width=True)
+    st.caption(
+        "Condición de la matriz de modos `W`, rehecha desde `K` de "
+        "`zona/operadores.npz`. Escala logarítmica; valores altos indican modos "
+        "casi degenerados."
+    )
+
+
+def _reparto(tabla: pd.DataFrame) -> None:
+    fig = go.Figure()
+    nombres = list(dict.fromkeys(tabla["ventana"]))
+    for banda in modes.BANDAS:
+        de_banda = tabla[tabla["banda"] == banda].set_index("ventana")
+        fig.add_bar(
+            x=list(range(len(nombres))),
+            y=[float(de_banda["pct"].get(nombre, 0.0)) for nombre in nombres],
+            name=banda,
+            marker_color=COLORES.get(banda, "#7f7f7f"),
+            customdata=nombres,
+            hovertemplate="%{customdata}<br>%{y:.1f} %<extra>" + banda + "</extra>",
+        )
+    fig.update_layout(barmode="stack", yaxis_title="% de la energía de la ventana")
+    _eje_ventanas(fig, nombres)
+    st.plotly_chart(fig, use_container_width=True)
+    st.caption(
+        "Reparto relativo de la energía entre bandas (solo Im ≥ 0). Cada ventana "
+        "suma 100 %."
+    )
+
 
 def render() -> None:
     st.title(TITLE)
-    filters.dmd_sidebar()
+    st.caption(
+        "¿Dónde vive la energía del modo y qué tan frágil es el ajuste? Energía "
+        "GEC/resto, condición de la matriz de modos y reparto por banda."
+    )
+
+    seleccion = filters.dmd_sidebar()
+    if seleccion is None:
+        return
+
+    frame = seleccion.filtrar(models.load_modos(seleccion.campana))
+    temporada = models.load_temporada(seleccion.campana)
+
+    st.subheader("Energía del modo elegido")
+    tabla = modes.energia_modo(
+        frame, temporada, seleccion.banda, seleccion.modo
+    )
+    if tabla.empty:
+        st.info("Sin energía del modo elegido en las ventanas de la campaña.")
+    else:
+        _gec_resto(tabla)
+
+    st.subheader("Condición de la matriz de modos")
+    condicion = models.load_condicion(seleccion.campana)
+    nombres = [ventana for ventana in modes.ventanas(frame) if ventana in condicion]
+    if not nombres:
+        st.info("Sin `zona/operadores.npz` para calcular la condición.")
+    else:
+        _condicion(condicion, nombres)
+
+    st.subheader("Reparto por banda")
+    reparto = modes.reparto_ventanas(frame, temporada)
+    if reparto.empty or not reparto["pct"].abs().sum():
+        st.info("Sin energía por banda en las ventanas de la campaña.")
+    else:
+        _reparto(reparto)
