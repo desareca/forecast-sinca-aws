@@ -9,8 +9,9 @@ es larga (`campana, serie, ventana, tramo, metrica, valor, n`):
 - serie `_campana`: promedio de las 6 series por ventana, `media` de ventanas
   en `valid` y `media` de las 6 series en `test` y `ref`;
 - serie `icap_zona`: `rmse` horario por ventana de `valid` (con `media`/`sd`),
-  `test` y `ref`, y `recall`/`precision` de episodios por dia (la fila de las
-  23:00 locales cubre el dia siguiente).
+  `test` y `ref`, y la clasificacion de episodios por dia (la fila de las
+  23:00 locales cubre el dia siguiente): `tp`, `fp`, `fn`, `tn`, `accuracy`,
+  `recall`, `precision` y `f1`.
 
 En las filas base `n` es el numero de filas evaluadas; en los agregados, el
 numero de valores promediados. `_campana` e `icap_zona` solo se calculan con
@@ -280,7 +281,12 @@ def _at_hour(timestamps, hour: int = EPISODE_HOUR) -> np.ndarray:
 
 
 def episode_rows(campana: str, block: pd.DataFrame, ventana: str, tramo: str) -> list[dict]:
-    """`recall` y `precision` de episodios por dia; sin denominador no se escribe."""
+    """Matriz de confusion y metricas de episodios por dia.
+
+    `tp`, `fp`, `fn`, `tn` y `accuracy` llevan `n` igual al total de dias;
+    `recall` y `precision`, su denominador; `f1`, `2*tp + fp + fn`. Una metrica
+    sin denominador no se escribe.
+    """
     if block.empty:
         return []
     days = block.loc[_at_hour(block["timestamp"])]
@@ -291,13 +297,36 @@ def episode_rows(campana: str, block: pd.DataFrame, ventana: str, tramo: str) ->
     tp = int(np.sum(real & pred))
     fn = int(np.sum(real & ~pred))
     fp = int(np.sum(~real & pred))
+    tn = int(np.sum(~real & ~pred))
+    total = int(real.size)
 
-    rows: list[dict] = []
+    rows: list[dict] = [
+        _row(campana, ICAP_SERIES, ventana, tramo, metrica, valor, total)
+        for metrica, valor in (
+            ("tp", tp),
+            ("fp", fp),
+            ("fn", fn),
+            ("tn", tn),
+            ("accuracy", (tp + tn) / total),
+        )
+    ]
     if tp + fn > 0:
         rows.append(_row(campana, ICAP_SERIES, ventana, tramo, "recall", tp / (tp + fn), tp + fn))
     if tp + fp > 0:
         rows.append(
             _row(campana, ICAP_SERIES, ventana, tramo, "precision", tp / (tp + fp), tp + fp)
+        )
+    if 2 * tp + fp + fn > 0:
+        rows.append(
+            _row(
+                campana,
+                ICAP_SERIES,
+                ventana,
+                tramo,
+                "f1",
+                2 * tp / (2 * tp + fp + fn),
+                2 * tp + fp + fn,
+            )
         )
     return rows
 

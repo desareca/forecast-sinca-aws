@@ -261,3 +261,50 @@ def test_icap_hora_de_la_fila_cubre_el_dia():
     assert _icap(rows, "test", "test", "recall")["n"] == 1
     assert _icap(rows, "test", "test", "precision")["n"] == 1
     assert _icap(rows, "test", "test", "rmse")["n"] == 2
+
+
+def test_icap_matriz_de_confusion_de_10_dias():
+    """3 tp, 1 fn, 2 fp y 4 tn: accuracy 0.7, recall 0.75, precision 0.6, f1 0.667."""
+    dias = pd.date_range("2026-02-10 23:00", periods=10, freq="D").tz_localize(TZ)
+    real = [200.0] * 4 + [10.0] * 6
+    pred = [200.0] * 3 + [10.0, 200.0, 200.0] + [10.0] * 4
+    per_serie = {}
+    for serie in ALL_SERIES:
+        frame = pd.DataFrame(
+            {
+                "ventana": "test",
+                "tramo": "test",
+                "timestamp": dias,
+                "y_true": real,
+                "y_pred": pred,
+            }
+        )
+        pollutant = "pm25" if serie.startswith("pm25") else "pm10"
+        per_serie[serie] = (frame, pollutant)
+
+    rows = aggregate.icap_rows(CAMPANA, per_serie)
+
+    assert _icap(rows, "test", "test", "tp")["valor"] == 3
+    assert _icap(rows, "test", "test", "fn")["valor"] == 1
+    assert _icap(rows, "test", "test", "fp")["valor"] == 2
+    assert _icap(rows, "test", "test", "tn")["valor"] == 4
+    for metrica in ("tp", "fp", "fn", "tn", "accuracy"):
+        assert _icap(rows, "test", "test", metrica)["n"] == 10
+    rec = _icap(rows, "test", "test", "recall")
+    assert rec["valor"] == pytest.approx(0.75) and rec["n"] == 4
+    pre = _icap(rows, "test", "test", "precision")
+    assert pre["valor"] == pytest.approx(0.6) and pre["n"] == 5
+    f1 = _icap(rows, "test", "test", "f1")
+    assert f1["valor"] == pytest.approx(2 * 3 / (2 * 3 + 2 + 1), abs=1e-3)
+    assert f1["n"] == 9
+    assert _icap(rows, "test", "test", "accuracy")["valor"] == pytest.approx(0.7)
+
+
+def test_icap_f1_sin_denominador_no_se_escribe():
+    stamps = pd.to_datetime(["2026-02-10 23:00"]).tz_localize(TZ)
+    rows = aggregate.icap_rows(CAMPANA, _predictions(10.0, 10.0, stamps))
+
+    assert _icap(rows, "test", "test", "f1") is None
+    assert _icap(rows, "test", "test", "tp")["n"] == 1
+    assert _icap(rows, "test", "test", "accuracy")["valor"] == 1.0
+    assert _icap(rows, "test", "test", "tn")["valor"] == 1
