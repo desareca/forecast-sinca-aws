@@ -15,8 +15,9 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from ..ingest.store import Store
 from ..train import compare, config, descartes
-from .calc import modes
+from .calc import dmd_shap, modes
 from .calc.campaigns import (
     CONFIGS_FILE,
     METRICAS_FILE,
@@ -211,6 +212,22 @@ def _condicion(campana: str, key: str) -> dict[str, float]:
 def load_condicion(campana: str) -> dict[str, float]:
     """Condición de `W` por ventana, desde `zona/operadores.npz`."""
     return _condicion(campana, zona_key(campana))
+
+
+def shap_key(campana: str) -> str:
+    """Clave de caché del SHAP: campaña y `mtime` de `operadores.npz`."""
+    path = _zona(campana) / OPERADORES_FILE
+    return f"{campana}/{_mtime(path)}"
+
+
+@st.cache_data(show_spinner="Calculando el SHAP del DMD…")
+def _shap(campana: str, key: str) -> dmd_shap.Shap:
+    return dmd_shap.cargar(Store(str(data_dir())), _zona(campana), campana)
+
+
+def load_shap(campana: str) -> dmd_shap.Shap:
+    """SHAP del test de una campaña, desde `validated/` y `operadores.npz`."""
+    return _shap(campana, shap_key(campana))
 
 
 @st.cache_data(show_spinner=False)
