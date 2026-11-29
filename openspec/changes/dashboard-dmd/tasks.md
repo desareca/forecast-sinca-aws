@@ -18,7 +18,8 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
 - [x] 2.3 Página Resumen: tabla con las campañas aptas en columnas (`dmd_summary`), cifras del test y fila del rango valid.
 - [x] 2.4 Tests: el selector solo ofrece campañas con `zona/modos.parquet`; familia y semilla aparecen solo con más de un valor; smoke de las 4 páginas. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 2 hecho (2.1-2.4): sección "DMD" con las 4 páginas registradas (reemplaza Fase 4; se borró `proximamente.py`), `filters.dmd_sidebar()` (campaña, banda, modo, familia y semilla solo con más de un valor, ventana solo en Espectro; claves fijas con saneo de opciones) y Resumen con `dmd_summary` (una columna por campaña apta). `pytest -q`: 476 passed.
+> Nota: los commits salieron 2.2 → 2.1 → 2.3 → 2.4 para que cada uno quedara con los tests en verde. Sigue el Tramo 3 (Espectro y Estabilidad).
 
 ## Tramo 3 — Espectro y Estabilidad
 
