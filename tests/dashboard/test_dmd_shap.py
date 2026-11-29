@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 import streamlit as st
 
@@ -59,6 +60,48 @@ def test_suma_del_fixture_iguala_el_predict(datos_sinteticos):
         "pm10-plc2 0-5 h",
     ]
     np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
+
+
+def test_aportes_suman_100_por_salida(datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+
+    shap = models.load_shap(campana)
+    tabla = dmd_shap.aportes(shap)
+
+    assert list(tabla.columns) == list(dmd_shap.APORTES_COLUMNS)
+    assert len(tabla) == len(shap.salidas) * len(shap.grupos)
+    assert (tabla["valor"] >= 0).all()
+    for _, grupo in tabla.groupby("salida"):
+        assert float(grupo["pct"].sum()) == pytest.approx(100.0)
+
+    entradas = dmd_shap.por_entrada(tabla)
+    assert len(entradas) == len(shap.salidas) ** 2
+    propias = dmd_shap.propia_vs_otras(tabla)
+    assert list(propias["salida"]) == list(shap.salidas)
+    assert (propias["pct_propia"] + propias["pct_otras"]).tolist() == pytest.approx(
+        [100.0] * len(shap.salidas)
+    )
+
+
+def test_cuatro_grupos_de_retardo_con_h_72():
+    salidas = ("a", "b")
+    grupos = dmd_shap.grupos(salidas, 72)
+    shap = dmd_shap.Shap(
+        campana="",
+        horas=pd.DatetimeIndex([]),
+        shap=np.ones((2, len(salidas), len(grupos))),
+        media=np.zeros(len(salidas)),
+        desv=np.ones(len(salidas)),
+        predicho=np.zeros((2, len(salidas))),
+        grupos=grupos,
+        salidas=salidas,
+    )
+
+    tabla = dmd_shap.por_retardo(dmd_shap.aportes(shap))
+
+    assert len(grupos) == len(salidas) * 4
+    assert set(tabla["retardo"]) == {"0-5 h", "6-23 h", "24-47 h", "48-71 h"}
+    assert len(tabla) == len(salidas) * 4
 
 
 def test_clave_de_cache_usa_el_mtime_de_operadores(datos_sinteticos):

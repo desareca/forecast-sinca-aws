@@ -49,7 +49,7 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
 
 ## Tramo 6 — Agregados, pestañas y gráficos de importancia
 
-- [ ] 6.1 En `dmd_shap.py`: agregados por salida × grupo (% por salida y µg/m³), por serie de entrada (suma de retardos), por retardo (0–5, 6–23, 24–47, 48–71 h) y tabla propia vs otras 5. Tests: el % suma 100 por salida y hay 4 grupos con `h = 72`.
+- [x] 6.1 En `dmd_shap.py`: agregados por salida × grupo (% por salida y µg/m³), por serie de entrada (suma de retardos), por retardo (0–5, 6–23, 24–47, 48–71 h) y tabla propia vs otras 5. Tests: el % suma 100 por salida y hay 4 grupos con `h = 72`.
 - [ ] 6.2 Pestañas LightGBM/DMD en `pages/modelos/diagnostico.py`: el contenido actual pasa sin cambios a LightGBM; DMD lista solo campañas con `zona/operadores.npz` y avisa si no hay. Test de regresión: LightGBM sigue igual con el fixture.
 - [ ] 6.3 Gráficos de DMD: heatmap salida × entrada (%), barras por retardo, tabla propia vs otras 5 y nota de una línea con las diferencias frente a LightGBM (SHAP exacto por grupo serie × retardo, sobre el test; LightGBM: ganancia por variable, por serie). Smoke con el fixture. `make test` en verde.
 

@@ -115,6 +115,99 @@ def shap_grupos(
     return np.stack(partes, axis=2)
 
 
+# --- Agregados de importancia (tramo 6, design 7) ------------------------------
+APORTES_COLUMNS: tuple[str, ...] = (
+    "salida",
+    "entrada",
+    "ini",
+    "fin",
+    "retardo",
+    "valor",
+    "pct",
+)
+ENTRADA_COLUMNS: tuple[str, ...] = ("salida", "entrada", "valor", "pct")
+RETARDO_COLUMNS: tuple[str, ...] = ("salida", "ini", "fin", "retardo", "valor", "pct")
+PROPIA_COLUMNS: tuple[str, ...] = (
+    "salida",
+    "propia",
+    "otras",
+    "pct_propia",
+    "pct_otras",
+)
+
+
+def _retardo(ini: int, fin: int) -> str:
+    return f"{ini}-{fin} h"
+
+
+def aportes(shap: Shap) -> pd.DataFrame:
+    """`mean|SHAP|` por salida, serie de entrada y grupo de retardo.
+
+    `valor` va en µg/m³ (promedio de los aportes absolutos sobre las horas) y
+    `pct` sobre el total de la salida: suma 100 por salida.
+    """
+    if shap.shap.size == 0 or not shap.grupos:
+        return pd.DataFrame(columns=list(APORTES_COLUMNS))
+    medio = np.abs(np.asarray(shap.shap, dtype=float)).mean(axis=0)
+    total = medio.sum(axis=1)
+    filas: list[dict] = []
+    for i, salida in enumerate(shap.salidas):
+        for j, grupo in enumerate(shap.grupos):
+            valor = float(medio[i, j])
+            filas.append(
+                {
+                    "salida": str(salida),
+                    "entrada": str(grupo.serie),
+                    "ini": int(grupo.ini),
+                    "fin": int(grupo.fin),
+                    "retardo": _retardo(grupo.ini, grupo.fin),
+                    "valor": valor,
+                    "pct": 100.0 * valor / float(total[i]) if total[i] > 0 else 0.0,
+                }
+            )
+    return pd.DataFrame(filas, columns=list(APORTES_COLUMNS))
+
+
+def por_entrada(tabla: pd.DataFrame) -> pd.DataFrame:
+    """Aporte por salida y serie de entrada, sumando los retardos."""
+    if tabla.empty:
+        return pd.DataFrame(columns=list(ENTRADA_COLUMNS))
+    out = tabla.groupby(["salida", "entrada"], sort=False, as_index=False)[
+        ["valor", "pct"]
+    ].sum()
+    return out[list(ENTRADA_COLUMNS)].reset_index(drop=True)
+
+
+def por_retardo(tabla: pd.DataFrame) -> pd.DataFrame:
+    """Aporte por salida y grupo de retardo, sumando las series de entrada."""
+    if tabla.empty:
+        return pd.DataFrame(columns=list(RETARDO_COLUMNS))
+    out = tabla.groupby(
+        ["salida", "ini", "fin", "retardo"], sort=False, as_index=False
+    )[["valor", "pct"]].sum()
+    return out[list(RETARDO_COLUMNS)].reset_index(drop=True)
+
+
+def propia_vs_otras(tabla: pd.DataFrame) -> pd.DataFrame:
+    """Aporte de la serie propia frente a las otras cinco, por salida."""
+    if tabla.empty:
+        return pd.DataFrame(columns=list(PROPIA_COLUMNS))
+    filas: list[dict] = []
+    for salida, grupo in tabla.groupby("salida", sort=False):
+        propia = grupo[grupo["entrada"] == salida]
+        otras = grupo[grupo["entrada"] != salida]
+        filas.append(
+            {
+                "salida": str(salida),
+                "propia": float(propia["valor"].sum()),
+                "otras": float(otras["valor"].sum()),
+                "pct_propia": float(propia["pct"].sum()),
+                "pct_otras": float(otras["pct"].sum()),
+            }
+        )
+    return pd.DataFrame(filas, columns=list(PROPIA_COLUMNS))
+
+
 def _posiciones(index: pd.DatetimeIndex, ini_ts, fin_ts) -> tuple[int, int]:
     ini = max(int(index.searchsorted(ini_ts, side="left")), 0)
     fin = min(int(index.searchsorted(fin_ts, side="right")), len(index)) - 1
