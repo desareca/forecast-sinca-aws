@@ -129,3 +129,39 @@ def load(store: Store, slugs: tuple[str, ...] = config.ALL_SERIES) -> ZonaFrame:
     estaciones = sorted({config.SERIES[slug][0] for slug in slugs})
     sinca, open_meteo, feriados = data.load_validated(store, estaciones)
     return from_validated(sinca, open_meteo, feriados, slugs=slugs)
+
+
+# --- Z-score por ventana (design 3) -------------------------------------------
+def stats(
+    frame: ZonaFrame, ini: pd.Timestamp, fin: pd.Timestamp
+) -> tuple[pd.Series, pd.Series]:
+    """Media y desviacion por serie de los valores observados del rango.
+
+    Desviacion 0 (o sin valores) se reemplaza por 1.
+    """
+    mask = (frame.index >= ini) & (frame.index <= fin)
+    observado = frame.values.loc[mask].where(frame.observado.loc[mask])
+    media = observado.mean()
+    desv = observado.std(ddof=0)
+    return media, desv.where(desv > 0, 1.0)
+
+
+def window_stats(frame: ZonaFrame, ventana: str) -> tuple[pd.Series, pd.Series]:
+    """Media y desviacion del `train` de la ventana."""
+    ini, fin = partition.window_ranges(ventana)["train"]
+    return stats(frame, ini, fin)
+
+
+def window_stats_all(frame: ZonaFrame) -> dict[str, tuple[pd.Series, pd.Series]]:
+    """Media y desviacion de las 37 ventanas (36 + test)."""
+    return {
+        ventana: window_stats(frame, ventana)
+        for ventana in [*partition.windows(), partition.TEST_WINDOW]
+    }
+
+
+def standardize(
+    values: pd.DataFrame, media: pd.Series, desv: pd.Series
+) -> pd.DataFrame:
+    """Z-score de la grilla completa con la media y la desviacion de una ventana."""
+    return (values - media) / desv
