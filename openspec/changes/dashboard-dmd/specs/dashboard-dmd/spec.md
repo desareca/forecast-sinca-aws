@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
-### Requirement: Selector y filtros de Fase 4
-La barra lateral de Fase 4 SHALL ofrecer una sola campaña a la vez, tomada de las carpetas de `data/training/` que cumplan las reglas de D26 (`metricas.parquet` y `resumen.json`, sin descartes ni estado `FALLIDA`) y además tengan `zona/modos.parquet`. SHALL ofrecer la banda (diario, semidiario, lento) y el modo de esa banda (defecto 1). SHALL ofrecer familia y semilla solo si `modos.parquet` trae más de un valor. Espectro SHALL ofrecer además la ventana (las 37). Las claves SHALL ser fijas para que persistan entre páginas. Sin campañas aplicables SHALL mostrar un aviso. Solo lectura.
+### Requirement: Selector y filtros de DMD
+La barra lateral de DMD SHALL ofrecer una sola campaña a la vez, tomada de las carpetas de `data/training/` que cumplan las reglas de D26 (`metricas.parquet` y `resumen.json`, sin descartes ni estado `FALLIDA`) y además tengan `zona/modos.parquet`. SHALL ofrecer la banda (diario, semidiario, lento) y el modo de esa banda (defecto 1). SHALL ofrecer familia y semilla solo si `modos.parquet` trae más de un valor. Espectro SHALL ofrecer además la ventana (las 37). Las claves SHALL ser fijas para que persistan entre páginas. Sin campañas aplicables SHALL mostrar un aviso. Solo lectura.
 
 #### Scenario: Campaña sin modos
 - **GIVEN** una campaña LightGBM sin `zona/modos.parquet`
@@ -36,13 +36,18 @@ Cada modo SHALL asignarse a una banda por el período `2π/|ángulo de λ|` (Im 
 - **WHEN** se grafica
 - **THEN** aparece marcado en cualquier banda y ventana
 
-### Requirement: Resumen de Fase 4
-Resumen SHALL mostrar una tabla con las campañas aptas en columnas (esta página compara). Filas: configuración elegida (`h`, `r`, control, con o sin pesos), modo 1 diario (|λ|, rango mín–máx de |λ| entre las 36 ventanas valid, vida media y período), número de modos diarios, número de modos con |λ| > 1, número de condición de la matriz de modos y energía GEC/resto.
+### Requirement: Resumen de DMD
+Resumen SHALL mostrar una tabla con las campañas aptas en columnas (esta página compara). Las cifras SHALL ser las de la ventana `test` (el modelo final), sin medianas ni promedios entre ventanas. Filas: configuración elegida (`h`, `r`, control, con o sin pesos), modo 1 diario (|λ|, vida media y período), número de modos diarios, número de modos con |λ| > 1, número de condición de la matriz de modos y energía GEC/resto. Además SHALL mostrar el rango mín–máx de |λ| del modo 1 diario en las 36 ventanas valid, como referencia de estabilidad.
 
 #### Scenario: Dos campañas
 - **GIVEN** las campañas `dmd-sin-pesos` y `dmd-con-pesos`
 - **WHEN** se abre Resumen
-- **THEN** hay una columna por campaña y sus filas se calculan con `modos.parquet`, `modos_temporada.parquet`, `configs.json` y `operadores.npz`
+- **THEN** hay una columna por campaña y sus filas se calculan con `modos.parquet`, `modos_temporada.parquet`, `configs.json` y `operadores.npz`, con las cifras de la ventana `test`
+
+#### Scenario: Rango en valid
+- **GIVEN** el modo 1 diario con |λ| 0.90, 0.99 y 0.95 en tres ventanas valid y 0.97 en el test
+- **WHEN** se abre Resumen
+- **THEN** |λ| vale 0.97 y el rango mín–máx vale 0.90–0.99
 
 ### Requirement: Espectro
 Espectro SHALL graficar los λ de la ventana elegida en el plano complejo con el círculo unitario, color por banda y los λ con |λ| > 1 marcados. En `2023-01`, `2025-01` y `test` SHALL mostrar en gris los λ de las réplicas del bootstrap (`replica ≥ 1`).

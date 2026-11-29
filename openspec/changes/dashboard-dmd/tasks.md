@@ -1,21 +1,21 @@
-Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (tramo 7). Reglas en `AGENTS.md` ("Changes exploratorios"). Tag al cerrar: `010-dashboard-fase4`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test`. Solo lectura de `data/training/` y `data/validated/`; todo es local. Decisiones D33–D36 en `decisions.md`; detalle en `design.md`.
+Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (tramo 7). Reglas en `AGENTS.md` ("Changes exploratorios"). Tag al cerrar: `010-dashboard-dmd`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test`. Solo lectura de `data/training/` y `data/validated/`; todo es local. Decisiones D33–D36 en `decisions.md`; detalle en `design.md`.
 
 ## Tramo 1 — Cálculo de modos y tests
 
-- [ ] 1.1 Campañas aptas: agregar `listar_fase4` a `dashboard/calc/campaigns.py` (las de `listar` con `zona/modos.parquet`; la pestaña DMD usa `zona/operadores.npz`). Fixture sintético de `zona/` en `tests/dashboard/conftest.py` (design 9): `modos.parquet` con pocas ventanas y una con réplicas, `modos_temporada.parquet`, `configs.json` y `operadores.npz` chico. Tests: campaña sin `modos.parquet` no aparece; descartada tampoco.
+- [ ] 1.1 Campañas aptas: agregar `listar_dmd` a `dashboard/calc/campaigns.py` (las de `listar` con `zona/modos.parquet`; la pestaña DMD usa `zona/operadores.npz`). Fixture sintético de `zona/` en `tests/dashboard/conftest.py` (design 9): `modos.parquet` con pocas ventanas y una con réplicas, `modos_temporada.parquet`, `configs.json` y `operadores.npz` chico. Tests: campaña sin `modos.parquet` no aparece; descartada tampoco.
 - [ ] 1.2 Crear `dashboard/calc/modes.py` (design 3): banda por período (diario 22–26, semidiario 11–13, lento > 72 h o λ real, resto "otras"), marca `|λ| > 1` y modo k de la banda por `|λ|` descendente. Tests en los bordes (21.9, 22, 26, 26.1, 11, 13, 72.1, λ real) y orden 0.90 / 0.99 / 0.95.
 - [ ] 1.3 En `modes.py`: p5–p95 del bootstrap del modo elegido (misma regla por réplica, omite réplicas sin ese modo, devuelve `n`). Tests con réplicas conocidas y una réplica sin el modo.
 - [ ] 1.4 En `modes.py`: GEC/resto del modo elegido y reparto de energía por banda en % (solo Im ≥ 0; suma 100 % por ventana). Tests con energías conocidas.
 - [ ] 1.5 En `modes.py`: número de condición de `W` desde `operadores.npz` (`eig(K)` alineada con `modos.ordered_indices`). Test: `K` con autovectores ortogonales da 1. Cargas con `st.cache_data` en `dashboard/models.py` (clave: campaña y `mtime`).
-- [ ] 1.6 Crear `dashboard/calc/fase4_summary.py` (design 6): una columna por campaña (configuración elegida, modo 1 diario, nº de modos diarios, nº con `|λ| > 1`, condición, GEC/resto). Test con el fixture. `make test` en verde.
+- [ ] 1.6 Crear `dashboard/calc/dmd_summary.py` (design 6): una columna por campaña con las cifras de la ventana `test` (configuración elegida, modo 1 diario: `|λ|`, vida media y período; nº de modos diarios, nº con `|λ| > 1`, condición, GEC/resto), más el rango mín–máx de `|λ|` del modo 1 diario en las 36 ventanas valid. Sin medianas. Test con el fixture: `|λ|` del test 0.97 y rango 0.90–0.99. `make test` en verde.
 
 > Traspaso:
 
 ## Tramo 2 — Sección, filtros y Resumen
 
-- [ ] 2.1 Crear el paquete `pages/fase4/` con `resumen`, `espectro`, `estabilidad` y `energia` como esqueleto (`TITLE`, `RANGO = "completo"` y `render()` que llama a `fase4_sidebar()` y muestra el título). Registrarlas (reemplazan `fase4`) y actualizar el test del registro. El smoke las recorre con el fixture.
-- [ ] 2.2 Agregar a `filters.py` `fase4_sidebar()` (design 8): selectbox de campaña, **banda** (diario, semidiario, lento) y modo de la banda (defecto 1), familia y semilla solo si hay más de un valor, con claves fijas. Espectro agrega el filtro de **ventana** (las 37). Sin campañas aptas: `st.info`.
-- [ ] 2.3 Página Resumen: tabla con las campañas aptas en columnas (`fase4_summary`).
+- [ ] 2.1 Crear el paquete `pages/dmd/` con `resumen`, `espectro`, `estabilidad` y `energia` como esqueleto (`TITLE`, `RANGO = "completo"` y `render()` que llama a `dmd_sidebar()` y muestra el título). Registrarlas en la sección "DMD" (reemplazan el placeholder `fase4` y su "próximamente") y actualizar el test del registro. El smoke las recorre con el fixture.
+- [ ] 2.2 Agregar a `filters.py` `dmd_sidebar()` (design 8): selectbox de campaña, **banda** (diario, semidiario, lento) y modo de la banda (defecto 1), familia y semilla solo si hay más de un valor, con claves fijas. Espectro agrega el filtro de **ventana** (las 37). Sin campañas aptas: `st.info`.
+- [ ] 2.3 Página Resumen: tabla con las campañas aptas en columnas (`dmd_summary`), cifras del test y fila del rango valid.
 - [ ] 2.4 Tests: el selector solo ofrece campañas con `zona/modos.parquet`; familia y semilla aparecen solo con más de un valor; smoke de las 4 páginas. `make test` en verde.
 
 > Traspaso:
@@ -63,12 +63,12 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
 ## Tramo 7 — Cierre
 
 - [ ] 7.1 Correr las 4 páginas y la pestaña DMD con las 2 campañas DMD reales (`dmd-sin-pesos-20261129-0125` y `dmd-con-pesos-20261129-0127`, runner del smoke con `SINCA_DATA_DIR=data`) y anotar tiempos y errores.
-- [ ] 7.2 [OPERADOR] Levantar el dashboard, recorrer Fase 4 y la pestaña DMD y agregar a `## Iteraciones` los ítems que quiera:
+- [ ] 7.2 [OPERADOR] Levantar el dashboard, recorrer la sección DMD y la pestaña DMD de Diagnóstico y agregar a `## Iteraciones` los ítems que quiera:
   ```powershell
   docker compose up dashboard   # http://localhost:8501
   ```
 - [ ] 7.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) las 4 páginas y la pestaña DMD cargan las 2 campañas sin error; (2) Σ SHAP + media = `y_pred` del test (con datos reales); (3) `make test` en verde.
-- [ ] 7.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva los `HALLAZGO:` nuevos a `decisions.md`, actualiza `README.md` y el spec, y el implementador corre `/opsx-archive` y crea el tag `010-dashboard-fase4`.
+- [ ] 7.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva los `HALLAZGO:` nuevos a `decisions.md`, actualiza `README.md` y el spec, y el implementador corre `/opsx-archive` y crea el tag `010-dashboard-dmd`.
 
 > Traspaso:
 

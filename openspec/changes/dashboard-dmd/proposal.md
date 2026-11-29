@@ -5,7 +5,8 @@ El 009 dejó dos campañas DMD con modos, bootstrap y operadores en `data/traini
 ## What Changes
 
 - Change **exploratorio** (D13): tramos base + `## Iteraciones` + cierre. Decisiones D33–D36.
-- Sección "Fase 4" (reemplaza "próximamente") con 4 páginas: Resumen, Espectro, Estabilidad, Energía y método.
+- Sección "DMD" (reemplaza "próximamente") con 4 páginas: Resumen, Espectro, Estabilidad, Energía y método.
+- Resumen compara las campañas con las cifras del test (modelo final) y el rango de \|λ\| en valid.
 - Barra lateral: campaña (una a la vez, reglas de D26 más `zona/modos.parquet`), banda (diario, semidiario, lento), modo de la banda (defecto 1), familia y semilla solo si hay más de un valor; ventana en Espectro.
 - Bandas por ángulo de λ (D34); \|λ\| > 1 siempre marcado; sin emparejamiento.
 - Energía \|b\|² (GEC/resto, reparto por banda) y condición de la matriz de modos (D35).
@@ -15,15 +16,15 @@ El 009 dejó dos campañas DMD con modos, bootstrap y operadores en `data/traini
 ## Capabilities
 
 ### New Capabilities
-- `dashboard-fase4`: selector y filtros, 4 páginas, bandas y SHAP lineal.
+- `dashboard-dmd`: selector y filtros, 4 páginas, bandas y SHAP lineal.
 
 ### Modified Capabilities
-- `dashboard`: Fase 4 deja de ser "próximamente".
+- `dashboard`: DMD deja de ser "próximamente".
 - `dashboard-modelos`: Diagnóstico gana la pestaña DMD.
 
 ## Impact
 
-- Código: `src/sinca/dashboard/` (`registry.py`, `filters.py`, `calc/`, `pages/fase4/`, `pages/modelos/diagnostico.py`), `tests/dashboard/`.
+- Código: `src/sinca/dashboard/` (`registry.py`, `filters.py`, `calc/`, `pages/dmd/`, `pages/modelos/diagnostico.py`), `tests/dashboard/`.
 - Sin dependencias, servicios AWS ni fuentes nuevas; no escribe en `data/`.
 
 ## Criterio de cierre

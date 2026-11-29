@@ -15,7 +15,7 @@ El 009 dejó en `data/training/<campaña>/zona/` (verificado en `dmd-sin-pesos-2
 
 ## Decisions
 
-**1. Campañas.** `calc/campaigns.py` gana `listar_fase4(directory)`: las de `listar` que además tienen `zona/modos.parquet`. El selector de Fase 4 es un `selectbox` (una a la vez). La pestaña DMD de Diagnóstico usa las que tienen `zona/operadores.npz`.
+**1. Campañas.** `calc/campaigns.py` gana `listar_dmd(directory)`: las de `listar` que además tienen `zona/modos.parquet`. El selector de DMD es un `selectbox` (una a la vez). La pestaña DMD de Diagnóstico usa las que tienen `zona/operadores.npz`.
 
 **2. Carga** (`dashboard/models.py`, `st.cache_data`; clave: campaña y `mtime` de los archivos de `zona/`). `modos.parquet`, `modos_temporada.parquet`, `configs.json` y `operadores.npz` (`np.load` por ventana, solo K y las claves que se piden). Sin escribir.
 
@@ -25,7 +25,7 @@ El 009 dejó en `data/training/<campaña>/zona/` (verificado en `dmd-sin-pesos-2
 
 **5. Energía** (`calc/modes.py`). GEC/resto del modo elegido sale de `modos_temporada` con `(ventana, k)`. El reparto por banda usa solo los modos con Im ≥ 0 (el conjugado no se cuenta dos veces, D34) y la energía `energia_gec + energia_resto` de cada modo, sin ponderar por horas (simplificación: es un reparto relativo entre bandas). % = energía de la banda / energía total de la ventana; suma 100 % por ventana, con la banda "otras" incluida.
 
-**6. Resumen** (`calc/fase4_summary.py`). Columna por campaña: `configs.json` (elegida), modo 1 diario (|λ| en las 36 ventanas valid: media y rango mín–máx; vida media y período de esa serie), número de modos diarios (mediana entre ventanas valid), número de modos con |λ| > 1 (mediana), condición (mediana) y energía GEC/resto del modo 1 diario (mediana). Valores sin dato se muestran "—".
+**6. Resumen** (`calc/dmd_summary.py`). Columna por campaña, con las cifras de la ventana `test` (modelo final; sin medianas ni promedios): `configs.json` (elegida), modo 1 diario (|λ|, vida media y período), número de modos diarios, número de modos con |λ| > 1, condición y energía GEC/resto del modo 1 diario. Fila extra: rango mín–máx de |λ| del modo 1 diario en las 36 ventanas valid. Valores sin dato se muestran "—".
 
 **7. SHAP lineal** (`calc/dmd_shap.py`, puro salvo la carga de datos).
 - Datos: `ZonaFrame` desde `data/validated/` con `Store(data_dir())` (mismo camino de `zona_frame.load`), la ventana `test` normalizada con `media` y `desv` de `operadores.npz` (no se recalculan) y las horas del test con la regla estricta de D28 (`dmd.state_mask`).
@@ -35,7 +35,7 @@ El 009 dejó en `data/training/<campaña>/zona/` (verificado en `dmd-sin-pesos-2
 - Caché: `st.cache_data`, clave campaña y `mtime` de `operadores.npz`. Tamaño: ~7 900 h × 432 × 6 ≈ 20 M floats; no se guarda el SHAP completo, solo lo que pide el gráfico si el tamaño molesta.
 - Riesgo: `sinca.train.dmd` y `zona_frame` deben importarse sin el extra `train`. Si no, el implementador lo anota y se avisa al arquitecto.
 
-**8. Páginas.** Paquete `pages/fase4/` con `resumen`, `espectro`, `estabilidad` y `energia`; cada una con `TITLE`, `RANGO = "completo"` y `render()`; 4 líneas en `registry.py` reemplazan `fase4` y se actualiza el test del registro. `filters.fase4_sidebar()`: selectbox de campaña, banda, modo (1…n de esa banda), familia y semilla si hay más de un valor; Espectro agrega la ventana. Diagnóstico agrega `st.tabs(["LightGBM", "DMD"])`; el contenido actual pasa a la primera pestaña sin cambios.
+**8. Páginas.** Paquete `pages/dmd/` con `resumen`, `espectro`, `estabilidad` y `energia`; cada una con `TITLE`, `RANGO = "completo"` y `render()`; 4 líneas en `registry.py` reemplazan el placeholder `fase4` (la sección del menú pasa a llamarse "DMD") y se actualiza el test del registro. `filters.dmd_sidebar()`: selectbox de campaña, banda, modo (1…n de esa banda), familia y semilla si hay más de un valor; Espectro agrega la ventana. Diagnóstico agrega `st.tabs(["LightGBM", "DMD"])`; el contenido actual pasa a la primera pestaña sin cambios.
 
 **9. Tests.** Fixture sintético de `zona/` (`tests/dashboard/conftest.py`): un `modos.parquet` pequeño (pocas ventanas, una con réplicas), `modos_temporada.parquet`, `configs.json` y un `operadores.npz` con `r` chico y `h` chico. Los tests con datos reales de `data/training/` y `data/validated/` se saltan si no existen. El test de cierre (Σ SHAP + media = `y_pred`) corre con el fixture y con datos reales.
 
