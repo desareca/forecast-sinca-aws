@@ -41,11 +41,11 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
 
 ## Tramo 5 — SHAP lineal DMD: cálculo, test y caché
 
-- [ ] 5.1 Crear `dashboard/calc/dmd_shap.py` (design 7): carga de la ventana `test` desde `data/validated/` con `Store` y la media y desviación de `operadores.npz`; matriz `A` y SHAP por grupo serie × retardo, con valor base en el estado 0 (z-score). Verificar primero que `sinca.train.dmd` y `zona_frame` se importan sin el extra `train`; si no, anotarlo y avisar.
-- [ ] 5.2 Test de suma: Σ SHAP + media de la serie = `y_pred` del test (`dmd.predict` sobre las mismas filas, tolerancia ≈ 1e-6), con el fixture y con la campaña real si existe en `data/` (se salta si no).
-- [ ] 5.3 Caché con `st.cache_data` (clave: campaña y `mtime` de `operadores.npz`); medir el tiempo con `data/` real y anotarlo en el traspaso. `make test` en verde.
+- [x] 5.1 Crear `dashboard/calc/dmd_shap.py` (design 7): carga de la ventana `test` desde `data/validated/` con `Store` y la media y desviación de `operadores.npz`; matriz `A` y SHAP por grupo serie × retardo, con valor base en el estado 0 (z-score). Verificar primero que `sinca.train.dmd` y `zona_frame` se importan sin el extra `train`; si no, anotarlo y avisar.
+- [x] 5.2 Test de suma: Σ SHAP + media de la serie = `y_pred` del test (`dmd.predict` sobre las mismas filas, tolerancia ≈ 1e-6), con el fixture y con la campaña real si existe en `data/` (se salta si no).
+- [x] 5.3 Caché con `st.cache_data` (clave: campaña y `mtime` de `operadores.npz`); medir el tiempo con `data/` real y anotarlo en el traspaso. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 5 hecho (5.1-5.3): `calc/dmd_shap.py` (`A = U(U[:6]·ΣK^n/24)^T`, SHAP por serie × retardo 0-5/6-23/24-47/48-71 h, base = media del train) y `models.load_shap` con `st.cache_data` (campaña + `mtime` de `operadores.npz`). Test: Σ SHAP + media = `dmd.predict` (atol 1e-6) con el fixture y las 2 campañas reales. Frío 26-28 s, cacheado 0,005 s; `pytest -q`: 491 passed. Sigue el Tramo 6 (agregados, pestañas y gráficos de importancia).
 
 ## Tramo 6 — Agregados, pestañas y gráficos de importancia
 
@@ -74,4 +74,7 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
 > Traspaso:
 
 ## Notas de implementación
+
+- HALLAZGO: `sinca.train.dmd` se importa sin el extra `train`; `sinca.train.zona_frame` no, porque importa `train.config` y este importa `lgbm` (lightgbm). El dashboard ya usaba `train.config` y la imagen dev instala `train`, así que no bloquea.
+- El SHAP del test da 6966 horas con `h = 72` en las 2 campañas reales (fuera quedan las filas con estado no finito o `t` interpolada).
 
