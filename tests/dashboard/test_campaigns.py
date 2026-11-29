@@ -32,6 +32,17 @@ def _campana(
     return folder
 
 
+def _zona(folder, archivo: str = campaigns.MODOS_FILE) -> None:
+    """Archivo suelto de `zona/` (el fixture no lee su contenido)."""
+    zona = folder / "zona"
+    zona.mkdir()
+    path = zona / archivo
+    if archivo.endswith(".parquet"):
+        pd.DataFrame({"ventana": [], "k": []}).to_parquet(path, index=False)
+    else:
+        path.write_bytes(b"")
+
+
 def _resumen(*estados: str, estado: str | None = None) -> dict:
     doc = {
         "campana": "x",
@@ -151,11 +162,51 @@ def test_fixture_training_lista_el_baseline(datos_sinteticos):
 
     inventario = campaigns.listar(data_dir())
 
-    assert sorted(item.nombre for item in inventario.campanas) == sorted(
-        datos_sinteticos["training"]["baseline"]
+    esperadas = [*datos_sinteticos["training"]["baseline"], datos_sinteticos["training"]["dmd"]]
+    assert sorted(item.nombre for item in inventario.campanas) == sorted(esperadas)
+    assert all(item.estado == campaigns.COMPLETA for item in inventario.campanas)
+
+
+def test_listar_dmd_sin_modos_no_aparece(tmp_path):
+    _campana(tmp_path, "sin-zona", _resumen("SUCCEEDED"))
+
+    assert campaigns.listar_dmd(tmp_path).campanas == ()
+
+
+def test_listar_dmd_con_modos_aparece(tmp_path):
+    _zona(_campana(tmp_path, "con-zona", _resumen("SUCCEEDED")))
+
+    inventario = campaigns.listar_dmd(tmp_path)
+
+    assert [item.nombre for item in inventario.campanas] == ["con-zona"]
+
+
+def test_listar_dmd_descartada_no_aparece(tmp_path):
+    folder = _campana(
+        tmp_path,
+        "descartada",
+        _resumen("SUCCEEDED"),
+        descartes={"campana": {"motivo": "timeout", "fecha": "2026-11-28"}, "runs": {}},
     )
-    assert sorted(item.estado for item in inventario.campanas) == [
-        campaigns.COMPLETA,
-        campaigns.COMPLETA,
-        campaigns.COMPLETA,
-    ]
+    _zona(folder)
+
+    assert campaigns.listar_dmd(tmp_path).campanas == ()
+
+
+def test_listar_dmd_con_operadores(tmp_path):
+    folder = _campana(tmp_path, "con-operadores", _resumen("SUCCEEDED"))
+    _zona(folder, campaigns.OPERADORES_FILE)
+
+    assert campaigns.listar_dmd(tmp_path).campanas == ()
+    assert [
+        item.nombre
+        for item in campaigns.listar_dmd(tmp_path, campaigns.OPERADORES_FILE).campanas
+    ] == ["con-operadores"]
+
+
+def test_fixture_dmd_es_la_campana_dmd(datos_sinteticos):
+    from sinca.dashboard.data import data_dir
+
+    inventario = campaigns.listar_dmd(data_dir())
+
+    assert [item.nombre for item in inventario.campanas] == [datos_sinteticos["training"]["dmd"]]

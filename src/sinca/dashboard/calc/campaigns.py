@@ -21,6 +21,11 @@ TRAINING_DIR = "training"
 METRICAS_FILE = "metricas.parquet"
 RESUMEN_FILE = "resumen.json"
 
+# Artefactos del run multiserie `zona` que necesita la sección DMD.
+ZONA_DIR = "zona"
+MODOS_FILE = "modos.parquet"
+OPERADORES_FILE = "operadores.npz"
+
 COMPLETA = "COMPLETA"
 PARCIAL = "PARCIAL"
 FALLIDA = "FALLIDA"
@@ -126,6 +131,22 @@ def listar(directory: str | Path) -> Inventario:
             )
         )
     return Inventario(tuple(campanas), tuple(avisos))
+
+
+def listar_dmd(directory: str | Path, archivo: str = MODOS_FILE) -> Inventario:
+    """Campañas de `listar` que además traen `zona/<archivo>`.
+
+    Las páginas DMD piden `modos.parquet`; la pestaña DMD de Diagnóstico,
+    `operadores.npz`.
+    """
+    inventario = listar(directory)
+    root = Path(directory) / TRAINING_DIR
+    aptas = tuple(
+        campana
+        for campana in inventario.campanas
+        if (root / campana.nombre / ZONA_DIR / archivo).is_file()
+    )
+    return Inventario(aptas, inventario.avisos)
 
 
 def baseline_existentes(nombres) -> list[str]:

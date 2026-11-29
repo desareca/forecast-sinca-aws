@@ -15,7 +15,7 @@ import pytest
 
 from sinca.ingest.config import STATIONS
 from sinca.ingest.store import Store, write_feriados, write_open_meteo, write_sinca
-from sinca.train import aggregate, config, metrics, partition
+from sinca.train import aggregate, config, metrics, modos as train_modos, partition
 
 TZ = "America/Santiago"
 START = "2024-12-01 00:00"
@@ -234,6 +234,110 @@ def _write_training_campaign(
     return folder
 
 
+# Artefactos del run `zona` para la sección DMD (design 9). Pocas ventanas:
+# tres valid y el test, con `|lambda|` del modo 1 diario 0.90, 0.95, 0.99 y 0.97.
+DMD = "dmd-20260101-0000"
+DMD_VENTANAS = ("2023-01", "2023-02", "2023-03", "test")
+DMD_DIARIO = {"2023-01": 0.90, "2023-02": 0.95, "2023-03": 0.99, "test": 0.97}
+DMD_REPLICAS = (0.88, 0.89, 0.90, 0.92, 0.95)
+DMD_SIN_DIARIO = 6  # una réplica sin modo diario: el bootstrap la omite
+DMD_CONFIG = {"h": 2, "r": 4, "control": "ridge-1e-4"}
+DMD_SLUGS = tuple(config.ALL_SERIES)
+DMD_H = 2
+DMD_R = 4
+
+
+def _lambdas(diario: float | None) -> np.ndarray:
+    """Autovalores del fixture: diario, semidiario, lento e "otras" inestable."""
+    def angulo(periodo: float) -> float:
+        return 2.0 * np.pi / periodo
+
+    valores = [
+        0.93 * np.exp(1j * angulo(12.0)),
+        0.93 * np.exp(-1j * angulo(12.0)),
+        1.01 * np.exp(1j * angulo(8.0)),
+        1.01 * np.exp(-1j * angulo(8.0)),
+        complex(0.98, 0.0),
+    ]
+    if diario is not None:
+        valores += [
+            diario * np.exp(1j * angulo(24.0)),
+            diario * np.exp(-1j * angulo(24.0)),
+        ]
+    return np.array(valores)
+
+
+def _write_modos(zona: Path) -> None:
+    """`modos.parquet` y `modos_temporada.parquet` con el contrato del job."""
+    filas: list[pd.DataFrame] = []
+    temporada: list[pd.DataFrame] = []
+    for ventana in DMD_VENTANAS:
+        lambdas = _lambdas(DMD_DIARIO[ventana])
+        modos = np.ones((len(DMD_SLUGS), len(lambdas)))
+        filas.append(
+            train_modos.mode_rows(ventana, lambdas, modos, DMD_SLUGS, replica=0)
+        )
+        temporada.append(
+            train_modos.season_rows(
+                ventana,
+                lambdas,
+                np.ones((4, len(lambdas))),
+                np.array([True, True, False, False]),
+                replica=0,
+            )
+        )
+    for replica, diario in enumerate(DMD_REPLICAS, start=1):
+        lambdas = _lambdas(diario)
+        filas.append(
+            train_modos.mode_rows(
+                "2023-01", lambdas, np.ones((len(DMD_SLUGS), len(lambdas))), DMD_SLUGS,
+                replica=replica,
+            )
+        )
+    lambdas = _lambdas(None)
+    filas.append(
+        train_modos.mode_rows(
+            "2023-01", lambdas, np.ones((len(DMD_SLUGS), len(lambdas))), DMD_SLUGS,
+            replica=DMD_SIN_DIARIO,
+        )
+    )
+    pd.concat(filas, ignore_index=True).to_parquet(zona / "modos.parquet", index=False)
+    pd.concat(temporada, ignore_index=True).to_parquet(
+        zona / "modos_temporada.parquet", index=False
+    )
+
+
+def _write_operadores(zona: Path) -> None:
+    """`operadores.npz` chico: `K` diagonal (condición 1), base y normalización."""
+    arrays: dict[str, np.ndarray] = {}
+    for ventana in DMD_VENTANAS:
+        arrays[f"{ventana}_K"] = np.diag(np.array([1.0, 0.99, 0.97, 0.95]))
+        arrays[f"{ventana}_U"] = np.linspace(
+            0.01, 0.5, len(DMD_SLUGS) * DMD_H * DMD_R
+        ).reshape(len(DMD_SLUGS) * DMD_H, DMD_R)
+        arrays[f"{ventana}_media"] = np.arange(10.0, 70.0, 10.0)
+        arrays[f"{ventana}_desv"] = np.arange(2.0, 8.0)
+    np.savez(zona / "operadores.npz", **arrays)
+
+
+def _write_zona_files(zona: Path, nombre: str) -> None:
+    """Modos, temporada, configs y operadores del run `zona`."""
+    _write_modos(zona)
+    _write_operadores(zona)
+    (zona / "configs.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "elegida": dict(DMD_CONFIG),
+                "configs": [
+                    {"config": dict(DMD_CONFIG), "puntaje": 20.0, "elegida": True}
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
 def _write_zona_campaign(root: Path, nombre: str) -> Path:
     """Campaña multiserie `zona`: 6 carpetas de serie y `zona/` con lo suyo."""
     folder = root / "training" / nombre
@@ -275,10 +379,7 @@ def _write_zona_campaign(root: Path, nombre: str) -> Path:
         ),
         encoding="utf-8",
     )
-    (zona / "configs.json").write_text(
-        json.dumps({"elegida": {"h": 72, "r": 128, "control": "exacto"}, "configs": []}),
-        encoding="utf-8",
-    )
+    _write_zona_files(zona, nombre)
 
     runs: dict[str, aggregate.RunData] = {}
     for serie in config.ALL_SERIES:
@@ -352,10 +453,13 @@ def _write_training(root: Path) -> dict:
         sin_resumen / "metricas.parquet", index=False
     )
 
+    _write_zona_campaign(root, DMD)
+
     return {
         "baseline": [PERSISTENCIA, LGBM_A, LGBM_B],
         "descartada": DESCARTADA,
         "sin_resumen": SIN_RESUMEN,
+        "dmd": DMD,
     }
 
 
