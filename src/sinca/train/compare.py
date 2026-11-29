@@ -59,6 +59,16 @@ METRICAS_MD: tuple[str, ...] = (
     "sesgo_picos",
 )
 SERIE_LABEL = {aggregate.CAMPANA_SERIES: "promedio"}
+EPISODE_METRICS: tuple[str, ...] = (
+    "tp",
+    "fn",
+    "fp",
+    "tn",
+    "accuracy",
+    "recall",
+    "precision",
+    "f1",
+)
 
 
 class CompareError(RuntimeError):
@@ -477,19 +487,31 @@ def _episode_block(
     campanas: tuple[str, ...],
     base: str,
 ) -> list[str]:
-    headers = ["tramo"] + [f"{name} {metrica}" for name in campanas for metrica in ("recall", "precision")]
+    """Matriz de confusion y metricas de episodios por dia, por campana y tramo."""
+    headers = ["tramo"] + [
+        "tp",
+        "fn",
+        "fp",
+        "tn",
+        "accuracy",
+        "recall",
+        "precision",
+        "f1",
+    ]
     rows: list[tuple[str, list[str]]] = []
-    for tramo in TRAMOS:
-        ventana = aggregate.TOTAL if tramo == "valid" else aggregate.TEST_WINDOW
-        cells: list[str] = []
-        for name in campanas:
-            for metrica in ("recall", "precision"):
-                value, n = index.get(
-                    (name, base, aggregate.ICAP_SERIES, ventana, tramo, metrica),
-                    (float("nan"), 0),
+    for name in campanas:
+        for tramo in TRAMOS:
+            ventana = aggregate.TOTAL if tramo == "valid" else aggregate.TEST_WINDOW
+            cells = [
+                _fmt(
+                    *index.get(
+                        (name, base, aggregate.ICAP_SERIES, ventana, tramo, metrica),
+                        (float("nan"), 0),
+                    )
                 )
-                cells.append(_fmt(value, n))
-        rows.append((tramo, cells))
+                for metrica in EPISODE_METRICS
+            ]
+            rows.append((f"{name} {tramo}", cells))
     return [f"**{base.capitalize()}**", "", *_table(headers, rows), ""]
 
 
@@ -519,7 +541,12 @@ def render(comparison: Comparison) -> str:
     lines.append("")
     for base in BASES:
         lines.extend(_icap_block(index, comparison.campanas, base, "rmse"))
-    lines.append("### episodios por dia")
+    lines.append("### clasificación por día")
+    lines.append("")
+    lines.append(
+        "Matriz de confusión de días con `ICAP_zona > 100`: "
+        "`tp`, `fn`, `fp`, `tn` y `accuracy` cuentan el total de días."
+    )
     lines.append("")
     for base in BASES:
         lines.extend(_episode_block(index, comparison.campanas, base))

@@ -414,6 +414,81 @@ def test_zona_sin_estado_queda_fuera_de_las_comunes(tmp_path):
     assert comparison.comunes == (len(BASE_ROWS) - 1) * len(ALL_SERIES)
 
 
+# --- Clasificacion (Tramo 6) -------------------------------------------------
+def _episode_rows(drop_days=()) -> list[tuple[str, str, str, float, float]]:
+    """10 dias a las 23:00: 3 tp, 1 fn, 2 fp y 4 tn (ICAP > 100 con 200)."""
+    dias = pd.date_range("2026-02-10 23:00", periods=10, freq="D")
+    real = [200.0] * 4 + [10.0] * 6
+    pred = [200.0] * 3 + [10.0, 200.0, 200.0] + [10.0] * 4
+    return [
+        ("test", "test", str(dia), y, p)
+        for dia, y, p in zip(dias, real, pred)
+        if dia.strftime("%Y-%m-%d %H:%M") not in drop_days
+    ]
+
+
+def _episode_frames(drop_days=()) -> dict[str, pd.DataFrame]:
+    frame = _frame(_episode_rows(drop_days))
+    return {serie: frame.copy() for serie in ALL_SERIES}
+
+
+def _clasif(table, serie, tramo, metrica, base=compare.TODAS):
+    ventana = aggregate.TOTAL if tramo == "valid" else aggregate.TEST_WINDOW
+    return _get(table, serie, ventana, tramo, metrica, base=base)
+
+
+def test_icap_clasificacion_en_la_tabla(tmp_path):
+    for nombre in ("cmp-a", "cmp-b"):
+        _write_campaign(tmp_path, nombre, _episode_frames())
+
+    table = compare.build(["cmp-a", "cmp-b"], data_dir=tmp_path, nombre="prueba").tabla
+
+    assert _clasif(table, aggregate.ICAP_SERIES, "test", "tp")["valor"] == 3
+    assert _clasif(table, aggregate.ICAP_SERIES, "test", "fn")["valor"] == 1
+    assert _clasif(table, aggregate.ICAP_SERIES, "test", "fp")["valor"] == 2
+    assert _clasif(table, aggregate.ICAP_SERIES, "test", "tn")["valor"] == 4
+    accuracy = _clasif(table, aggregate.ICAP_SERIES, "test", "accuracy")
+    assert accuracy["valor"] == pytest.approx(0.7) and accuracy["n"] == 10
+    assert _clasif(table, aggregate.ICAP_SERIES, "test", "recall")["valor"] == pytest.approx(0.75)
+    assert _clasif(table, aggregate.ICAP_SERIES, "test", "precision")["valor"] == pytest.approx(0.6)
+    f1 = _clasif(table, aggregate.ICAP_SERIES, "test", "f1")
+    assert f1["valor"] == pytest.approx(2 * 3 / (2 * 3 + 2 + 1), abs=1e-3)
+    assert f1["n"] == 9
+
+
+def test_icap_clasificacion_en_comunes_usa_las_horas_comunes(tmp_path):
+    _write_campaign(tmp_path, "cmp-a", _episode_frames())
+    _write_campaign(tmp_path, "cmp-b", _episode_frames(drop_days=("2026-02-10 23:00",)))
+
+    table = compare.build(["cmp-a", "cmp-b"], data_dir=tmp_path, nombre="prueba").tabla
+
+    # Sin el dia tp, quedan 2 tp, 1 fn, 2 fp y 4 tn.
+    assert _clasif(table, aggregate.ICAP_SERIES, "test", "tp", base=compare.COMUNES)["valor"] == 2
+    assert (
+        _clasif(table, aggregate.ICAP_SERIES, "test", "accuracy", base=compare.COMUNES)["n"] == 9
+    )
+    assert _clasif(table, aggregate.ICAP_SERIES, "test", "tp", base=compare.TODAS)["valor"] == 3
+
+
+def test_md_trae_el_bloque_de_clasificacion_con_5_campanas(tmp_path):
+    campanas = [f"cmp-{index}" for index in range(5)]
+    for nombre in campanas:
+        _write_campaign(tmp_path, nombre, _episode_frames())
+
+    comparison = compare.build(campanas, data_dir=tmp_path, nombre="cinco")
+    markdown = compare.render(comparison)
+
+    assert "### clasificación por día" in markdown
+    header = "| tramo | tp | fn | fp | tn | accuracy | recall | precision | f1 |"
+    assert markdown.count(header) == len(compare.BASES)
+    for base in compare.BASES:
+        block = markdown.split(f"**{base.capitalize()}**")[-1]
+        for nombre in campanas:
+            for tramo in compare.TRAMOS:
+                assert f"| {nombre} {tramo} |" in block
+    assert "| cmp-0 test | 3.00 | 1.00 | 2.00 | 4.00 | 0.70 | 0.75 | 0.60 | 0.67 |" in markdown
+
+
 # --- Distintas series --------------------------------------------------------
 def test_campanas_con_distintas_series_comparan_la_comun(tmp_path):
     _write_campaign(tmp_path, "cmp-seis", _frames())
