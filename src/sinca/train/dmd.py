@@ -18,10 +18,15 @@ observada en las 6 series y el estado completo finito.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
+import pandas as pd
 
-from . import metrics
+from . import metrics, partition
+
+if TYPE_CHECKING:  # sin import en runtime: evita el ciclo config -> dmd -> zona_frame
+    from .zona_frame import Ventana
 
 # Rollout: la prediccion promedia los 24 valores siguientes a `t`.
 STEPS = 24
@@ -191,19 +196,27 @@ def recorte(K: np.ndarray) -> np.ndarray:
 
 
 def operator(factor: Factorizacion, r: int, control: str = "exacto") -> np.ndarray:
-    """Operador reducido `K~` (r x r) de un `r` y control."""
+    """Operador reducido `K~` (r x r) de un `r` y control.
+
+    Es el de la convencion de columnas del design 4: `factorize` guarda
+    `M = U^T X2 V` con los pares por filas, asi que `M` va traspuesta.
+    """
     if control not in RIDGE:
         raise ValueError(f"control desconocido: {control!r}")
     r_ef = reduced_rank(factor, r)
     lam = RIDGE[control]
     d = factor.s[:r_ef] / (factor.s[:r_ef] ** 2 + lam)
-    K = factor.M[:r_ef, :r_ef] * d
+    K = factor.M[:r_ef, :r_ef].T * d
     return recorte(K) if control == "recorte" else K
 
 
 def basis(factor: Factorizacion, r: int) -> np.ndarray:
-    """Base reducida `U_r` (dim x r) que corresponde a `operator(factor, r, ...)`."""
-    return factor.U[:, : reduced_rank(factor, r)]
+    """Base reducida `V_r` (dim x r) de los estados de `operator(factor, r, ...)`.
+
+    Los pares van como filas en `factorize`, asi que el subespacio de estados lo
+    genera `V` (dim x r), no `U` (pares x r).
+    """
+    return factor.Vt.T[:, : reduced_rank(factor, r)]
 
 
 # --- Rollout (design 4, D28) -------------------------------------------------
@@ -258,3 +271,186 @@ def predict(
     out = z * desv + media
     out[~state_mask(states, observado)] = np.nan
     return out
+
+
+# --- Busqueda y seleccion (design 5) -----------------------------------------
+def configs() -> list[dict]:
+    """Las 48 configuraciones en orden fijo: `h`, `r`, control."""
+    return [
+        {"h": h, "r": r, "control": control}
+        for h in DELAYS
+        for r in RANKS
+        for control in CONTROLS
+    ]
+
+
+CONFIGS: list[dict] = configs()
+
+
+def train_pairs(ventana: "Ventana", h: int, pesos: bool = False) -> Pares:
+    """Pares de ajuste del `train` de la ventana: `t+1` no pasa su fin (corte)."""
+    ini, fin = ventana.tramos["train"]
+    return pairs_in(ventana.z, ventana.raw, h, ini, fin, ventana.umbrales, pesos=pesos)
+
+
+def fit_ventana(ventana: "Ventana", h: int, pesos: bool = False) -> Factorizacion | None:
+    """SVD y `M` de una ventana y `h`; `None` si el train no tiene pares."""
+    pares = train_pairs(ventana, h, pesos=pesos)
+    if not len(pares):
+        return None
+    return factorize(pares.x0, pares.x1, pares.w if pesos else None)
+
+
+def predict_range(
+    ventana: "Ventana",
+    K: np.ndarray,
+    U: np.ndarray,
+    h: int,
+    ini: int,
+    fin: int,
+) -> np.ndarray:
+    """Prediccion `(horas, series)` de las posiciones `[ini, fin]` de la grilla.
+
+    Las posiciones sin estado completo (antes de `h-1`) quedan en NaN, igual
+    que las que no cumplen la regla estricta de `t` observada.
+    """
+    n = fin - ini + 1
+    out = np.full((max(n, 0), len(ventana.media)), np.nan)
+    if n <= 0:
+        return out
+    lo = max(ini, h - 1)
+    if lo > fin:
+        return out
+    estados = states_in(ventana.z, h, lo, fin)
+    pred = predict(
+        K, U, estados, ventana.observado[lo : fin + 1], ventana.media, ventana.desv
+    )
+    out[lo - ini :] = pred
+    return out
+
+
+def score_valid(
+    ventana: "Ventana", factor: Factorizacion, config: dict
+) -> list[float]:
+    """`rmse_pond` por serie en el tramo `valid`; NaN si la celda no tiene filas."""
+    ini, fin = ventana.tramos["valid"]
+    K = operator(factor, config["r"], config["control"])
+    U = basis(factor, config["r"])
+    pred = predict_range(ventana, K, U, config["h"], ini, fin)
+    target = ventana.target[ini : fin + 1]
+    return [
+        metrics.rmse_pond(target[:, i], pred[:, i], ventana.umbrales[i])
+        for i in range(target.shape[1])
+    ]
+
+
+def select_config(
+    ventanas: list["Ventana"],
+    configs: list[dict] | None = None,
+    pesos: bool = False,
+) -> tuple[dict, list[dict]]:
+    """Configuracion de menor media de `rmse_pond` en las `valid`, y el detalle.
+
+    El puntaje junta las celdas (serie, ventana) con filas evaluadas; una celda
+    sin filas no entra. Una sola configuracion para las 6 series; empate: la
+    primera en el orden `h`, `r`, control.
+    """
+    configs = list(CONFIGS if configs is None else configs)
+    valores: list[list[float]] = [[] for _ in configs]
+    for ventana in ventanas:
+        factores = {
+            h: fit_ventana(ventana, h, pesos=pesos) for h in {c["h"] for c in configs}
+        }
+        for i, config in enumerate(configs):
+            factor = factores[config["h"]]
+            if factor is None:
+                continue
+            for valor in score_valid(ventana, factor, config):
+                if not np.isnan(valor):
+                    valores[i].append(float(valor))
+
+    rows: list[dict] = [
+        {
+            "config": dict(config),
+            "puntaje": float(np.mean(vals)) if vals else None,
+            "celdas": len(vals),
+            "elegida": False,
+        }
+        for config, vals in zip(configs, valores)
+    ]
+    elegida: dict | None = None
+    for row in rows:
+        if row["puntaje"] is None:
+            continue
+        if elegida is None or row["puntaje"] < elegida["puntaje"]:
+            elegida = row
+    if elegida is None:
+        raise ValueError("ninguna configuracion tiene filas evaluables en valid")
+    elegida["elegida"] = True
+    return dict(elegida["config"]), rows
+
+
+# --- Repaso y modelo (design 5 y 6) ------------------------------------------
+def repass(
+    ventanas: list["Ventana"], config: dict, pesos: bool = False
+) -> dict[tuple[str, str], np.ndarray]:
+    """Predicciones de cada ventana con la configuracion elegida.
+
+    Predice `train` y el tramo de validacion de la ventana (`valid` o `test`);
+    `ref` lo recorta el runner del bloque `test`.
+    """
+    out: dict[tuple[str, str], np.ndarray] = {}
+    for ventana in ventanas:
+        tramos = [
+            (tramo, rango)
+            for tramo, rango in ventana.tramos.items()
+            if tramo != "ref"
+        ]
+        factor = fit_ventana(ventana, config["h"], pesos=pesos)
+        K = operator(factor, config["r"], config["control"]) if factor else None
+        U = basis(factor, config["r"]) if factor else None
+        for tramo, (ini, fin) in tramos:
+            if factor is None:
+                out[(ventana.nombre, tramo)] = np.full(
+                    (fin - ini + 1, len(ventana.media)), np.nan
+                )
+                continue
+            out[(ventana.nombre, tramo)] = predict_range(
+                ventana, K, U, config["h"], ini, fin
+            )
+    return out
+
+
+def model(
+    frame, params: dict
+) -> tuple[dict[str, dict[tuple[str, str], pd.Series]], dict]:
+    """Run multiserie `zona`: busqueda, repaso y predicciones por serie.
+
+    Importa `zona_frame` dentro de la funcion: `config` importa este modulo y
+    `zona_frame` importa `config`.
+    """
+    from .zona_frame import ventana_data
+
+    nombres = [*partition.windows(), partition.TEST_WINDOW]
+    ventanas = [ventana_data(frame, nombre) for nombre in nombres]
+    pesos = bool(params.get("pesos", False))
+
+    # La busqueda elige una sola configuracion con las 36 ventanas `valid`.
+    elegida, rows = select_config(ventanas[:-1], pesos=pesos)
+    arrays = repass(ventanas, elegida, pesos=pesos)
+
+    predicciones: dict[str, dict[tuple[str, str], pd.Series]] = {
+        slug: {} for slug in frame.slugs
+    }
+    for ventana in ventanas:
+        for tramo in [t for t in ventana.tramos if t != "ref"]:
+            ini, fin = ventana.tramos[tramo]
+            index = ventana.index[ini : fin + 1]
+            valores = arrays[(ventana.nombre, tramo)]
+            for i, slug in enumerate(frame.slugs):
+                predicciones[slug][(ventana.nombre, tramo)] = pd.Series(
+                    valores[:, i], index=index, name="y_pred"
+                )
+
+    diagnostic = {"configs": rows, "elegida": elegida, "pesos": pesos}
+    return predicciones, diagnostic

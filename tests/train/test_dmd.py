@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sinca.train import dmd, zona_frame
+from sinca.train import config, dmd, partition, zona_frame
 
 TZ = "America/Santiago"
 UMBRAL6 = np.array([50.0, 150.0, 50.0, 150.0, 50.0, 150.0])
@@ -221,3 +221,116 @@ def test_control_desconocido_falla():
 
     with pytest.raises(ValueError, match="control"):
         dmd.operator(factor, 2, "inventado")
+
+
+def test_el_rollout_reproduce_el_sistema_lineal_sintetico():
+    """La base reducida es la de los estados: el rollout predice el sistema."""
+    x = _sistema(n=400)
+    n = len(x)
+    ventana = zona_frame.Ventana(
+        nombre="lineal",
+        index=pd.date_range(pd.Timestamp("2025-01-01", tz=TZ), periods=n, freq="h"),
+        z=x,
+        raw=x,
+        observado=np.ones((n, 2), dtype=bool),
+        target=x,
+        media=np.zeros(2),
+        desv=np.ones(2),
+        umbrales=np.array([50.0, 150.0]),
+        tramos={"train": (0, 299), "valid": (300, n - 1)},
+    )
+    factor = dmd.fit_ventana(ventana, h=1)
+    K = dmd.operator(factor, 2)
+    U = dmd.basis(factor, 2)
+
+    pred = dmd.predict_range(ventana, K, U, 1, 300, n - 25)
+    esperado = np.array(
+        [x[t + 1 : t + 25].mean(axis=0) for t in range(300, n - 24)]
+    )
+    assert np.allclose(pred, esperado, atol=1e-6)
+
+
+# --- Busqueda y seleccion (3.1) -----------------------------------------------
+def _ventana(n: int = 400, sin_target: int | None = None) -> zona_frame.Ventana:
+    """Ventana sintetica: train posiciones 0..200 y valid 201..n-1."""
+    index = pd.date_range(pd.Timestamp("2025-01-01", tz=TZ), periods=n, freq="h")
+    horas = np.arange(n, dtype=float)
+    raw = np.column_stack(
+        [10.0 + 3.0 * np.sin(2 * np.pi * horas / 24.0 + i) + i for i in range(6)]
+    )
+    media = raw[:201].mean(axis=0)
+    desv = raw[:201].std(axis=0)
+    target = 0.9 * raw + 1.0
+    if sin_target is not None:
+        target[201:, sin_target] = np.nan
+    return zona_frame.Ventana(
+        nombre="sintetica",
+        index=index,
+        z=(raw - media) / desv,
+        raw=raw,
+        observado=np.ones((n, 6), dtype=bool),
+        target=target,
+        media=media,
+        desv=desv,
+        umbrales=UMBRAL6,
+        tramos={"train": (0, 200), "valid": (201, n - 1)},
+    )
+
+
+def test_las_48_configuraciones_en_orden_fijo():
+    configs = dmd.configs()
+
+    assert len(configs) == 48
+    assert configs[0] == {"h": 24, "r": 16, "control": "exacto"}
+    assert configs[1] == {"h": 24, "r": 16, "control": "recorte"}
+    assert configs[-1] == {"h": 72, "r": 128, "control": "ridge-1e-2"}
+
+
+def test_la_elegida_tiene_el_menor_puntaje_y_es_una_sola():
+    elegida, rows = dmd.select_config([_ventana()])
+
+    assert [row["config"] for row in rows] == dmd.configs()
+    assert sum(row["elegida"] for row in rows) == 1
+    elegida_row = next(row for row in rows if row["elegida"])
+    assert elegida_row["config"] == elegida
+    assert elegida_row["puntaje"] == min(row["puntaje"] for row in rows)
+    # Una configuracion para las 6 series: el puntaje junta sus 6 celdas.
+    assert all(row["celdas"] == 6 for row in rows)
+
+
+def test_una_celda_sin_filas_no_entra_en_la_media():
+    ventanas = [_ventana(), _ventana(sin_target=5)]
+
+    elegida, rows = dmd.select_config(ventanas)
+
+    assert all(row["celdas"] == 11 for row in rows)
+    valores: list[float] = []
+    for ventana in ventanas:
+        factor = dmd.fit_ventana(ventana, elegida["h"])
+        valores.extend(v for v in dmd.score_valid(ventana, factor, elegida) if not np.isnan(v))
+    assert len(valores) == 11
+    elegida_row = next(row for row in rows if row["elegida"])
+    assert np.isclose(elegida_row["puntaje"], float(np.mean(valores)))
+
+
+# --- Modelo del test (3.2) ----------------------------------------------------
+def _frame_largo() -> zona_frame.ZonaFrame:
+    """Frame de las 6 series del ajuste del test hasta el ultimo dia de datos."""
+    index = pd.date_range("2024-01-01", "2026-11-22 23:00", freq="h", tz=TZ)
+    horas = np.arange(len(index), dtype=float)
+    values = {
+        slug: pd.Series(20.0 + 5.0 * np.sin(2 * np.pi * horas / 24.0 + i), index=index)
+        for i, slug in enumerate(config.ALL_SERIES)
+    }
+    return zona_frame.build(values, dict(values))
+
+
+def test_el_modelo_del_test_no_usa_pares_despues_del_corte():
+    ventana = zona_frame.ventana_data(_frame_largo(), partition.TEST_WINDOW)
+    corte = ventana.tramos["train"][1]
+
+    for h in dmd.DELAYS:
+        pares = dmd.train_pairs(ventana, h)
+        assert len(pares) > 0
+        assert pares.pos.max() == corte
+        assert ventana.index[corte] == partition.window_ranges(partition.TEST_WINDOW)["train"][1]

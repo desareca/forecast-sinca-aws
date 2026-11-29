@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from ..ingest.store import Store
-from . import config, data, partition
+from . import config, data, metrics, partition
 
 # Un hueco interno de hasta estas horas se interpola; uno mayor queda entero.
 MAX_GAP_HOURS = 4
@@ -165,3 +165,56 @@ def standardize(
 ) -> pd.DataFrame:
     """Z-score de la grilla completa con la media y la desviacion de una ventana."""
     return (values - media) / desv
+
+
+# --- Ventana normalizada (design 3 y 5) --------------------------------------
+@dataclass
+class Ventana:
+    """Grilla normalizada de una ventana con las posiciones de sus tramos.
+
+    `z` y `raw` cubren la grilla completa (horas, series); `tramos` da `(ini,
+    fin)` inclusivos en posiciones de la grilla; `observado` y `target` van
+    completos. La usa la busqueda del DMD.
+    """
+
+    nombre: str
+    index: pd.DatetimeIndex
+    z: np.ndarray
+    raw: np.ndarray
+    observado: np.ndarray
+    target: np.ndarray
+    media: np.ndarray
+    desv: np.ndarray
+    umbrales: np.ndarray
+    tramos: dict[str, tuple[int, int]]
+
+
+def ventana_data(frame: ZonaFrame, ventana: str) -> Ventana:
+    """Ventana normalizada con su `train` y las posiciones de cada tramo.
+
+    Un rango se recorta a la grilla: `build_features` quita las filas sin
+    target (las ultimas 24 h) y el primer dato puede empezar despues del borde
+    de la ventana.
+    """
+    media, desv = window_stats(frame, ventana)
+    umbrales = np.array(
+        [metrics.icap_threshold(config.SERIES[slug][1]) for slug in frame.slugs]
+    )
+    index = frame.index
+    tramos: dict[str, tuple[int, int]] = {}
+    for tramo, (ini, fin) in partition.window_ranges(ventana).items():
+        ini_pos = max(int(index.searchsorted(ini, side="left")), 0)
+        fin_pos = min(int(index.searchsorted(fin, side="right")), len(index)) - 1
+        tramos[tramo] = (ini_pos, fin_pos)
+    return Ventana(
+        nombre=ventana,
+        index=frame.index,
+        z=standardize(frame.values, media, desv).to_numpy(dtype=float),
+        raw=frame.values.to_numpy(dtype=float),
+        observado=frame.observado.to_numpy(dtype=bool),
+        target=frame.targets.to_numpy(dtype=float),
+        media=media.to_numpy(dtype=float),
+        desv=desv.to_numpy(dtype=float),
+        umbrales=umbrales,
+        tramos=tramos,
+    )
