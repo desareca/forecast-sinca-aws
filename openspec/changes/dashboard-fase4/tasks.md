@@ -1,0 +1,76 @@
+Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (tramo 7). Reglas en `AGENTS.md` ("Changes exploratorios"). Tag al cerrar: `010-dashboard-fase4`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test`. Solo lectura de `data/training/` y `data/validated/`; todo es local. Decisiones D33–D36 en `decisions.md`; detalle en `design.md`.
+
+## Tramo 1 — Cálculo de modos y tests
+
+- [ ] 1.1 Campañas aptas: agregar `listar_fase4` a `dashboard/calc/campaigns.py` (las de `listar` con `zona/modos.parquet`; la pestaña DMD usa `zona/operadores.npz`). Fixture sintético de `zona/` en `tests/dashboard/conftest.py` (design 9): `modos.parquet` con pocas ventanas y una con réplicas, `modos_temporada.parquet`, `configs.json` y `operadores.npz` chico. Tests: campaña sin `modos.parquet` no aparece; descartada tampoco.
+- [ ] 1.2 Crear `dashboard/calc/modes.py` (design 3): banda por período (diario 22–26, semidiario 11–13, lento > 72 h o λ real, resto "otras"), marca `|λ| > 1` y modo k de la banda por `|λ|` descendente. Tests en los bordes (21.9, 22, 26, 26.1, 11, 13, 72.1, λ real) y orden 0.90 / 0.99 / 0.95.
+- [ ] 1.3 En `modes.py`: p5–p95 del bootstrap del modo elegido (misma regla por réplica, omite réplicas sin ese modo, devuelve `n`). Tests con réplicas conocidas y una réplica sin el modo.
+- [ ] 1.4 En `modes.py`: GEC/resto del modo elegido y reparto de energía por banda en % (solo Im ≥ 0; suma 100 % por ventana). Tests con energías conocidas.
+- [ ] 1.5 En `modes.py`: número de condición de `W` desde `operadores.npz` (`eig(K)` alineada con `modos.ordered_indices`). Test: `K` con autovectores ortogonales da 1. Cargas con `st.cache_data` en `dashboard/models.py` (clave: campaña y `mtime`).
+- [ ] 1.6 Crear `dashboard/calc/fase4_summary.py` (design 6): una columna por campaña (configuración elegida, modo 1 diario, nº de modos diarios, nº con `|λ| > 1`, condición, GEC/resto). Test con el fixture. `make test` en verde.
+
+> Traspaso:
+
+## Tramo 2 — Sección, filtros y Resumen
+
+- [ ] 2.1 Crear el paquete `pages/fase4/` con `resumen`, `espectro`, `estabilidad` y `energia` como esqueleto (`TITLE`, `RANGO = "completo"` y `render()` que llama a `fase4_sidebar()` y muestra el título). Registrarlas (reemplazan `fase4`) y actualizar el test del registro. El smoke las recorre con el fixture.
+- [ ] 2.2 Agregar a `filters.py` `fase4_sidebar()` (design 8): selectbox de campaña, **banda** (diario, semidiario, lento) y modo de la banda (defecto 1), familia y semilla solo si hay más de un valor, con claves fijas. Espectro agrega el filtro de **ventana** (las 37). Sin campañas aptas: `st.info`.
+- [ ] 2.3 Página Resumen: tabla con las campañas aptas en columnas (`fase4_summary`).
+- [ ] 2.4 Tests: el selector solo ofrece campañas con `zona/modos.parquet`; familia y semilla aparecen solo con más de un valor; smoke de las 4 páginas. `make test` en verde.
+
+> Traspaso:
+
+## Tramo 3 — Espectro y Estabilidad
+
+- [ ] 3.1 Página Espectro: λ de la ventana elegida en el plano complejo, círculo unitario, color por banda y `|λ| > 1` marcado. Datos desde `calc/modes.py`.
+- [ ] 3.2 En Espectro: λ de las réplicas del bootstrap en gris, solo en `2023-01`, `2025-01` y `test`.
+- [ ] 3.3 Página Estabilidad: `|λ|` y período del modo elegido por ventana (línea sobre las 36 ventanas valid y el test), con banda GEC como en Ventanas de Modelos.
+- [ ] 3.4 En Estabilidad: p5–p95 del bootstrap en `2023-01`, `2025-01` y `test`, con el n usado. Tests de los cálculos nuevos y smoke. `make test` en verde.
+
+> Traspaso:
+
+## Tramo 4 — Energía y método
+
+- [ ] 4.1 Página Energía y método: GEC y resto del modo elegido por ventana.
+- [ ] 4.2 Condición de la matriz de modos por ventana (escala log).
+- [ ] 4.3 Reparto de energía por banda (%), barras apiladas por ventana.
+- [ ] 4.4 Smoke de la página con el fixture y con `data/training/` real (se salta si no existe). `make test` en verde.
+
+> Traspaso:
+
+## Tramo 5 — SHAP lineal DMD: cálculo, test y caché
+
+- [ ] 5.1 Crear `dashboard/calc/dmd_shap.py` (design 7): carga de la ventana `test` desde `data/validated/` con `Store` y la media y desviación de `operadores.npz`; matriz `A` y SHAP por grupo serie × retardo, con valor base en el estado 0 (z-score). Verificar primero que `sinca.train.dmd` y `zona_frame` se importan sin el extra `train`; si no, anotarlo y avisar.
+- [ ] 5.2 Test de suma: Σ SHAP + media de la serie = `y_pred` del test (`dmd.predict` sobre las mismas filas, tolerancia ≈ 1e-6), con el fixture y con la campaña real si existe en `data/` (se salta si no).
+- [ ] 5.3 Caché con `st.cache_data` (clave: campaña y `mtime` de `operadores.npz`); medir el tiempo con `data/` real y anotarlo en el traspaso. `make test` en verde.
+
+> Traspaso:
+
+## Tramo 6 — Agregados, pestañas y gráficos de importancia
+
+- [ ] 6.1 En `dmd_shap.py`: agregados por salida × grupo (% por salida y µg/m³), por serie de entrada (suma de retardos), por retardo (0–5, 6–23, 24–47, 48–71 h) y tabla propia vs otras 5. Tests: el % suma 100 por salida y hay 4 grupos con `h = 72`.
+- [ ] 6.2 Pestañas LightGBM/DMD en `pages/modelos/diagnostico.py`: el contenido actual pasa sin cambios a LightGBM; DMD lista solo campañas con `zona/operadores.npz` y avisa si no hay. Test de regresión: LightGBM sigue igual con el fixture.
+- [ ] 6.3 Gráficos de DMD: heatmap salida × entrada (%), barras por retardo, tabla propia vs otras 5 y nota de una línea con las diferencias frente a LightGBM (SHAP exacto por grupo serie × retardo, sobre el test; LightGBM: ganancia por variable, por serie). Smoke con el fixture. `make test` en verde.
+
+> Traspaso:
+
+## Iteraciones
+
+> Reglas en `AGENTS.md` ("Changes exploratorios"). El operador agrega ítems abajo con el formato `- [ ] I<n> [<página o módulo>] <qué>`; el implementador toma 1 a 3 por sesión, en orden, un commit por ítem y `make test` en verde. Una página nueva, una fuente de datos o una dependencia nueva pasa por el arquitecto. Tras unos 4 ítems hechos, el implementador pregunta si seguir o cerrar. Las iteraciones no cambian el criterio de cierre.
+
+- [ ] I1 [espectro] Forma de los modos por serie: mostrar el peso por serie del modo elegido (`peso_<slug>` de `modos.parquet`, ya calculado; no se recalcula Φ).
+
+## Tramo 7 — Cierre
+
+- [ ] 7.1 Correr las 4 páginas y la pestaña DMD con las 2 campañas DMD reales (`dmd-sin-pesos-20261129-0125` y `dmd-con-pesos-20261129-0127`, runner del smoke con `SINCA_DATA_DIR=data`) y anotar tiempos y errores.
+- [ ] 7.2 [OPERADOR] Levantar el dashboard, recorrer Fase 4 y la pestaña DMD y agregar a `## Iteraciones` los ítems que quiera:
+  ```powershell
+  docker compose up dashboard   # http://localhost:8501
+  ```
+- [ ] 7.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) las 4 páginas y la pestaña DMD cargan las 2 campañas sin error; (2) Σ SHAP + media = `y_pred` del test (con datos reales); (3) `make test` en verde.
+- [ ] 7.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva los `HALLAZGO:` nuevos a `decisions.md`, actualiza `README.md` y el spec, y el implementador corre `/opsx-archive` y crea el tag `010-dashboard-fase4`.
+
+> Traspaso:
+
+## Notas de implementación
+
