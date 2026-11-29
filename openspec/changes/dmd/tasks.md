@@ -21,13 +21,13 @@
 
 ## Tramo 3 - Búsqueda, selección y salidas; train-smoke
 
-- [ ] 3.1 `dmd.py` (design 5): las 48 configuraciones en orden fijo sobre las 36 `valid`, `rmse_pond` por serie con `metrics.evaluate`, puntaje = media de las celdas con filas, una sola elegida. Tests con datos sintéticos: la elegida tiene el menor puntaje de las 48 y es la misma para las 6 series; una celda sin filas no entra en la media.
-- [ ] 3.2 `dmd.py`: repaso de las 36 ventanas (`train` y `valid`) y modelo del test con 2024-2025, sin pares posteriores a 2025-12-31 00:00 (corte de 24 h); predicciones por serie y `(ventana, tramo)`. Tests: el modelo del test no usa pares posteriores al corte.
-- [ ] 3.3 `zona.py` y `config.ZONE_MODELS` (design 6 y 8): registrar `dmd`, despachar el run `zona` desde `runner.py` y `sagemaker.py`, y escribir las 6 carpetas `<slug>/` (`params.json`, `metrics.json`, `predictions.parquet`) y `zona/params.json` con `configs.json`. Test de integración sintético (espacio reducido) con 6 series: salida completa, 6 métricas en 36 ventanas, `test` y `ref`, mismo formato que LightGBM.
-- [ ] 3.4 `train-smoke` del DMD: correr `zona` en el contenedor dev sobre `data/` con `n_boot = 0` y salida local; anotar en el traspaso el tiempo por fase (SVD por `h`, búsqueda, repaso, un ajuste de bootstrap), la configuración elegida y el tiempo total del smoke (sin bootstrap).
-- [ ] 3.5 Correr `make test`.
+- [x] 3.1 `dmd.py` (design 5): las 48 configuraciones en orden fijo sobre las 36 `valid`, `rmse_pond` por serie con `metrics.evaluate`, puntaje = media de las celdas con filas, una sola elegida. Tests con datos sintéticos: la elegida tiene el menor puntaje de las 48 y es la misma para las 6 series; una celda sin filas no entra en la media.
+- [x] 3.2 `dmd.py`: repaso de las 36 ventanas (`train` y `valid`) y modelo del test con 2024-2025, sin pares posteriores a 2025-12-31 00:00 (corte de 24 h); predicciones por serie y `(ventana, tramo)`. Tests: el modelo del test no usa pares posteriores al corte.
+- [x] 3.3 `zona.py` y `config.ZONE_MODELS` (design 6 y 8): registrar `dmd`, despachar el run `zona` desde `runner.py` y `sagemaker.py`, y escribir las 6 carpetas `<slug>/` (`params.json`, `metrics.json`, `predictions.parquet`) y `zona/params.json` con `configs.json`. Test de integración sintético (espacio reducido) con 6 series: salida completa, 6 métricas en 36 ventanas, `test` y `ref`, mismo formato que LightGBM.
+- [x] 3.4 `train-smoke` del DMD: correr `zona` en el contenedor dev sobre `data/` con `n_boot = 0` y salida local; anotar en el traspaso el tiempo por fase (SVD por `h`, búsqueda, repaso, un ajuste de bootstrap), la configuración elegida y el tiempo total del smoke (sin bootstrap).
+- [x] 3.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 3 cerrado: búsqueda de las 48 configuraciones con elección única (e7ce327), repaso y modelo del test, y run `zona` que escribe las 6 carpetas y `zona/` (4016409). Smoke sobre `data/`: 109.9 s en total (carga 24 s, SVD 24/48/72 h 4.6/11.7/25.1 s, búsqueda 54.5 s, repaso 22.1 s); elegida `h=72 r=128 ridge-1e-2`, en el borde del espacio (HALLAZGO). Sigue el Tramo 4 (modos, peso por temporada y bootstrap); el smoke no midió bootstrap porque aún no existe (`n_boot=0`). Tests: 399 passed (`docker compose run --rm dev pytest -q`).
 
 ## Tramo 4 - Modos, peso por temporada y bootstrap
 
@@ -109,3 +109,9 @@
 - Params del DMD sin especificar: defaults `pesos` false, `seed` 0, `n_boot` 100, `boot_seed` 0.
 - El run `zona` devuelve una config sin `serie`/`estacion`/`pollutant` (el despacho por serie es del Tramo 3).
 - `make test` no existe en el host: se usa `docker compose run --rm dev pytest -q`.
+- Corregido del Tramo 2: `basis` devolvía `U` (espacio de los pares) y no `V` (estados), y `operator` iba traspuesto. Con datos reales la búsqueda fallaba por dimensiones y la predicción no reproducía el sistema. Ahora `operator` es el de la convención de columnas del design 4 y una regresión sobre un sistema lineal sintético exige el rollout exacto.
+- Los tramos de una ventana se recortan a la grilla (`searchsorted`): `build_features` quita las últimas 24 h del target y el primer dato puede empezar después del borde.
+- `sagemaker` no cambió: el despacho del run `zona` está en `runner.run` y el job lo usa tal cual.
+- `zona/configs.json` es `{"elegida": {...}, "configs": [{config, puntaje, celdas, elegida}]}`. `zona/` trae por ahora `params.json` y `configs.json`; los modos y `operadores.npz` llegan en el Tramo 4.
+- HALLAZGO: en `data/` el control de la búsqueda no mueve el puntaje (`recorte` = `exacto`, ningún |λ| > 1; `ridge-1e-2` difiere recién en la 4ª–6ª decimal), así que la elección depende solo de `h` y `r`. La elegida cae en el borde (`h=72`, `r=128`, `ridge-1e-2`); según design 5 el espacio no se amplía.
+- El smoke escribió `data/training/smoke-zona/` (gitignored) con 450 filas de métricas por serie y 25,4–25,8 mil predicciones.
