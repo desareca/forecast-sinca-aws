@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from sinca.train import modos
@@ -85,3 +86,51 @@ def test_modos_vacios_tienen_las_columnas_del_contrato():
         *(f"peso_{slug}" for slug in SLUGS),
     ]
     assert list(modos.empty_season_rows().columns) == list(modos.SEASON_COLUMNS)
+
+
+# --- Peso por temporada (4.2) ---------------------------------------------------
+def test_amplitud_dos_en_gec_y_uno_fuera_da_energias_cuatro_y_uno():
+    gec = np.array([True, False, True, False], dtype=bool)
+    amplitudes = np.array([[2.0], [1.0], [2.0], [1.0]], dtype=complex)
+
+    fila = modos.season_rows("2023-01", [0.8], amplitudes, gec)
+
+    assert np.isclose(fila.loc[0, "energia_gec"], 4.0)
+    assert np.isclose(fila.loc[0, "energia_resto"], 1.0)
+
+
+def test_gec_va_del_primero_de_abril_al_quince_de_septiembre():
+    index = pd.DatetimeIndex(
+        [
+            "2025-03-31 23:00",
+            "2025-04-01 00:00",
+            "2025-09-15 23:00",
+            "2025-09-16 00:00",
+        ],
+        tz="America/Santiago",
+    )
+
+    assert modos.gec_flags(index).tolist() == [False, True, True, False]
+
+
+def test_energia_sin_horas_en_el_grupo_queda_en_nan():
+    gec = np.ones(3, dtype=bool)
+    amplitudes = np.ones((3, 1), dtype=complex)
+
+    fila = modos.season_rows("2023-01", [0.8], amplitudes, gec)
+
+    assert np.isclose(fila.loc[0, "energia_gec"], 1.0)
+    assert np.isnan(fila.loc[0, "energia_resto"])
+
+
+def test_la_energia_respeta_el_orden_de_los_modos():
+    lambdas = np.array([0.5, 0.9])
+    amplitudes = np.array([[1.0, 2.0], [1.0, 2.0]], dtype=complex)
+    gec = np.array([True, False], dtype=bool)
+
+    fila = modos.season_rows("2023-01", lambdas, amplitudes, gec)
+
+    # Orden: 0.9 primero, asi que su energia (4) va en k = 0.
+    assert fila["k"].tolist() == [0, 1]
+    assert np.allclose(fila["energia_gec"].to_numpy(), [4.0, 1.0])
+    assert np.allclose(fila["energia_resto"].to_numpy(), [4.0, 1.0])
