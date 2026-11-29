@@ -71,6 +71,13 @@ def de_ventana(frame: pd.DataFrame, ventana: str, replica: int = 0) -> pd.DataFr
     return frame[filtro].reset_index(drop=True)
 
 
+def ventanas(frame: pd.DataFrame) -> list[str]:
+    """Ventanas presentes, en el orden de la partición (valid y después test)."""
+    presentes = {str(name) for name in pd.unique(frame["ventana"])}
+    orden = [*partition.windows(), partition.TEST_WINDOW]
+    return [name for name in orden if name in presentes]
+
+
 # Ventanas con réplicas del bootstrap (design 3, D31).
 BOOTSTRAP_VENTANAS: tuple[str, ...] = (
     "2023-01",
@@ -213,3 +220,25 @@ def bootstrap(
         if not pd.isna(fila["periodo_h"]):
             periodos.append(float(fila["periodo_h"]))
     return Bootstrap(_intervalo(modulos), _intervalo(periodos), len(modulos))
+
+
+ESTABILIDAD_COLUMNS: tuple[str, ...] = ("ventana", "modulo", "periodo")
+
+
+def estabilidad(
+    frame: pd.DataFrame, nombre: str, posicion: int = 1
+) -> pd.DataFrame:
+    """Modo elegido por ventana: |lambda| y período (una fila por ventana)."""
+    nan = float("nan")
+    filas: list[dict] = []
+    for ventana in ventanas(frame):
+        base = frame[frame["ventana"] == ventana]
+        fila = modo_banda(base[base["replica"] == 0], nombre, posicion)
+        filas.append(
+            {
+                "ventana": ventana,
+                "modulo": nan if fila is None else float(fila["modulo"]),
+                "periodo": nan if fila is None else float(fila["periodo_h"]),
+            }
+        )
+    return pd.DataFrame(filas, columns=list(ESTABILIDAD_COLUMNS))

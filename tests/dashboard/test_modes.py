@@ -219,3 +219,35 @@ def test_replicas_solo_en_ventanas_de_bootstrap():
     assert len(modes.replicas(frame, "2023-01")) == 2
     otra = frame.assign(ventana="2023-02")
     assert modes.replicas(otra, "2023-02").empty
+
+
+def test_ventanas_en_orden_de_particion():
+    frame = pd.DataFrame({"ventana": ["test", "2023-02", "2023-01"]})
+
+    assert modes.ventanas(frame) == ["2023-01", "2023-02", "test"]
+
+
+def test_estabilidad_por_ventana():
+    enero = _con_replicas([0.99])
+    febrero = _con_replicas([0.95]).assign(ventana="2023-02")
+    semi = _lambda(12.0)
+    marzo = pd.DataFrame(
+        {
+            "ventana": ["2023-03"],
+            "replica": [0],
+            "k": [0],
+            "lambda_re": [semi.real],
+            "lambda_im": [semi.imag],
+            "modulo": [abs(semi)],
+            "periodo_h": [12.0],
+        }
+    )
+    frame = pd.concat([enero, febrero, marzo], ignore_index=True)
+
+    out = modes.estabilidad(frame, modes.DIARIO)
+
+    assert out["ventana"].tolist() == ["2023-01", "2023-02", "2023-03"]
+    assert out["modulo"].iloc[0] == pytest.approx(0.99)
+    assert out["periodo"].iloc[0] == pytest.approx(24.0)
+    assert out["modulo"].iloc[1] == pytest.approx(0.95)
+    assert np.isnan(out["modulo"].iloc[2])
