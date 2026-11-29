@@ -64,7 +64,7 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
 
 ## Tramo 7 — Cierre
 
-- [ ] 7.1 Correr las 4 páginas y la pestaña DMD con las 2 campañas DMD reales (`dmd-sin-pesos-20261129-0125` y `dmd-con-pesos-20261129-0127`, runner del smoke con `SINCA_DATA_DIR=data`) y anotar tiempos y errores.
+- [x] 7.1 Correr las 4 páginas y la pestaña DMD con las 2 campañas DMD reales (`dmd-sin-pesos-20261129-0125` y `dmd-con-pesos-20261129-0127`, runner del smoke con `SINCA_DATA_DIR=data`) y anotar tiempos y errores.
 - [ ] 7.2 [OPERADOR] Levantar el dashboard, recorrer la sección DMD y la pestaña DMD de Diagnóstico y agregar a `## Iteraciones` los ítems que quiera:
   ```powershell
   docker compose up dashboard   # http://localhost:8501
@@ -72,7 +72,7 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
 - [ ] 7.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) las 4 páginas y la pestaña DMD cargan las 2 campañas sin error; (2) Σ SHAP + media = `y_pred` del test (con datos reales); (3) `make test` en verde.
 - [ ] 7.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva los `HALLAZGO:` nuevos a `decisions.md`, actualiza `README.md` y el spec, y el implementador corre `/opsx-archive` y crea el tag `010-dashboard-dmd`.
 
-> Traspaso:
+> Traspaso: 7.1 hecho con las 2 campañas reales, sin errores: Resumen 49,5 s frío / 26,7 s, Espectro 0,4 s, Estabilidad 0,8–0,9 s, Energía 10,4–14,1 s y Diagnóstico DMD 27–28 s frío (solo avisos de `use_container_width`). `pytest -q`: 498 passed, sin saltos (el test de Σ SHAP corre con las 2 campañas reales). Falta 7.2 [OPERADOR]: levantar el dashboard y agregar ítems a `## Iteraciones`; después 7.3 y 7.4.
 
 ## Notas de implementación
 
