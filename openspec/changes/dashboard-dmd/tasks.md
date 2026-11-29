@@ -61,22 +61,23 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
 > Reglas en `AGENTS.md` ("Changes exploratorios"). El operador agrega ítems abajo con el formato `- [ ] I<n> [<página o módulo>] <qué>`; el implementador toma 1 a 3 por sesión, en orden, un commit por ítem y `make test` en verde. Una página nueva, una fuente de datos o una dependencia nueva pasa por el arquitecto. Tras unos 4 ítems hechos, el implementador pregunta si seguir o cerrar. Las iteraciones no cambian el criterio de cierre.
 
 - [x] I1 [espectro] Forma de los modos por serie: mostrar el peso por serie del modo elegido (`peso_<slug>` de `modos.parquet`, ya calculado; no se recalcula Φ). (`38126d2`)
-- [ ] I2 [estabilidad] Panel 3: similitud de forma del modo elegido con la ventana anterior (test vs 2025-12). Φ = U_r·W de eig(K) en operadores.npz, alineado con ordered_indices, Im ≥ 0. Similitud = |vdot(Φa,Φb)|/(‖Φa‖·‖Φb‖), eje 0–1. Calc en dashboard/calc con test.
+- [x] I2 [estabilidad] Panel 3: similitud de forma del modo elegido con la ventana anterior (test vs 2025-12). Φ = U_r·W de eig(K) en operadores.npz, alineado con ordered_indices, Im ≥ 0. Similitud = |vdot(Φa,Φb)|/(‖Φa‖·‖Φb‖), eje 0–1. Calc en dashboard/calc con test. (`77631d4`)
 
 ## Tramo 7 — Cierre
 
 - [x] 7.1 Correr las 4 páginas y la pestaña DMD con las 2 campañas DMD reales (`dmd-sin-pesos-20261129-0125` y `dmd-con-pesos-20261129-0127`, runner del smoke con `SINCA_DATA_DIR=data`) y anotar tiempos y errores.
-- [ ] 7.2 [OPERADOR] Levantar el dashboard, recorrer la sección DMD y la pestaña DMD de Diagnóstico y agregar a `## Iteraciones` los ítems que quiera:
+- [x] 7.2 [OPERADOR] Levantar el dashboard, recorrer la sección DMD y la pestaña DMD de Diagnóstico y agregar a `## Iteraciones` los ítems que quiera:
   ```powershell
   docker compose up dashboard   # http://localhost:8501
   ```
-- [ ] 7.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) las 4 páginas y la pestaña DMD cargan las 2 campañas sin error; (2) Σ SHAP + media = `y_pred` del test (con datos reales); (3) `make test` en verde.
+- [x] 7.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) las 4 páginas y la pestaña DMD cargan las 2 campañas sin error; (2) Σ SHAP + media = `y_pred` del test (con datos reales); (3) `make test` en verde.
 - [ ] 7.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva los `HALLAZGO:` nuevos a `decisions.md`, actualiza `README.md` y el spec, y el implementador corre `/opsx-archive` y crea el tag `010-dashboard-dmd`.
 
-> Traspaso: 7.1 hecho con las 2 campañas reales, sin errores: Resumen 49,5 s frío / 26,7 s, Espectro 0,4 s, Estabilidad 0,8–0,9 s, Energía 10,4–14,1 s y Diagnóstico DMD 27–28 s frío (solo avisos de `use_container_width`). `pytest -q`: 498 passed, sin saltos (el test de Σ SHAP corre con las 2 campañas reales). Falta 7.2 [OPERADOR]: levantar el dashboard y agregar ítems a `## Iteraciones`; después 7.3 y 7.4.
+> Traspaso: tramo 7 hecho salvo 7.4 [OPERADOR]. Criterio de cierre: (1) las 4 páginas y la pestaña DMD cargan las 2 campañas sin error (Resumen 12,5/4,7 s, Espectro 0,4 s, Estabilidad 1,6 s, Energía 1,2–1,6 s, Diagnóstico DMD 27 s frío; solo avisos de `use_container_width`); (2) Σ SHAP + media = `y_pred` del test con las 2 campañas reales (test sin saltos); (3) `pytest -q`: 504 passed. Iteraciones I1 e I2 hechas (`38126d2`, `77631d4`): peso por serie del modo en Espectro y panel de similitud de forma con la ventana anterior en Estabilidad (test vs 2025-12 ≈ 1,00 en las 2 campañas). Falta que el operador confirme el cierre (7.4).
 
 ## Notas de implementación
 
 - HALLAZGO: `sinca.train.dmd` se importa sin el extra `train`; `sinca.train.zona_frame` no, porque importa `train.config` y este importa `lgbm` (lightgbm). El dashboard ya usaba `train.config` y la imagen dev instala `train`, así que no bloquea.
 - El SHAP del test da 6966 horas con `h = 72` en las 2 campañas reales (fuera quedan las filas con estado no finito o `t` interpolada).
+- El fixture DMD subió `r` de 4 a 7 (K y U con 7 modos) para que el `k` de `modos.parquet` calce con las columnas de Φ en el panel de similitud; actualiza la fila de configuración del Resumen ("r=7").
 
