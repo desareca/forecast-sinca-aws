@@ -53,7 +53,8 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
 - [x] 6.2 Pestañas LightGBM/DMD en `pages/modelos/diagnostico.py`: el contenido actual pasa sin cambios a LightGBM; DMD lista solo campañas con `zona/operadores.npz` y avisa si no hay. Test de regresión: LightGBM sigue igual con el fixture.
 - [x] 6.3 Gráficos de DMD: heatmap salida × entrada (%), barras por retardo, tabla propia vs otras 5 y nota de una línea con las diferencias frente a LightGBM (SHAP exacto por grupo serie × retardo, sobre el test; LightGBM: ganancia por variable, por serie). Smoke con el fixture. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 6 hecho (6.1-6.3): `calc/dmd_shap.py` suma `aportes` (mean|SHAP| por salida × entrada × retardo, % y µg/m³), `por_entrada`, `por_retardo` y `propia_vs_otras`; Diagnóstico tiene pestañas LightGBM/DMD (LightGBM intacto) y la pestaña DMD grafica heatmap salida × entrada, barras por retardo, tabla propia vs otras 5 y la nota frente a LightGBM. Sin `validated/` la pestaña avisa con `st.error`, no rompe. `pytest -q`: 498 passed.
+> Sigue el Tramo 7 (cierre): 7.1 con las 2 campañas reales y luego las paradas `[OPERADOR]` 7.2 y 7.4.
 
 ## Iteraciones
 
