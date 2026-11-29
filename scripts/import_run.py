@@ -43,6 +43,8 @@ PARAMS_FILE = "params.json"
 METRICS_FILE = "metrics.json"
 PREDICTIONS_FILE = "predictions.parquet"
 METRICAS_FILE = "metricas.parquet"
+MODOS_FILE = "modos.parquet"
+CONFIGS_FILE = "configs.json"
 
 RUN_KEY_TAG = "sinca.run_key"
 CAMPANA_RUN = "_campana"
@@ -266,6 +268,24 @@ def _create_run(client, experiment_id: str, key: str, campana: str, name: str, t
     return run.info.run_id
 
 
+def registro_runs(campaign_doc: dict, fallos: dict) -> list[dict]:
+    """Corridas a registrar: el run `zona` se expande en las 6 series.
+
+    Una corrida fallida entra tal cual, asi que una `zona` fallida da un solo
+    run `FAILED` en vez de seis.
+    """
+    from sinca.train import config
+
+    items: list[dict] = []
+    for item in config.campaign_runs(campaign_doc):
+        run = item.get("run")
+        if run in fallos or run != config.ZONA:
+            items.append(item)
+            continue
+        items.extend({**item, "run": slug} for slug in config.ALL_SERIES)
+    return items
+
+
 def register(
     campana: str,
     dest: Path,
@@ -292,7 +312,7 @@ def register(
     omitidos: list[str] = []
     borrados: list[str] = []
 
-    for item in config.campaign_runs(campaign_doc):
+    for item in registro_runs(campaign_doc, fallos):
         run = item.get("run")
         key = f"{campana}/{run}"
         found = _find_run(client, experiment_id, key)
@@ -377,7 +397,7 @@ def register(
                 "modelo": campaign_doc.get("modelo"),
                 "image_tag": campaign_doc.get("image_tag"),
                 "sha": campaign_doc.get("sha"),
-                "series": len(config.campaign_runs(campaign_doc)),
+                "series": len(config.series_runs(campaign_doc)),
                 "fallos": len(fallos),
             },
         )
@@ -387,6 +407,10 @@ def register(
         log_metricas(
             client, run_id, table[table["serie"] == aggregate.ICAP_SERIES], prefix="icap_zona."
         )
+        for fname in (MODOS_FILE, CONFIGS_FILE):
+            path = Path(dest) / config.ZONA / fname
+            if path.is_file():
+                client.log_artifact(run_id, str(path))
         if metricas_path is not None:
             client.log_artifact(run_id, str(metricas_path))
         client.set_terminated(run_id, "FINISHED")

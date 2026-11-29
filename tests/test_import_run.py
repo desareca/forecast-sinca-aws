@@ -327,6 +327,57 @@ def test_load_runs_expande_zona_en_las_seis_carpetas(tmp_path):
     assert all(run.pollutant for run in runs.values())
 
 
+def test_import_zona_crea_seis_runs_y_artefactos_en_campana(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_zona(store)
+    dest = tmp_path / "local" / CAMPANA
+    client = _client(tmp_path)
+
+    first = script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+
+    assert len(first["runs_creados"]) == 7
+    runs = {run.data.tags["sinca.run_key"]: run for run in _runs(client)}
+    assert set(runs) == {f"{CAMPANA}/{slug}" for slug in ALL_SERIES} | {
+        f"{CAMPANA}/_campana"
+    }
+    campana_run = runs[f"{CAMPANA}/_campana"]
+    assert campana_run.data.params["series"] == "6"
+    artifacts = {item.path for item in client.list_artifacts(campana_run.info.run_id)}
+    assert {"modos.parquet", "configs.json"} <= artifacts
+
+    second = script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+
+    assert second["runs_creados"] == []
+    assert len(second["runs_omitidos"]) == 7
+    assert len(_runs(client)) == 7
+
+
+def test_zona_fallida_deja_run_zona_failed_y_campana_incompleta(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_zona(
+        store,
+        estado="FAILED",
+        error="ValidationException",
+        causa="campo 'params.pesos': debe ser booleano",
+    )
+    client = _client(tmp_path)
+
+    result = script.import_campaign(
+        CAMPANA, store=store, dest=tmp_path / "local" / CAMPANA, client=client
+    )
+
+    assert len(result["runs_creados"]) == 2
+    runs = {run.data.tags["sinca.run_key"]: run for run in _runs(client)}
+    assert set(runs) == {f"{CAMPANA}/zona", f"{CAMPANA}/_campana"}
+    failed = runs[f"{CAMPANA}/zona"]
+    assert failed.info.status == "FAILED"
+    assert failed.data.tags["error"] == "ValidationException"
+    assert "pesos" in failed.data.tags["causa"]
+    assert "faltan series" in runs[f"{CAMPANA}/_campana"].data.tags["incompleta"]
+
+
 def test_campana_sin_objetos_falla(tmp_path):
     script = _load_script()
     store = Store(str(tmp_path / "data"))
