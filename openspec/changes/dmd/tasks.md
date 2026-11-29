@@ -1,0 +1,105 @@
+## Tramo 1 - Frame multiserie y contrato del run `zona`
+
+- [ ] 1.1 `src/sinca/train/zona_frame.py` (design 2): grilla horaria de las 6 series (`value` y `target` desde `data.series_frame`), interpolación lineal de huecos ≤ 4 h con matriz `observado`, huecos > 4 h enteros en NaN. Tests: hueco de 3 h interpolado con máscara y target intacto; hueco de 5 h sin interpolar; hueco en el borde sin interpolar.
+- [ ] 1.2 `zona_frame.py` (design 3): z-score por ventana con media y desviación de los valores observados del `train` (desviación 0 → 1). Tests: cambiar `valid` no cambia la media ni la desviación; las 37 ventanas salen de `partition.window_ranges`.
+- [ ] 1.3 `config.py` (design 8): `ZONA`, `ZONE_MODELS` (vacío por ahora), validación de `params` de `dmd` (`pesos`, `seed`, `n_boot`, `boot_seed`; el error nombra el campo), regla `zona` ⇔ modelo multiserie y `series_runs(doc)` que expande `zona` en los 6 slugs. Tests: los tres escenarios de validación del spec y la expansión.
+- [ ] 1.4 `runner.py` (design 6): extraer `evaluate_predictions` (métricas, filas y predicciones a partir de las predicciones ya hechas); `evaluate` la llama sin cambiar su resultado. Regresión: persistencia sobre `data/` con las 6 series da `rmse_pond` medio 26.62 en `ref` (por serie 23.51, 30.40, 19.24, 29.05, 25.23, 32.31).
+- [ ] 1.5 Construir el frame multiserie sobre `data/` y anotar en el traspaso: filas, % de horas con estado utilizable para `h` = 24, 48 y 72, y cuántas horas tienen `t` dentro de un hueco interpolado (insumo del `HALLAZGO:` de interpolación).
+- [ ] 1.6 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 2 - DMD: ajuste, controles, pesos y rollout
+
+- [ ] 2.1 `src/sinca/train/dmd.py` (design 4): estados con retardos (`sliding_window_view` sobre el tramo necesario), pares `(x_t, x_{t+1})` utilizables con `t+1` ≤ fin del train y pesos `w` (máximo de las 6 series en `t+1`, en µg/m³). Tests: el par con MP2.5 de 80 µg/m³ pesa 31; ningún par usa filas de `valid`.
+- [ ] 2.2 `dmd.py`: una SVD por (ventana, `h`) y `K̃` por `r` y control (`exacto`, `recorte`, `ridge` 1e-4 y 1e-2 con `λ = ε·σ₁²`), `r` con tope en la dimensión del estado; ajuste ponderado escalando por `√w`. Tests: un sistema lineal sintético (con `r` igual al rango, sin ruido) recupera sus autovalores; `recorte` lleva módulo 1.2 a 1 sin cambiar el ángulo; `r` mayor que el estado usa el tope; con `w = 1` el ajuste ponderado es igual al sin pesos.
+- [ ] 2.3 `dmd.py`: rollout de 24 pasos en el espacio reducido (`Σ K̃^k`, desnormalizado con la media y desviación de la ventana); sin predicción si el estado no es utilizable. Tests: con `K` identidad la predicción es el valor actual de cada serie; equivale a iterar paso a paso; estado con hueco largo sin predicción.
+- [ ] 2.4 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 3 - Búsqueda, selección y salidas; train-smoke
+
+- [ ] 3.1 `dmd.py` (design 5): las 48 configuraciones en orden fijo sobre las 36 `valid`, `rmse_pond` por serie con `metrics.evaluate`, puntaje = media de las celdas con filas, una sola elegida. Tests con datos sintéticos: la elegida tiene el menor puntaje de las 48 y es la misma para las 6 series; una celda sin filas no entra en la media.
+- [ ] 3.2 `dmd.py`: repaso de las 36 ventanas (`train` y `valid`) y modelo del test con 2024-2025, sin pares posteriores a 2025-12-31 00:00 (corte de 24 h); predicciones por serie y `(ventana, tramo)`. Tests: el modelo del test no usa pares posteriores al corte.
+- [ ] 3.3 `zona.py` y `config.ZONE_MODELS` (design 6 y 8): registrar `dmd`, despachar el run `zona` desde `runner.py` y `sagemaker.py`, y escribir las 6 carpetas `<slug>/` (`params.json`, `metrics.json`, `predictions.parquet`) y `zona/params.json` con `configs.json`. Test de integración sintético (espacio reducido) con 6 series: salida completa, 6 métricas en 36 ventanas, `test` y `ref`, mismo formato que LightGBM.
+- [ ] 3.4 `train-smoke` del DMD: correr `zona` en el contenedor dev sobre `data/` con `n_boot = 0` y salida local; anotar en el traspaso el tiempo por fase (SVD por `h`, búsqueda, repaso, un ajuste de bootstrap), la configuración elegida y el estimado del job completo (tiempo × 1,5). Si el estimado supera 3600 s, no cambiar nada y anotarlo.
+- [ ] 3.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 4 - Modos, peso por temporada y bootstrap
+
+- [ ] 4.1 `src/sinca/train/modos.py` (design 7): filas de modos a partir de autovalores y modos (`ventana`, `ajuste`, `semilla`, `replica`, `k`, `lambda_re`, `lambda_im`, `modulo`, `periodo_h`, `vida_media_h`, `peso_<slug>`), sin importar `dmd.py`. Tests: `λ = 0.9·e^{iπ/12}` da período 24 y vida media `−ln 2 / ln 0.9`; los pesos por serie suman 1; autovalores con semilla 3 respetan el contrato.
+- [ ] 4.2 `modos.py`: peso por temporada (`modos_temporada.parquet`) con la energía media de `|b_k|²` en horas GEC y en las demás sobre el `train` de la ventana. Test: amplitud 2 en GEC y 1 fuera da energías 4 y 1.
+- [ ] 4.3 `zona.py`: escribir `modos.parquet` (37 ventanas, `replica = 0`, `semilla = 0`), `modos_temporada.parquet` y `operadores.npz`. Test de integración: cobertura de las 37 ventanas y 48 entradas en `configs.json` con una sola elegida.
+- [ ] 4.4 `modos.py` y `zona.py` (design 7): bootstrap de bloques de 168 h con ~100 réplicas (parámetro `n_boot`) en `2023-01`, `2025-01` y `test`, solo con la configuración elegida; semilla en `zona/params.json`. Tests: solo esos 3 ajustes tienen réplicas 1…B, con `h`, `r` y control de la elegida; misma semilla, mismos autovalores.
+- [ ] 4.5 Corrida local de `zona` con `n_boot = 2` sobre `data/`: verificar los 5 archivos de `zona/` y anotar en el traspaso su tamaño (en especial `operadores.npz`), el tiempo por réplica y el estimado del job con `n_boot = 100`.
+- [ ] 4.6 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 5 - Import multiserie y descartes
+
+- [ ] 5.1 `import_run.py` y `compare.py` (design 8): usar `series_runs` para leer las 6 carpetas de `zona` y tomar el estado de las 6 del de `zona` en `resumen.json`. Tests: carga de una campaña `zona` sintética; `compare` con DMD y persistencia deja fuera de las comunes la hora sin estado utilizable.
+- [ ] 5.2 `import_run.py`, `register`: 6 runs de serie y `_campaña` con `modos.parquet` y `configs.json` como artefactos; `zona` fallida da un run `zona` `FAILED` y `_campaña` con tag `incompleta`; repetir no duplica. Tests con el cliente falso de MLflow.
+- [ ] 5.3 `campaign.py` (design 8): spec con `series: "zona"` lanza 1 corrida (`validated_snapshot` por serie) y `descartar --run` falla en campañas multiserie. Crear `campaigns/dmd-sin-pesos.json` y `campaigns/dmd-con-pesos.json` (`modelo` `dmd`, `params` `{"pesos": false|true, "seed": 0, "n_boot": 100, "boot_seed": 0}`, `ml.m5.2xlarge`, on-demand, `max_runtime_s` 3600; ajustar con el estimado del 3.4 y 4.5 si lo pide). Tests de los escenarios de `campanas` y `descartes`.
+- [ ] 5.4 Dashboard sin cambios de código: test que carga una campaña `zona` sintética (con `metricas.parquet` y `resumen.json`) en el selector de Modelos y en sus páginas. Anotar en el traspaso cualquier página que falle, sin corregirla.
+- [ ] 5.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 6 - Clasificación del `ICAP_zona` y preparación de la imagen
+
+- [ ] 6.1 `aggregate.py` (design 9): `episode_rows` suma `tp`, `fp`, `fn`, `tn`, `accuracy` y `f1` con las `n` del spec. Tests: el caso de 10 días (`tp` 3, `fn` 1, `fp` 2, `tn` 4, `accuracy` 0.7, `recall` 0.75, `precision` 0.6, `f1` 0.667) y `f1` sin denominador.
+- [ ] 6.2 `compare.py`: el `.md` agrega el bloque de clasificación del `icap_zona` (matriz, `accuracy`, `recall`, `precision`, `f1`) por campaña y base; la consistencia con `metricas.parquet` incluye las métricas nuevas. Tests de estructura con 5 campañas sintéticas y de horas comunes.
+- [ ] 6.3 Regresión local sin tocar S3: recalcular `aggregate.build` sobre `data/training/` de persistencia (`persistencia-20261127-2352`), A (`lightgbm-a-20261128-1127`) y B (`lightgbm-b-20261128-1128`) y verificar que `recall` y `precision` no cambian y que las métricas nuevas aparecen. Anotar en el traspaso las matrices de las 3 en `test`.
+- [ ] 6.4 Commitear todo (el árbol debe quedar limpio) y construir la imagen; anotar el tag impreso:
+  ```powershell
+  python scripts/campaign.py build
+  ```
+- [ ] 6.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 7 - Reimport, campañas en AWS y cierre
+
+- [ ] 7.1 [OPERADOR] Empujar la imagen. Confirmar al terminar:
+  ```powershell
+  $repo = terraform -chdir=infra output -raw ecr_train_url
+  aws ecr get-login-password --region us-east-1 --profile desareca_dev | docker login --username AWS --password-stdin $repo.Split('/')[0]
+  docker tag sinca-train:<sha> "${repo}:<sha>"
+  docker push "${repo}:<sha>"
+  ```
+- [ ] 7.2 [OPERADOR] Reimportar persistencia, A y B con las métricas nuevas (sobrescribe `metricas.parquet` en S3, bucket versionado; las predicciones no cambian; los runs de MLflow ya existentes no se actualizan). Confirmar al terminar:
+  ```powershell
+  docker compose up -d mlflow
+  docker compose run --rm dev python scripts/import_run.py persistencia-20261127-2352 --forzar
+  docker compose run --rm dev python scripts/import_run.py lightgbm-a-20261128-1127 --forzar
+  docker compose run --rm dev python scripts/import_run.py lightgbm-b-20261128-1128 --forzar
+  ```
+  Verificar que cada `metricas.parquet` trae `tp`, `fp`, `fn`, `tn`, `accuracy` y `f1` en `icap_zona`.
+- [ ] 7.3 [OPERADOR] Lanzar `dmd-sin-pesos`, leer el tiempo del job y, si cabe en `max_runtime_s`, lanzar `dmd-con-pesos`. Confirmar y pasar los dos ids impresos:
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py start campaigns/dmd-sin-pesos.json --image-tag <sha>
+  docker compose run --rm dev python scripts/campaign.py status <campaña-sin-pesos>
+  aws sagemaker describe-training-job --training-job-name sinca-<campaña-sin-pesos>-zona --profile desareca_dev --query "[TrainingJobStatus,TrainingTimeInSeconds,BillableTimeInSeconds]"
+  docker compose run --rm dev python scripts/campaign.py start campaigns/dmd-con-pesos.json --image-tag <sha>
+  docker compose run --rm dev python scripts/campaign.py status <campaña-con-pesos>
+  ```
+  Verificar que cada una termina sola con `estado` `COMPLETA` en `resumen.json` (un `Stopped` por timeout se lee en `TrainingJobStatus`, ver el hallazgo del 006). Si un job corta por timeout, parar y consultar: subir `max_runtime_s` y relanzar es decisión del operador.
+- [ ] 7.4 [OPERADOR] Importar las dos campañas. Confirmar al terminar:
+  ```powershell
+  docker compose run --rm dev python scripts/import_run.py <campaña-sin-pesos>
+  docker compose run --rm dev python scripts/import_run.py <campaña-con-pesos>
+  ```
+  Verificar 7 runs por experimento, `icap_zona` con clasificación, `modos.parquet` con las 37 ventanas y réplicas 1…100 solo en `2023-01`, `2025-01` y `test`, y `configs.json` con 48 entradas.
+- [ ] 7.5 Comparar y registrar. Correr la comparación (el chequeo contra `metricas.parquet` debe pasar) y escribir la entrada de `EXPERIMENT-LOG.md` (plantilla): tabla por horas comunes (persistencia, A, B, DMD sin pesos, DMD con pesos) en `rmse_pond` y clasificación del `ICAP_zona` (matriz, `accuracy`, `recall`, `precision`, `f1`), horas comunes que quedan, configuración elegida (¿en el borde del espacio?), efecto de los pesos y la conclusión. Anotar como `HALLAZGO:` en las notas lo que afecte features, partición, modelado o decisiones (incluida la interpolación con cierre posterior a `t`), sin recomendaciones de modelado.
+  ```powershell
+  docker compose run --rm dev python scripts/compare.py <persistencia> <campaña-a> <campaña-b> <campaña-sin-pesos> <campaña-con-pesos> --nombre dmd
+  ```
+- [ ] 7.6 Verificar el criterio de cierre (2 campañas `COMPLETA` en AWS y visibles en Modelos sin cambios; `icap_zona` con clasificación en las 5 campañas; modos, configs, peso por temporada y operadores con bootstrap en los 3 ajustes; tabla comparativa con conclusión) y anotarlo en el traspaso. Correr `make test`.
+
+> Traspaso:
+
+## Notas de implementación

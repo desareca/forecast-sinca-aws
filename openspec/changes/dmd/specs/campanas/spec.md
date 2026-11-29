@@ -1,0 +1,76 @@
+## MODIFIED Requirements
+
+### Requirement: Lanzamiento de una campaña
+`campaign.py start <spec> --image-tag <tag>` SHALL generar el id `<nombre>-<yyyymmdd>-<hhmm>` (hora local, minúsculas, dígitos y guiones, máx. 40 caracteres), subir `campaign.json` y `partition.parquet` a `training/<campaña>/`, e iniciar la ejecución de `sinca-campaign` con ese id como nombre. SHALL rechazar un id cuyo prefijo ya exista. `campaign.json` SHALL registrar la config por corrida, el tag y SHA, y por serie el último timestamp y las filas no nulas de `validated/` al lanzar. Una spec con `series: "zona"` SHALL lanzar una sola corrida `zona` y registrar la foto de datos de las 6 series.
+
+#### Scenario: Lanzamiento
+- **WHEN** se lanza la spec de persistencia con 6 series
+- **THEN** existen `campaign.json` y `partition.parquet` en S3 y la ejecución queda en curso con 6 corridas
+
+#### Scenario: Id repetido
+- **WHEN** el prefijo `training/<campaña>/` ya tiene objetos
+- **THEN** `start` termina con error y no inicia ejecución
+
+#### Scenario: Nombres de job
+- **WHEN** se calcula el nombre de un job
+- **THEN** es `sinca-<campaña>-<slug>` y no supera 63 caracteres
+
+#### Scenario: Lanzamiento multiserie
+- **WHEN** se lanza la spec `dmd-sin-pesos`
+- **THEN** la ejecución queda en curso con 1 corrida `zona` (job `sinca-<campaña>-zona`) y `campaign.json` trae la foto de las 6 series
+
+### Requirement: Importación idempotente a MLflow
+`import_run.py <campaña>` SHALL bajar la campaña a `data/training/<campaña>/` (incluido `descartes.json`; si S3 no lo tiene, SHALL dejar uno vacío solo en `data/`, sin subirlo), calcular y guardar `metricas.parquet` en S3 y local con todos los runs (un descarte no lo recalcula), y registrar en MLflow un experimento por campaña con un run por serie y un run `_campaña`. Repetir el import NO SHALL duplicar runs. Una corrida fallida SHALL quedar como run `FAILED` con su error. Sin `--incluir-descartes`, el MLflow SHALL reflejar los descartes: una campaña descartada no figura (su experimento se borra si existía y no se crea), un run descartado no figura y, mientras haya runs descartados, tampoco el run `_campaña`. Con `--incluir-descartes`, lo borrado por descarte SHALL restaurarse. Con una campaña multiserie, el run `zona` SHALL expandirse a sus 6 series (un run de MLflow por serie, más `_campaña`), y `modos.parquet` y `configs.json` SHALL quedar como artefactos de `_campaña`; si `zona` falló, SHALL quedar un run `zona` `FAILED` con su error y `_campaña` con el tag `incompleta`. Cuando `metricas.parquet` de S3 difiere de lo recalculado, SHALL pedir `--forzar` (operador) antes de sobrescribirlo.
+
+#### Scenario: Primer import
+- **WHEN** se importa una campaña de 6 series
+- **THEN** MLflow muestra 7 runs en el experimento de la campaña
+
+#### Scenario: Repetir el import
+- **WHEN** se corre otra vez el mismo comando
+- **THEN** el experimento sigue con 7 runs
+
+#### Scenario: Corrida fallida
+- **WHEN** `resumen.json` marca una corrida `FAILED`
+- **THEN** su run en MLflow tiene estado `FAILED` y el error como tag
+
+#### Scenario: Campaña descartada ya importada
+- **WHEN** la campaña tiene `descartes.json` con `campana` y se corre `import_run.py <campaña>`
+- **THEN** su experimento deja de aparecer en MLflow y nada se borra de S3
+
+#### Scenario: Run descartado
+- **WHEN** se descarta el run `pm25-enc` y se reimporta
+- **THEN** MLflow muestra 5 runs de serie y ningún `_campaña`
+
+#### Scenario: Campaña sin descartes
+- **WHEN** se importa una campaña sin `descartes.json` en S3
+- **THEN** `data/training/<campaña>/descartes.json` queda vacío y S3 no cambia
+
+#### Scenario: Restaurar con el flag
+- **WHEN** se corre `import_run.py <campaña> --incluir-descartes` sobre una campaña descartada
+- **THEN** el experimento y sus 7 runs vuelven a aparecer en MLflow sin duplicarse
+
+#### Scenario: Import multiserie
+- **WHEN** se importa una campaña DMD con `zona` terminada
+- **THEN** MLflow muestra 7 runs (6 series y `_campaña`), `_campaña` trae `icap_zona` y repetir el import no duplica
+
+#### Scenario: Zona fallida
+- **WHEN** `resumen.json` marca `zona` `FAILED`
+- **THEN** MLflow tiene un run `zona` `FAILED` con su error y `_campaña` con el tag `incompleta`
+
+#### Scenario: Reimportar con métricas nuevas
+- **WHEN** se reimporta una campaña anterior y `metricas.parquet` de S3 no trae las métricas de clasificación
+- **THEN** el comando falla pidiendo `--forzar` y, con él, sobrescribe `metricas.parquet` sin tocar las predicciones
+
+## ADDED Requirements
+
+### Requirement: Campaña multiserie
+Una campaña con el run `zona` SHALL terminar con `resumen.json` que traiga 1 corrida y un `estado` global calculado como en las demás (`COMPLETA`, `PARCIAL` o `FALLIDA`). El dashboard SHALL mostrarla en Modelos como cualquier campaña con `metricas.parquet` y `resumen.json`, sin cambios de código.
+
+#### Scenario: Campaña multiserie completa
+- **WHEN** la corrida `zona` termina bien
+- **THEN** `resumen.json` tiene 1 corrida `SUCCEEDED` y `estado` `COMPLETA`
+
+#### Scenario: Selector del dashboard
+- **WHEN** hay una campaña DMD importada, sin descartes y `COMPLETA`
+- **THEN** aparece en el selector de Modelos y sus páginas cargan sin error
