@@ -85,3 +85,49 @@ def modo_banda(
     if posicion < 1 or len(trabajo) < posicion:
         return None
     return trabajo.iloc[posicion - 1]
+
+
+# --- Bootstrap (design 3) -----------------------------------------------------
+@dataclass(frozen=True)
+class Intervalo:
+    """Banda p5-p95; NaN si no hay réplicas."""
+
+    bajo: float
+    alto: float
+
+
+@dataclass(frozen=True)
+class Bootstrap:
+    """p5-p95 del modo elegido en las réplicas y cuántas lo traen."""
+
+    modulo: Intervalo
+    periodo: Intervalo
+    n: int
+
+
+def _intervalo(valores: list[float]) -> Intervalo:
+    if not valores:
+        return Intervalo(float("nan"), float("nan"))
+    bajo, alto = np.nanpercentile(np.asarray(valores, dtype=float), [5.0, 95.0])
+    return Intervalo(float(bajo), float(alto))
+
+
+def bootstrap(
+    frame: pd.DataFrame, nombre: str, posicion: int = 1
+) -> Bootstrap:
+    """p5-p95 del modo `posicion` de la banda en las réplicas 1..N.
+
+    Se aplica la misma regla a cada réplica; las que no traen ese modo se
+    omiten y `n` cuenta las que sí.
+    """
+    modulos: list[float] = []
+    periodos: list[float] = []
+    replicas = sorted(int(r) for r in pd.unique(frame["replica"]) if int(r) > 0)
+    for replica in replicas:
+        fila = modo_banda(frame[frame["replica"] == replica], nombre, posicion)
+        if fila is None:
+            continue
+        modulos.append(float(fila["modulo"]))
+        if not pd.isna(fila["periodo_h"]):
+            periodos.append(float(fila["periodo_h"]))
+    return Bootstrap(_intervalo(modulos), _intervalo(periodos), len(modulos))

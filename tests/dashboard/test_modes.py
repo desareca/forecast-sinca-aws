@@ -73,6 +73,47 @@ def test_conjugado_no_se_cuenta_dos_veces():
     assert len(modes.modos_banda(frame, modes.DIARIO)) == 1
 
 
+def _con_replicas(modulos: list[float | None]) -> pd.DataFrame:
+    """Una fila diaria por réplica; `None` la deja sin modo diario."""
+    filas = []
+    for replica, valor in enumerate(modulos):
+        if valor is None:
+            continue
+        diario = _lambda(24.0, valor)
+        filas.append(
+            {
+                "ventana": "2023-01",
+                "replica": replica,
+                "k": 0,
+                "lambda_re": diario.real,
+                "lambda_im": diario.imag,
+                "modulo": abs(diario),
+                "periodo_h": 24.0,
+            }
+        )
+    return pd.DataFrame(filas)
+
+
+def test_bootstrap_p5_p95_y_n():
+    frame = _con_replicas([0.99, 0.88, 0.89, 0.90, 0.92, 0.95, None])
+
+    out = modes.bootstrap(frame, modes.DIARIO)
+
+    assert out.n == 5
+    bajo, alto = np.percentile([0.88, 0.89, 0.90, 0.92, 0.95], [5.0, 95.0])
+    assert (out.modulo.bajo, out.modulo.alto) == pytest.approx((bajo, alto))
+    assert (out.periodo.bajo, out.periodo.alto) == pytest.approx((24.0, 24.0))
+
+
+def test_bootstrap_sin_replicas():
+    frame = _con_replicas([0.97])
+
+    out = modes.bootstrap(frame, modes.DIARIO)
+
+    assert out.n == 0
+    assert np.isnan(out.modulo.bajo) and np.isnan(out.modulo.alto)
+
+
 def test_marca_inestable():
     frame = pd.DataFrame(
         {
