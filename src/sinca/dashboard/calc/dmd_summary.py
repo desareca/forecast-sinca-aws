@@ -1,0 +1,107 @@
+"""Resumen de DMD: una columna por campaña con las cifras del test (design 6).
+
+Puro y sin streamlit. Las cifras son las del modelo final (ventana `test`), sin
+medianas ni promedios: configuración elegida, modo 1 diario (`|lambda|`, vida
+media y período), número de modos diarios, número de modos con `|lambda| > 1`,
+condición de `W` y energía GEC/resto del modo 1. Fila extra: rango mín-máx de
+`|lambda|` del modo 1 diario en las ventanas valid.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import pandas as pd
+
+from ...train import partition
+from . import modes
+
+GUION = "—"
+
+CONFIG = "Configuración (test)"
+LAMBDA = "|λ| modo 1 diario (test)"
+VIDA = "Vida media del modo 1 (h, test)"
+PERIODO = "Período del modo 1 (h, test)"
+DIARIOS = "Modos diarios (test)"
+INESTABLES = "Modos con |λ| > 1 (test)"
+CONDICION = "Condición de W (test)"
+ENERGIA = "Energía GEC / resto del modo 1 (test)"
+RANGO = "|λ| modo 1 diario (valid, mín–máx)"
+
+FILAS: tuple[str, ...] = (
+    CONFIG,
+    LAMBDA,
+    VIDA,
+    PERIODO,
+    DIARIOS,
+    INESTABLES,
+    CONDICION,
+    ENERGIA,
+    RANGO,
+)
+
+
+@dataclass(frozen=True)
+class Cifras:
+    """Lo que trae una campaña para el resumen."""
+
+    modos: pd.DataFrame
+    temporada: pd.DataFrame
+    configs: dict
+    condicion: dict[str, float]
+
+
+def _num(valor, formato: str = ".2f") -> str:
+    if valor is None or pd.isna(valor):
+        return GUION
+    return format(float(valor), formato)
+
+
+def _configuracion(configs: dict) -> str:
+    elegida = (configs or {}).get("elegida") or {}
+    if not elegida:
+        return GUION
+    return f"h={elegida.get('h')} · r={elegida.get('r')} · {elegida.get('control')}"
+
+
+def _rango(valores: list[float]) -> str:
+    limpios = [valor for valor in valores if not pd.isna(valor)]
+    if not limpios:
+        return GUION
+    return f"{min(limpios):.2f}–{max(limpios):.2f}"
+
+
+def valores(cifras: Cifras) -> dict[str, str]:
+    """Las cifras de una campaña, ya formateadas para la tabla."""
+    replica0 = cifras.modos[cifras.modos["replica"] == 0]
+    test = modes.de_ventana(replica0, partition.TEST_WINDOW)
+    elegido = modes.modo_banda(test, modes.DIARIO, 1)
+    energia = (
+        modes.gec_resto(cifras.temporada, partition.TEST_WINDOW, int(elegido["k"]))
+        if elegido is not None
+        else None
+    )
+    valid: list[float] = []
+    for ventana in partition.windows():
+        fila = modes.modo_banda(modes.de_ventana(replica0, ventana), modes.DIARIO, 1)
+        if fila is not None:
+            valid.append(float(fila["modulo"]))
+    inestables = int(
+        ((test["lambda_im"] >= 0) & (test["modulo"] > 1.0)).sum()
+    )
+    return {
+        CONFIG: _configuracion(cifras.configs),
+        LAMBDA: _num(None if elegido is None else elegido["modulo"]),
+        VIDA: _num(None if elegido is None else elegido["vida_media_h"], ".1f"),
+        PERIODO: _num(None if elegido is None else elegido["periodo_h"], ".1f"),
+        DIARIOS: str(len(modes.modos_banda(test, modes.DIARIO))),
+        INESTABLES: str(inestables),
+        CONDICION: _num(cifras.condicion.get(partition.TEST_WINDOW), ".3g"),
+        ENERGIA: GUION if energia is None else f"{energia[0]:.3g} / {energia[1]:.3g}",
+        RANGO: _rango(valid),
+    }
+
+
+def resumen(campanas: dict[str, Cifras]) -> pd.DataFrame:
+    """Tabla con las filas de `FILAS` y una columna por campaña."""
+    columnas = {nombre: valores(cifras) for nombre, cifras in campanas.items()}
+    return pd.DataFrame(columnas, index=list(FILAS))
