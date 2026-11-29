@@ -234,6 +234,82 @@ def _write_training_campaign(
     return folder
 
 
+def _write_zona_campaign(root: Path, nombre: str) -> Path:
+    """Campaña multiserie `zona`: 6 carpetas de serie y `zona/` con lo suyo."""
+    folder = root / "training" / nombre
+    folder.mkdir(parents=True)
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "modelo": "dmd",
+                "params": {"pesos": False, "seed": 0, "n_boot": 0, "boot_seed": 0},
+                "series": config.ZONA,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (folder / "resumen.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "estado": "COMPLETA",
+                "corridas": [{"run": config.ZONA, "estado": "SUCCEEDED"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (folder / "descartes.json").write_text(
+        json.dumps({"campana": None, "runs": {}}), encoding="utf-8"
+    )
+    zona = folder / config.ZONA
+    zona.mkdir()
+    (zona / "params.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "run": config.ZONA,
+                "modelo": "dmd",
+                "elegida": {"h": 72, "r": 128, "control": "exacto"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (zona / "configs.json").write_text(
+        json.dumps({"elegida": {"h": 72, "r": 128, "control": "exacto"}, "configs": []}),
+        encoding="utf-8",
+    )
+
+    runs: dict[str, aggregate.RunData] = {}
+    for serie in config.ALL_SERIES:
+        pollutant = config.SERIES[serie][1]
+        frame = _training_frame(serie, OFFSETS["persistencia"])
+        run = folder / serie
+        run.mkdir()
+        frame[["ventana", "tramo", "timestamp", "y_true", "y_pred"]].to_parquet(
+            run / "predictions.parquet", index=False
+        )
+        (run / "params.json").write_text(
+            json.dumps(
+                {
+                    "campana": nombre,
+                    "serie": serie,
+                    "pollutant": pollutant,
+                    "modelo": "dmd",
+                    "params": {},
+                }
+            ),
+            encoding="utf-8",
+        )
+        runs[serie] = aggregate.RunData(
+            metricas=_metrics_doc(nombre, serie, frame, pollutant, "dmd"),
+            pollutant=pollutant,
+            predictions=frame,
+        )
+    aggregate.build(nombre, runs).tabla.to_parquet(folder / "metricas.parquet", index=False)
+    return folder
+
+
 def _write_training(root: Path) -> dict:
     """`training/` sintético: baseline, una descartada y una sin resumen."""
     corridas = [{"run": serie, "estado": "SUCCEEDED"} for serie in config.ALL_SERIES]
@@ -317,3 +393,14 @@ def datos_sinteticos(monkeypatch, sintetico) -> dict:
     """Apunta `SINCA_DATA_DIR` al fixture en todos los tests del dashboard."""
     monkeypatch.setenv("SINCA_DATA_DIR", str(sintetico["root"]))
     return sintetico
+
+
+ZONA = "dmd-20260101-0000"
+
+
+@pytest.fixture()
+def zona_campaign(tmp_path, monkeypatch) -> str:
+    """Campaña `zona` aislada: su `SINCA_DATA_DIR` solo trae `training/`."""
+    _write_zona_campaign(tmp_path, ZONA)
+    monkeypatch.setenv("SINCA_DATA_DIR", str(tmp_path))
+    return ZONA
