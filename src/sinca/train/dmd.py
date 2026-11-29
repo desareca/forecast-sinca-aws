@@ -1,0 +1,260 @@
+"""DMD para el run multiserie `zona` (design 4, D28).
+
+Matematica del Dynamic Mode Decomposition sobre las 6 series de MP:
+
+- estados con retardos: `x_t` apila las 6 series normalizadas en `t, t-1,
+  ..., t-h+1` (dimension `6*h`), con el bloque del instante `t` primero;
+- pares `(x_t, x_{t+1})` del `train` con ambos estados finitos, y su peso
+  opcional `w = max_s (1 + max(0, c_s(t+1) - umbral_s))` en ug/m3;
+- una SVD por `(ventana, h)` y, para cada `r` y control, el operador reducido
+  `K~ = M[:r,:r] * diag(s/(s^2+lambda))`, con `M = U^T X2 V`;
+- rollout de 24 pasos en el espacio reducido, que promedia las potencias de
+  `K~` y se desnormaliza con la media y la desviacion de la ventana.
+
+Los pares de ajuste aceptan interpolados en cualquier posicion del estado. El
+estado inicial del rollout es mas estricto (D28): la fila `t` debe estar
+observada en las 6 series y el estado completo finito.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from . import metrics
+
+# Rollout: la prediccion promedia los 24 valores siguientes a `t`.
+STEPS = 24
+
+# Espacio de busqueda: 3 * 4 * 4 = 48 configuraciones (design 5).
+DELAYS: tuple[int, ...] = (24, 48, 72)
+RANKS: tuple[int, ...] = (16, 32, 64, 128)
+RIDGE: dict[str, float] = {
+    "exacto": 0.0,
+    "recorte": 0.0,
+    "ridge-1e-4": 1e-4,
+    "ridge-1e-2": 1e-2,
+}
+CONTROLS: tuple[str, ...] = tuple(RIDGE)
+
+
+# --- Estados y pares (design 4) ---------------------------------------------
+@dataclass
+class Pares:
+    """Pares de ajuste de una ventana: estados, peso y posicion de `t+1`."""
+
+    x0: np.ndarray
+    x1: np.ndarray
+    w: np.ndarray
+    pos: np.ndarray
+
+    def __len__(self) -> int:
+        return int(len(self.pos))
+
+
+def umbrales(pollutants: list[str] | tuple[str, ...]) -> np.ndarray:
+    """Umbral de episodio (ancla ICAP 100) de cada serie, en orden de columnas."""
+    return np.array([metrics.icap_threshold(p) for p in pollutants], dtype=float)
+
+
+def delay_states(values: np.ndarray, h: int) -> np.ndarray:
+    """Estados apilados: `(n, s)` -> `(n-h+1, s*h)`.
+
+    Cada fila es `x_t = [s_0(t), ..., s_(s-1)(t), s_0(t-1), ...]`; las ventanas
+    con NaN quedan en NaN. La fila `i` corresponde a la posicion `i+h-1`.
+    """
+    values = np.asarray(values, dtype=float)
+    if values.ndim != 2:
+        raise ValueError("se espera una matriz (horas, series)")
+    if h < 1:
+        raise ValueError("h debe ser >= 1")
+    n, s = values.shape
+    if n < h:
+        return np.empty((0, h * s))
+    # (n-h+1, s, h) -> (n-h+1, h, s) con el instante t primero.
+    vista = np.lib.stride_tricks.sliding_window_view(values, h, axis=0)
+    orden = np.moveaxis(vista, -1, 1)[:, ::-1, :]
+    return np.ascontiguousarray(orden).reshape(n - h + 1, h * s)
+
+
+def states_in(values: np.ndarray, h: int, ini: int, fin: int) -> np.ndarray:
+    """Estados de las posiciones `[ini, fin]` de la grilla (posiciones absolutas)."""
+    values = np.asarray(values, dtype=float)
+    if ini > fin:
+        return np.empty((0, h * values.shape[1]))
+    if ini < h - 1:
+        raise ValueError(f"la posicion {ini} no tiene estado completo con h={h}")
+    return delay_states(values[ini - h + 1 : fin + 1], h)
+
+
+def episode_weights(concentraciones: np.ndarray, umbral: np.ndarray) -> np.ndarray:
+    """Peso de cada par: maximo sobre las series de `1 + max(0, c - umbral)`."""
+    concentraciones = np.atleast_2d(np.asarray(concentraciones, dtype=float))
+    exceso = np.maximum(
+        0.0, concentraciones - np.asarray(umbral, dtype=float)[None, :]
+    )
+    return np.max(1.0 + exceso, axis=1)
+
+
+def pairs_in(
+    z: np.ndarray,
+    raw: np.ndarray,
+    h: int,
+    ini: int,
+    fin: int,
+    umbral: np.ndarray,
+    pesos: bool = False,
+) -> Pares:
+    """Pares `(x_t, x_{t+1})` con ambos estados finitos y `t+1` en `[ini, fin]`.
+
+    `z` es la grilla normalizada y `raw` la concentracion en ug/m3 (para el
+    peso). No mira la mascara: los interpolados cuentan como valor.
+    """
+    z = np.asarray(z, dtype=float)
+    raw = np.asarray(raw, dtype=float)
+    lo = max(h - 1, ini - 1)
+    dim = h * z.shape[1]
+    if fin - 1 < lo:
+        vacio = np.empty((0, dim))
+        return Pares(vacio, vacio, np.empty(0), np.empty(0, dtype=int))
+
+    estados = states_in(z, h, lo, fin)
+    x0, x1 = estados[:-1], estados[1:]
+    t = np.arange(lo, fin)
+    ok = np.isfinite(x0).all(axis=1) & np.isfinite(x1).all(axis=1)
+    x0, x1, pos = x0[ok], x1[ok], t[ok] + 1
+    w = (
+        episode_weights(raw[pos], umbral)
+        if pesos
+        else np.ones(len(pos), dtype=float)
+    )
+    return Pares(x0=x0, x1=x1, w=w, pos=pos)
+
+
+# --- Ajuste (design 4) -------------------------------------------------------
+@dataclass
+class Factorizacion:
+    """SVD de `X1` y `M = U^T X2 V`, compartidas por todos los `r` y controles."""
+
+    U: np.ndarray
+    s: np.ndarray
+    Vt: np.ndarray
+    M: np.ndarray
+    dim: int
+
+    @property
+    def rank(self) -> int:
+        return int(len(self.s))
+
+
+def factorize(x0: np.ndarray, x1: np.ndarray, w: np.ndarray | None = None) -> Factorizacion:
+    """SVD de `X1` y `M = U^T X2 V`.
+
+    Con `w`, los minimos cuadrados son ponderados: se escalan las filas (los
+    pares) de ambas matrices por `sqrt(w)`, que equivale a pesar el error.
+    """
+    x0 = np.asarray(x0, dtype=float)
+    x1 = np.asarray(x1, dtype=float)
+    if x0.ndim != 2 or x0.shape != x1.shape:
+        raise ValueError("x0 y x1 deben ser matrices de la misma forma")
+    if len(x0) == 0:
+        raise ValueError("sin pares para ajustar")
+    if w is not None:
+        raiz = np.sqrt(np.asarray(w, dtype=float))[:, None]
+        x0 = x0 * raiz
+        x1 = x1 * raiz
+
+    U, s, Vt = np.linalg.svd(x0, full_matrices=False)
+    tol = s[0] * max(x0.shape) * np.finfo(float).eps if s.size else 0.0
+    keep = s > tol
+    U, s, Vt = U[:, keep], s[keep], Vt[keep]
+    M = U.T @ x1 @ Vt.T
+    return Factorizacion(U=U, s=s, Vt=Vt, M=M, dim=int(x0.shape[1]))
+
+
+def reduced_rank(factor: Factorizacion, r: int) -> int:
+    """Rango efectivo: `r` con tope en la dimension del estado y en el rango."""
+    return int(min(r, factor.dim, factor.rank))
+
+
+def recorte(K: np.ndarray) -> np.ndarray:
+    """Lleva a modulo 1 los autovalores con `|lambda| > 1`, sin cambiar el angulo."""
+    valores, vectores = np.linalg.eig(K)
+    modulo = np.abs(valores)
+    fuera = modulo > 1.0
+    if not fuera.any():
+        return np.asarray(K, dtype=float)
+    valores = valores.copy()
+    valores[fuera] = valores[fuera] / modulo[fuera]
+    reconstruido = vectores @ np.diag(valores) @ np.linalg.inv(vectores)
+    return np.real(reconstruido)
+
+
+def operator(factor: Factorizacion, r: int, control: str = "exacto") -> np.ndarray:
+    """Operador reducido `K~` (r x r) de un `r` y control."""
+    if control not in RIDGE:
+        raise ValueError(f"control desconocido: {control!r}")
+    r_ef = reduced_rank(factor, r)
+    lam = RIDGE[control]
+    d = factor.s[:r_ef] / (factor.s[:r_ef] ** 2 + lam)
+    K = factor.M[:r_ef, :r_ef] * d
+    return recorte(K) if control == "recorte" else K
+
+
+def basis(factor: Factorizacion, r: int) -> np.ndarray:
+    """Base reducida `U_r` (dim x r) que corresponde a `operator(factor, r, ...)`."""
+    return factor.U[:, : reduced_rank(factor, r)]
+
+
+# --- Rollout (design 4, D28) -------------------------------------------------
+def operator_sum(K: np.ndarray, steps: int = STEPS) -> np.ndarray:
+    """Suma `K + K^2 + ... + K^steps` (una vez por configuracion y ventana)."""
+    K = np.asarray(K, dtype=float)
+    total = np.zeros_like(K)
+    potencia = np.eye(K.shape[0])
+    for _ in range(steps):
+        potencia = potencia @ K
+        total += potencia
+    return total
+
+
+def state_mask(states: np.ndarray, observado: np.ndarray | None = None) -> np.ndarray:
+    """Filas usables: estado finito y, si se pide, fila `t` observada en todas.
+
+    El estado finito descarta los huecos de mas de 4 h (quedan en NaN); la
+    mascara descarta las filas `t` interpoladas (regla estricta, D28).
+    """
+    mask = np.isfinite(np.asarray(states, dtype=float)).all(axis=1)
+    if observado is not None:
+        mask &= np.asarray(observado, dtype=bool).all(axis=1)
+    return mask
+
+
+def predict(
+    K: np.ndarray,
+    U: np.ndarray,
+    states: np.ndarray,
+    observado: np.ndarray | None,
+    media: np.ndarray,
+    desv: np.ndarray,
+    steps: int = STEPS,
+) -> np.ndarray:
+    """Prediccion en ug/m3 por fila, `(n, series)`; NaN si el estado no es usable.
+
+    `K` es el operador reducido `(r, r)` y `U` su base `U_r` `(dim, r)`. La
+    prediccion en z-score es `U_r[:s] @ (suma de K^k) @ U_r^T x_t / steps`.
+    """
+    K = np.asarray(K, dtype=float)
+    U = np.asarray(U, dtype=float)
+    states = np.asarray(states, dtype=float)
+    if U.ndim != 2 or U.shape[1] != K.shape[0]:
+        raise ValueError("U debe ser la base reducida del operador K")
+    media = np.asarray(media, dtype=float)
+    desv = np.asarray(desv, dtype=float)
+    n_series = len(media)
+    proyeccion = states @ U
+    P = U[:n_series] @ operator_sum(K, steps) / steps
+    z = proyeccion @ P.T
+    out = z * desv + media
+    out[~state_mask(states, observado)] = np.nan
+    return out
