@@ -55,13 +55,13 @@
 - [x] 6.1 `aggregate.py` (design 9): `episode_rows` suma `tp`, `fp`, `fn`, `tn`, `accuracy` y `f1` con las `n` del spec. Tests: el caso de 10 días (`tp` 3, `fn` 1, `fp` 2, `tn` 4, `accuracy` 0.7, `recall` 0.75, `precision` 0.6, `f1` 0.667) y `f1` sin denominador.
 - [x] 6.2 `compare.py`: el `.md` agrega el bloque de clasificación del `icap_zona` (matriz, `accuracy`, `recall`, `precision`, `f1`) por campaña y base; la consistencia con `metricas.parquet` incluye las métricas nuevas. Tests de estructura con 5 campañas sintéticas y de horas comunes.
 - [x] 6.3 Regresión local sin tocar S3: recalcular `aggregate.build` sobre `data/training/` de persistencia (`persistencia-20261127-2352`), A (`lightgbm-a-20261128-1127`) y B (`lightgbm-b-20261128-1128`) y verificar que `recall` y `precision` no cambian y que las métricas nuevas aparecen. Anotar en el traspaso las matrices de las 3 en `test`.
-- [ ] 6.4 Commitear todo (el árbol debe quedar limpio) y construir la imagen; anotar el tag impreso:
+- [x] 6.4 Commitear todo (el árbol debe quedar limpio) y construir la imagen; anotar el tag impreso:
   ```powershell
   python scripts/campaign.py build
   ```
-- [ ] 6.5 Correr `make test`.
+- [x] 6.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 6 cerrado: `episode_rows` escribe `tp`/`fp`/`fn`/`tn` y `accuracy` (`n` = días), `recall`/`precision` (su denominador) y `f1` (`2·tp+fp+fn`); `compare` agrega el bloque de clasificación (8 columnas, fila por campaña y tramo) y el chequeo contra `metricas.parquet` cubre las nuevas. Regresión local sin S3: recall y precision idénticas en las 3; `test` persistencia tp 22 / fp 13 / fn 11 / tn 152 (acc 0.879, f1 0.647), A 35 / 30 / 6 / 175 (0.854, 0.660), B 37 / 30 / 4 / 175 (0.862, 0.685). Imagen `sinca-train:4c8dd69d9be5` (commit 4c8dd69) y 437 passed; sigue el Tramo 7 (OPERADOR salvo 7.5 y 7.6).
 
 ## Tramo 7 - Reimport, campañas en AWS y cierre
 
@@ -119,3 +119,4 @@
 - Tamaños de `zona/` en `smoke-zona-nb2` (`n_boot=2`): `operadores.npz` 21,3 MB, `modos.parquet` 358 KB (5.504 filas), `modos_temporada.parquet` 77 KB (37×128), `configs.json` 8,8 KB. Fases medidas: carga y 37 ventanas 23,4 s, 37 ajustes 21,7 s, modos/temporada/operadores 5,2 s; 0,75 s por réplica (n=6). Job completo estimado 109,9 + 300×0,75 ≈ 335 s.
 - El test de integración de `zona` usa 48 configuraciones con solo dos `h` (para cubrir `configs.json` sin 111 SVD) y `n_boot=0`; el bootstrap se prueba aparte con ventanas sintéticas chicas.
 - El run `zona` no se registra como run propio en MLflow: se expande a las 6 series y su estado sale de la corrida `zona` de `resumen.json`. El param `series` de `_campaña` cuenta series (6), no corridas.
+- La clasificación de episodios de `valid` se guarda con `ventana = total` (los días agrupados de las 36 ventanas); la de `test` y `ref`, con ventana `test`. La imagen del Tramo 6 es `sinca-train:4c8dd69d9be5`, construida desde el commit `4c8dd69`; el traspaso y este archivo llegan después, así que el `sha` de la imagen no es el HEAD final (7.1 usa `4c8dd69d9be5`).
