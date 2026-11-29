@@ -116,6 +116,31 @@ def modo_banda(
     return trabajo.iloc[posicion - 1]
 
 
+# Peso por serie del modo elegido: `peso_<slug>` que ya trae `modos.parquet`.
+PESO_PREFIX = "peso_"
+PESOS_COLUMNS: tuple[str, ...] = ("serie", "peso")
+
+
+def pesos_modo(
+    frame: pd.DataFrame, ventana: str, nombre: str, posicion: int = 1
+) -> pd.DataFrame:
+    """Peso de cada serie en el modo `posicion` de la banda, en una ventana.
+
+    Lee las columnas `peso_<slug>` (no recalcula `Phi`); vacío si el modo no
+    está o el parquet no trae pesos.
+    """
+    fila = modo_banda(de_ventana(frame, ventana), nombre, posicion)
+    columnas = [name for name in frame.columns if str(name).startswith(PESO_PREFIX)]
+    if fila is None or not columnas:
+        return pd.DataFrame(columns=list(PESOS_COLUMNS))
+    return pd.DataFrame(
+        {
+            "serie": [str(name)[len(PESO_PREFIX):] for name in columnas],
+            "peso": [float(fila[name]) for name in columnas],
+        }
+    )
+
+
 # --- Condición de la matriz de modos (design 4, D35) ---------------------------
 def condicion(K: np.ndarray) -> float:
     """Número de condición de `W`, con las columnas ordenadas como `modos.parquet`.

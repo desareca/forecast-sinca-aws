@@ -11,6 +11,7 @@ import streamlit as st
 
 from ... import filters, models
 from ...calc import modes
+from ....train import config
 
 TITLE = "Espectro"
 RANGO = "completo"
@@ -21,6 +22,35 @@ COLORES = {
     modes.LENTO: "#2ca02c",
     modes.OTRAS: "#9467bd",
 }
+
+
+def _etiqueta(slug: str) -> str:
+    """Nombre legible de una serie: `MP2.5 · Padre Las Casas II`."""
+    estacion, contaminante = config.SERIES.get(slug, (slug, ""))
+    return f"{filters.POLLUTANT_LABELS.get(contaminante, contaminante)} · {estacion}"
+
+
+def _barras_pesos(pesos: pd.DataFrame) -> go.Figure:
+    tabla = pesos.assign(etiqueta=[_etiqueta(s) for s in pesos["serie"]])
+    tabla = tabla.sort_values("peso")
+    fig = go.Figure(
+        go.Bar(
+            x=tabla["peso"] * 100.0,
+            y=tabla["etiqueta"],
+            orientation="h",
+            marker_color="#1f77b4",
+            text=[f"{valor:.0f} %" for valor in tabla["peso"] * 100.0],
+            textposition="auto",
+            hovertemplate="%{y}<br>%{x:.1f} %<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        height=260,
+        margin=dict(l=0, r=0, t=10, b=0),
+        xaxis=dict(title="Peso en el modo (%)", range=[0, 100]),
+        yaxis_title=None,
+    )
+    return fig
 
 
 def _hover(frame: pd.DataFrame) -> list[list[float]]:
@@ -123,3 +153,16 @@ def render() -> None:
     st.subheader(f"Ventana {seleccion.ventana}")
     st.plotly_chart(_grafico(ajuste, modes.replicas(frame, seleccion.ventana)),
                     use_container_width=True)
+
+    pesos = modes.pesos_modo(
+        frame, seleccion.ventana, seleccion.banda, seleccion.modo
+    )
+    if pesos.empty:
+        st.info("Sin peso por serie para ese modo en la ventana.")
+        return
+    st.subheader(f"Forma del modo {seleccion.modo} {seleccion.banda}")
+    st.caption(
+        "Peso de cada serie en el modo elegido (|Φ|² normalizado por modo). "
+        "Sale de `modos.parquet`; no se recalcula Φ."
+    )
+    st.plotly_chart(_barras_pesos(pesos), use_container_width=True)

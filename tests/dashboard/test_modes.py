@@ -295,3 +295,35 @@ def test_estabilidad_con_bootstrap():
     assert fila["n"] == 5
     bajo, alto = np.percentile([0.88, 0.89, 0.90, 0.92, 0.95], [5.0, 95.0])
     assert (fila["bajo"], fila["alto"]) == pytest.approx((bajo, alto))
+
+
+def _frame_pesos() -> pd.DataFrame:
+    """Dos modos diarios (0.99 y 0.95) con peso por serie conocido."""
+    alto = _lambda(24.0, 0.99)
+    bajo = _lambda(24.0, 0.95)
+    return pd.DataFrame(
+        {
+            "ventana": ["2023-01", "2023-01"],
+            "replica": [0, 0],
+            "k": [0, 1],
+            "lambda_re": [alto.real, bajo.real],
+            "lambda_im": [alto.imag, bajo.imag],
+            "modulo": [abs(alto), abs(bajo)],
+            "peso_pm25-plc2": [0.6, 0.9],
+            "peso_pm10-plc2": [0.4, 0.1],
+        }
+    )
+
+
+def test_pesos_modo_lee_el_peso_por_serie():
+    out = modes.pesos_modo(_frame_pesos(), "2023-01", modes.DIARIO, 1)
+
+    assert out["serie"].tolist() == ["pm25-plc2", "pm10-plc2"]
+    assert out["peso"].tolist() == pytest.approx([0.6, 0.4])
+
+
+def test_pesos_modo_sin_el_modo_es_vacio():
+    out = modes.pesos_modo(_frame_pesos(), "2023-01", modes.SEMIDIARIO)
+
+    assert out.empty
+    assert list(out.columns) == list(modes.PESOS_COLUMNS)

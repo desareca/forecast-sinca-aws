@@ -61,6 +61,7 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
 > Reglas en `AGENTS.md` ("Changes exploratorios"). El operador agrega ítems abajo con el formato `- [ ] I<n> [<página o módulo>] <qué>`; el implementador toma 1 a 3 por sesión, en orden, un commit por ítem y `make test` en verde. Una página nueva, una fuente de datos o una dependencia nueva pasa por el arquitecto. Tras unos 4 ítems hechos, el implementador pregunta si seguir o cerrar. Las iteraciones no cambian el criterio de cierre.
 
 - [ ] I1 [espectro] Forma de los modos por serie: mostrar el peso por serie del modo elegido (`peso_<slug>` de `modos.parquet`, ya calculado; no se recalcula Φ).
+- [ ] I2 [estabilidad] Panel 3: similitud de forma del modo elegido con la ventana anterior (test vs 2025-12). Φ = U_r·W de eig(K) en operadores.npz, alineado con ordered_indices, Im ≥ 0. Similitud = |vdot(Φa,Φb)|/(‖Φa‖·‖Φb‖), eje 0–1. Calc en dashboard/calc con test.
 
 ## Tramo 7 — Cierre
 
