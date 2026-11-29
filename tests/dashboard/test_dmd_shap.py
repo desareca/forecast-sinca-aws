@@ -1,0 +1,87 @@
+"""Tests de `dashboard/calc/dmd_shap.py` (design 7)."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+import streamlit as st
+
+from sinca.dashboard import models
+from sinca.dashboard.calc import dmd_shap
+
+RAIZ = Path(__file__).resolve().parents[2]
+REALES = ("dmd-sin-pesos-20261129-0125", "dmd-con-pesos-20261129-0127")
+HAY_REALES = all(
+    (RAIZ / "data" / "training" / nombre / "zona" / "operadores.npz").is_file()
+    for nombre in REALES
+)
+
+
+@pytest.fixture(autouse=True)
+def cache_limpia():
+    st.cache_data.clear()
+    yield
+    st.cache_data.clear()
+
+
+def test_retardos_recorta_los_grupos_que_no_existen():
+    assert dmd_shap.retardos(2) == ((0, 5),)
+    assert len(dmd_shap.retardos(24)) == 2
+    assert dmd_shap.retardos(72) == dmd_shap.RETARDOS
+
+
+def test_shap_grupos_reparte_los_retardos():
+    h, series = 8, 2
+    desv = np.array([2.0, 3.0])
+    aporte = np.arange(1, h * series + 1, dtype=float)[:, None] * np.ones((1, series))
+    estados = np.zeros((1, h * series))
+    estados[0, 6 * series] = 1.0  # serie 0, retardo 6 h: grupo 6-23
+
+    salida = dmd_shap.shap_grupos(estados, aporte, desv, h)
+
+    assert salida.shape == (1, series, 2 * series)
+    np.testing.assert_allclose(salida[0, :, 2], 13.0 * desv)
+    np.testing.assert_allclose(
+        salida.sum(axis=2)[0], estados[0] @ aporte * desv
+    )
+
+
+def test_suma_del_fixture_iguala_el_predict(datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+
+    shap = models.load_shap(campana)
+
+    assert len(shap.horas) == 72
+    assert shap.shap.shape == (72, 6, 6)
+    assert [grupo.nombre for grupo in shap.grupos[:2]] == [
+        "pm25-plc2 0-5 h",
+        "pm10-plc2 0-5 h",
+    ]
+    np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
+
+
+def test_clave_de_cache_usa_el_mtime_de_operadores(datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+    path = (
+        datos_sinteticos["root"]
+        / "training"
+        / campana
+        / "zona"
+        / "operadores.npz"
+    )
+
+    assert models.shap_key(campana) == f"{campana}/{path.stat().st_mtime_ns}"
+
+
+@pytest.mark.skipif(not HAY_REALES, reason="sin campañas DMD reales en data/")
+@pytest.mark.parametrize("campana", REALES)
+def test_suma_con_datos_reales(monkeypatch, campana):
+    monkeypatch.setenv("SINCA_DATA_DIR", str(RAIZ / "data"))
+
+    shap = models.load_shap(campana)
+
+    assert len(shap.horas) > 0
+    assert shap.shap.shape[1] == 6
+    assert len(shap.grupos) == 24
+    np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
