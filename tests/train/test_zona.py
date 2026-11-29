@@ -14,14 +14,18 @@ import pandas as pd
 import pytest
 
 from sinca.ingest.store import Store, write_open_meteo, write_sinca
-from sinca.train import config, dmd, partition, runner
+from sinca.train import config, dmd, modos, partition, runner
 
 TZ = "America/Santiago"
 CAMPANA = "dmd-20260101-0000"
 STATIONS = ("Padre Las Casas II", "Nielol", "Las Encinas")
+# 48 configuraciones (como el espacio real) con solo dos `h`, para que el test
+# corra rapido y cubra el contrato de `configs.json`.
 SMALL_CONFIGS = [
-    {"h": 3, "r": 2, "control": "exacto"},
-    {"h": 3, "r": 3, "control": "recorte"},
+    {"h": h, "r": r, "control": control}
+    for h in (3, 4)
+    for r in (2, 3, 4, 5, 6, 7)
+    for control in dmd.CONTROLS
 ]
 METRICAS = {"rmse", "rmse_pond", "mae", "sesgo", "rmse_picos", "sesgo_picos"}
 
@@ -73,7 +77,7 @@ def _campaign(root) -> str:
     doc = {
         "campana": CAMPANA,
         "modelo": "dmd",
-        "params": {},
+        "params": {"n_boot": 0},
         "series": config.ZONA,
         "image_tag": "test",
     }
@@ -120,7 +124,12 @@ def test_zona_escribe_las_seis_series_y_su_configuracion(validated, monkeypatch)
         assert params["modelo"] == "dmd"
         assert params["sha"]
         assert params["particion"]["origen"] == "campana"
-        assert params["params"] == config.DMD_DEFAULTS
+        assert params["params"] == {
+            "pesos": False,
+            "seed": 0,
+            "n_boot": 0,
+            "boot_seed": 0,
+        }
         if elegida is None:
             elegida = params["config"]
         assert params["config"] == elegida
@@ -145,9 +154,30 @@ def test_zona_escribe_las_seis_series_y_su_configuracion(validated, monkeypatch)
     assert zona_params["params"]["pesos"] is False
     assert zona_params["elegida"] == elegida
     assert zona_params["seed"] == 0 and zona_params["boot_seed"] == 0
-    assert len(zona_configs["configs"]) == len(SMALL_CONFIGS)
+    assert zona_params["n_boot"] == 0
+    assert len(zona_configs["configs"]) == len(SMALL_CONFIGS) == 48
     assert sum(row["elegida"] for row in zona_configs["configs"]) == 1
     assert zona_configs["elegida"] == elegida
+
+    # Modos, peso por temporada y operadores de las 37 ventanas.
+    zona = base / config.ZONA
+    modos_frame = pd.read_parquet(zona / "modos.parquet")
+    temporada = pd.read_parquet(zona / "modos_temporada.parquet")
+    with np.load(zona / "operadores.npz") as operadores:
+        claves = set(operadores.files)
+
+    ventanas = [*partition.windows(), partition.TEST_WINDOW]
+    assert set(modos_frame["ventana"]) == set(ventanas)
+    assert set(modos_frame["replica"]) == {0}
+    assert set(modos_frame["semilla"]) == {0}
+    assert set(modos_frame["familia"]) == {"dmd"}
+    pesos = modos_frame[[f"peso_{slug}" for slug in config.ALL_SERIES]].to_numpy()
+    assert np.allclose(pesos.sum(axis=1), 1.0)
+    assert set(temporada["ventana"]) == set(ventanas)
+    assert list(temporada.columns) == list(modos.SEASON_COLUMNS)
+    for nombre in ventanas:
+        for sufijo in ("K", "U", "media", "desv"):
+            assert f"{nombre}_{sufijo}" in claves, (nombre, sufijo)
 
 
 def test_zona_requiere_el_run_multiserie():

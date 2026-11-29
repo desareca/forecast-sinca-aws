@@ -4,13 +4,16 @@ El modelo es el registrado en `config.ZONE_MODELS` (hoy `dmd`) y devuelve las
 predicciones de cada serie por `(ventana, tramo)`. La salida imita la de
 LightGBM para que `import_run`, `compare` y el dashboard lean las 6 carpetas
 sin cambios: `params.json`, `metrics.json` y `predictions.parquet` por serie, y
-en `zona/` la configuracion elegida y las probadas.
+en `zona/` la configuracion elegida y las probadas, los modos, el peso por
+temporada y los operadores.
 """
 from __future__ import annotations
 
+import io
 import logging
 from datetime import datetime, timezone
 
+import numpy as np
 import pandas as pd
 
 from ..ingest.store import Store
@@ -19,6 +22,9 @@ from . import config, runner, zona_frame
 log = logging.getLogger(__name__)
 
 CONFIGS_FILE = "configs.json"
+MODOS_FILE = "modos.parquet"
+TEMPORADA_FILE = "modos_temporada.parquet"
+OPERADORES_FILE = "operadores.npz"
 
 
 def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
@@ -79,6 +85,7 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
         "particion": particion,
         "elegida": diagnostic["elegida"],
         "seed": cfg["params"].get("seed", 0),
+        "n_boot": cfg["params"].get("n_boot", 0),
         "boot_seed": cfg["params"].get("boot_seed", 0),
         "creado": creado,
     }
@@ -87,6 +94,15 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
         f"{prefix}/{config.ZONA}/{CONFIGS_FILE}",
         {"elegida": diagnostic["elegida"], "configs": diagnostic["configs"]},
     )
+    modos_frame = diagnostic.get("modos")
+    if modos_frame is not None:
+        out.write_parquet(f"{prefix}/{config.ZONA}/{MODOS_FILE}", modos_frame)
+        out.write_parquet(
+            f"{prefix}/{config.ZONA}/{TEMPORADA_FILE}", diagnostic["temporada"]
+        )
+        buffer = io.BytesIO()
+        np.savez(buffer, **diagnostic.get("operadores", {}))
+        out.put(f"{prefix}/{config.ZONA}/{OPERADORES_FILE}", buffer.getvalue())
 
     log.info(
         "zona %s: %s series y %s configuraciones en %s",
