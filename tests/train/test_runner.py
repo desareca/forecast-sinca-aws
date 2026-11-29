@@ -120,6 +120,30 @@ def test_modelo_inexistente_no_escribe_metrics(tmp_path, sinca, open_meteo, feri
     assert not (out / "training" / CAMPANA / SERIE / runner.METRICS_FILE).exists()
 
 
+def test_evaluate_predictions_arma_metricas_y_predicciones():
+    index = pd.date_range("2025-05-10", periods=48, freq="h", tz=TZ)
+    frame = pd.DataFrame({"target": 10.0}, index=index)
+    table = pd.DataFrame(
+        {
+            "ventana": ["2025-05"],
+            "tramo": ["valid"],
+            "ini": [index[0]],
+            "fin": [index[23]],
+        }
+    )
+    predictions = {("2025-05", "valid"): pd.Series(8.0, index=index)}
+
+    metric_rows, count_rows, predictions_table = runner.evaluate_predictions(
+        frame, table, predictions, "pm25"
+    )
+
+    assert count_rows[0]["total"] == 24
+    assert count_rows[0]["evaluadas"] == 24
+    assert [row["metrica"] for row in metric_rows][0] == "rmse"
+    assert metric_rows[0]["valor"] == pytest.approx(2.0)
+    assert predictions_table["y_pred"].unique().tolist() == [8.0]
+
+
 def _fake_model(frame, table, params, pollutant):
     """Un modelo distinto por ventana y tramo: train 1, valid 2, test 3."""
     base = {"train": 1.0, "valid": 2.0, "test": 3.0}

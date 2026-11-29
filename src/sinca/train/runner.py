@@ -86,16 +86,17 @@ def _block_prediction(
     return pd.Series(series).reindex(index).astype(float)
 
 
-def evaluate(
+def evaluate_predictions(
     frame: pd.DataFrame,
     table: pd.DataFrame,
-    model,
-    params: dict,
+    predictions: dict[tuple[str, str], pd.Series],
     pollutant: str,
-) -> tuple[list[dict], list[dict], pd.DataFrame, dict | None]:
-    """Metricas por tramo, conteo de filas, predicciones y diagnostico."""
-    predictions, diagnostic = model(frame, table, params, pollutant)
+) -> tuple[list[dict], list[dict], pd.DataFrame]:
+    """Metricas por tramo, conteo de filas y predicciones de `valid` y `test`.
 
+    Parte de las predicciones ya hechas, por `(ventana, tramo)`; el modelo no
+    interviene.
+    """
     metric_rows: list[dict] = []
     count_rows: list[dict] = []
     blocks: list[pd.DataFrame] = []
@@ -143,6 +144,21 @@ def evaluate(
         pd.concat(blocks, ignore_index=True)
         if blocks
         else pd.DataFrame(columns=list(PREDICTION_COLUMNS))
+    )
+    return metric_rows, count_rows, predictions_table
+
+
+def evaluate(
+    frame: pd.DataFrame,
+    table: pd.DataFrame,
+    model,
+    params: dict,
+    pollutant: str,
+) -> tuple[list[dict], list[dict], pd.DataFrame, dict | None]:
+    """Metricas por tramo, conteo de filas, predicciones y diagnostico."""
+    predictions, diagnostic = model(frame, table, params, pollutant)
+    metric_rows, count_rows, predictions_table = evaluate_predictions(
+        frame, table, predictions, pollutant
     )
     return metric_rows, count_rows, predictions_table, diagnostic
 
