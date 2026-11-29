@@ -1,13 +1,14 @@
 ## Tramo 1 - Frame multiserie y contrato del run `zona`
 
-- [ ] 1.1 `src/sinca/train/zona_frame.py` (design 2): grilla horaria de las 6 series (`value` y `target` desde `data.series_frame`), interpolación lineal de huecos ≤ 4 h con matriz `observado`, huecos > 4 h enteros en NaN. Tests: hueco de 3 h interpolado con máscara y target intacto; hueco de 5 h sin interpolar; hueco en el borde sin interpolar.
-- [ ] 1.2 `zona_frame.py` (design 3): z-score por ventana con media y desviación de los valores observados del `train` (desviación 0 → 1). Tests: cambiar `valid` no cambia la media ni la desviación; las 37 ventanas salen de `partition.window_ranges`.
-- [ ] 1.3 `config.py` (design 8): `ZONA`, `ZONE_MODELS` (vacío por ahora), validación de `params` de `dmd` (`pesos`, `seed`, `n_boot`, `boot_seed`; el error nombra el campo), regla `zona` ⇔ modelo multiserie y `series_runs(doc)` que expande `zona` en los 6 slugs. Tests: los tres escenarios de validación del spec y la expansión.
-- [ ] 1.4 `runner.py` (design 6): extraer `evaluate_predictions` (métricas, filas y predicciones a partir de las predicciones ya hechas); `evaluate` la llama sin cambiar su resultado. Regresión: persistencia sobre `data/` con las 6 series da `rmse_pond` medio 26.62 en `ref` (por serie 23.51, 30.40, 19.24, 29.05, 25.23, 32.31).
-- [ ] 1.5 Construir el frame multiserie sobre `data/` y anotar en el traspaso: filas, % de horas con estado finito (pares de ajuste) para `h` = 24, 48 y 72, y % de horas con predicción posible bajo la regla estricta (fila `t` observada en las 6 series, retardos interpolados permitidos), para tener claro cuánto pierde el DMD frente a los demás modelos.
-- [ ] 1.6 Correr `make test`.
+- [x] 1.1 `src/sinca/train/zona_frame.py` (design 2): grilla horaria de las 6 series (`value` y `target` desde `data.series_frame`), interpolación lineal de huecos ≤ 4 h con matriz `observado`, huecos > 4 h enteros en NaN. Tests: hueco de 3 h interpolado con máscara y target intacto; hueco de 5 h sin interpolar; hueco en el borde sin interpolar.
+- [x] 1.2 `zona_frame.py` (design 3): z-score por ventana con media y desviación de los valores observados del `train` (desviación 0 → 1). Tests: cambiar `valid` no cambia la media ni la desviación; las 37 ventanas salen de `partition.window_ranges`.
+- [x] 1.3 `config.py` (design 8): `ZONA`, `ZONE_MODELS` (vacío por ahora), validación de `params` de `dmd` (`pesos`, `seed`, `n_boot`, `boot_seed`; el error nombra el campo), regla `zona` ⇔ modelo multiserie y `series_runs(doc)` que expande `zona` en los 6 slugs. Tests: los tres escenarios de validación del spec y la expansión.
+- [x] 1.4 `runner.py` (design 6): extraer `evaluate_predictions` (métricas, filas y predicciones a partir de las predicciones ya hechas); `evaluate` la llama sin cambiar su resultado. Regresión: persistencia sobre `data/` con las 6 series da `rmse_pond` medio 26.62 en `ref` (por serie 23.51, 30.40, 19.24, 29.05, 25.23, 32.31).
+- [x] 1.5 Construir el frame multiserie sobre `data/` y anotar en el traspaso: filas, % de horas con estado finito (pares de ajuste) para `h` = 24, 48 y 72, y % de horas con predicción posible bajo la regla estricta (fila `t` observada en las 6 series, retardos interpolados permitidos), para tener claro cuánto pierde el DMD frente a los demás modelos.
+- [x] 1.6 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 1 cerrado: `zona_frame` (interpolación ≤ 4 h con máscara, z-score por ventana), `config` (`zona` ⇔ multiserie, params del DMD, `series_runs`) y `evaluate_predictions`. Regresión exacta: persistencia `ref` 26.62 (23.51/30.40/19.24/29.05/25.23/32.31). Frame sobre `data/`: 51 623 filas (2021-01-01 01:00 a 2026-11-21 23:00), observado 98.24 %, estado finito h=24/48/72 92.39/89.19/86.07 % y estricto 91.15/88.03/84.96 % (en `test`: 95.15/93.00/90.85 y 93.55/91.46/89.31).
+> `make test` no existe en host: `docker compose run --rm dev pytest -q` (373 passed). Sigue el Tramo 2 (`dmd.py`).
 
 ## Tramo 2 - DMD: ajuste, controles, pesos y rollout
 
@@ -103,3 +104,8 @@
 > Traspaso:
 
 ## Notas de implementación
+
+- `data.series_frame` descarta las filas sin target (huecos futuros), así que su `value` pierde horas reales. `zona_frame` toma `value` de la serie SINCA validada (`data.values_series`) y `target` de `series_frame`; con la recuperación la cobertura observada es 98.24 % y el estado finito h=24 92.39 %, sin ella 91.39 % y 62.42 %.
+- Params del DMD sin especificar: defaults `pesos` false, `seed` 0, `n_boot` 100, `boot_seed` 0.
+- El run `zona` devuelve una config sin `serie`/`estacion`/`pollutant` (el despacho por serie es del Tramo 3).
+- `make test` no existe en el host: se usa `docker compose run --rm dev pytest -q`.
