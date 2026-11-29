@@ -99,9 +99,11 @@
   ```powershell
   docker compose run --rm dev python scripts/compare.py <persistencia> <campaña-a> <campaña-b> <campaña-sin-pesos> <campaña-con-pesos> --nombre dmd
   ```
-- [ ] 7.6 Verificar el criterio de cierre (2 campañas `COMPLETA` en AWS y visibles en Modelos sin cambios; `icap_zona` con clasificación en las 5 campañas; modos, configs, peso por temporada y operadores con bootstrap en los 3 ajustes; tabla comparativa con conclusión) y anotarlo en el traspaso. Correr `make test`.
+- [x] 7.6 Verificar el criterio de cierre (2 campañas `COMPLETA` en AWS y visibles en Modelos sin cambios; `icap_zona` con clasificación en las 5 campañas; modos, configs, peso por temporada y operadores con bootstrap en los 3 ajustes; tabla comparativa con conclusión) y anotarlo en el traspaso. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 7 cerrado y criterio de cierre cumplido: imagen `4c8dd69d9be5` en ECR; reimport de persistencia, A y B con la clasificación del `icap_zona`; `dmd-sin-pesos-20261129-0044` (380 s) y `dmd-con-pesos-20261129-0055` (176 s) `COMPLETA` y en el selector de Modelos sin tocar código; 37 ventanas, 48 configs, temporada y `operadores.npz` con bootstrap 1…100 en los 3 ajustes de las dos campañas.
+> DMD sin pesos en horas comunes (145 016): `rmse_pond` 18.81 / 25.75 / 25.50 (valid/test/ref) frente a 18.47 / 25.29 / 26.61 de la persistencia y 19.39 / 23.42 / 23.69 de B; el mejor `rmse` horario del `icap_zona` en valid y test (45.18 / 46.64). Con pesos 22.57 / 26.67 / 28.44; elegidas `h=72 r=128 ridge-1e-2` (borde) y `h=24 r=32 recorte`.
+> `make test` no existe en host: `docker compose run --rm dev pytest -q` (437 passed). Change completo (37/37): sigue `/opsx-archive dmd` y el tag `dmd`.
 
 ## Notas de implementación
 
