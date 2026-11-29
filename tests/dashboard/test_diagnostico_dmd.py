@@ -1,0 +1,57 @@
+"""Pestañas LightGBM/DMD de Diagnóstico (tramo 6)."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import streamlit as st
+from streamlit.testing.v1 import AppTest
+
+RUNNER = Path(__file__).with_name("_page_runner.py")
+AVISO = "Sin campañas DMD"
+
+
+@pytest.fixture(autouse=True)
+def cache_limpia():
+    st.cache_data.clear()
+    yield
+    st.cache_data.clear()
+
+
+def _run() -> AppTest:
+    at = AppTest.from_file(str(RUNNER), default_timeout=180)
+    at.run()
+    return at
+
+
+def test_pestanas_lightgbm_y_dmd(datos_sinteticos, monkeypatch):
+    monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
+
+    at = _run()
+
+    assert not at.exception
+    assert [tab.label for tab in at.tabs] == ["LightGBM", "DMD"]
+    assert at.selectbox(key="diagnostico_serie").value is not None
+    assert at.selectbox(key="diagnostico_dmd_campana").options == [
+        datos_sinteticos["training"]["dmd"]
+    ]
+
+
+def test_lightgbm_sigue_igual_con_el_fixture(datos_sinteticos, monkeypatch):
+    monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
+
+    at = _run()
+
+    subheaders = [item.value for item in at.subheader]
+    assert "Importancia de variables" in subheaders
+    assert at.selectbox(key="diagnostico_serie").options
+
+
+def test_sin_campanas_dmd_avisa(monkeypatch, tmp_path):
+    monkeypatch.setenv("SINCA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
+
+    at = _run()
+
+    assert not at.exception
+    assert any(AVISO in item.value for item in at.info)

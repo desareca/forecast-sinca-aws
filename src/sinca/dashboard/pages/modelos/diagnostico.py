@@ -7,11 +7,16 @@ from __future__ import annotations
 import streamlit as st
 
 from ... import filters, models
+from ...calc import campaigns as calc_campaigns
 from ...calc import diagnostics
+from ...data import data_dir
 from ....train import config
 
 TITLE = "Diagnóstico"
 RANGO = "completo"
+
+CLAVE_DMD = "diagnostico_dmd_campana"
+SIN_DMD = "Sin campañas DMD con `zona/operadores.npz` en `data/training/`."
 
 SERIE_LABEL = {
     serie: f"{estacion} {filters.POLLUTANT_LABELS.get(pollutant, pollutant)}"
@@ -62,8 +67,7 @@ def _configuraciones(por_campana: dict, serie: str) -> None:
     )
 
 
-def render() -> None:
-    st.title(TITLE)
+def _lightgbm() -> None:
     st.caption(
         "¿En qué se apoya el modelo y qué configuraciones probó? Solo campañas "
         "con `diagnostico.json` y solo los bloques que trae cada una. Rango completo."
@@ -91,3 +95,31 @@ def render() -> None:
     _importancia(por_campana, serie)
     _excluidas(por_campana, serie)
     _configuraciones(por_campana, serie)
+
+
+def _campana_dmd() -> str | None:
+    """Selector de campañas DMD: solo las que traen `zona/operadores.npz`."""
+    inventario = calc_campaigns.listar_dmd(
+        data_dir(), calc_campaigns.OPERADORES_FILE
+    )
+    nombres = [item.nombre for item in inventario.campanas]
+    if not nombres:
+        st.info(SIN_DMD)
+        return None
+    if st.session_state.get(CLAVE_DMD) not in nombres:
+        st.session_state.pop(CLAVE_DMD, None)
+    return st.selectbox("Campaña DMD", nombres, key=CLAVE_DMD)
+
+
+def _dmd() -> None:
+    if _campana_dmd() is None:
+        return
+
+
+def render() -> None:
+    st.title(TITLE)
+    lightgbm, dmd = st.tabs(["LightGBM", "DMD"])
+    with lightgbm:
+        _lightgbm()
+    with dmd:
+        _dmd()
