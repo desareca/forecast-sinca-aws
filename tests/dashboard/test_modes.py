@@ -251,3 +251,16 @@ def test_estabilidad_por_ventana():
     assert out["periodo"].iloc[0] == pytest.approx(24.0)
     assert out["modulo"].iloc[1] == pytest.approx(0.95)
     assert np.isnan(out["modulo"].iloc[2])
+    assert out["n"].tolist() == [0, 0, 0]
+
+
+def test_estabilidad_con_bootstrap():
+    frame = _con_replicas([0.99, 0.88, 0.89, 0.90, 0.92, 0.95, None])
+
+    out = modes.estabilidad(frame, modes.DIARIO)
+
+    fila = out.iloc[0]
+    assert fila["modulo"] == pytest.approx(0.99)
+    assert fila["n"] == 5
+    bajo, alto = np.percentile([0.88, 0.89, 0.90, 0.92, 0.95], [5.0, 95.0])
+    assert (fila["bajo"], fila["alto"]) == pytest.approx((bajo, alto))

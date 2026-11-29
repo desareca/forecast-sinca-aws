@@ -37,6 +37,15 @@ def _grafico(tabla: pd.DataFrame, columna: str, eje: str) -> None:
             opacity=0.12,
             line_width=0,
         )
+    for fila in tabla[tabla["n"] > 0].itertuples():
+        fig.add_shape(
+            type="line",
+            x0=posicion[str(fila.ventana)],
+            x1=posicion[str(fila.ventana)],
+            y0=fila.bajo,
+            y1=fila.alto,
+            line=dict(color="black", width=2),
+        )
     fig.update_layout(
         height=400,
         margin=dict(l=0, r=0, t=10, b=0),
@@ -56,7 +65,8 @@ def render() -> None:
     st.title(TITLE)
     st.caption(
         "¿El modo elegido se mantiene en el tiempo? |λ| y período por ventana "
-        "(36 valid y el test). Franjas naranjas: ventana GEC."
+        "(36 valid y el test). Franjas naranjas: ventana GEC. Barras negras: "
+        "p5–p95 del bootstrap en 2023-01, 2025-01 y el test."
     )
 
     seleccion = filters.dmd_sidebar()
@@ -71,3 +81,12 @@ def render() -> None:
 
     _grafico(tabla, "modulo", "|λ| del modo elegido")
     _grafico(tabla, "periodo", "Período del modo elegido (h)")
+
+    con_bootstrap = tabla[tabla["n"] > 0]
+    if not con_bootstrap.empty:
+        detalle = " · ".join(
+            f"{fila.ventana} (n={int(fila.n)})" for fila in con_bootstrap.itertuples()
+        )
+        st.caption(f"Bootstrap p5–p95: {detalle}.")
+    else:
+        st.caption("Sin réplicas del bootstrap en las ventanas de la campaña.")

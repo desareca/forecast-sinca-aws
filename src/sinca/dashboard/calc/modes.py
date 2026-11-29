@@ -222,23 +222,54 @@ def bootstrap(
     return Bootstrap(_intervalo(modulos), _intervalo(periodos), len(modulos))
 
 
-ESTABILIDAD_COLUMNS: tuple[str, ...] = ("ventana", "modulo", "periodo")
+ESTABILIDAD_COLUMNS: tuple[str, ...] = (
+    "ventana",
+    "modulo",
+    "periodo",
+    "bajo",
+    "alto",
+    "n",
+)
 
 
 def estabilidad(
     frame: pd.DataFrame, nombre: str, posicion: int = 1
 ) -> pd.DataFrame:
-    """Modo elegido por ventana: |lambda| y período (una fila por ventana)."""
+    """Modo elegido por ventana: |lambda|, período y su p5-p95 del bootstrap.
+
+    Una fila por ventana; `bajo`/`alto` son NaN y `n` vale 0 donde no hay
+    réplicas (o la ventana no es de `BOOTSTRAP_VENTANAS`).
+    """
     nan = float("nan")
     filas: list[dict] = []
     for ventana in ventanas(frame):
         base = frame[frame["ventana"] == ventana]
         fila = modo_banda(base[base["replica"] == 0], nombre, posicion)
+        if fila is None:
+            filas.append(
+                {
+                    "ventana": ventana,
+                    "modulo": nan,
+                    "periodo": nan,
+                    "bajo": nan,
+                    "alto": nan,
+                    "n": 0,
+                }
+            )
+            continue
+        intervalo = (
+            bootstrap(base, nombre, posicion)
+            if ventana in BOOTSTRAP_VENTANAS
+            else None
+        )
         filas.append(
             {
                 "ventana": ventana,
-                "modulo": nan if fila is None else float(fila["modulo"]),
-                "periodo": nan if fila is None else float(fila["periodo_h"]),
+                "modulo": float(fila["modulo"]),
+                "periodo": float(fila["periodo_h"]),
+                "bajo": nan if intervalo is None else intervalo.modulo.bajo,
+                "alto": nan if intervalo is None else intervalo.modulo.alto,
+                "n": 0 if intervalo is None else intervalo.n,
             }
         )
     return pd.DataFrame(filas, columns=list(ESTABILIDAD_COLUMNS))
