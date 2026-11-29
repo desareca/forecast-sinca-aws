@@ -334,3 +334,88 @@ def test_el_modelo_del_test_no_usa_pares_despues_del_corte():
         assert len(pares) > 0
         assert pares.pos.max() == corte
         assert ventana.index[corte] == partition.window_ranges(partition.TEST_WINDOW)["train"][1]
+
+
+# --- Bootstrap (4.4) ----------------------------------------------------------
+def _ventana_boot(nombre: str = "2023-01", n: int = 600) -> zona_frame.Ventana:
+    """Ventana con 500 h de `train` y el resto de valid."""
+    index = pd.date_range("2023-01-01", periods=n, freq="h", tz=TZ)
+    horas = np.arange(n, dtype=float)
+    raw = np.column_stack(
+        [10.0 + 3.0 * np.sin(2 * np.pi * horas / 24.0 + i) + i for i in range(6)]
+    )
+    media = raw[:501].mean(axis=0)
+    desv = raw[:501].std(axis=0)
+    return zona_frame.Ventana(
+        nombre=nombre,
+        index=index,
+        z=(raw - media) / desv,
+        raw=raw,
+        observado=np.ones((n, 6), dtype=bool),
+        target=0.9 * raw + 1.0,
+        media=media,
+        desv=desv,
+        umbrales=UMBRAL6,
+        tramos={"train": (0, 500), "valid": (501, n - 1)},
+    )
+
+
+def test_solo_esos_tres_ajustes_tienen_replicas(monkeypatch):
+    ventanas = [
+        _ventana_boot("2023-01"),
+        _ventana_boot("2025-01"),
+        _ventana_boot("2023-02"),
+        _ventana_boot(partition.TEST_WINDOW),
+    ]
+    cfg = {"h": 6, "r": 3, "control": "exacto"}
+    delays: list[int] = []
+    operadores: list[tuple] = []
+    train_pairs = dmd.train_pairs
+    operator = dmd.operator
+
+    def espia_pares(ventana, h, pesos=False):
+        delays.append(h)
+        return train_pairs(ventana, h, pesos=pesos)
+
+    def espia_operador(factor, r, control="exacto"):
+        operadores.append((r, control))
+        return operator(factor, r, control)
+
+    monkeypatch.setattr(dmd, "train_pairs", espia_pares)
+    monkeypatch.setattr(dmd, "operator", espia_operador)
+
+    filas = dmd.bootstrap_modes(
+        ventanas, cfg, False, n_boot=2, boot_seed=0, slugs=list(config.ALL_SERIES)
+    )
+
+    assert set(filas["ventana"]) == {"2023-01", "2025-01", partition.TEST_WINDOW}
+    assert sorted(set(filas["replica"])) == [1, 2]
+    assert set(filas["semilla"]) == {0}
+    # Todas las replicas usan `h`, `r` y control de la configuracion elegida.
+    assert set(delays) == {cfg["h"]}
+    assert set(operadores) == {(cfg["r"], cfg["control"])}
+    assert filas.groupby(["ventana", "replica"])["k"].max().eq(2).all()
+
+
+def test_bootstrap_sin_replicas_no_escribe_filas():
+    filas = dmd.bootstrap_modes(
+        [_ventana_boot()], {"h": 6, "r": 2, "control": "exacto"},
+        False, n_boot=0, boot_seed=0, slugs=list(config.ALL_SERIES),
+    )
+
+    assert filas.empty
+
+
+def test_misma_semilla_mismos_autovalores():
+    ventana = _ventana_boot()
+    cfg = {"h": 6, "r": 2, "control": "recorte"}
+    slugs = list(config.ALL_SERIES)
+
+    a = dmd.bootstrap_modes([ventana], cfg, False, 2, 7, slugs)
+    b = dmd.bootstrap_modes([ventana], cfg, False, 2, 7, slugs)
+
+    assert np.allclose(
+        a[["lambda_re", "lambda_im"]].to_numpy(),
+        b[["lambda_re", "lambda_im"]].to_numpy(),
+    )
+    assert a[["ventana", "replica", "k"]].equals(b[["ventana", "replica", "k"]])

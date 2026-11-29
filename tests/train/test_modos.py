@@ -134,3 +134,32 @@ def test_la_energia_respeta_el_orden_de_los_modos():
     assert fila["k"].tolist() == [0, 1]
     assert np.allclose(fila["energia_gec"].to_numpy(), [4.0, 1.0])
     assert np.allclose(fila["energia_resto"].to_numpy(), [4.0, 1.0])
+
+
+# --- Bootstrap (4.4) -----------------------------------------------------------
+def test_bootstrap_sortea_bloques_de_168_horas():
+    pos = np.arange(1, modos.BLOCK_HOURS * 4 + 1)
+    replicas = modos.bootstrap_indices(pos, n_boot=2, seed=3)
+
+    assert len(replicas) == 2
+    for indices in replicas:
+        # Bloques completos, con reposicion: puede haber horas repetidas.
+        assert len(indices) % modos.BLOCK_HOURS == 0
+        assert len(indices) >= modos.BLOCK_HOURS
+        assert indices.min() >= 0 and indices.max() < len(pos)
+        assert np.all(np.diff(indices) >= 0)
+
+
+def test_bootstrap_es_reproducible_con_la_misma_semilla():
+    pos = np.arange(1, modos.BLOCK_HOURS * 5 + 1)
+
+    uno = modos.bootstrap_indices(pos, n_boot=3, seed=11)
+    otro = modos.bootstrap_indices(pos, n_boot=3, seed=11)
+
+    for a, b in zip(uno, otro):
+        assert np.array_equal(a, b)
+
+
+def test_bootstrap_sin_replicas_o_sin_pares_no_devuelve_nada():
+    assert modos.bootstrap_indices(np.array([]), 2, 0) == []
+    assert modos.bootstrap_indices(np.arange(10), 0, 0) == []
