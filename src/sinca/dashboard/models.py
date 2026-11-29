@@ -214,6 +214,27 @@ def load_condicion(campana: str) -> dict[str, float]:
     return _condicion(campana, zona_key(campana))
 
 
+@st.cache_data(show_spinner=False)
+def _formas(campana: str, key: str) -> dict[str, np.ndarray]:
+    path = _zona(campana) / OPERADORES_FILE
+    if not path.is_file():
+        return {}
+    with np.load(path) as data:
+        ventanas = sorted(name[:-2] for name in data.files if name.endswith("_K"))
+        return {
+            ventana: modes.formas_complejas(
+                data[f"{ventana}_K"], data[f"{ventana}_U"]
+            )
+            for ventana in ventanas
+            if f"{ventana}_U" in data.files
+        }
+
+
+def load_formas(campana: str) -> dict[str, np.ndarray]:
+    """`Phi = U W` por ventana, desde `zona/operadores.npz`."""
+    return _formas(campana, zona_key(campana))
+
+
 def shap_key(campana: str) -> str:
     """Clave de caché del SHAP: campaña y `mtime` de `operadores.npz`."""
     path = _zona(campana) / OPERADORES_FILE

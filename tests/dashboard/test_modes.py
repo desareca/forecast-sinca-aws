@@ -327,3 +327,68 @@ def test_pesos_modo_sin_el_modo_es_vacio():
 
     assert out.empty
     assert list(out.columns) == list(modes.PESOS_COLUMNS)
+
+
+def test_formas_complejas_alinea_con_ordered_indices():
+    K = np.diag(np.array([0.90, 0.99]))
+    U = np.eye(2)
+
+    phi = modes.formas_complejas(K, U)
+
+    # El modo 0 es el de |lambda| mayor: la columna 1 de U.
+    assert phi[:, 0].tolist() == pytest.approx([0.0, 1.0])
+    assert phi[:, 1].tolist() == pytest.approx([1.0, 0.0])
+
+
+def test_similitud_forma_escala_y_signo():
+    a = np.array([1.0, 0.0])
+    b = np.array([0.0, 1.0])
+
+    assert modes.similitud_forma(a, a) == pytest.approx(1.0)
+    assert modes.similitud_forma(a, 3.0 * a) == pytest.approx(1.0)
+    assert modes.similitud_forma(a, -2.0 * a) == pytest.approx(1.0)
+    assert modes.similitud_forma(a, b) == pytest.approx(0.0)
+
+
+def _diario_por_ventana(ventanas: list[str]) -> pd.DataFrame:
+    filas = []
+    for ventana in ventanas:
+        valor = _lambda(24.0, 0.97)
+        filas.append(
+            {
+                "ventana": ventana,
+                "replica": 0,
+                "k": 0,
+                "lambda_re": valor.real,
+                "lambda_im": valor.imag,
+                "modulo": abs(valor),
+                "periodo_h": 24.0,
+            }
+        )
+    return pd.DataFrame(filas)
+
+
+def test_similitudes_compara_con_la_ventana_anterior():
+    frame = _diario_por_ventana(["2023-01", "2023-02", "2023-03"])
+    formas = {
+        "2023-01": np.array([[1.0], [0.0]]),
+        "2023-02": np.array([[1.0], [0.0]]),
+        "2023-03": np.array([[0.0], [1.0]]),
+    }
+
+    out = modes.similitudes(frame, formas, modes.DIARIO)
+
+    assert out["ventana"].tolist() == ["2023-01", "2023-02", "2023-03"]
+    assert np.isnan(out["similitud"].iloc[0])
+    assert out["similitud"].iloc[1] == pytest.approx(1.0)
+    assert out["similitud"].iloc[2] == pytest.approx(0.0)
+
+
+def test_similitudes_sin_el_modo_o_sin_formas_es_nan():
+    frame = _diario_por_ventana(["2023-01", "2023-02"])
+
+    sin_modo = modes.similitudes(frame, {"2023-01": np.eye(1)}, modes.SEMIDIARIO)
+    sin_forma = modes.similitudes(frame, {}, modes.DIARIO)
+
+    assert sin_modo["similitud"].isna().all()
+    assert sin_forma["similitud"].isna().all()

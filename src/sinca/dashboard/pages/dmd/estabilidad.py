@@ -61,6 +61,32 @@ def _grafico(tabla: pd.DataFrame, columna: str, eje: str) -> None:
     st.plotly_chart(fig, use_container_width=True)
 
 
+def _similitud(tabla: pd.DataFrame) -> None:
+    x = list(range(len(tabla)))
+    fig = go.Figure(
+        go.Scatter(
+            x=x,
+            y=tabla["similitud"].to_numpy(),
+            mode="lines+markers",
+            customdata=list(tabla["ventana"]),
+            hovertemplate="%{customdata}<br>similitud %{y:.2f}<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        height=320,
+        margin=dict(l=0, r=0, t=10, b=0),
+        xaxis=dict(
+            title="Ventana",
+            tickmode="array",
+            tickvals=x[::3],
+            ticktext=[str(name) for name in tabla["ventana"][::3]],
+            tickangle=-45,
+        ),
+        yaxis=dict(title="Similitud con la ventana anterior", range=[0, 1]),
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+
 def render() -> None:
     st.title(TITLE)
     st.caption(
@@ -90,3 +116,18 @@ def render() -> None:
         st.caption(f"Bootstrap p5–p95: {detalle}.")
     else:
         st.caption("Sin réplicas del bootstrap en las ventanas de la campaña.")
+
+    st.subheader("Forma del modo entre ventanas")
+    formas = models.load_formas(seleccion.campana)
+    similitud = modes.similitudes(
+        frame, formas, seleccion.banda, seleccion.modo
+    )
+    if similitud.empty or similitud["similitud"].isna().all():
+        st.info("Sin Φ en `operadores.npz` para comparar la forma del modo.")
+        return
+    st.caption(
+        "Similitud de forma del modo elegido con su ventana anterior: "
+        "|⟨Φa, Φb⟩| / (‖Φa‖ ‖Φb‖), de 0 a 1. La última barra compara el test "
+        "con 2025-12."
+    )
+    _similitud(similitud)

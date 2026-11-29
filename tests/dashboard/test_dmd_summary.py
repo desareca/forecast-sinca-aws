@@ -31,7 +31,7 @@ def test_resumen_con_el_fixture(datos_sinteticos):
 
     assert list(tabla.columns) == [campana]
     assert list(tabla.index) == list(dmd_summary.FILAS)
-    assert tabla.loc[dmd_summary.CONFIG, campana] == "h=2 · r=4 · ridge-1e-4"
+    assert tabla.loc[dmd_summary.CONFIG, campana] == "h=2 · r=7 · ridge-1e-4"
     assert tabla.loc[dmd_summary.LAMBDA, campana] == "0.97"
     assert float(tabla.loc[dmd_summary.PERIODO, campana]) == pytest.approx(24.0, abs=0.1)
     assert tabla.loc[dmd_summary.DIARIOS, campana] == "1"

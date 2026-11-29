@@ -31,7 +31,7 @@ def test_zona_carga_modos_temporada_configs_y_condicion(datos_sinteticos):
     assert set(modos["ventana"]) == {"2023-01", "2023-02", "2023-03", "test"}
     assert modos["replica"].max() == 6
     assert len(temporada) == len(modos[modos["replica"] == 0])
-    assert configs["elegida"] == {"h": 2, "r": 4, "control": "ridge-1e-4"}
+    assert configs["elegida"] == {"h": 2, "r": 7, "control": "ridge-1e-4"}
     assert sorted(condicion) == ["2023-01", "2023-02", "2023-03", "test"]
     assert all(valor == pytest.approx(1.0) for valor in condicion.values())
 

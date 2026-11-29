@@ -154,6 +154,64 @@ def condicion(K: np.ndarray) -> float:
         return float(np.linalg.cond(vectores[:, orden]))
 
 
+# --- Forma de los modos entre ventanas (I2) -----------------------------------
+def formas_complejas(K: np.ndarray, U: np.ndarray) -> np.ndarray:
+    """`Phi = U W` con las columnas en el orden de `modos.parquet` (`k`)."""
+    valores, vectores = np.linalg.eig(np.asarray(K, dtype=float))
+    orden = train_modos.ordered_indices(valores)
+    return np.asarray(U, dtype=float) @ vectores[:, orden]
+
+
+def similitud_forma(a: np.ndarray, b: np.ndarray) -> float:
+    """Similitud de forma entre dos modos: `|<a, b>| / (|a| |b|)`, en 0–1.
+
+    Independiente de la escala y del signo; NaN si algún modo es nulo.
+    """
+    a = np.asarray(a).ravel()
+    b = np.asarray(b).ravel()
+    norma = float(np.linalg.norm(a) * np.linalg.norm(b))
+    if norma == 0.0:
+        return float("nan")
+    return float(abs(np.vdot(a, b)) / norma)
+
+
+SIMILITUD_COLUMNS: tuple[str, ...] = ("ventana", "similitud")
+
+
+def similitudes(
+    frame: pd.DataFrame,
+    formas: dict[str, np.ndarray],
+    nombre: str,
+    posicion: int = 1,
+) -> pd.DataFrame:
+    """Similitud del modo elegido con su ventana anterior, una fila por ventana.
+
+    `formas` trae `Phi` por ventana (columnas en el orden `k`). La primera
+    ventana y las que no traen el modo quedan en NaN; la comparación es contra
+    la ventana inmediatamente anterior, así que un hueco también la deja en NaN.
+    """
+    nan = float("nan")
+    filas: list[dict] = []
+    anterior: np.ndarray | None = None
+    for ventana in ventanas(frame):
+        base = frame[(frame["ventana"] == ventana) & (frame["replica"] == 0)]
+        fila = modo_banda(base, nombre, posicion)
+        actual = None
+        if fila is not None and ventana in formas:
+            phi = np.asarray(formas[ventana])
+            k = int(fila["k"])
+            if 0 <= k < phi.shape[1]:
+                actual = phi[:, k]
+        valor = (
+            nan
+            if anterior is None or actual is None
+            else similitud_forma(anterior, actual)
+        )
+        filas.append({"ventana": ventana, "similitud": valor})
+        anterior = actual
+    return pd.DataFrame(filas, columns=list(SIMILITUD_COLUMNS))
+
+
 # --- Energía (design 5, D35) ---------------------------------------------------
 def gec_resto(
     temporada: pd.DataFrame, ventana: str, k: int

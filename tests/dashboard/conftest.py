@@ -241,10 +241,10 @@ DMD_VENTANAS = ("2023-01", "2023-02", "2023-03", "test")
 DMD_DIARIO = {"2023-01": 0.90, "2023-02": 0.95, "2023-03": 0.99, "test": 0.97}
 DMD_REPLICAS = (0.88, 0.89, 0.90, 0.92, 0.95)
 DMD_SIN_DIARIO = 6  # una réplica sin modo diario: el bootstrap la omite
-DMD_CONFIG = {"h": 2, "r": 4, "control": "ridge-1e-4"}
+DMD_CONFIG = {"h": 2, "r": 7, "control": "ridge-1e-4"}
 DMD_SLUGS = tuple(config.ALL_SERIES)
 DMD_H = 2
-DMD_R = 4
+DMD_R = 7
 
 
 def _lambdas(diario: float | None) -> np.ndarray:
@@ -308,10 +308,13 @@ def _write_modos(zona: Path) -> None:
 
 
 def _write_operadores(zona: Path) -> None:
-    """`operadores.npz` chico: `K` diagonal (condición 1), base y normalización."""
+    """`operadores.npz` chico: `K` diagonal (condición 1), base y normalización.
+
+    `K` y `U` traen `DMD_R` modos, los mismos `k` que `modos.parquet`.
+    """
     arrays: dict[str, np.ndarray] = {}
     for ventana in DMD_VENTANAS:
-        arrays[f"{ventana}_K"] = np.diag(np.array([1.0, 0.99, 0.97, 0.95]))
+        arrays[f"{ventana}_K"] = np.diag(np.linspace(1.0, 0.90, DMD_R))
         arrays[f"{ventana}_U"] = np.linspace(
             0.01, 0.5, len(DMD_SLUGS) * DMD_H * DMD_R
         ).reshape(len(DMD_SLUGS) * DMD_H, DMD_R)
