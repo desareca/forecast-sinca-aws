@@ -80,7 +80,7 @@
   docker compose run --rm dev python scripts/import_run.py lightgbm-b-20261128-1128 --forzar
   ```
   Verificar que cada `metricas.parquet` trae `tp`, `fp`, `fn`, `tn`, `accuracy` y `f1` en `icap_zona`.
-- [ ] 7.3 [OPERADOR] Lanzar `dmd-sin-pesos`, leer el tiempo del job y, si cabe en `max_runtime_s`, lanzar `dmd-con-pesos`. Confirmar y pasar los dos ids impresos:
+- [x] 7.3 [OPERADOR] Lanzar `dmd-sin-pesos`, leer el tiempo del job y, si cabe en `max_runtime_s`, lanzar `dmd-con-pesos`. Confirmar y pasar los dos ids impresos:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py start campaigns/dmd-sin-pesos.json --image-tag <sha>
   docker compose run --rm dev python scripts/campaign.py status <campaña-sin-pesos>
