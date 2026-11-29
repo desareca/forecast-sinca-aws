@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sinca.train import aggregate, compare, metrics, partition as partitions
+from sinca.train import aggregate, compare, config, metrics, partition as partitions
 from sinca.train.config import ALL_SERIES
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -378,6 +378,40 @@ def test_copia_local_de_descartes_vacia_no_avisa(tmp_path):
 
     assert comparison.avisos == ()
     assert comparison.campanas == ("cmp-a", "cmp-b")
+
+
+# --- Multiserie (Tramo 5) ----------------------------------------------------
+def test_campana_zona_lee_las_seis_carpetas(tmp_path):
+    _write_campaign(tmp_path, "cmp-zona", _frames(), series=config.ZONA)
+    _write_campaign(tmp_path, "cmp-pers", _frames())
+
+    comparison = compare.build(["cmp-zona", "cmp-pers"], data_dir=tmp_path, nombre="zona")
+
+    assert comparison.comunes == len(BASE_ROWS) * len(ALL_SERIES)
+    zona = comparison.tabla[comparison.tabla["campana"] == "cmp-zona"]
+    assert set(zona["serie"]) >= {
+        *ALL_SERIES,
+        aggregate.CAMPANA_SERIES,
+        aggregate.ICAP_SERIES,
+    }
+    assert _get(zona, "pm25-plc2", "test", "test", "rmse") is not None
+
+
+def test_zona_sin_estado_queda_fuera_de_las_comunes(tmp_path):
+    _write_campaign(
+        tmp_path, "cmp-zona", _frames(drop=("2026-02-10 00:00",)), series=config.ZONA
+    )
+    _write_campaign(tmp_path, "cmp-pers", _frames())
+
+    comparison = compare.build(["cmp-zona", "cmp-pers"], data_dir=tmp_path, nombre="zona")
+    table = comparison.tabla
+
+    todas = _get(table, "pm25-plc2", "test", "test", "rmse")
+    comunes = _get(table, "pm25-plc2", "test", "test", "rmse", base=compare.COMUNES)
+    assert todas["n"] == 1
+    assert comunes["n"] == 1
+    # La hora que el DMD no predice no es comun para ninguna campana.
+    assert comparison.comunes == (len(BASE_ROWS) - 1) * len(ALL_SERIES)
 
 
 # --- Distintas series --------------------------------------------------------

@@ -101,6 +101,90 @@ def _write_campaign(store: Store, series=ALL_SERIES, fallos=()):
     )
 
 
+def _write_zona(store: Store, estado: str = "SUCCEEDED", error=None, causa=None):
+    """Campaña multiserie: `campaign.json`, `zona/` y, si termino, 6 carpetas."""
+    store.write_json(
+        f"training/{CAMPANA}/campaign.json",
+        {
+            "campana": CAMPANA,
+            "modelo": "dmd",
+            "params": {"pesos": False, "seed": 0, "n_boot": 0, "boot_seed": 0},
+            "series": "zona",
+            "image_tag": "abc123def456",
+            "sha": "abc123def456",
+        },
+    )
+    store.write_json(
+        f"training/{CAMPANA}/zona/params.json",
+        {
+            "campana": CAMPANA,
+            "run": "zona",
+            "modelo": "dmd",
+            "params": {"pesos": False, "seed": 0, "n_boot": 0, "boot_seed": 0},
+            "elegida": {"h": 72, "r": 128, "control": "exacto"},
+            "seed": 0,
+            "boot_seed": 0,
+            "n_boot": 0,
+        },
+    )
+    store.write_json(
+        f"training/{CAMPANA}/zona/configs.json",
+        {"elegida": {"h": 72, "r": 128, "control": "exacto"}, "configs": []},
+    )
+    store.write_parquet(
+        f"training/{CAMPANA}/zona/modos.parquet",
+        pd.DataFrame({"ventana": ["2023-01"], "k": [0]}),
+    )
+    if estado == "SUCCEEDED":
+        for index, serie in enumerate(ALL_SERIES):
+            pollutant = "pm25" if serie.startswith("pm25") else "pm10"
+            store.write_json(
+                f"training/{CAMPANA}/{serie}/params.json",
+                {
+                    "campana": CAMPANA,
+                    "serie": serie,
+                    "estacion": "Nielol",
+                    "pollutant": pollutant,
+                    "modelo": "dmd",
+                    "params": {"pesos": False, "seed": 0, "n_boot": 0, "boot_seed": 0},
+                    "image_tag": "abc123def456",
+                    "sha": "abc123def456",
+                },
+            )
+            store.write_json(
+                f"training/{CAMPANA}/{serie}/metrics.json",
+                {"campana": CAMPANA, "serie": serie, "metricas": _metric_rows(index)},
+            )
+            store.write_parquet(
+                f"training/{CAMPANA}/{serie}/predictions.parquet",
+                pd.DataFrame(
+                    {
+                        "ventana": ["test"],
+                        "tramo": ["test"],
+                        "timestamp": [pd.Timestamp("2026-02-10 23:00", tz=TZ)],
+                        "y_true": [200.0],
+                        "y_pred": [200.0],
+                    }
+                ),
+            )
+    store.write_json(
+        f"training/{CAMPANA}/resumen.json",
+        {
+            "campana": CAMPANA,
+            "estado": "COMPLETA" if estado == "SUCCEEDED" else "FALLIDA",
+            "corridas": [
+                {
+                    "run": "zona",
+                    "estado": estado,
+                    "job": f"sinca-{CAMPANA}-zona",
+                    "error": error,
+                    "causa": causa,
+                }
+            ],
+        },
+    )
+
+
 def _write_descartes(store: Store, campana=None, runs=()):
     fecha = "2026-11-28T12:00:00"
     store.write_json(
@@ -226,6 +310,21 @@ def test_resumen_escapado_por_step_functions(tmp_path):
     assert len(result["runs_creados"]) == 3
     runs = {run.data.tags["sinca.run_key"]: run for run in _runs(client)}
     assert runs[f"{CAMPANA}/{FAILED}"].info.status == "FAILED"
+
+
+# --- Multiserie (Tramo 5) ----------------------------------------------------
+def test_load_runs_expande_zona_en_las_seis_carpetas(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_zona(store)
+    dest = script.fetch(store, CAMPANA, tmp_path / "local" / CAMPANA)
+    doc = script.read_json(dest / script.CAMPAIGN_FILE)
+
+    runs, fallos = script.load_runs(CAMPANA, dest, doc)
+
+    assert set(runs) == set(ALL_SERIES)
+    assert fallos == {}
+    assert all(run.pollutant for run in runs.values())
 
 
 def test_campana_sin_objetos_falla(tmp_path):

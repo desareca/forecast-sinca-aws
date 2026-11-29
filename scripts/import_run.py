@@ -107,7 +107,12 @@ def read_json(path: Path, default=None):
 
 # --- Carga -------------------------------------------------------------------
 def load_runs(campana: str, dest: Path, campaign_doc: dict):
-    """`RunData` de las corridas OK y los fallos declarados en `resumen.json`."""
+    """`RunData` de las corridas OK y los fallos declarados en `resumen.json`.
+
+    En una campana multiserie el run `zona` se expande en las 6 carpetas de
+    serie y el estado de todas sale de la corrida `zona` del resumen; si `zona`
+    fallo, queda un solo fallo con ese nombre.
+    """
     from sinca.train import aggregate, config
 
     summary = read_json(dest / SUMMARY_FILE, {}) or {}
@@ -115,11 +120,15 @@ def load_runs(campana: str, dest: Path, campaign_doc: dict):
         # Step Functions deja el cuerpo de `resumen.json` como string JSON escapado.
         summary = json.loads(summary)
     estados = {item.get("run"): item for item in summary.get("corridas") or []}
+    zona_info = estados.get(config.ZONA) or {}
+    if zona_info.get("estado") == "FAILED":
+        return {}, {config.ZONA: zona_info}
+
     runs: dict[str, aggregate.RunData] = {}
     fallos: dict[str, dict] = {}
-    for item in config.campaign_runs(campaign_doc):
+    for item in config.series_runs(campaign_doc):
         run = item.get("run")
-        info = estados.get(run) or {}
+        info = estados.get(run) or zona_info
         if info.get("estado") == "FAILED":
             fallos[run] = info
             continue

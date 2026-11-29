@@ -112,7 +112,7 @@ def load_campaign(
 
     frames: list[pd.DataFrame] = []
     pollutants: dict[str, str] = {}
-    for item in config.campaign_runs(doc):
+    for item in config.series_runs(doc):
         run = str(item.get("run"))
         if run in descartados:
             continue
