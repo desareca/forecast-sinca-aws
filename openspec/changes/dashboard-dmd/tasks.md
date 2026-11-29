@@ -23,12 +23,12 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
 
 ## Tramo 3 — Espectro y Estabilidad
 
-- [ ] 3.1 Página Espectro: λ de la ventana elegida en el plano complejo, círculo unitario, color por banda y `|λ| > 1` marcado. Datos desde `calc/modes.py`.
-- [ ] 3.2 En Espectro: λ de las réplicas del bootstrap en gris, solo en `2023-01`, `2025-01` y `test`.
-- [ ] 3.3 Página Estabilidad: `|λ|` y período del modo elegido por ventana (línea sobre las 36 ventanas valid y el test), con banda GEC como en Ventanas de Modelos.
-- [ ] 3.4 En Estabilidad: p5–p95 del bootstrap en `2023-01`, `2025-01` y `test`, con el n usado. Tests de los cálculos nuevos y smoke. `make test` en verde.
+- [x] 3.1 Página Espectro: λ de la ventana elegida en el plano complejo, círculo unitario, color por banda y `|λ| > 1` marcado. Datos desde `calc/modes.py`.
+- [x] 3.2 En Espectro: λ de las réplicas del bootstrap en gris, solo en `2023-01`, `2025-01` y `test`.
+- [x] 3.3 Página Estabilidad: `|λ|` y período del modo elegido por ventana (línea sobre las 36 ventanas valid y el test), con banda GEC como en Ventanas de Modelos.
+- [x] 3.4 En Estabilidad: p5–p95 del bootstrap en `2023-01`, `2025-01` y `test`, con el n usado. Tests de los cálculos nuevos y smoke. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 3 hecho (3.1-3.4): Espectro con λ por banda, círculo unitario, inestables marcados y réplicas en gris (solo 2023-01/2025-01/test); Estabilidad con |λ| y período por ventana, franjas GEC y p5–p95 del bootstrap con n. `calc/modes.py` suma `ventanas`, `replicas`, `BOOTSTRAP_VENTANAS` y `estabilidad`. `pytest -q`: 481 passed. Sigue el Tramo 4 (Energía y método).
 
 ## Tramo 4 — Energía y método
 
