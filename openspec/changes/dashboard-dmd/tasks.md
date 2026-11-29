@@ -2,14 +2,14 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
 
 ## Tramo 1 — Cálculo de modos y tests
 
-- [ ] 1.1 Campañas aptas: agregar `listar_dmd` a `dashboard/calc/campaigns.py` (las de `listar` con `zona/modos.parquet`; la pestaña DMD usa `zona/operadores.npz`). Fixture sintético de `zona/` en `tests/dashboard/conftest.py` (design 9): `modos.parquet` con pocas ventanas y una con réplicas, `modos_temporada.parquet`, `configs.json` y `operadores.npz` chico. Tests: campaña sin `modos.parquet` no aparece; descartada tampoco.
-- [ ] 1.2 Crear `dashboard/calc/modes.py` (design 3): banda por período (diario 22–26, semidiario 11–13, lento > 72 h o λ real, resto "otras"), marca `|λ| > 1` y modo k de la banda por `|λ|` descendente. Tests en los bordes (21.9, 22, 26, 26.1, 11, 13, 72.1, λ real) y orden 0.90 / 0.99 / 0.95.
-- [ ] 1.3 En `modes.py`: p5–p95 del bootstrap del modo elegido (misma regla por réplica, omite réplicas sin ese modo, devuelve `n`). Tests con réplicas conocidas y una réplica sin el modo.
-- [ ] 1.4 En `modes.py`: GEC/resto del modo elegido y reparto de energía por banda en % (solo Im ≥ 0; suma 100 % por ventana). Tests con energías conocidas.
-- [ ] 1.5 En `modes.py`: número de condición de `W` desde `operadores.npz` (`eig(K)` alineada con `modos.ordered_indices`). Test: `K` con autovectores ortogonales da 1. Cargas con `st.cache_data` en `dashboard/models.py` (clave: campaña y `mtime`).
-- [ ] 1.6 Crear `dashboard/calc/dmd_summary.py` (design 6): una columna por campaña con las cifras de la ventana `test` (configuración elegida, modo 1 diario: `|λ|`, vida media y período; nº de modos diarios, nº con `|λ| > 1`, condición, GEC/resto), más el rango mín–máx de `|λ|` del modo 1 diario en las 36 ventanas valid. Sin medianas. Test con el fixture: `|λ|` del test 0.97 y rango 0.90–0.99. `make test` en verde.
+- [x] 1.1 Campañas aptas: agregar `listar_dmd` a `dashboard/calc/campaigns.py` (las de `listar` con `zona/modos.parquet`; la pestaña DMD usa `zona/operadores.npz`). Fixture sintético de `zona/` en `tests/dashboard/conftest.py` (design 9): `modos.parquet` con pocas ventanas y una con réplicas, `modos_temporada.parquet`, `configs.json` y `operadores.npz` chico. Tests: campaña sin `modos.parquet` no aparece; descartada tampoco.
+- [x] 1.2 Crear `dashboard/calc/modes.py` (design 3): banda por período (diario 22–26, semidiario 11–13, lento > 72 h o λ real, resto "otras"), marca `|λ| > 1` y modo k de la banda por `|λ|` descendente. Tests en los bordes (21.9, 22, 26, 26.1, 11, 13, 72.1, λ real) y orden 0.90 / 0.99 / 0.95.
+- [x] 1.3 En `modes.py`: p5–p95 del bootstrap del modo elegido (misma regla por réplica, omite réplicas sin ese modo, devuelve `n`). Tests con réplicas conocidas y una réplica sin el modo.
+- [x] 1.4 En `modes.py`: GEC/resto del modo elegido y reparto de energía por banda en % (solo Im ≥ 0; suma 100 % por ventana). Tests con energías conocidas.
+- [x] 1.5 En `modes.py`: número de condición de `W` desde `operadores.npz` (`eig(K)` alineada con `modos.ordered_indices`). Test: `K` con autovectores ortogonales da 1. Cargas con `st.cache_data` en `dashboard/models.py` (clave: campaña y `mtime`).
+- [x] 1.6 Crear `dashboard/calc/dmd_summary.py` (design 6): una columna por campaña con las cifras de la ventana `test` (configuración elegida, modo 1 diario: `|λ|`, vida media y período; nº de modos diarios, nº con `|λ| > 1`, condición, GEC/resto), más el rango mín–máx de `|λ|` del modo 1 diario en las 36 ventanas valid. Sin medianas. Test con el fixture: `|λ|` del test 0.97 y rango 0.90–0.99. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 1 hecho (1.1-1.6): `listar_dmd` con `zona/modos.parquet` (o `operadores.npz`), fixture DMD en `training/` del conftest, `calc/modes.py` (bandas por período con Im ≥ 0, modo k por |λ|, p5-p95 del bootstrap, GEC/resto y reparto por banda, condición de W) y `calc/dmd_summary.py` (cifras del test por campaña, rango valid). `pytest -q`: 466 passed. Nota: el fixture DMD (`dmd-20260101-0000`) se sumó a `training/`, por eso `test_fixture_training_lista_el_baseline` ahora incluye esa campaña. Sigue el Tramo 2 (sección DMD, filtros y Resumen).
 
 ## Tramo 2 — Sección, filtros y Resumen
 
