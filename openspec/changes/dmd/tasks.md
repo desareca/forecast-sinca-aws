@@ -12,12 +12,12 @@
 
 ## Tramo 2 - DMD: ajuste, controles, pesos y rollout
 
-- [ ] 2.1 `src/sinca/train/dmd.py` (design 4): estados con retardos (`sliding_window_view` sobre el tramo necesario), pares `(x_t, x_{t+1})` utilizables con `t+1` ≤ fin del train y pesos `w` (máximo de las 6 series en `t+1`, en µg/m³). Tests: el par con MP2.5 de 80 µg/m³ pesa 31; ningún par usa filas de `valid`; un par con la fila `t` interpolada en una serie se usa en el ajuste.
-- [ ] 2.2 `dmd.py`: una SVD por (ventana, `h`) y `K̃` por `r` y control (`exacto`, `recorte`, `ridge` 1e-4 y 1e-2 con `λ = ε·σ₁²`), `r` con tope en la dimensión del estado; ajuste ponderado escalando por `√w`. Tests: un sistema lineal sintético (con `r` igual al rango, sin ruido) recupera sus autovalores; `recorte` lleva módulo 1.2 a 1 sin cambiar el ángulo; `r` mayor que el estado usa el tope; con `w = 1` el ajuste ponderado es igual al sin pesos.
-- [ ] 2.3 `dmd.py`: rollout de 24 pasos en el espacio reducido (`Σ K̃^k`, desnormalizado con la media y desviación de la ventana); estado inicial con la regla estricta (fila `t` observada en las 6 series; retardos interpolados permitidos) y sin predicción si no se cumple o hay un hueco > 4 h en el estado. Tests: con `K` identidad la predicción es el valor actual de cada serie; equivale a iterar paso a paso; estado con hueco largo sin predicción; fila `t` interpolada sin predicción; retardo interpolado con predicción.
-- [ ] 2.4 Correr `make test`.
+- [x] 2.1 `src/sinca/train/dmd.py` (design 4): estados con retardos (`sliding_window_view` sobre el tramo necesario), pares `(x_t, x_{t+1})` utilizables con `t+1` ≤ fin del train y pesos `w` (máximo de las 6 series en `t+1`, en µg/m³). Tests: el par con MP2.5 de 80 µg/m³ pesa 31; ningún par usa filas de `valid`; un par con la fila `t` interpolada en una serie se usa en el ajuste.
+- [x] 2.2 `dmd.py`: una SVD por (ventana, `h`) y `K̃` por `r` y control (`exacto`, `recorte`, `ridge` 1e-4 y 1e-2 con `λ = ε·σ₁²`), `r` con tope en la dimensión del estado; ajuste ponderado escalando por `√w`. Tests: un sistema lineal sintético (con `r` igual al rango, sin ruido) recupera sus autovalores; `recorte` lleva módulo 1.2 a 1 sin cambiar el ángulo; `r` mayor que el estado usa el tope; con `w = 1` el ajuste ponderado es igual al sin pesos.
+- [x] 2.3 `dmd.py`: rollout de 24 pasos en el espacio reducido (`Σ K̃^k`, desnormalizado con la media y desviación de la ventana); estado inicial con la regla estricta (fila `t` observada en las 6 series; retardos interpolados permitidos) y sin predicción si no se cumple o hay un hueco > 4 h en el estado. Tests: con `K` identidad la predicción es el valor actual de cada serie; equivale a iterar paso a paso; estado con hueco largo sin predicción; fila `t` interpolada sin predicción; retardo interpolado con predicción.
+- [x] 2.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 cerrado: `dmd.py` con estados y retardos, pares con pesos, una SVD por `(ventana, h)` compartida por `r` y control, y rollout con la regla estricta de `t` observada. `make test` no existe en host: `docker compose run --rm dev pytest -q` (392 passed). Sigue el Tramo 3 (búsqueda, selección y salidas).
 
 ## Tramo 3 - Búsqueda, selección y salidas; train-smoke
 
