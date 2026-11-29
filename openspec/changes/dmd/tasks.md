@@ -31,14 +31,14 @@
 
 ## Tramo 4 - Modos, peso por temporada y bootstrap
 
-- [ ] 4.1 `src/sinca/train/modos.py` (design 7): filas de modos a partir de autovalores y modos (`ventana`, `familia`, `semilla`, `replica`, `k`, `lambda_re`, `lambda_im`, `modulo`, `periodo_h`, `vida_media_h`, `peso_<slug>`), sin importar `dmd.py`. Tests: `λ = 0.9·e^{iπ/12}` da período 24 y vida media `−ln 2 / ln 0.9`; los pesos por serie suman 1; autovalores con semilla 3 respetan el contrato.
-- [ ] 4.2 `modos.py`: peso por temporada (`modos_temporada.parquet`) con la energía media de `|b_k|²` en horas GEC y en las demás sobre el `train` de la ventana. Test: amplitud 2 en GEC y 1 fuera da energías 4 y 1.
-- [ ] 4.3 `zona.py`: escribir `modos.parquet` (37 ventanas, `replica = 0`, `semilla = 0`), `modos_temporada.parquet` y `operadores.npz`. Test de integración: cobertura de las 37 ventanas y 48 entradas en `configs.json` con una sola elegida.
-- [ ] 4.4 `modos.py` y `zona.py` (design 7): bootstrap de bloques de 168 h con ~100 réplicas (parámetro `n_boot`) en `2023-01`, `2025-01` y `test`, solo con la configuración elegida; semilla en `zona/params.json`. Tests: solo esos 3 ajustes tienen réplicas 1…B, con `h`, `r` y control de la elegida; misma semilla, mismos autovalores.
-- [ ] 4.5 Corrida local de `zona` con `n_boot = 2` sobre `data/`: verificar los 5 archivos de `zona/` y anotar en el traspaso su tamaño (en especial `operadores.npz`), el tiempo por réplica y el tiempo estimado del job completo (smoke del 3.4 + 300 réplicas), que fija el `max_runtime_s` en 5.3.
-- [ ] 4.6 Correr `make test`.
+- [x] 4.1 `src/sinca/train/modos.py` (design 7): filas de modos a partir de autovalores y modos (`ventana`, `familia`, `semilla`, `replica`, `k`, `lambda_re`, `lambda_im`, `modulo`, `periodo_h`, `vida_media_h`, `peso_<slug>`), sin importar `dmd.py`. Tests: `λ = 0.9·e^{iπ/12}` da período 24 y vida media `−ln 2 / ln 0.9`; los pesos por serie suman 1; autovalores con semilla 3 respetan el contrato.
+- [x] 4.2 `modos.py`: peso por temporada (`modos_temporada.parquet`) con la energía media de `|b_k|²` en horas GEC y en las demás sobre el `train` de la ventana. Test: amplitud 2 en GEC y 1 fuera da energías 4 y 1.
+- [x] 4.3 `zona.py`: escribir `modos.parquet` (37 ventanas, `replica = 0`, `semilla = 0`), `modos_temporada.parquet` y `operadores.npz`. Test de integración: cobertura de las 37 ventanas y 48 entradas en `configs.json` con una sola elegida.
+- [x] 4.4 `modos.py` y `zona.py` (design 7): bootstrap de bloques de 168 h con ~100 réplicas (parámetro `n_boot`) en `2023-01`, `2025-01` y `test`, solo con la configuración elegida; semilla en `zona/params.json`. Tests: solo esos 3 ajustes tienen réplicas 1…B, con `h`, `r` y control de la elegida; misma semilla, mismos autovalores.
+- [x] 4.5 Corrida local de `zona` con `n_boot = 2` sobre `data/`: verificar los 5 archivos de `zona/` y anotar en el traspaso su tamaño (en especial `operadores.npz`), el tiempo por réplica y el tiempo estimado del job completo (smoke del 3.4 + 300 réplicas), que fija el `max_runtime_s` en 5.3.
+- [x] 4.6 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 4 cerrado: `modos.py` (contrato, energía por temporada, bloques) y `dmd.bootstrap_modes`; `zona/` escribe `modos.parquet`, `modos_temporada.parquet` y `operadores.npz` (21,3 MB). Smoke `n_boot=2` sobre `data/`: 5.504 filas de modos (37×128 + 6 réplicas×128), réplicas 1–2 solo en `2023-01`/`2025-01`/`test`, 0,75 s por réplica; job completo ≈ 335 s → `max_runtime_s` 1.200 en 5.3. Tests: 416 passed (`docker compose run --rm dev pytest -q`). Sigue el Tramo 5 (import multiserie y descartes).
 
 ## Tramo 5 - Import multiserie y descartes
 
@@ -115,3 +115,6 @@
 - `zona/configs.json` es `{"elegida": {...}, "configs": [{config, puntaje, celdas, elegida}]}`. `zona/` trae por ahora `params.json` y `configs.json`; los modos y `operadores.npz` llegan en el Tramo 4.
 - HALLAZGO: en `data/` el control de la búsqueda no mueve el puntaje (`recorte` = `exacto`, ningún |λ| > 1; `ridge-1e-2` difiere recién en la 4ª–6ª decimal), así que la elección depende solo de `h` y `r`. La elegida cae en el borde (`h=72`, `r=128`, `ridge-1e-2`); según design 5 el espacio no se amplía.
 - El smoke escribió `data/training/smoke-zona/` (gitignored) con 450 filas de métricas por serie y 25,4–25,8 mil predicciones.
+- El bootstrap se orquesta en `dmd.bootstrap_modes` (`modos.py` aporta los bloques y las filas, sin importar `dmd.py`); `zona.py` solo escribe las salidas.
+- Tamaños de `zona/` en `smoke-zona-nb2` (`n_boot=2`): `operadores.npz` 21,3 MB, `modos.parquet` 358 KB (5.504 filas), `modos_temporada.parquet` 77 KB (37×128), `configs.json` 8,8 KB. Fases medidas: carga y 37 ventanas 23,4 s, 37 ajustes 21,7 s, modos/temporada/operadores 5,2 s; 0,75 s por réplica (n=6). Job completo estimado 109,9 + 300×0,75 ≈ 335 s.
+- El test de integración de `zona` usa 48 configuraciones con solo dos `h` (para cubrir `configs.json` sin 111 SVD) y `n_boot=0`; el bootstrap se prueba aparte con ventanas sintéticas chicas.
