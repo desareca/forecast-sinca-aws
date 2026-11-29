@@ -2,15 +2,16 @@
 
 Cada página es un módulo con `TITLE`, `RANGO` y `render()`. Agregar una etapa
 es un módulo nuevo y una línea acá. Las páginas de Datos se registran en sus
-tramos; Modelos y Fase 4 quedan como "próximamente".
+tramos; las de DMD en el 010.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Callable
 
-from .pages import proximamente
 from .pages.datos import calidad, episodios, relaciones, series
+from .pages.dmd import energia, espectro, estabilidad
+from .pages.dmd import resumen as dmd_resumen
 from .pages.modelos import diagnostico, episodios as modelos_episodios
 from .pages.modelos import resumen, test, ventanas
 
@@ -62,8 +63,18 @@ def sections() -> tuple[Section, ...]:
             ),
         ),
         Section(
-            "Fase 4",
-            (Page("fase4", "Fase 4", proximamente.RANGO, proximamente.render),),
+            "DMD",
+            (
+                Page("dmd_resumen", dmd_resumen.TITLE, dmd_resumen.RANGO, dmd_resumen.render),
+                Page("dmd_espectro", espectro.TITLE, espectro.RANGO, espectro.render),
+                Page(
+                    "dmd_estabilidad",
+                    estabilidad.TITLE,
+                    estabilidad.RANGO,
+                    estabilidad.render,
+                ),
+                Page("dmd_energia", energia.TITLE, energia.RANGO, energia.render),
+            ),
         ),
     )
 

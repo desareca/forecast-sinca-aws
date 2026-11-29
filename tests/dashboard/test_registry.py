@@ -9,7 +9,7 @@ from sinca.dashboard.registry import all_pages, find, sections
 def test_secciones_y_paginas():
     secs = sections()
 
-    assert [section.title for section in secs] == ["Datos", "Modelos", "Fase 4"]
+    assert [section.title for section in secs] == ["Datos", "Modelos", "DMD"]
     for section in secs:
         for page in section.pages:
             assert page.title
@@ -17,7 +17,7 @@ def test_secciones_y_paginas():
             assert callable(page.render)
 
 
-def test_modelos_y_fase4_estan():
+def test_modelos_y_dmd_estan():
     ids = {page.id for page in all_pages()}
     assert {
         "modelos_resumen",
@@ -25,7 +25,10 @@ def test_modelos_y_fase4_estan():
         "modelos_test",
         "modelos_episodios",
         "modelos_diagnostico",
-        "fase4",
+        "dmd_resumen",
+        "dmd_espectro",
+        "dmd_estabilidad",
+        "dmd_energia",
     } <= ids
     modelos = next(section for section in sections() if section.title == "Modelos")
     assert [page.title for page in modelos.pages] == [
@@ -34,6 +37,13 @@ def test_modelos_y_fase4_estan():
         "Test",
         "Episodios",
         "Diagnóstico",
+    ]
+    dmd = next(section for section in sections() if section.title == "DMD")
+    assert [page.title for page in dmd.pages] == [
+        "Resumen",
+        "Espectro",
+        "Estabilidad",
+        "Energía y método",
     ]
 
 

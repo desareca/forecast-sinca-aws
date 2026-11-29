@@ -13,7 +13,7 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
 
 ## Tramo 2 — Sección, filtros y Resumen
 
-- [ ] 2.1 Crear el paquete `pages/dmd/` con `resumen`, `espectro`, `estabilidad` y `energia` como esqueleto (`TITLE`, `RANGO = "completo"` y `render()` que llama a `dmd_sidebar()` y muestra el título). Registrarlas en la sección "DMD" (reemplazan el placeholder `fase4` y su "próximamente") y actualizar el test del registro. El smoke las recorre con el fixture.
+- [x] 2.1 Crear el paquete `pages/dmd/` con `resumen`, `espectro`, `estabilidad` y `energia` como esqueleto (`TITLE`, `RANGO = "completo"` y `render()` que llama a `dmd_sidebar()` y muestra el título). Registrarlas en la sección "DMD" (reemplazan el placeholder `fase4` y su "próximamente") y actualizar el test del registro. El smoke las recorre con el fixture.
 - [x] 2.2 Agregar a `filters.py` `dmd_sidebar()` (design 8): selectbox de campaña, **banda** (diario, semidiario, lento) y modo de la banda (defecto 1), familia y semilla solo si hay más de un valor, con claves fijas. Espectro agrega el filtro de **ventana** (las 37). Sin campañas aptas: `st.info`.
 - [ ] 2.3 Página Resumen: tabla con las campañas aptas en columnas (`dmd_summary`), cifras del test y fila del rango valid.
 - [ ] 2.4 Tests: el selector solo ofrece campañas con `zona/modos.parquet`; familia y semilla aparecen solo con más de un valor; smoke de las 4 páginas. `make test` en verde.
