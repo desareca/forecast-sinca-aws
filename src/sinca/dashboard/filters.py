@@ -12,7 +12,10 @@ import pandas as pd
 import streamlit as st
 
 from ..ingest.config import STATIONS, TARGET_VARS, TIMEZONE
+from ..train import partition
+from . import models
 from .calc import campaigns as calc_campaigns
+from .calc import modes
 from .data import data_dir, pull_info
 
 POLLUTANT_LABELS = {"pm25": "MP2.5", "pm10": "MP10"}
@@ -27,6 +30,36 @@ class Seleccion:
 
     campanas: tuple[str, ...]
     base: str
+
+
+# Bandas que se ofrecen para elegir el modo; "otras" solo se ve en gráficos.
+BANDAS_DMD: tuple[str, ...] = (modes.DIARIO, modes.SEMIDIARIO, modes.LENTO)
+
+
+@dataclass(frozen=True)
+class DmdSeleccion:
+    """Campaña, banda y modo elegidos en la barra lateral de DMD.
+
+    `familia` y `semilla` son `None` si `modos.parquet` trae un solo valor;
+    `ventana` solo la pide Espectro.
+    """
+
+    campana: str
+    banda: str
+    modo: int
+    familia: str | None = None
+    semilla: int | None = None
+    ventana: str | None = None
+
+    def filtrar(self, frame: pd.DataFrame) -> pd.DataFrame:
+        """Modos de la familia y semilla elegidas (todas si son únicas)."""
+        out = frame
+        if self.familia is not None:
+            out = out[out["familia"] == self.familia]
+        if self.semilla is not None:
+            out = out[out["semilla"] == int(self.semilla)]
+        return out
+
 
 # Sin scipy no hay Kendall; ver `calc/relations.py`.
 CORRELATION_METHODS = {"Pearson": "pearson", "Spearman": "spearman"}
@@ -104,6 +137,86 @@ def models_sidebar() -> Seleccion | None:
     if not seleccion.campanas:
         st.info("Elige al menos una campaña en la barra lateral.")
     return seleccion
+
+
+def _ventanas(frame: pd.DataFrame) -> list[str]:
+    """Ventanas del frame, en el orden de la partición (las valid y después test)."""
+    presentes = {str(name) for name in pd.unique(frame["ventana"])}
+    orden = [*partition.windows(), partition.TEST_WINDOW]
+    return [name for name in orden if name in presentes]
+
+
+def _modos_maximos(frame: pd.DataFrame, banda: str) -> int:
+    """Cuántos modos trae la banda, como máximo, en las ventanas del ajuste."""
+    ajuste = frame[frame["replica"] == 0]
+    cuenta = 0
+    for ventana in _ventanas(ajuste):
+        fila = ajuste[ajuste["ventana"] == ventana]
+        cuenta = max(cuenta, len(modes.modos_banda(fila, banda)))
+    return max(cuenta, 1)
+
+
+def _opcionvalida(clave: str, opciones: list) -> None:
+    """Borra el estado de un filtro si su valor ya no está en las opciones."""
+    if st.session_state.get(clave) not in opciones:
+        st.session_state.pop(clave, None)
+
+
+def dmd_sidebar(con_ventana: bool = False) -> DmdSeleccion | None:
+    """Selector de DMD: una campaña, banda, modo y (opcional) ventana.
+
+    Familia y semilla solo se ofrecen si `modos.parquet` trae más de un valor.
+    Sin campañas aptas devuelve `None` y muestra un aviso.
+    """
+    aptas = [item.nombre for item in calc_campaigns.listar_dmd(data_dir()).campanas]
+    with st.sidebar:
+        st.subheader("DMD")
+        if not aptas:
+            st.info(
+                "Sin campañas DMD en `data/training/`: falta `zona/modos.parquet`."
+            )
+            return None
+        _opcionvalida("dmd_campana", aptas)
+        campana = st.selectbox("Campaña", aptas, key="dmd_campana")
+        frame = models.load_modos(campana)
+
+        familias = sorted(str(value) for value in pd.unique(frame["familia"]))
+        if len(familias) > 1:
+            _opcionvalida("dmd_familia", familias)
+            familia = st.selectbox("Familia", familias, key="dmd_familia")
+        else:
+            familia = familias[0] if familias else None
+        semillas = sorted(int(value) for value in pd.unique(frame["semilla"]))
+        if len(semillas) > 1:
+            _opcionvalida("dmd_semilla", semillas)
+            semilla = st.selectbox("Semilla", semillas, key="dmd_semilla")
+        else:
+            semilla = semillas[0] if semillas else None
+
+        seleccion = DmdSeleccion(campana, BANDAS_DMD[0], 1, familia, semilla)
+        frame = seleccion.filtrar(frame)
+
+        _opcionvalida("dmd_banda", list(BANDAS_DMD))
+        banda = st.selectbox("Banda", list(BANDAS_DMD), key="dmd_banda")
+        posiciones = list(range(1, _modos_maximos(frame, banda) + 1))
+        _opcionvalida("dmd_modo", posiciones)
+        modo = st.selectbox("Modo de la banda", posiciones, key="dmd_modo")
+        if len(posiciones) == 1:
+            st.caption("La banda trae un solo modo.")
+
+        ventana = None
+        if con_ventana:
+            ventanas = _ventanas(frame)
+            if ventanas:
+                defecto = (
+                    ventanas.index(partition.TEST_WINDOW)
+                    if partition.TEST_WINDOW in ventanas
+                    else len(ventanas) - 1
+                )
+                _opcionvalida("dmd_ventana", ventanas)
+                st.session_state.setdefault("dmd_ventana", ventanas[defecto])
+                ventana = st.selectbox("Ventana", ventanas, key="dmd_ventana")
+    return DmdSeleccion(campana, banda, int(modo), familia, semilla, ventana)
 
 
 def date_range(timestamps: pd.Series, key: str = "fechas"):
