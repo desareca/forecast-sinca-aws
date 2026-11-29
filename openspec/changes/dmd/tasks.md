@@ -65,7 +65,7 @@
 
 ## Tramo 7 - Reimport, campañas en AWS y cierre
 
-- [ ] 7.1 [OPERADOR] Empujar la imagen. Confirmar al terminar:
+- [x] 7.1 [OPERADOR] Empujar la imagen. Confirmar al terminar:
   ```powershell
   $repo = terraform -chdir=infra output -raw ecr_train_url
   aws ecr get-login-password --region us-east-1 --profile desareca_dev | docker login --username AWS --password-stdin $repo.Split('/')[0]
@@ -119,4 +119,5 @@
 - Tamaños de `zona/` en `smoke-zona-nb2` (`n_boot=2`): `operadores.npz` 21,3 MB, `modos.parquet` 358 KB (5.504 filas), `modos_temporada.parquet` 77 KB (37×128), `configs.json` 8,8 KB. Fases medidas: carga y 37 ventanas 23,4 s, 37 ajustes 21,7 s, modos/temporada/operadores 5,2 s; 0,75 s por réplica (n=6). Job completo estimado 109,9 + 300×0,75 ≈ 335 s.
 - El test de integración de `zona` usa 48 configuraciones con solo dos `h` (para cubrir `configs.json` sin 111 SVD) y `n_boot=0`; el bootstrap se prueba aparte con ventanas sintéticas chicas.
 - El run `zona` no se registra como run propio en MLflow: se expande a las 6 series y su estado sale de la corrida `zona` de `resumen.json`. El param `series` de `_campaña` cuenta series (6), no corridas.
+- Imagen del Tramo 7 empujada a ECR: `sinca-train:4c8dd69d9be5`, digest `sha256:6b4c99ed…7beaf7` (856 B manifest). El pipe directo `aws … | docker login` corrompe el token en PowerShell; con `Set-Content -NoNewline -Encoding ascii` a un archivo y `cmd /c docker login < archivo` funciona.
 - La clasificación de episodios de `valid` se guarda con `ventana = total` (los días agrupados de las 36 ventanas); la de `test` y `ref`, con ventana `test`. La imagen del Tramo 6 es `sinca-train:4c8dd69d9be5`, construida desde el commit `4c8dd69`; el traspaso y este archivo llegan después, así que el `sha` de la imagen no es el HEAD final (7.1 usa `4c8dd69d9be5`).
