@@ -143,3 +143,63 @@ def test_min_cobertura_invalida_menciona_el_campo(valor):
     doc = _doc(modelo="lightgbm_b", params={"min_cobertura": valor})
     with pytest.raises(ConfigError, match="min_cobertura"):
         run_config(doc, "pm25-plc2")
+
+
+# --- Run multiserie `zona` (D30) ---------------------------------------------
+def test_zona_rechaza_un_modelo_por_serie():
+    doc = _doc(modelo="lightgbm_a", series="zona")
+    with pytest.raises(ConfigError, match="modelo"):
+        run_config(doc, config.ZONA)
+
+
+def test_dmd_no_corre_por_serie(monkeypatch):
+    monkeypatch.setitem(config.ZONE_MODELS, "dmd", object())
+    doc = _doc(modelo="dmd", series=["pm25-enc"])
+    with pytest.raises(ConfigError, match="run"):
+        run_config(doc, "pm25-enc")
+
+
+def test_zona_con_dmd_valida_sin_serie(monkeypatch):
+    monkeypatch.setitem(config.ZONE_MODELS, "dmd", object())
+    doc = _doc(modelo="dmd", series="zona")
+
+    cfg = run_config(doc, config.ZONA)
+    assert cfg["modelo"] == "dmd"
+    assert cfg["campana"] == "persistencia-20261127-1810"
+    assert "serie" not in cfg
+    assert cfg["params"] == config.DMD_DEFAULTS
+
+
+def test_series_runs_expande_zona_en_los_seis_slugs():
+    runs = config.series_runs(_doc(modelo="dmd", series="zona"))
+
+    assert [item["run"] for item in runs] == list(ALL_SERIES)
+    assert all(item["modelo"] == "dmd" for item in runs)
+
+
+def test_series_runs_deja_las_demas_corridas_igual():
+    doc = _doc(series=["pm25-plc2", "pm10-plc2"])
+    assert config.series_runs(doc) == campaign_runs(doc)
+
+
+def test_dmd_aplica_defaults():
+    assert config.validate_params("dmd", {}) == {
+        "pesos": False,
+        "seed": 0,
+        "n_boot": 100,
+        "boot_seed": 0,
+    }
+
+
+@pytest.mark.parametrize("valor", [1, "true", None])
+def test_pesos_invalido_menciona_el_campo(valor):
+    with pytest.raises(ConfigError, match="pesos"):
+        config.validate_params("dmd", {"pesos": valor})
+
+
+@pytest.mark.parametrize(
+    "campo,valor", [("seed", -1), ("n_boot", -1), ("boot_seed", 1.5)]
+)
+def test_params_dmd_invalidos_mencionan_el_campo(campo, valor):
+    with pytest.raises(ConfigError, match=campo):
+        config.validate_params("dmd", {campo: valor})

@@ -38,6 +38,11 @@ ALL_SERIES: tuple[str, ...] = tuple(SERIES)
 CAMPANA = "campana"
 DEFAULT_MODEL = "persistencia"
 
+# Run multiserie (D30): un solo job para las 6 series. Solo lo aceptan los
+# modelos multiserie, y ellos solo corren con este run.
+ZONA = "zona"
+ZONE_MODELS: dict = {}
+
 
 class ConfigError(ValueError):
     """Config invalida: el mensaje nombra el campo que fallo."""
@@ -62,9 +67,12 @@ MODELS = {
 LGBM_MODELS: tuple[str, ...] = ("lightgbm_a", "lightgbm_b")
 LGBM_DEFAULTS: dict = {"n_configs": 20, "seed": 0, "min_cobertura": 0.5}
 
+DMD_MODELS: tuple[str, ...] = ("dmd",)
+DMD_DEFAULTS: dict = {"pesos": False, "seed": 0, "n_boot": 100, "boot_seed": 0}
 
-def _int_param(params: dict, name: str, minimo: int) -> int:
-    value = params.get(name, LGBM_DEFAULTS[name])
+
+def _int_param(params: dict, name: str, minimo: int, default: int) -> int:
+    value = params.get(name, default)
     if isinstance(value, bool) or not isinstance(value, int) or value < minimo:
         raise ConfigError(
             f"campo 'params.{name}': debe ser un entero >= {minimo} (vino {value!r})"
@@ -72,18 +80,38 @@ def _int_param(params: dict, name: str, minimo: int) -> int:
     return value
 
 
-def validate_params(modelo: str, params: dict) -> dict:
-    """Params validados del modelo, con los defaults aplicados (D22).
+def _dmd_params(params: dict) -> dict:
+    """Params del DMD: pesos, semilla del modelo y del remuestreo y `n_boot`."""
+    validated = dict(params)
+    pesos = params.get("pesos", DMD_DEFAULTS["pesos"])
+    if not isinstance(pesos, bool):
+        raise ConfigError(
+            f"campo 'params.pesos': debe ser booleano (vino {pesos!r})"
+        )
+    validated["pesos"] = pesos
+    for name in ("seed", "n_boot", "boot_seed"):
+        validated[name] = _int_param(params, name, 0, DMD_DEFAULTS[name])
+    return validated
 
-    LightGBM acepta `n_configs` y `seed`; `min_cobertura` solo en B. El error
-    nombra el campo que fallo.
+
+def validate_params(modelo: str, params: dict) -> dict:
+    """Params validados del modelo, con los defaults aplicados (D22, D29).
+
+    LightGBM acepta `n_configs` y `seed`; `min_cobertura` solo en B. El DMD
+    acepta `pesos`, `seed`, `n_boot` y `boot_seed`. El error nombra el campo
+    que fallo.
     """
+    if modelo in DMD_MODELS:
+        return _dmd_params(params)
+
     if modelo not in LGBM_MODELS:
         return dict(params)
 
     validated = dict(params)
-    validated["n_configs"] = _int_param(params, "n_configs", 1)
-    validated["seed"] = _int_param(params, "seed", 0)
+    validated["n_configs"] = _int_param(
+        params, "n_configs", 1, LGBM_DEFAULTS["n_configs"]
+    )
+    validated["seed"] = _int_param(params, "seed", 0, LGBM_DEFAULTS["seed"])
 
     if modelo == "lightgbm_a":
         if "min_cobertura" in validated:
@@ -171,11 +199,26 @@ def campaign_runs(doc: dict) -> list[dict]:
     return [{"run": slug, **base} for slug in _series_list(doc)]
 
 
+def series_runs(doc: dict) -> list[dict]:
+    """Como `campaign_runs`, pero el run `zona` se expande en los 6 slugs (D30)."""
+    runs: list[dict] = []
+    for item in campaign_runs(doc):
+        if item["run"] != ZONA:
+            runs.append(item)
+            continue
+        runs.extend(
+            {"run": slug, "modelo": item["modelo"], "params": item["params"]}
+            for slug in ALL_SERIES
+        )
+    return runs
+
+
 def run_config(doc: dict, run: str) -> dict:
     """Config validada de una corrida.
 
     Rechaza, con el nombre del campo, un run que no esta en la campana, una
-    serie desconocida o un modelo que no existe en el registro.
+    serie desconocida o un modelo que no existe en el registro. El run `zona`
+    solo acepta modelos multiserie y esos modelos solo corren con `zona` (D30).
     """
     for item in campaign_runs(doc):
         if item["run"] == run:
@@ -184,23 +227,35 @@ def run_config(doc: dict, run: str) -> dict:
         raise ConfigError(f"campo 'run': {run!r} no esta en la campana")
 
     slug = item["run"]
-    if slug not in SERIES:
-        raise ConfigError(
-            f"campo 'serie': {slug!r} no existe (validas: {', '.join(SERIES)})"
-        )
     modelo = item["modelo"]
-    if modelo not in MODELS:
+    if modelo not in MODELS and modelo not in ZONE_MODELS:
+        validos = [*MODELS, *ZONE_MODELS]
         raise ConfigError(
-            f"campo 'modelo': {modelo!r} no existe (validos: {', '.join(MODELS)})"
+            f"campo 'modelo': {modelo!r} no existe (validos: {', '.join(validos)})"
+        )
+    multiserie = modelo in ZONE_MODELS
+    if run == ZONA and not multiserie:
+        raise ConfigError(
+            f"campo 'modelo': {modelo!r} no es multiserie y el run {ZONA!r} "
+            f"solo acepta {', '.join(ZONE_MODELS) or 'modelos multiserie'}"
+        )
+    if run != ZONA and multiserie:
+        raise ConfigError(
+            f"campo 'run': {modelo!r} es multiserie y solo corre con el run {ZONA!r}"
         )
 
-    estacion, pollutant = SERIES[slug]
-    return {
+    cfg = {
         **item,
-        "serie": slug,
-        "estacion": estacion,
-        "pollutant": pollutant,
         "campana": campaign_id(doc),
         "image_tag": doc.get("image_tag") or doc.get("sha"),
         "params": validate_params(modelo, item["params"]),
     }
+    if run == ZONA:
+        return cfg
+
+    if slug not in SERIES:
+        raise ConfigError(
+            f"campo 'serie': {slug!r} no existe (validas: {', '.join(SERIES)})"
+        )
+    estacion, pollutant = SERIES[slug]
+    return {**cfg, "serie": slug, "estacion": estacion, "pollutant": pollutant}
