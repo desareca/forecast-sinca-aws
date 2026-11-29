@@ -55,7 +55,7 @@ def _traza(frame: pd.DataFrame, banda: str, inestable: bool) -> go.Scatter:
     )
 
 
-def _grafico(ajuste: pd.DataFrame) -> go.Figure:
+def _grafico(ajuste: pd.DataFrame, replicas: pd.DataFrame) -> go.Figure:
     circulo = np.linspace(0.0, 2.0 * np.pi, 200)
     fig = go.Figure()
     fig.add_scatter(
@@ -66,6 +66,16 @@ def _grafico(ajuste: pd.DataFrame) -> go.Figure:
         line=dict(color="gray", dash="dot"),
         hoverinfo="skip",
     )
+    if not replicas.empty:
+        fig.add_scatter(
+            x=replicas["lambda_re"],
+            y=replicas["lambda_im"],
+            mode="markers",
+            name=f"bootstrap ({replicas['replica'].nunique()} réplicas)",
+            marker=dict(color="lightgray", size=4),
+            opacity=0.6,
+            hoverinfo="skip",
+        )
     for banda in modes.BANDAS:
         de_banda = ajuste[ajuste["banda"] == banda]
         for inestable in (False, True):
@@ -93,7 +103,8 @@ def render() -> None:
     st.title(TITLE)
     st.caption(
         "¿Dónde están los modos en el plano complejo? Color por banda; los "
-        "λ fuera del círculo unitario van marcados con ×."
+        "λ fuera del círculo unitario van marcados con ×. En 2023-01, 2025-01 "
+        "y el test se suman en gris los λ del bootstrap."
     )
 
     seleccion = filters.dmd_sidebar(con_ventana=True)
@@ -110,4 +121,5 @@ def render() -> None:
         return
 
     st.subheader(f"Ventana {seleccion.ventana}")
-    st.plotly_chart(_grafico(ajuste), use_container_width=True)
+    st.plotly_chart(_grafico(ajuste, modes.replicas(frame, seleccion.ventana)),
+                    use_container_width=True)

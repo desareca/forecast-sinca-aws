@@ -211,3 +211,11 @@ def test_marca_inestable():
     out = modes.con_banda(frame)
 
     assert out["inestable"].tolist() == [False, True]
+
+
+def test_replicas_solo_en_ventanas_de_bootstrap():
+    frame = _con_replicas([0.99, 0.88, 0.89])
+
+    assert len(modes.replicas(frame, "2023-01")) == 2
+    otra = frame.assign(ventana="2023-02")
+    assert modes.replicas(otra, "2023-02").empty

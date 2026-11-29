@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from ...train import modos as train_modos
+from ...train import partition
 
 DIARIO = "diario"
 SEMIDIARIO = "semidiario"
@@ -68,6 +69,25 @@ def de_ventana(frame: pd.DataFrame, ventana: str, replica: int = 0) -> pd.DataFr
     """Modos de una ventana y réplica."""
     filtro = (frame["ventana"] == ventana) & (frame["replica"] == replica)
     return frame[filtro].reset_index(drop=True)
+
+
+# Ventanas con réplicas del bootstrap (design 3, D31).
+BOOTSTRAP_VENTANAS: tuple[str, ...] = (
+    "2023-01",
+    "2025-01",
+    partition.TEST_WINDOW,
+)
+
+
+def replicas(frame: pd.DataFrame, ventana: str) -> pd.DataFrame:
+    """Modos de las réplicas del bootstrap en una ventana, con banda.
+
+    Solo las ventanas de `BOOTSTRAP_VENTANAS`; en las demás, vacío.
+    """
+    if ventana not in BOOTSTRAP_VENTANAS:
+        return con_banda(frame.iloc[0:0])
+    filtro = (frame["ventana"] == ventana) & (frame["replica"] > 0)
+    return con_banda(frame[filtro].reset_index(drop=True))
 
 
 def modos_banda(frame: pd.DataFrame, nombre: str) -> pd.DataFrame:

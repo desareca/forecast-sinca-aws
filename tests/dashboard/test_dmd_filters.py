@@ -87,6 +87,15 @@ def test_espectro_agrega_la_ventana(monkeypatch):
     assert set(ventana.options) == {"2023-01", "2023-02", "2023-03", "test"}
 
 
+def test_espectro_con_replicas(monkeypatch):
+    monkeypatch.setenv("DASH_PAGE", "dmd_espectro")
+
+    at = _run()
+    at.selectbox(key="dmd_ventana").set_value("2023-01").run()
+
+    assert not at.exception
+
+
 def test_familia_y_semilla_solo_con_mas_de_un_valor(monkeypatch):
     monkeypatch.setenv("DASH_PAGE", "dmd_resumen")
 
