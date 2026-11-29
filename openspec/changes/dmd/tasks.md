@@ -42,13 +42,13 @@
 
 ## Tramo 5 - Import multiserie y descartes
 
-- [ ] 5.1 `import_run.py` y `compare.py` (design 8): usar `series_runs` para leer las 6 carpetas de `zona` y tomar el estado de las 6 del de `zona` en `resumen.json`. Tests: carga de una campaña `zona` sintética; `compare` con DMD y persistencia deja fuera de las comunes la hora sin estado utilizable.
-- [ ] 5.2 `import_run.py`, `register`: 6 runs de serie y `_campaña` con `modos.parquet` y `configs.json` como artefactos; `zona` fallida da un run `zona` `FAILED` y `_campaña` con tag `incompleta`; repetir no duplica. Tests con el cliente falso de MLflow.
-- [ ] 5.3 `campaign.py` (design 8): spec con `series: "zona"` lanza 1 corrida (`validated_snapshot` por serie) y `descartar --run` falla en campañas multiserie. Crear `campaigns/dmd-sin-pesos.json` y `campaigns/dmd-con-pesos.json` (`modelo` `dmd`, `params` `{"pesos": false|true, "seed": 0, "n_boot": 100, "boot_seed": 0}`, `ml.m5.2xlarge`, on-demand, `max_runtime_s` = tiempo estimado del job completo del 3.4 y 4.5 × 3, redondeado hacia arriba; se cobra el tiempo real, no el tope). Tests de los escenarios de `campanas` y `descartes`.
-- [ ] 5.4 Dashboard sin cambios de código: test que carga una campaña `zona` sintética (con `metricas.parquet` y `resumen.json`) en el selector de Modelos y en sus páginas. Anotar en el traspaso cualquier página que falle, sin corregirla.
-- [ ] 5.5 Correr `make test`.
+- [x] 5.1 `import_run.py` y `compare.py` (design 8): usar `series_runs` para leer las 6 carpetas de `zona` y tomar el estado de las 6 del de `zona` en `resumen.json`. Tests: carga de una campaña `zona` sintética; `compare` con DMD y persistencia deja fuera de las comunes la hora sin estado utilizable.
+- [x] 5.2 `import_run.py`, `register`: 6 runs de serie y `_campaña` con `modos.parquet` y `configs.json` como artefactos; `zona` fallida da un run `zona` `FAILED` y `_campaña` con tag `incompleta`; repetir no duplica. Tests con el cliente falso de MLflow.
+- [x] 5.3 `campaign.py` (design 8): spec con `series: "zona"` lanza 1 corrida (`validated_snapshot` por serie) y `descartar --run` falla en campañas multiserie. Crear `campaigns/dmd-sin-pesos.json` y `campaigns/dmd-con-pesos.json` (`modelo` `dmd`, `params` `{"pesos": false|true, "seed": 0, "n_boot": 100, "boot_seed": 0}`, `ml.m5.2xlarge`, on-demand, `max_runtime_s` = tiempo estimado del job completo del 3.4 y 4.5 × 3, redondeado hacia arriba; se cobra el tiempo real, no el tope). Tests de los escenarios de `campanas` y `descartes`.
+- [x] 5.4 Dashboard sin cambios de código: test que carga una campaña `zona` sintética (con `metricas.parquet` y `resumen.json`) en el selector de Modelos y en sus páginas. Anotar en el traspaso cualquier página que falle, sin corregirla.
+- [x] 5.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 5 cerrado: `import_run` y `compare` leen las 6 carpetas vía `series_runs` y toman el estado de `zona`; una `zona` fallida deja un solo run `zona` `FAILED` y `_campaña` con `incompleta`, con `modos.parquet` y `configs.json` como artefactos. `start` con `series: "zona"` lanza 1 corrida y la foto de las 6 series; `descartar --run` falla en multiserie. `campaigns/dmd-sin-pesos.json` y `dmd-con-pesos.json` con `max_runtime_s` 1200. Dashboard sin cambios: las 5 páginas de Modelos cargan la campaña `zona` sintética (ninguna falla). Tests: 432 passed (`docker compose run --rm dev pytest -q`). Sigue el Tramo 6 (clasificación del `ICAP_zona`).
 
 ## Tramo 6 - Clasificación del `ICAP_zona` y preparación de la imagen
 
@@ -118,3 +118,4 @@
 - El bootstrap se orquesta en `dmd.bootstrap_modes` (`modos.py` aporta los bloques y las filas, sin importar `dmd.py`); `zona.py` solo escribe las salidas.
 - Tamaños de `zona/` en `smoke-zona-nb2` (`n_boot=2`): `operadores.npz` 21,3 MB, `modos.parquet` 358 KB (5.504 filas), `modos_temporada.parquet` 77 KB (37×128), `configs.json` 8,8 KB. Fases medidas: carga y 37 ventanas 23,4 s, 37 ajustes 21,7 s, modos/temporada/operadores 5,2 s; 0,75 s por réplica (n=6). Job completo estimado 109,9 + 300×0,75 ≈ 335 s.
 - El test de integración de `zona` usa 48 configuraciones con solo dos `h` (para cubrir `configs.json` sin 111 SVD) y `n_boot=0`; el bootstrap se prueba aparte con ventanas sintéticas chicas.
+- El run `zona` no se registra como run propio en MLflow: se expande a las 6 series y su estado sale de la corrida `zona` de `resumen.json`. El param `series` de `_campaña` cuenta series (6), no corridas.
