@@ -89,7 +89,7 @@
   docker compose run --rm dev python scripts/campaign.py status <campaña-con-pesos>
   ```
   Verificar que cada una termina sola con `estado` `COMPLETA` en `resumen.json` (un `Stopped` por timeout se lee en `TrainingJobStatus`, ver el hallazgo del 006). Si un job corta por timeout, parar y consultar: subir `max_runtime_s` y relanzar es decisión del operador.
-- [ ] 7.4 [OPERADOR] Importar las dos campañas. Confirmar al terminar:
+- [x] 7.4 [OPERADOR] Importar las dos campañas. Confirmar al terminar:
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña-sin-pesos>
   docker compose run --rm dev python scripts/import_run.py <campaña-con-pesos>
