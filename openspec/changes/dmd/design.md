@@ -21,7 +21,9 @@ Cambios a `decisions.md`: D27–D32 ya agregadas; D16 y D18 ajustadas (job por c
 ### 2. Frame multiserie
 - Cada serie sale de `data.series_frame` (reusa `value` y `target` de `build_features`, así el target es idéntico al de los demás modelos). La grilla es el rango horario completo, con una columna por slug.
 - Interpolación: se detectan los tramos de NaN consecutivos; los de ≤ 4 h con valor real a ambos lados se interpolan; los de > 4 h quedan enteros en NaN (no se interpolan ni sus primeras 4 h). Una matriz booleana `observado` marca lo real. El target y las métricas nunca miran lo interpolado.
-- Un estado `x_t` es utilizable si sus `6·h` valores son finitos.
+- Un estado `x_t` es finito si sus `6·h` valores son finitos (los interpolados cuentan). Dos usos:
+  - **Pares de ajuste** (train): basta que `x_t` y `x_{t+1}` sean finitos; pueden traer interpolados en cualquier posición.
+  - **Estado inicial del rollout** (regla estricta, D28): además la fila `t` (la primera de cada serie) debe ser `observado` en las 6 series. Los retardos pueden ir interpolados: sus huecos cerraron antes de `t`, así que no usan datos posteriores. Esta regla es la que evita la fuga del hueco corto y aplica a todas las predicciones (`train`, `valid`, `test`).
 
 ### 3. Z-score por ventana
 Media y desviación de los valores **observados** dentro del `train` de la ventana (desviación 0 → 1). Se aplica a la grilla completa. Las 37 ventanas (36 + `test`) usan los rangos de `partition.window_ranges`.
@@ -31,6 +33,7 @@ Media y desviación de los valores **observados** dentro del `train` de la venta
 - Pares de ajuste: `t` y `t+1` con estado utilizable y `t+1 ≤ fin del train`. Con pesos, cada par pesa `w = max_s (1 + max(0, c_s(t+1) − umbral_s))` en µg/m³, y se escalan las columnas de `X1` y `X2` por `√w` (mínimos cuadrados ponderados).
 - **Una SVD por (ventana, `h`)**: `X1 = U Σ Vᵀ` y `M = Uᵀ X2 V`. Para cada `r` y control, `K̃ = M[:r,:r]·diag(σ_r/(σ_r² + λ))`, con `λ = 0` en `exacto` y `recorte` y `λ = ε·σ₁²` en `ridge`. `recorte`: `eig(K̃)`, los `|λ| > 1` pasan a módulo 1 con su ángulo, se rearma `K̃` y se toma la parte real. Esto deja la búsqueda en 111 SVD por campaña (3 `h` × 37 ventanas).
 - Rollout en el espacio reducido: `x̃ = U_rᵀ x_t`, la predicción de z-score es `C·(Σ_{k=1..24} K̃^k)·x̃ / 24`, con `C = U_r[:6]`; se desnormaliza con media y desviación de la ventana (es lineal: el promedio de los desnormalizados es el desnormalizado del promedio). La suma `Σ K̃^k` se calcula una vez por configuración y ventana.
+- Con pesos, la SVD, `K̃` y los modos son los del **sistema ponderado** (columnas escaladas por `√w`). Los modos de `dmd-sin-pesos` y `dmd-con-pesos` no se comparan como el mismo sistema: son dos ajustes distintos del mismo dato. Se anota en `zona/params.json` (`pesos`) y en la entrada del `EXPERIMENT-LOG`.
 - Test con un sistema lineal sintético que recupere sus autovalores (con `r` igual al rango y sin ruido).
 
 ### 5. Búsqueda y selección
@@ -43,7 +46,7 @@ Para cada una de las 48 configuraciones, `rmse_pond` por serie en las 36 `valid`
 ### 7. Modos
 - Autovalores de `K̃` (`eig`), ordenados por módulo descendente y luego por ángulo (`k` determinista). Modos proyectados `Φ = U_r·W`; `peso_<slug> = |Φ[s,k]|² / Σ_s |Φ[s,k]|²` sobre las 6 filas del instante actual. `periodo_h = 2π/|arg λ|` y `vida_media_h = −ln2/ln|λ|` (nulo si `arg λ = 0` o `|λ| ≥ 1`); `Δt = 1 h`.
 - Peso por temporada: amplitudes `b = W⁻¹ x̃_t` sobre los estados utilizables del `train` de la ventana; energía media de `|b_k|²` en horas GEC (1 abr–15 sep, hora local, mismos límites que `gec_window`) y en las demás.
-- `ajuste` identifica la familia que produjo los modos (`dmd` aquí); AE+DMD usará otro valor sin cambiar el contrato.
+- `familia` identifica el modelo que produjo los modos (`dmd` aquí); AE+DMD usará otro valor sin cambiar el contrato.
 - Bootstrap: el `train` de `2023-01`, `2025-01` y `test` se parte en bloques de 168 h; cada réplica sortea bloques con reposición (semilla en `params.json`), toma los pares de esos bloques, reajusta con la configuración elegida y agrega sus modos con `replica` 1…B. Los operadores de las réplicas no se guardan.
 
 ### 8. Runner, config y circuito
@@ -62,8 +65,8 @@ Para cada una de las 48 configuraciones, `rmse_pond` por serie en las 36 `valid`
 
 ## Risks / Trade-offs
 
-- [Interpolación y fuga] Un hueco de ≤ 4 h cuyo cierre cae después de `t` se interpola con datos posteriores a `t` (como máximo 4 h). Es lo que dice D28 y solo afecta filas con `t` dentro de un hueco corto. → Se anota como `HALLAZGO:` con el conteo de filas afectadas. Alternativa estricta (exigir las 6 series observadas en `t`) la decide el operador.
-- [Tiempo] 111 SVD por campaña más 300 ajustes de bootstrap; con `h = 72` cada SVD de 432 × ~17 500 cuesta del orden de 1–3 s. → `train-smoke` mide por fase; `max_runtime_s` se fija con ese tiempo × 1,5 (el 006 mostró que `ml.m5.large` y 1860 s se quedaron cortos).
+- [Filas perdidas por la regla estricta] Exigir `t` observada en las 6 series deja sin predicción las horas con algún dato faltante o interpolado en `t`, más que si se aceptara interpolar. → El tramo 1 mide cuántas horas son; las comunes (D23) las absorben y la conclusión informa cuántas quedan.
+- [Tiempo] 111 SVD por campaña más 300 ajustes de bootstrap; con `h = 72` cada SVD de 432 × ~17 500 cuesta del orden de 1–3 s. → `train-smoke` mide por fase; `max_runtime_s` = estimado del job completo medido en `train-smoke` × 3 (se cobra el tiempo real, no el tope; el 006 mostró que 1860 s en `ml.m5.large` se quedó corto). El smoke corre en el PC del operador, no en `ml.m5.2xlarge`: el factor 3 cubre esa diferencia.
 - [Estabilidad] `exacto` puede dar |λ| > 1 y un rollout que diverge en 24 pasos; `recorte` y `ridge` existen por eso, y entran en la búsqueda.
 - [Filas comunes] El DMD pierde las horas con estado inutilizable; las comunes (D23) pueden bajar. La conclusión usa las comunes e informa cuántas quedan.
 - [Selección en el borde] Si la elegida cae en el borde del espacio (`h = 24` o `72`, `r = 16` o `128`), se anota como `HALLAZGO:` sin ampliar el espacio.
@@ -74,4 +77,4 @@ Orden: frame y contrato → matemática del DMD → búsqueda y salidas (con `tr
 
 ## Open Questions
 
-- Interpolación con cierre posterior a `t` (ver riesgos): ¿se mantiene D28 tal cual?
+Ninguna.

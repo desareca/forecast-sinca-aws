@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Contrato de `modos.parquet`
-`zona/modos.parquet` SHALL tener una fila por modo, con las columnas `ventana`, `ajuste`, `semilla`, `replica`, `k`, `lambda_re`, `lambda_im`, `modulo`, `periodo_h`, `vida_media_h` y un peso por serie (`peso_<slug>`, suma 1 por modo). Cubre las 37 ventanas (36 + `test`) con `replica = 0` (ajuste original) y `semilla = 0`. `periodo_h` y `vida_media_h` SHALL ser nulos cuando no están definidos (autovalor real positivo; módulo ≥ 1). El módulo de modos SHALL ser independiente del DMD: acepta autovalores y modos de cualquier ajuste y la columna `semilla`, para que AE+DMD lo reutilice.
+`zona/modos.parquet` SHALL tener una fila por modo, con las columnas `ventana`, `familia`, `semilla`, `replica`, `k`, `lambda_re`, `lambda_im`, `modulo`, `periodo_h`, `vida_media_h` y un peso por serie (`peso_<slug>`, suma 1 por modo). Cubre las 37 ventanas (36 + `test`) con `replica = 0` (ajuste original) y `semilla = 0`. `periodo_h` y `vida_media_h` SHALL ser nulos cuando no están definidos (autovalor real positivo; módulo ≥ 1). El módulo de modos SHALL ser independiente del DMD: acepta autovalores y modos de cualquier ajuste y la columna `semilla`, para que AE+DMD lo reutilice.
 
 #### Scenario: Cobertura
 - **WHEN** termina una campaña DMD
@@ -14,6 +14,10 @@
 #### Scenario: Otro modelo, otra semilla
 - **WHEN** se cargan autovalores de un ajuste con semilla 3
 - **THEN** las filas respetan el mismo contrato con `semilla = 3`
+
+#### Scenario: Familia
+- **WHEN** el modelo es el DMD de este change
+- **THEN** `familia` vale `dmd`; AE+DMD usará otro valor sin cambiar las columnas
 
 ### Requirement: Peso de cada modo por temporada
 `zona/modos_temporada.parquet` SHALL traer, por ventana y modo, la energía media de la amplitud `|b_k(t)|²` en las horas de la ventana GEC (1 abr–15 sep, `gec_window` de `build_features`) y en las demás, calculada sobre el `train` de la ventana con el `K` de esa ventana. NO SHALL ajustarse un DMD por temporada.

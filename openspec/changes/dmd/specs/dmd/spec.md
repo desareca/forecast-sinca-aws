@@ -41,7 +41,7 @@ Con pesos, el ajuste SHALL ser de mínimos cuadrados ponderados: cada par `(x_t,
 - **THEN** el par pesa `1 + (80 − 50) = 31`
 
 ### Requirement: Rollout de 24 pasos
-La predicción en `t` SHALL partir del estado `x_t`, aplicar `K` 24 veces y devolver el promedio de los 24 valores desnormalizados de cada serie, una predicción por hora. Si `x_t` no se puede usar, la fila NO SHALL tener predicción ni evaluarse; las filas sin target tampoco se evalúan.
+La predicción en `t` SHALL partir del estado `x_t`, aplicar `K` 24 veces y devolver el promedio de los 24 valores desnormalizados de cada serie, una predicción por hora. El estado inicial SHALL exigir la fila `t` observada (no interpolada) en las 6 series; los retardos pueden ir interpolados. Si `x_t` no se puede usar (fila `t` no observada en alguna serie, o un hueco de más de 4 h en el estado), la fila NO SHALL tener predicción ni evaluarse; las filas sin target tampoco se evalúan. Esta regla vale solo para el estado inicial: los pares de ajuste del `train` aceptan valores interpolados en cualquier posición del estado.
 
 #### Scenario: Promedio de 24 pasos
 - **WHEN** `K` es la identidad
@@ -50,6 +50,18 @@ La predicción en `t` SHALL partir del estado `x_t`, aplicar `K` 24 veces y devo
 #### Scenario: Estado con hueco largo
 - **WHEN** el estado de `t` incluye una hora de un hueco de más de 4 h
 - **THEN** no hay predicción en `t`
+
+#### Scenario: Fila `t` interpolada
+- **WHEN** en `t` una de las 6 series está interpolada (dentro de un hueco de ≤ 4 h)
+- **THEN** no hay predicción en `t`, aunque el estado completo sea finito
+
+#### Scenario: Retardo interpolado
+- **WHEN** `t` está observada en las 6 series y un retardo `t−2` de una serie está interpolado
+- **THEN** hay predicción en `t`
+
+#### Scenario: Par de ajuste con interpolado
+- **WHEN** un par del `train` tiene la fila `t` interpolada en una serie
+- **THEN** el par se usa en el ajuste
 
 ### Requirement: Búsqueda y selección común
 La búsqueda SHALL probar 48 configuraciones: `h` ∈ {24, 48, 72} × `r` ∈ {16, 32, 64, 128} × control ∈ {exacto, recorte, ridge 1e-4, ridge 1e-2}, en las 36 ventanas `valid`. La configuración elegida SHALL ser una sola para las 6 series: la de menor media de `rmse_pond` sobre las 6 series y las 36 ventanas (las ventanas o series sin filas evaluadas no entran en la media). Con ella se repasan las 36 ventanas (`train` y `valid`) y se ajusta el modelo del test con 2024-2025 (D15).
