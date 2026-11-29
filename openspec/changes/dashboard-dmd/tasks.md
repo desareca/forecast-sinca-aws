@@ -32,12 +32,12 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
 
 ## Tramo 4 — Energía y método
 
-- [ ] 4.1 Página Energía y método: GEC y resto del modo elegido por ventana.
-- [ ] 4.2 Condición de la matriz de modos por ventana (escala log).
-- [ ] 4.3 Reparto de energía por banda (%), barras apiladas por ventana.
-- [ ] 4.4 Smoke de la página con el fixture y con `data/training/` real (se salta si no existe). `make test` en verde.
+- [x] 4.1 Página Energía y método: GEC y resto del modo elegido por ventana.
+- [x] 4.2 Condición de la matriz de modos por ventana (escala log).
+- [x] 4.3 Reparto de energía por banda (%), barras apiladas por ventana.
+- [x] 4.4 Smoke de la página con el fixture y con `data/training/` real (se salta si no existe). `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 4 hecho (4.1-4.4): `calc/modes.py` suma `energia_modo` y `reparto_ventanas`; la página Energía y método grafica GEC/resto apilado por ventana, la condición de W en escala log y el reparto por banda (%). Smoke con fixture y con las 2 campañas reales (se salta si faltan). `pytest -q`: 485 passed. Sigue el Tramo 5 (SHAP lineal DMD).
 
 ## Tramo 5 — SHAP lineal DMD: cálculo, test y caché
 
