@@ -92,7 +92,7 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta, Tramo 7 (v
 - [x] 9.1 Crear `pages/dmd/familias.py` (`TITLE = "Familias"`, `RANGO = "completo"`) y registrarla como 5ª de la sección DMD, entre Estabilidad y Energía y método; actualizar el test del registro y el smoke. Barra lateral: solo la campaña (`dmd_sidebar` sin banda ni modo: agregar un parámetro, sin duplicar el selector). Filtros en la página, con claves fijas: umbral (0,8 / 0,9 / 0,95; defecto 0,9), persistencia mínima (10 / 20 / 30 / 37; defecto 30) y |λ| medio mínimo (slider 0,50–1,00, paso 0,01, defecto 0,85). Sin familias tras los filtros: `st.info`.
 - [x] 9.2 Vista Mapa: heatmap con familias en filas (de la más lenta a la más rápida, con su etiqueta), ventanas en columnas, color = |λ| y vacío si no existe; hover con el período.
 - [x] 9.3 Vista Detalle: selector de familia (etiqueta `F<n> · período · serie dominante`); |λ| y período por ventana; peso por serie por ventana (barras apiladas, colores como en Datos → Series).
-- [ ] 9.4 En Detalle: Forma. Selector de ventana entre las de la familia (defecto: la última) y 6 curvas de 0 a 71 h atrás (el eje usa `filas/6` horas), escala relativa. Smoke de la página con el fixture y con `data/training/` real (se salta si no existe). `make test` en verde.
+- [x] 9.4 En Detalle: Forma. Selector de ventana entre las de la familia (defecto: la última) y 6 curvas de 0 a 71 h atrás (el eje usa `filas/6` horas), escala relativa. Smoke de la página con el fixture y con `data/training/` real (se salta si no existe). `make test` en verde.
 
 > Traspaso:
 
@@ -116,4 +116,5 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta, Tramo 7 (v
 - `modes.formas_complejas` castea `U` a complex (antes a float): con `U` real el resultado no cambia; permite que los tests de familias armen Φ exacto con `U = Φ·W^-1`.
 - Familias no recalcula Φ ni los pares al mover umbral, persistencia o |λ| mínimo: solo el umbral cambia las cadenas y, con eso, el `F<n>`.
 - Recuentos de D37 con `data/` real (persistencia 37, |λ| medio 0,50): sin pesos, umbral 0,8/0,9/0,95 → 14/9/5 familias en las 37 ventanas; con pesos y 0,9 → 5. Calza con el hallazgo; el contraste formal queda en 10.1.
+- El fixture DMD trae 4 ventanas y la página Familias ofrece persistencia mínima 10/20/30/37: con el fixture siempre queda el `st.info` de "sin familias". El smoke con fixture cubre la barra lateral y los filtros; Mapa, Detalle y Forma se ejercitan en el smoke con `data/training/` real (se salta si no existe).
 

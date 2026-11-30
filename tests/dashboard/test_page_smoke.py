@@ -44,6 +44,18 @@ def test_energia_con_datos_reales(monkeypatch):
     assert not at.exception, f"Energía falló con datos reales: {at.exception}"
 
 
+@pytest.mark.skipif(not HAY_REALES, reason="sin campañas DMD reales en data/training")
+def test_familias_con_datos_reales(monkeypatch):
+    st.cache_data.clear()
+    monkeypatch.setenv("SINCA_DATA_DIR", str(DATA))
+    monkeypatch.setenv("DASH_PAGE", "dmd_familias")
+
+    at = AppTest.from_file(str(RUNNER), default_timeout=600)
+    at.run()
+
+    assert not at.exception, f"Familias falló con datos reales: {at.exception}"
+
+
 def test_pagina_rota_falla(tmp_path):
     rota = tmp_path / "rota.py"
     rota.write_text("raise RuntimeError('rota a proposito')", encoding="utf-8")

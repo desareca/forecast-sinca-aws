@@ -21,6 +21,7 @@ UMBRALES = (0.8, 0.9, 0.95)
 PERSISTENCIAS = (10, 20, 30, 37)
 COLORES = dict(zip(config.ALL_SERIES, px.colors.qualitative.Plotly))
 CLAVE_DETALLE = "familias_detalle"
+CLAVE_FORMA = "familias_forma"
 
 
 def _etiqueta_serie(slug: str) -> str:
@@ -188,6 +189,47 @@ def _detalle(cadena: calc.Cadena) -> None:
     )
 
 
+def _forma(
+    preparado: calc.Preparado, cadena: calc.Cadena
+) -> None:
+    ventanas = [miembro.ventana for miembro in cadena.miembros]
+    _valida(CLAVE_FORMA, ventanas)
+    st.session_state.setdefault(CLAVE_FORMA, ventanas[-1])
+    nombre = st.selectbox("Ventana de la forma", ventanas, key=CLAVE_FORMA)
+    indice = ventanas.index(nombre)
+    ventana = next(
+        item for item in preparado.ventanas if item.nombre == nombre
+    )
+    tabla = calc.forma(ventana, cadena.miembros[indice].j)
+    fig = go.Figure()
+    for serie in config.ALL_SERIES:
+        de_serie = tabla[tabla["serie"] == serie]
+        fig.add_scatter(
+            x=de_serie["retardo"],
+            y=de_serie["valor"],
+            mode="lines",
+            name=_etiqueta_serie(serie),
+            line=dict(color=COLORES.get(serie)),
+            hovertemplate=(
+                "hace %{x} h<br>%{y:.2f}<extra>"
+                + _etiqueta_serie(serie)
+                + "</extra>"
+            ),
+        )
+    fig.update_layout(
+        height=380,
+        margin=dict(l=0, r=0, t=10, b=0),
+        xaxis_title="Horas atrás (0 = t)",
+        yaxis_title="Parte real de Φ (escala relativa)",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02),
+    )
+    st.plotly_chart(fig, use_container_width=True)
+    st.caption(
+        "Forma del modo en la ventana elegida: parte real de Φ con la fase "
+        "alineada a su mayor componente, dividida por el máximo absoluto común."
+    )
+
+
 def render() -> None:
     st.title(TITLE)
     st.caption(
@@ -231,3 +273,6 @@ def render() -> None:
     st.subheader("Detalle")
     cadena = _selector(cadenas)
     _detalle(cadena)
+
+    st.subheader("Forma")
+    _forma(preparado, cadena)
