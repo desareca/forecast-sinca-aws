@@ -203,3 +203,57 @@ def test_pesos_invalido_menciona_el_campo(valor):
 def test_params_dmd_invalidos_mencionan_el_campo(campo, valor):
     with pytest.raises(ConfigError, match=campo):
         config.validate_params("dmd", {campo: valor})
+
+
+# --- `dmd_entradas` (3.2, D38) ------------------------------------------------
+def test_dmd_entradas_registrado_y_por_defecto_sin_entradas():
+    from sinca.train import dmdc
+
+    assert config.ZONE_MODELS["dmd_entradas"] is dmdc.model
+    assert config.validate_params("dmd_entradas", {}) == {
+        "pesos": False,
+        "seed": 0,
+        "n_boot": 100,
+        "boot_seed": 0,
+        "entradas": [],
+    }
+
+
+def test_dmd_entradas_acepta_meteo_y_calendario():
+    params = config.validate_params(
+        "dmd_entradas", {"entradas": ["meteo", "calendario"], "pesos": True}
+    )
+
+    assert params["entradas"] == ["meteo", "calendario"]
+    assert params["pesos"] is True
+
+
+@pytest.mark.parametrize(
+    "entradas",
+    ["meteo", ["blh"], ["meteo", "meteo"], [1], None],
+)
+def test_entradas_invalidas_nombran_el_campo(entradas):
+    with pytest.raises(ConfigError, match="entradas"):
+        config.validate_params("dmd_entradas", {"entradas": entradas})
+
+
+def test_dmd_entradas_no_corre_por_serie():
+    doc = _doc(modelo="dmd_entradas", series=["pm25-enc"])
+    with pytest.raises(ConfigError, match="run"):
+        run_config(doc, "pm25-enc")
+
+
+def test_zona_con_dmd_entradas_valida_sin_serie():
+    doc = _doc(modelo="dmd_entradas", series="zona", params={"entradas": ["meteo"]})
+
+    cfg = run_config(doc, config.ZONA)
+    assert cfg["modelo"] == "dmd_entradas"
+    assert cfg["params"]["entradas"] == ["meteo"]
+    assert "serie" not in cfg
+
+
+def test_series_runs_expande_dmd_entradas_en_los_seis_slugs():
+    runs = config.series_runs(_doc(modelo="dmd_entradas", series="zona"))
+
+    assert [item["run"] for item in runs] == list(ALL_SERIES)
+    assert all(item["modelo"] == "dmd_entradas" for item in runs)

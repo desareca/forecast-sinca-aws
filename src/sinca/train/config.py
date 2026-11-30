@@ -22,7 +22,7 @@ from pathlib import Path
 import pandas as pd
 
 from ..ingest.store import Store, is_s3
-from . import dmd, lgbm, persistence
+from . import dmd, dmdc, lgbm, persistence
 
 # --- Series (D18) ------------------------------------------------------------
 SERIES: dict[str, tuple[str, str]] = {
@@ -41,7 +41,7 @@ DEFAULT_MODEL = "persistencia"
 # Run multiserie (D30): un solo job para las 6 series. Solo lo aceptan los
 # modelos multiserie, y ellos solo corren con este run.
 ZONA = "zona"
-ZONE_MODELS: dict = {"dmd": dmd.model}
+ZONE_MODELS: dict = {"dmd": dmd.model, "dmd_entradas": dmdc.model}
 
 
 class ConfigError(ValueError):
@@ -70,6 +70,11 @@ LGBM_DEFAULTS: dict = {"n_configs": 20, "seed": 0, "min_cobertura": 0.5}
 DMD_MODELS: tuple[str, ...] = ("dmd",)
 DMD_DEFAULTS: dict = {"pesos": False, "seed": 0, "n_boot": 100, "boot_seed": 0}
 
+# `dmd_entradas` (D38): `entradas` ⊂ {meteo, calendario}; la lista vacia es el
+# control sin entradas.
+ENTRADAS_MODELS: tuple[str, ...] = ("dmd_entradas",)
+ENTRADAS: tuple[str, ...] = ("meteo", "calendario")
+
 
 def _int_param(params: dict, name: str, minimo: int, default: int) -> int:
     value = params.get(name, default)
@@ -94,13 +99,34 @@ def _dmd_params(params: dict) -> dict:
     return validated
 
 
+def _entradas_params(params: dict) -> dict:
+    """Params de `dmd_entradas`: los del DMD mas `entradas` (lista sin repetidos)."""
+    validated = _dmd_params(params)
+    entradas = params.get("entradas", [])
+    if not isinstance(entradas, list):
+        raise ConfigError(
+            f"campo 'params.entradas': debe ser una lista (vino {entradas!r})"
+        )
+    fuera = [e for e in entradas if e not in ENTRADAS]
+    if fuera:
+        raise ConfigError(
+            f"campo 'params.entradas': {fuera!r} no esta en {', '.join(ENTRADAS)}"
+        )
+    if len(set(entradas)) != len(entradas):
+        raise ConfigError("campo 'params.entradas': no admite valores repetidos")
+    validated["entradas"] = list(entradas)
+    return validated
+
+
 def validate_params(modelo: str, params: dict) -> dict:
-    """Params validados del modelo, con los defaults aplicados (D22, D29).
+    """Params validados del modelo, con los defaults aplicados (D22, D29, D38).
 
     LightGBM acepta `n_configs` y `seed`; `min_cobertura` solo en B. El DMD
-    acepta `pesos`, `seed`, `n_boot` y `boot_seed`. El error nombra el campo
-    que fallo.
+    acepta `pesos`, `seed`, `n_boot` y `boot_seed`; `dmd_entradas` suma
+    `entradas`. El error nombra el campo que fallo.
     """
+    if modelo in ENTRADAS_MODELS:
+        return _entradas_params(params)
     if modelo in DMD_MODELS:
         return _dmd_params(params)
 
