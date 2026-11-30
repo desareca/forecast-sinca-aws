@@ -5,10 +5,18 @@ Tag al cerrar: `011-dmd-entradas`. En el host no hay `make`: usar `docker compos
 - [x] 1.1 `features/build.py` (design 1 y 3): factorizar `calendar_features(index, holiday_dates)` desde `_station_base` (mismas columnas y valores; `build_features` no cambia). Definir `CALENDARIO_COLS` (`fourier_daily_sin/cos`, `dow_sin/cos`, `is_holiday`, `gec_window`). Tests: regresión de igualdad con la salida anterior de `build_features` sobre un frame sintético, y valores conocidos de las 6 columnas (hora 6 UTC, un feriado y un día GEC).
 - [x] 1.2 Crear `train/entradas.py` (design 2): `series_meteo(frames)` con la regla B de D19 **reutilizando `lgbm.excluded_features`** (no escribir otra función de cobertura): recibe los frames por serie de `data.series_frame`, usa el tramo de ajuste del test y las features `met_<variable>_lag24`, y deja la (estación, variable) que ninguna de las dos series de la estación excluye (orden por estación de `SERIES` y luego por variable). `zona_frame.from_validated` pasa los frames que ya arma. Tests sintéticos (cobertura 0,4 se excluye, 0,6 se queda, columna ausente se excluye) y uno con `data/validated/` que fija las 9 series del spec y que las dos series de cada estación coinciden (se salta si no existe). Si con `data/` no salen las 9, parar (caso 2) y consultar.
 - [x] 1.3 `zona_frame.py` (design 1, 2 y 3): `ZonaFrame` suma `meteo` y `meteo_observado` (grilla de las 9 series, interpolación ≤ 4 h con `interpolate_gaps`) y `calendario` (la grilla más 23 h, con `calendar_features`). `Ventana` suma la meteo en z-score (media y desviación de los observados del `train`, desviación 0 → 1) y `c` en z-score (horas del `train`). Opcionales: sin entradas, el frame y la ventana son idénticos a los de 009. Tests: hueco de 3 h interpolado y de 5 h no; cambiar `valid` no cambia media ni desviación (meteo y `c`); `c_{t+23}` existe en la última hora con target; regresión de `ventana_data` sin entradas.
-- [ ] 1.4 Medición sobre `data/` (design 10): para `h` = 48, 72 y 96, con y sin meteo, % de pares con ambos estados finitos en 2024-01 → 2025-12-31 00:00, en todo el historial y en test, y % de horas con predicción posible bajo la regla estricta de MP. Anotar la tabla en el traspaso. **Guardia:** si con `h = 96` y meteo el % de pares de 2024-2025 es menor que 60, parar (caso 2) y consultar.
+- [x] 1.4 Medición sobre `data/` (design 10): para `h` = 48, 72 y 96, con y sin meteo, % de pares con ambos estados finitos en 2024-01 → 2025-12-31 00:00, en todo el historial y en test, y % de horas con predicción posible bajo la regla estricta de MP. Anotar la tabla en el traspaso. **Guardia:** si con `h = 96` y meteo el % de pares de 2024-2025 es menor que 60, parar (caso 2) y consultar.
 - [ ] 1.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 1 completo (calendario factorizado, regla B con 9 series, meteo y control opcionales en frame/ventana). Medición sobre `data/` (2024-2025 | historial | test), % de pares y % de horas con predicción estricta:
+> | h | meteo | 2024-2025 | historial | test |
+> | 48 | no | 85,0 / 84,1 | 89,1 / 88,0 | 92,9 / 91,5 |
+> | 48 | sí | 75,4 / 74,7 | 76,1 / 75,4 | 41,6 / 41,3 |
+> | 72 | no | 80,5 / 79,7 | 85,9 / 85,0 | 90,8 / 89,3 |
+> | 72 | sí | 71,8 / 71,1 | 73,4 / 72,7 | 40,3 / 40,1 |
+> | 96 | no | 76,0 / 75,3 | 82,8 / 81,9 | 88,6 / 87,2 |
+> | 96 | sí | 68,0 / 67,4 | 70,7 / 70,1 | 39,2 / 38,9 |
+> Guardia pasa (68,0 ≥ 60). Ojo: con meteo el test baja a ~40 % de filas. Sigue: Tramo 2 — DMDc.
 
 ## Tramo 2 — DMDc: ajuste y rollout
 
