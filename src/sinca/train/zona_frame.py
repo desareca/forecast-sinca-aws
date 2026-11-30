@@ -17,20 +17,33 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from ..features.build import calendar_features, holiday_dates
 from ..ingest.store import Store
-from . import config, data, metrics, partition
+from . import config, data, entradas as entradas_mod, metrics, partition
 
 # Un hueco interno de hasta estas horas se interpola; uno mayor queda entero.
 MAX_GAP_HOURS = 4
 
+# Horas de control que se calculan despues del fin de la grilla (rollout de 24).
+CONTROL_EXTRA_HOURS = 23
+
 
 @dataclass
 class ZonaFrame:
-    """Grilla horaria multiserie: valores interpolados, mascara y targets."""
+    """Grilla horaria multiserie: valores interpolados, mascara y targets.
+
+    `meteo` y `calendario` son opcionales (DMDc): sin entradas quedan en `None`
+    y el frame es el de 009. `meteo` es la matriz interpolada de las series de
+    meteo sobre la misma grilla y `meteo_observado` su mascara. `calendario`
+    cubre la grilla y `CONTROL_EXTRA_HOURS` horas mas al final.
+    """
 
     values: pd.DataFrame
     observado: pd.DataFrame
     targets: pd.DataFrame
+    meteo: pd.DataFrame | None = None
+    meteo_observado: pd.DataFrame | None = None
+    calendario: pd.DataFrame | None = None
 
     @property
     def index(self) -> pd.DatetimeIndex:
@@ -39,6 +52,10 @@ class ZonaFrame:
     @property
     def slugs(self) -> tuple[str, ...]:
         return tuple(self.values.columns)
+
+    @property
+    def meteo_series(self) -> tuple[str, ...]:
+        return () if self.meteo is None else tuple(self.meteo.columns)
 
 
 # --- Interpolacion ------------------------------------------------------------
@@ -76,11 +93,19 @@ def _grid(series: list[pd.Series]) -> pd.DatetimeIndex:
     return pd.date_range(ini, fin, freq="h", tz=index.tz)
 
 
-def build(values: dict[str, pd.Series], targets: dict[str, pd.Series]) -> ZonaFrame:
+def build(
+    values: dict[str, pd.Series],
+    targets: dict[str, pd.Series],
+    meteo: dict[str, pd.Series] | None = None,
+    feriado_dates: set | None = None,
+    calendario: bool = False,
+) -> ZonaFrame:
     """Arma el frame: grilla comun, interpolacion y mascara.
 
     `values` es la concentracion real de cada serie (huecos en NaN) y
-    `targets` el target de `build_features`.
+    `targets` el target de `build_features`. `meteo` agrega la matriz de meteo
+    (interpolada igual que las series) y `calendario` el control de la grilla
+    mas `CONTROL_EXTRA_HOURS` horas.
     """
     if not values:
         raise ValueError("sin series para el frame multiserie")
@@ -99,7 +124,45 @@ def build(values: dict[str, pd.Series], targets: dict[str, pd.Series]) -> ZonaFr
     target = pd.DataFrame(
         {slug: targets[slug].reindex(index) for slug in slugs}, index=index
     )
-    return ZonaFrame(values=filled, observado=real.notna(), targets=target)
+
+    meteo_filled = meteo_observado = None
+    if meteo:
+        meteo_real = pd.DataFrame(
+            {name: meteo[name].reindex(index) for name in meteo}, index=index
+        )
+        meteo_filled = pd.DataFrame(
+            {
+                name: interpolate_gaps(meteo_real[name].to_numpy())
+                for name in meteo
+            },
+            index=index,
+        )
+        meteo_observado = meteo_real.notna()
+
+    control = None
+    if calendario:
+        fin = index[-1] + pd.Timedelta(hours=CONTROL_EXTRA_HOURS)
+        extended = pd.date_range(index[0], fin, freq="h", tz=index.tz)
+        control = calendar_features(extended, feriado_dates or set())
+
+    return ZonaFrame(
+        values=filled,
+        observado=real.notna(),
+        targets=target,
+        meteo=meteo_filled,
+        meteo_observado=meteo_observado,
+        calendario=control,
+    )
+
+
+def _meteo_series(
+    sinca: pd.DataFrame, seleccion: list[tuple[str, str]]
+) -> dict[str, pd.Series]:
+    """`{estacion|variable: serie}` de SINCA, en el orden de la seleccion."""
+    return {
+        f"{estacion}|{variable}": data.values_series(sinca, estacion, variable)
+        for estacion, variable in seleccion
+    }
 
 
 def from_validated(
@@ -107,28 +170,47 @@ def from_validated(
     open_meteo: pd.DataFrame | None,
     feriados: pd.DataFrame | None,
     slugs: tuple[str, ...] = config.ALL_SERIES,
+    entradas: tuple[str, ...] | list[str] = (),
 ) -> ZonaFrame:
     """Frame de las series pedidas desde los datasets validados.
 
     El target sale de `data.series_frame`; el valor, de la serie SINCA validada
     (`series_frame` descarta las filas sin target y perderia horas reales del
-    estado).
+    estado). Con `meteo`, las series de la regla B; con `calendario`, el control.
     """
     values: dict[str, pd.Series] = {}
     targets: dict[str, pd.Series] = {}
+    frames: dict[str, pd.DataFrame] = {}
     for slug in slugs:
         estacion, pollutant = config.SERIES[slug]
         frame = data.series_frame(sinca, open_meteo, feriados, estacion, pollutant)
         values[slug] = data.values_series(sinca, estacion, pollutant)
         targets[slug] = frame["target"]
-    return build(values, targets)
+        frames[slug] = frame
+
+    meteo = (
+        _meteo_series(sinca, entradas_mod.series_meteo(frames))
+        if "meteo" in entradas
+        else None
+    )
+    return build(
+        values,
+        targets,
+        meteo=meteo,
+        feriado_dates=holiday_dates(feriados),
+        calendario="calendario" in entradas,
+    )
 
 
-def load(store: Store, slugs: tuple[str, ...] = config.ALL_SERIES) -> ZonaFrame:
+def load(
+    store: Store,
+    slugs: tuple[str, ...] = config.ALL_SERIES,
+    entradas: tuple[str, ...] | list[str] = (),
+) -> ZonaFrame:
     """Lee `validated/` y arma el frame multiserie."""
     estaciones = sorted({config.SERIES[slug][0] for slug in slugs})
     sinca, open_meteo, feriados = data.load_validated(store, estaciones)
-    return from_validated(sinca, open_meteo, feriados, slugs=slugs)
+    return from_validated(sinca, open_meteo, feriados, slugs=slugs, entradas=entradas)
 
 
 # --- Z-score por ventana (design 3) -------------------------------------------
@@ -174,7 +256,9 @@ class Ventana:
 
     `z` y `raw` cubren la grilla completa (horas, series); `tramos` da `(ini,
     fin)` inclusivos en posiciones de la grilla; `observado` y `target` van
-    completos. La usa la busqueda del DMD.
+    completos. La usa la busqueda del DMD. Con entradas, `meteo` es la matriz de
+    meteo en z-score (y su mascara) y `c` el control en z-score, que cubre la
+    grilla y `CONTROL_EXTRA_HOURS` horas mas.
     """
 
     nombre: str
@@ -187,6 +271,24 @@ class Ventana:
     desv: np.ndarray
     umbrales: np.ndarray
     tramos: dict[str, tuple[int, int]]
+    meteo: np.ndarray | None = None
+    meteo_observado: np.ndarray | None = None
+    meteo_media: np.ndarray | None = None
+    meteo_desv: np.ndarray | None = None
+    c: np.ndarray | None = None
+    c_media: np.ndarray | None = None
+    c_desv: np.ndarray | None = None
+
+
+def _stats(
+    values: pd.DataFrame, observado: pd.DataFrame, ini: pd.Timestamp, fin: pd.Timestamp
+) -> tuple[pd.Series, pd.Series]:
+    """Media y desviacion de las filas observadas del rango; desviacion 0 -> 1."""
+    mask = (values.index >= ini) & (values.index <= fin)
+    observado_block = values.loc[mask].where(observado.loc[mask])
+    media = observado_block.mean()
+    desv = observado_block.std(ddof=0)
+    return media, desv.where(desv > 0, 1.0)
 
 
 def ventana_data(frame: ZonaFrame, ventana: str) -> Ventana:
@@ -206,6 +308,33 @@ def ventana_data(frame: ZonaFrame, ventana: str) -> Ventana:
         ini_pos = max(int(index.searchsorted(ini, side="left")), 0)
         fin_pos = min(int(index.searchsorted(fin, side="right")), len(index)) - 1
         tramos[tramo] = (ini_pos, fin_pos)
+
+    train_ini, train_fin = partition.window_ranges(ventana)["train"]
+
+    meteo = meteo_observado = meteo_media = meteo_desv = None
+    if frame.meteo is not None:
+        meteo_media_s, meteo_desv_s = _stats(
+            frame.meteo, frame.meteo_observado, train_ini, train_fin
+        )
+        meteo = standardize(frame.meteo, meteo_media_s, meteo_desv_s).to_numpy(
+            dtype=float
+        )
+        meteo_observado = frame.meteo_observado.to_numpy(dtype=bool)
+        meteo_media = meteo_media_s.to_numpy(dtype=float)
+        meteo_desv = meteo_desv_s.to_numpy(dtype=float)
+
+    control = c_media = c_desv = None
+    if frame.calendario is not None:
+        vacio = pd.DataFrame(
+            True, index=frame.calendario.index, columns=frame.calendario.columns
+        )
+        c_media_s, c_desv_s = _stats(frame.calendario, vacio, train_ini, train_fin)
+        control = standardize(frame.calendario, c_media_s, c_desv_s).to_numpy(
+            dtype=float
+        )
+        c_media = c_media_s.to_numpy(dtype=float)
+        c_desv = c_desv_s.to_numpy(dtype=float)
+
     return Ventana(
         nombre=ventana,
         index=frame.index,
@@ -217,4 +346,11 @@ def ventana_data(frame: ZonaFrame, ventana: str) -> Ventana:
         desv=desv.to_numpy(dtype=float),
         umbrales=umbrales,
         tramos=tramos,
+        meteo=meteo,
+        meteo_observado=meteo_observado,
+        meteo_media=meteo_media,
+        meteo_desv=meteo_desv,
+        c=control,
+        c_media=c_media,
+        c_desv=c_desv,
     )
