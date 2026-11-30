@@ -133,22 +133,39 @@ def monthly_completeness(
     return pd.DataFrame(rows, columns=MONTHLY_COLUMNS)
 
 
-def target_gaps(features: pd.DataFrame, top: int = 10) -> pd.DataFrame:
-    """Huecos del target sobre la grilla horaria, top `top` por serie."""
+def target_gaps(
+    features: pd.DataFrame,
+    top: int | None = 10,
+    span: tuple[pd.Timestamp, pd.Timestamp] | None = None,
+) -> pd.DataFrame:
+    """Huecos del target sobre la grilla horaria, top `top` por serie.
+
+    `top=None` no recorta; con `span` la grilla es la del rango, así los bordes
+    inicial y final también cuentan como hueco. Las corridas se separan con
+    `pd.Timedelta(hours=1)`, sin depender de la resolución del `datetime`.
+    """
     if features is None or features.empty:
         return pd.DataFrame(columns=GAP_COLUMNS)
+    grid_rango = None
+    if span is not None:
+        ini, fin = pd.Timestamp(span[0]), pd.Timestamp(span[1])
+        grid_rango = pd.date_range(ini, fin, freq="h")
     rows: list[dict] = []
     for serie, group in features.groupby("serie", sort=True):
         stamps = pd.DatetimeIndex(pd.to_datetime(group["timestamp"]).unique()).sort_values()
-        if len(stamps) < 2:
+        if len(stamps) == 0:
             continue
-        grid = pd.date_range(stamps.min(), stamps.max(), freq="h")
+        grid = (
+            grid_rango
+            if grid_rango is not None
+            else pd.date_range(stamps.min(), stamps.max(), freq="h")
+        )
         missing = grid.difference(stamps)
         if missing.empty:
             continue
         frame = pd.DataFrame({"timestamp": missing})
-        deltas = frame["timestamp"].astype("int64").diff()
-        frame["tramo"] = (deltas != 3_600_000_000_000).cumsum()
+        deltas = frame["timestamp"].diff()
+        frame["tramo"] = (deltas != pd.Timedelta(hours=1)).cumsum()
         for _, run in frame.groupby("tramo"):
             rows.append(
                 {
@@ -162,6 +179,8 @@ def target_gaps(features: pd.DataFrame, top: int = 10) -> pd.DataFrame:
     if out.empty:
         return out
     out = out.sort_values(["serie", "horas"], ascending=[True, False])
+    if top is None:
+        return out.reset_index(drop=True)
     return out.groupby("serie", sort=True).head(top).reset_index(drop=True)
 
 

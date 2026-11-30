@@ -117,6 +117,52 @@ def test_monthly_completeness_span_serie_vacia_y_mes_sin_datos():
     assert tabla.loc[("B|pm25", pd.Period("2025-01", freq="M")), "completitud"] == 1.0
 
 
+def test_target_gaps_top_none_no_recorta():
+    index = pd.date_range(
+        pd.Timestamp("2025-01-01 00:00", tz=TZ),
+        pd.Timestamp("2025-01-25 23:00", tz=TZ),
+        freq="h",
+    )
+    missing = [index[10 + 2 * i] for i in range(12)]
+    features = (
+        pd.DataFrame({"timestamp": index, "serie": "Nielol|pm25"})
+        .loc[lambda frame: ~frame["timestamp"].isin(missing)]
+        .reset_index(drop=True)
+    )
+
+    assert len(target_gaps(features)) == 10
+    assert len(target_gaps(features, top=None)) == 12
+
+
+def test_target_gaps_span_cuenta_el_borde_inicial():
+    ini = pd.Timestamp("2025-01-01 00:00", tz=TZ)
+    fin = pd.Timestamp("2025-01-31 23:00", tz=TZ)
+    index = pd.date_range(ini + pd.Timedelta(hours=10), fin, freq="h")
+    features = pd.DataFrame({"timestamp": index, "serie": "Nielol|pm25"})
+
+    gaps = target_gaps(features, span=(ini, fin))
+
+    assert len(gaps) == 1
+    borde = gaps.iloc[0]
+    assert borde["inicio"] == ini
+    assert borde["fin"] == ini + pd.Timedelta(hours=9)
+    assert borde["horas"] == 10
+
+
+def test_target_gaps_independiente_de_resolucion():
+    frame = _sinca(
+        "2025-01-01 00:00", "2025-01-31 23:00", missing=_horas("2025-01-10 10:00", 5)
+    ).assign(serie="Nielol|pm25", target=1.0)
+    micro = frame.assign(timestamp=frame["timestamp"].dt.as_unit("us"))
+
+    ns_gaps = target_gaps(frame)
+    us_gaps = target_gaps(micro)
+
+    assert ns_gaps["horas"].tolist() == us_gaps["horas"].tolist()
+    assert ns_gaps["inicio"].tolist() == us_gaps["inicio"].tolist()
+    assert ns_gaps["fin"].tolist() == us_gaps["fin"].tolist()
+
+
 def test_cuarentenas_por_motivo_y_estacion():
     df = _sinca("2025-01-01 00:00", "2025-01-31 23:00")
     quarantine = pd.DataFrame(
