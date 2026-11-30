@@ -1,0 +1,94 @@
+Tag al cerrar: `011-dmd-entradas`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test`. Detalle en `design.md` (numeración de las decisiones) y D38–D39 en `decisions.md`. El `dmd` de 009 y LightGBM no cambian de resultado: cualquier cambio a código compartido lleva test de regresión.
+
+## Tramo 1 — Entradas y medición de filas
+
+- [ ] 1.1 `features/build.py` (design 1 y 3): factorizar `calendar_features(index, holiday_dates)` desde `_station_base` (mismas columnas y valores; `build_features` no cambia). Definir `CALENDARIO_COLS` (`fourier_daily_sin/cos`, `dow_sin/cos`, `is_holiday`, `gec_window`). Tests: regresión de igualdad con la salida anterior de `build_features` sobre un frame sintético, y valores conocidos de las 6 columnas (hora 6 UTC, un feriado y un día GEC).
+- [ ] 1.2 Crear `train/entradas.py` (design 2): `series_meteo(sinca, ini, fin, min_cobertura=0.5)` con la regla B por código sobre `temp`, `rhum`, `pres`, `wspd`, `glob` (columna ausente = 0; orden por estación de `SERIES` y luego por variable). Tests sintéticos (cobertura 0,4 se excluye, 0,6 se queda, columna ausente se excluye) y uno con `data/validated/` que fija las 9 series del spec (se salta si no existe).
+- [ ] 1.3 `zona_frame.py` (design 1, 2 y 3): `ZonaFrame` suma `meteo` y `meteo_observado` (grilla de las 9 series, interpolación ≤ 4 h con `interpolate_gaps`) y `calendario` (la grilla más 23 h, con `calendar_features`). `Ventana` suma la meteo en z-score (media y desviación de los observados del `train`, desviación 0 → 1) y `c` en z-score (horas del `train`). Opcionales: sin entradas, el frame y la ventana son idénticos a los de 009. Tests: hueco de 3 h interpolado y de 5 h no; cambiar `valid` no cambia media ni desviación (meteo y `c`); `c_{t+23}` existe en la última hora con target; regresión de `ventana_data` sin entradas.
+- [ ] 1.4 Medición sobre `data/` (design 10): para `h` = 48, 72 y 96, con y sin meteo, % de pares con ambos estados finitos en 2024-01 → 2025-12-31 00:00, en todo el historial y en test, y % de horas con predicción posible bajo la regla estricta de MP. Anotar la tabla en el traspaso. **Guardia:** si con `h = 96` y meteo el % de pares de 2024-2025 es menor que 60, parar (caso 2) y consultar.
+- [ ] 1.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 2 — DMDc: ajuste y rollout
+
+- [ ] 2.1 Crear `train/dmdc.py` (design 1, 2 y 4): estado aumentado `[MP 6×h ; meteo 9×24]` por posición (el bloque de MP primero, instante `t` primero), pares `(x_t, c_t, x_{t+1})` del `train` con ambos estados finitos y `t+1` dentro del `train`, y `w` solo con las 6 series de MP (D29). Tests: dimensión `6h + 216`; el bloque de MP es el de `dmd.delay_states`; ningún par usa filas de `valid`; el par con MP2.5 de 80 µg/m³ pesa 31 aunque la meteo tome valores altos.
+- [ ] 2.2 `dmdc.py` (design 4): una SVD de `X1` por (ventana, `h`) y, por `r` y ε, el ridge conjunto `[Ã B̃]` con `λ = ε·σ₁²` (resolver con la matriz normal de `[X̃1 | C]`; `r` con tope en la dimensión del estado). Tests: sistema sintético con `A` y `B` conocidas (`r` igual al rango, ε casi nulo) recupera su dinámica; sin calendario `Ã` es igual a `dmd.operator` con el mismo ε (`ridge-1e-4`); con `w = 1` el ajuste ponderado es igual al sin pesos.
+- [ ] 2.3 `dmdc.py` (design 5): `P` y las 24 matrices `Q_j` por configuración y ventana, y `predict` con la regla estricta de D28 (fila `t` observada en las 6 series de MP; meteo interpolada permitida; hueco > 4 h sin predicción). Tests: equivale a iterar `x̃_{k+1} = Ã x̃_k + B̃ c_k` 24 pasos y promediar; con `B̃ = 0` da la predicción de `dmd.predict`; un hueco de meteo de 5 h deja la fila sin predicción; la fila `t` interpolada de MP no predice.
+- [ ] 2.4 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 3 — Búsqueda, modelo y salidas
+
+- [ ] 3.1 `dmdc.py` (design 6): las 27 configuraciones en orden fijo (`h`, `r`, ridge `ridge-1e-2`/`ridge-1e-3`/`ridge-1e-4`) sobre las 36 `valid`, `rmse_pond` por serie con `metrics`, puntaje en las filas comunes de las 27 por ventana, una sola elegida (empate: la primera). Repaso de las 36 ventanas y modelo del test con 2024-2025 sin pares posteriores al corte. Tests con datos sintéticos: la elegida tiene el menor puntaje de las 27 y es única; el modelo del test no usa pares posteriores al corte.
+- [ ] 3.2 `config.py` (design 8): registrar `dmd_entradas` en `ZONE_MODELS` y validar `params` (`entradas` lista ⊂ {`meteo`, `calendario`} sin repetidos, `[]` por defecto; `pesos`, `seed`, `n_boot`, `boot_seed` como en `dmd`). El error nombra `params.entradas`. Tests: los dos escenarios del spec, el run `zona` ⇔ multiserie y `series_runs` para `dmd_entradas`; `dmd` sigue igual.
+- [ ] 3.3 `dmdc.model` y `zona.py` (design 7): predicciones por serie, modos de `Ã` con `familia = dmd` (`modos.mode_rows` con `V_r @ W`), energía por temporada, y `operadores.npz` con `_K`, `_U`, `_media`, `_desv` y, con calendario, `_B`, `_cmedia` y `_cdesv`. `zona/params.json` suma `entradas`, `dim_estado`, `meteo` y `control` (el `diagnostic` trae un dict `extra` que `zona.py` copia). Test de integración sintético (espacio reducido, 6 series, meteo y calendario): las 6 carpetas y `zona/` con sus 5 archivos, `configs.json` con las entradas del espacio y una elegida, `dim_estado` correcto, `_B` presente solo con calendario.
+- [ ] 3.4 `dmdc.py`: bootstrap con control (design 7): bloques de 168 h sobre los pares (con su `c`), solo con la elegida y en `2023-01`, `2025-01` y `test`, semilla en `zona/params.json`. Tests: réplicas 1…B solo en esos 3 ajustes; misma semilla, mismos autovalores.
+- [ ] 3.5 `train-smoke` local de `dmd_entradas` con `entradas = ["meteo", "calendario"]` sobre `data/` (contenedor dev, salida en `data/training/smoke-entradas*`): primero `n_boot = 0` y luego `n_boot = 2`. Anotar en el traspaso el tiempo por fase (SVD por `h`, búsqueda, repaso, un ajuste de bootstrap), la elegida, el tamaño de `operadores.npz` y el tiempo estimado del job completo (smoke + 300 réplicas); `max_runtime_s` = ese tiempo × 3, redondeado hacia arriba.
+- [ ] 3.6 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 4 — Circuito, guardia del dashboard y campañas
+
+- [ ] 4.1 `import_run.py` y `compare.py`: campañas `dmd_entradas` (6 carpetas vía `series_runs`, estado desde `zona`, `operadores.npz` a `data/` sin ir a MLflow). Tests: carga de una campaña `dmd_entradas` sintética y `compare` con 9 campañas sintéticas (horas comunes de las 9; el chequeo contra `metricas.parquet` pasa). Sin cambios de código si ya funciona.
+- [ ] 4.2 `dashboard/calc/campaigns.py` (design 9): `listar_dmd` omite las campañas cuyo `zona/params.json` tenga `meteo` en `entradas`; sin `entradas`, sin archivo o ilegible se mantienen. Fixture sintético con una campaña de meteo. Tests: la de meteo no aparece en `listar_dmd` con `modos.parquet` ni con `operadores.npz`, sí en `listar` (Modelos); solo calendario, `entradas = []` y la de 009 aparecen. Es la única edición al dashboard.
+- [ ] 4.3 Crear en `campaigns/` los 6 JSON (`dmd-base-sin-pesos`, `dmd-meteo-sin-pesos`, `dmd-meteo-con-pesos`, `dmd-cal-sin-pesos`, `dmd-cal-con-pesos`, `dmd-meteo-cal-sin-pesos`): `modelo` `dmd_entradas`, `series` `zona`, `params` `{"entradas": [...], "pesos": ..., "seed": 0, "n_boot": 100, "boot_seed": 0}`, `ml.m5.2xlarge`, on-demand y `max_runtime_s` del 3.5. Test que los valida con `campaign.py` (nombres y largo de D18).
+- [ ] 4.4 Commitear todo (el árbol debe quedar limpio) y construir la imagen; anotar el tag impreso:
+  ```powershell
+  python scripts/campaign.py build
+  ```
+- [ ] 4.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 5 — AWS y cierre
+
+- [ ] 5.1 [OPERADOR] Empujar la imagen. Confirmar al terminar:
+  ```powershell
+  $repo = terraform -chdir=infra output -raw ecr_train_url
+  aws ecr get-login-password --region us-east-1 --profile desareca_dev | Set-Content -NoNewline -Encoding ascii $env:TEMP\ecr.txt
+  cmd /c "docker login --username AWS --password-stdin $($repo.Split('/')[0]) < $env:TEMP\ecr.txt"
+  docker tag sinca-train:<sha> "${repo}:<sha>"
+  docker push "${repo}:<sha>"
+  ```
+- [ ] 5.2 [OPERADOR] Lanzar primero `dmd-meteo-cal-sin-pesos` (el más pesado), leer el tiempo del job y confirmar que cabe en `max_runtime_s`. Pasar el id impreso:
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py start campaigns/dmd-meteo-cal-sin-pesos.json --image-tag <sha>
+  docker compose run --rm dev python scripts/campaign.py status <campaña-meteo-cal>
+  aws sagemaker describe-training-job --training-job-name sinca-<campaña-meteo-cal>-zona --profile desareca_dev --query "[TrainingJobStatus,TrainingTimeInSeconds,BillableTimeInSeconds]"
+  ```
+  Verificar `COMPLETA` en `resumen.json`. Un `Stopped` por timeout se lee en `TrainingJobStatus`: parar y consultar; subir `max_runtime_s` y relanzar es decisión del operador.
+- [ ] 5.3 [OPERADOR] Lanzar las otras 5, de a dos si la cuota de `ml.m5.2xlarge` no alcanza (un `ResourceLimitExceeded` se lee en `status`). Revisar la cuota antes si se quiere, y pasar los 5 ids impresos:
+  ```powershell
+  aws service-quotas list-service-quotas --service-code sagemaker --profile desareca_dev --query "Quotas[?contains(QuotaName,'ml.m5.2xlarge') && contains(QuotaName,'training job usage')].[QuotaName,Value]"
+  docker compose run --rm dev python scripts/campaign.py start campaigns/dmd-base-sin-pesos.json --image-tag <sha>
+  docker compose run --rm dev python scripts/campaign.py start campaigns/dmd-meteo-sin-pesos.json --image-tag <sha>
+  docker compose run --rm dev python scripts/campaign.py start campaigns/dmd-meteo-con-pesos.json --image-tag <sha>
+  docker compose run --rm dev python scripts/campaign.py start campaigns/dmd-cal-sin-pesos.json --image-tag <sha>
+  docker compose run --rm dev python scripts/campaign.py start campaigns/dmd-cal-con-pesos.json --image-tag <sha>
+  docker compose run --rm dev python scripts/campaign.py status <campaña>
+  ```
+  Verificar que cada una termina sola con `estado` `COMPLETA`.
+- [ ] 5.4 [OPERADOR] Importar las 6 campañas (`docker compose up -d mlflow` antes si hace falta). Confirmar al terminar:
+  ```powershell
+  docker compose run --rm dev python scripts/import_run.py <campaña-base>
+  docker compose run --rm dev python scripts/import_run.py <campaña-meteo-sin-pesos>
+  docker compose run --rm dev python scripts/import_run.py <campaña-meteo-con-pesos>
+  docker compose run --rm dev python scripts/import_run.py <campaña-cal-sin-pesos>
+  docker compose run --rm dev python scripts/import_run.py <campaña-cal-con-pesos>
+  docker compose run --rm dev python scripts/import_run.py <campaña-meteo-cal>
+  ```
+  Verificar 7 runs por experimento, `icap_zona` con clasificación, `modos.parquet` con las 37 ventanas y réplicas 1…100 solo en `2023-01`, `2025-01` y `test`, `configs.json` con 27 entradas y `dim_estado` en `zona/params.json`.
+- [ ] 5.5 Comparar y registrar (design 11, D39). Correr la comparación de las 9 (el chequeo contra `metricas.parquet` debe pasar) y, aparte, de a pares: cada campaña nueva con el control y con `dmd-sin-pesos-20261129-0125`. Escribir la entrada de `EXPERIMENT-LOG.md` (plantilla): tabla por horas comunes (persistencia, LightGBM B, 009 sin pesos y las 6 nuevas) en `rmse_pond` (valid, test, ref) y clasificación del `ICAP_zona` (matriz, `accuracy`, `recall`, `precision`, `f1`); horas comunes que quedan; configuración elegida de cada una (¿en el borde del espacio?, ¿|λ| > 1?); efecto de la meteo, del calendario, de ambos y de los pesos, siempre frente al control; conclusión. Aclarar que los modos con pesos y con entradas no se comparan como el mismo sistema y que el MLflow del baseline no tiene las métricas de clasificación (fuente: `metricas.parquet`). Anotar como `HALLAZGO:` lo que afecte features, partición, modelado o decisiones, sin recomendaciones de modelado.
+  ```powershell
+  docker compose run --rm dev python scripts/compare.py persistencia-20261127-2352 lightgbm-b-20261128-1128 dmd-sin-pesos-20261129-0125 <las 6 nuevas> --nombre dmd-entradas
+  docker compose run --rm dev python scripts/compare.py dmd-sin-pesos-20261129-0125 <campaña-base> <campaña-X> --nombre dmd-entradas-<x>
+  ```
+- [ ] 5.6 Verificar el criterio de cierre y anotarlo en el traspaso: (1) las 6 campañas `COMPLETA` en AWS; (2) métricas completas (6 series × 36 valid, test y ref), `icap_zona` con clasificación, 37 ventanas de modos con bootstrap en los 3 ajustes, `operadores.npz` con `B` y `dim_estado` anotada; (3) tabla comparativa con conclusión en `EXPERIMENT-LOG`, con las horas comunes que quedan; (4) `make test` en verde y 009 sin cambios. Correr `make test`.
+
+> Traspaso:
+
+## Notas de implementación
+
