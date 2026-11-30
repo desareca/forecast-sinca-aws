@@ -7,7 +7,7 @@ Change exploratorio (D13): tramos base 1-2, `## Iteraciones` abierta y Tramo 3 d
 - [x] 1.3 Crear `dashboard/calc/meteo.py` (design 4): `huecos_meteo(sinca, span, min_horas=5)` y `resumen_huecos(huecos, series)`. Tests: hueco de 4 h no aparece y de 5 h sí (inicio, fin, horas), serie sin huecos con ceros, serie sin datos no rompe.
 - [x] 1.4 `meteo.py`: `completo_mask`, `por_ventana` y `por_serie_ventana` solo meteo (design 4). Tests con `zona_frame.build` (interpolación real): hueco de 4 h → 0 h incompletas y de 5 h → 28; conjunto = Y entre series y quitar una serie no baja el %; denominador cuenta las horas fuera de la grilla; 37 ventanas (36 valid + test) con `eval` y con `train`.
 - [x] 1.5 `meteo.py`: `mp_mask(values, observado, h)` y el parámetro `mp` de `por_ventana` y `por_serie_ventana` (design 4). Tests con `zona_frame.build`: hueco de MP de 5 h con `h = 48` deja 5 + 47 horas sin estado; hueco de 4 h interpolado: finito pero sus 4 horas no son usables (no observadas); una serie de MP no observada en `t` basta para descartarla; `mp_mask` igual a `dmd.state_mask` sobre `dmd.delay_states` en un frame sintético (mismas filas usables); con `mp` el % nunca supera al de solo meteo; sin `mp` el resultado no cambia.
-- [ ] 1.6 Correr `make test`.
+- [x] 1.6 Correr `make test`.
 
 > Traspaso:
 
