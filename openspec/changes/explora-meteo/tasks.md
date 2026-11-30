@@ -9,7 +9,7 @@ Change exploratorio (D13): tramos base 1-2, `## Iteraciones` abierta y Tramo 3 d
 - [x] 1.5 `meteo.py`: `mp_mask(values, observado, h)` y el parámetro `mp` de `por_ventana` y `por_serie_ventana` (design 4). Tests con `zona_frame.build`: hueco de MP de 5 h con `h = 48` deja 5 + 47 horas sin estado; hueco de 4 h interpolado: finito pero sus 4 horas no son usables (no observadas); una serie de MP no observada en `t` basta para descartarla; `mp_mask` igual a `dmd.state_mask` sobre `dmd.delay_states` en un frame sintético (mismas filas usables); con `mp` el % nunca supera al de solo meteo; sin `mp` el resultado no cambia.
 - [x] 1.6 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 1 hecho (1.1-1.6): `quality` con `pollutants`/`span`/`top` y `calc/meteo.py` con huecos, estado completo y máscara MP, todo con tests. `make test` en verde (593). Sin desvíos. Sigue: Tramo 2.
 
 ## Tramo 2 — Carga, página y registro
 
@@ -18,9 +18,9 @@ Change exploratorio (D13): tramos base 1-2, `## Iteraciones` abierta y Tramo 3 d
 - [x] 2.3 En `meteo.py`: sección **Huecos de más de 4 h** (resumen por serie y lista con inicio, fin y horas; sin gráfico de línea de tiempo).
 - [x] 2.4 En `meteo.py`: sección **Estado completo (24 retardos)** con el selector de series (design 6: `Todas`, `Sin Nielol|rhum`, `Elegir`; claves fijas `meteo_conjunto`, `meteo_series`, `meteo_tramo`), barras por ventana con línea en 60 % y heatmap serie × ventana. Conjunto vacío o sin series: `st.info`.
 - [x] 2.5 En `meteo.py`: check **"Con MP (h)"** (`meteo_mp`, apagado por defecto) y selectbox `meteo_h` (48 / 72 / 96, defecto 96), que pasa `mp=(values, observado, h)` a `por_ventana` y `por_serie_ventana`; el título de la sección dice "solo meteo" o "meteo + MP (h = …)". Test: con el fixture, el check activo no lanza error y su % no supera al de solo meteo.
-- [ ] 2.6 Correr `make test`.
+- [x] 2.6 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 hecho (2.1-2.6): `load_meteo_zona`, página Meteo registrada (Datos 5), completitud, huecos, estado completo con selector y check MP. `make test` en verde (593). Sin desvíos. Sigue: Tramo 3 (verificación con datos reales, HALLAZGO y cierre).
 
 ## Iteraciones
 
