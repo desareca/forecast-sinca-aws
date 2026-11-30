@@ -37,13 +37,13 @@ Tag al cerrar: `011-dmd-entradas`. En el host no hay `make`: usar `docker compos
   - **(a) Validar salidas:** 2 ventanas (la primera `valid` y `test`), 1 configuración (`h` 96, `r` 256, `ridge-1e-3`) y `n_boot = 2`. Verificar las 6 carpetas y `zona/` con sus 5 archivos, `configs.json` con la elegida, `dim_estado` y `_B` en `operadores.npz`, y réplicas 1…2 solo en los ajustes que existan en el smoke (sin `2025-01`). Anotar el tamaño de `operadores.npz` por ventana.
   - **(b) Tiempos:** medir con `h` 96 y `r` 256 (el caso más caro del espacio): una SVD (por ventana), un ajuste del ridge conjunto, una predicción `valid` y un ajuste de bootstrap. Extrapolar al job completo por conteo: 145 SVD (108 de la búsqueda, 36 ventanas × 3 `h`, más 37 de `window_fits`, que vuelve a factorizar con la `h` elegida porque `select_config` no guarda las suyas; todas al costo de `h` 96), 27 × 36 ajustes y predicciones, 37 de repaso y 300 réplicas. `max_runtime_s` = ese estimado × 3, redondeado hacia arriba a múltiplo de 600 y **no menor que 3600** (el provisorio de D30). Anotar en el traspaso cada tiempo medido, el conteo y el resultado.
   - Es solo una cota: el tiempo real sale de 5.2. Si en 5.2 el job se acerca al tope, se consulta (no se relanza solo).
-- [ ] 3.6 Correr `make test`.
+- [x] 3.6 Correr `make test`.
 
 > Nota del arquitecto: el código y los tests de 3.1–3.4 ya están en commits (`21f0ed0`, `0736505`, `68476c4`), pero no se verificaron: 3.1–3.4 se marcan `[x]` solo tras `make test` en verde (3.6), y 3.5 tras sus partes (a) y (b).
 >
 > Traspaso: 3.1–3.5 hechos; `make test` verde (566 passed) verifica 3.1–3.4. Smoke `smoke-entradas` (2023-01 y test; 1 config `h=96 r=256 ridge-1e-3`; `n_boot=2`; `meteo`+`calendario`; 46 s): 6 carpetas con 3 archivos y `zona/` con 5, `configs.json` con 1 elegida, `dim_estado` 792, `_B` (256×6) y `cmedia/cdesv`, réplicas 1–2 solo en 2023-01 y test (sin 2025-01). `operadores.npz` 4,32 MB (2,16 MB por ventana; el job completo ~80 MB). Se borró `smoke-entradas-nb0`.
 > Tiempos con `h=96 r=256`: SVD 3,65–4,37 s, ridge conjunto 0,07–0,09 s, predicción `valid` 0,05 s (test 0,25 s), réplica de bootstrap 3,24–3,79 s. Extrapolación: 145 SVD + 972 ajustes + 972 predicciones + 37 repasos + 300 réplicas ≈ 2140 s; ×3 ≈ 6350 → `max_runtime_s` **6600** (mínimo 3600).
-> Sigue 3.6 (`make test` final) y Tramo 4. Detenido para revisión tras 3.5.
+> Sigue el Tramo 4. Tramo 3 cerrado: `make test` final 566 passed.
 
 ## Tramo 4 — Circuito, guardia del dashboard y campañas
 
