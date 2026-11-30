@@ -1,3 +1,5 @@
+**PAUSADO tras el Tramo 3 (2026-11-30, D40).** No iniciar el Tramo 4 hasta cerrar `explora-meteo` y que el operador decida qué series de meteo entran y con qué regla; esa decisión puede cambiar `series_meteo` (1.2), la medición (1.4) y las campañas (4.3). Lo hecho (Tramos 1-3) no se toca.
+
 Tag al cerrar: `011-dmd-entradas`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test`. Detalle en `design.md` (numeración de las decisiones) y D38–D39 en `decisions.md`. El `dmd` de 009 y LightGBM no cambian de resultado: cualquier cambio a código compartido lleva test de regresión.
 
 ## Tramo 1 — Entradas y medición de filas

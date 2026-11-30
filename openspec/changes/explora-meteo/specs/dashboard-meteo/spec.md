@@ -1,0 +1,62 @@
+## ADDED Requirements
+
+### Requirement: Completitud mensual de meteo
+La página Meteo SHALL mostrar un mapa de calor de la completitud mensual por (estación, variable) de meteo SINCA sobre el rango completo (primer a último `timestamp` de los datos validados). Una serie sin ningún dato SHALL aparecer con 0 % en todos los meses. `monthly_completeness` SHALL aceptar variables y un rango fijo opcionales sin cambiar su resultado por defecto.
+
+#### Scenario: Serie sin datos
+- **GIVEN** una serie de meteo sin ningún valor en el rango
+- **WHEN** se calcula la completitud mensual con rango fijo
+- **THEN** aparece con 0 % en todos los meses
+
+#### Scenario: Resultado por defecto
+- **WHEN** se llama a `monthly_completeness` sin variables ni rango
+- **THEN** el resultado es el de antes (solo MP, cada serie dentro de su tramo)
+
+### Requirement: Huecos de meteo de más de 4 horas
+La página Meteo SHALL listar los huecos de más de 4 horas por (estación, variable), con inicio, fin y horas, y un resumen por serie con cantidad, horas totales y hueco mayor. Un hueco de 4 horas o menos NO SHALL contarse. `target_gaps` SHALL aceptar `top=None` y un rango fijo, y separar las corridas de horas sin depender de la resolución del `datetime`.
+
+#### Scenario: Cuatro y cinco horas
+- **GIVEN** una serie con un hueco de 4 h y otro de 5 h
+- **WHEN** se calculan los huecos de meteo
+- **THEN** solo aparece el de 5 h, con su inicio, fin y 5 horas
+
+#### Scenario: Borde del rango
+- **GIVEN** una serie que empieza 10 h después del inicio del rango
+- **WHEN** se calculan los huecos con el rango fijo
+- **THEN** el borde inicial aparece como un hueco de 10 h
+
+### Requirement: Estado completo por ventana
+La página Meteo SHALL mostrar, por ventana (36 valid y el test), el porcentaje de horas con estado completo: la hora `t` es completa si cada serie elegida tiene valor en `t-23 … t`, con los huecos internos de hasta 4 h interpolados. Las series SHALL ser las de la matriz de meteo del DMDc (`ZonaFrame.meteo`). El denominador SHALL ser todas las horas del tramo; una hora fuera de los datos cuenta como incompleta. Se SHALL poder medir en la evaluación (valid o test) y en el train de cada ventana.
+
+#### Scenario: Hueco de 5 horas
+- **GIVEN** una serie con un hueco de 5 h dentro de una ventana
+- **WHEN** se calcula el estado completo
+- **THEN** quedan 28 horas sin estado completo
+
+#### Scenario: Hueco de 4 horas
+- **GIVEN** una serie con un hueco de 4 h dentro de una ventana
+- **WHEN** se calcula el estado completo
+- **THEN** no queda ninguna hora sin estado completo
+
+#### Scenario: Conjunto de series
+- **GIVEN** dos series con huecos en horas distintas
+- **WHEN** se elige el conjunto de ambas
+- **THEN** una hora es completa solo si lo es en las dos, y quitar una serie no baja el porcentaje
+
+### Requirement: Selector de series
+La página Meteo SHALL ofrecer un selector con `Todas`, `Sin Nielol|rhum` y `Elegir` (multiselección para quitar de a una serie) y un cuadro con el efecto de quitar cada serie: media y mínimo de las 36 valid, ventanas bajo 60 % y porcentaje en test. Un conjunto vacío SHALL mostrar un aviso, no un error.
+
+#### Scenario: Sin Nielol|rhum
+- **WHEN** el operador elige `Sin Nielol|rhum`
+- **THEN** el estado completo se calcula con las otras 8 series
+
+#### Scenario: Conjunto vacío
+- **WHEN** el operador quita todas las series
+- **THEN** la página muestra un aviso y no lanza error
+
+### Requirement: Solo lectura y sin cambios al modelo
+La página y sus cálculos SHALL leer `data/validated/` sin escribir ni modificar `train/`.
+
+#### Scenario: Smoke
+- **WHEN** corre el smoke test de páginas
+- **THEN** Meteo renderiza sin error con el fixture y, si existe, con `data/validated/` real
