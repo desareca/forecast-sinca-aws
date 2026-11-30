@@ -1,11 +1,39 @@
 """Tests de `dashboard/calc/meteo.py` (design 4)."""
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
-from sinca.dashboard.calc.meteo import huecos_meteo, resumen_huecos
+from sinca.dashboard.calc.meteo import (
+    completo_mask,
+    huecos_meteo,
+    por_serie_ventana,
+    por_ventana,
+    resumen_huecos,
+)
+from sinca.train import partition, zona_frame
 
 TZ = "America/Santiago"
+
+INDEX = pd.date_range(
+    pd.Timestamp("2022-12-01 00:00", tz=TZ),
+    pd.Timestamp("2023-02-01 00:00", tz=TZ),
+    freq="h",
+)
+
+
+def _con_huecos(index: pd.DatetimeIndex, holes=()) -> pd.Series:
+    serie = pd.Series(1.0, index=index, dtype=float)
+    for start, periods in holes:
+        pos = index.get_loc(pd.Timestamp(start, tz=TZ))
+        serie.iloc[pos : pos + periods] = np.nan
+    return serie
+
+
+def _zona(index: pd.DatetimeIndex, meteo: dict[str, pd.Series]) -> zona_frame.ZonaFrame:
+    values = {"pm25": pd.Series(1.0, index=index)}
+    targets = {"pm25": pd.Series(1.0, index=index)}
+    return zona_frame.build(values, targets, meteo=meteo)
 
 
 def _horas(start: str, periods: int) -> list[pd.Timestamp]:
@@ -76,3 +104,79 @@ def test_serie_sin_datos_no_rompe():
 
     assert huecos.empty
     assert resumen.iloc[0]["n_huecos"] == 0
+
+
+def _incompletas(mask: pd.Series) -> int:
+    medido = mask.loc[pd.Timestamp("2022-12-02 00:00", tz=TZ) :]
+    return int((~medido).sum())
+
+
+def test_hueco_de_4_horas_no_deja_horas_incompletas():
+    frame = _zona(INDEX, {"Nielol|temp": _con_huecos(INDEX, [("2023-01-10 10:00", 4)])})
+
+    mask = completo_mask(frame.meteo, ["Nielol|temp"])
+
+    assert _incompletas(mask) == 0
+
+
+def test_hueco_de_5_horas_deja_28_horas_incompletas():
+    frame = _zona(INDEX, {"Nielol|temp": _con_huecos(INDEX, [("2023-01-10 10:00", 5)])})
+
+    mask = completo_mask(frame.meteo, ["Nielol|temp"])
+
+    assert _incompletas(mask) == 28
+
+
+def test_conjunto_es_y_y_quitar_una_serie_no_baja_el_pct():
+    frame = _zona(
+        INDEX,
+        {
+            "A|temp": _con_huecos(INDEX, [("2023-01-10 10:00", 5)]),
+            "B|temp": _con_huecos(INDEX, [("2023-01-20 10:00", 5)]),
+        },
+    )
+    mask_a = completo_mask(frame.meteo, ["A|temp"])
+    mask_b = completo_mask(frame.meteo, ["B|temp"])
+    mask_conjunto = completo_mask(frame.meteo, ["A|temp", "B|temp"])
+
+    assert (mask_conjunto == (mask_a & mask_b)).all()
+    solo_a = por_ventana(frame.meteo, ["A|temp"]).set_index("ventana").loc["2023-01", "pct"]
+    ambas = (
+        por_ventana(frame.meteo, ["A|temp", "B|temp"])
+        .set_index("ventana")
+        .loc["2023-01", "pct"]
+    )
+    assert ambas <= solo_a
+
+
+def test_denominador_cuenta_las_horas_fuera_de_la_grilla():
+    index = pd.date_range(
+        pd.Timestamp("2023-01-05 00:00", tz=TZ),
+        pd.Timestamp("2023-01-10 00:00", tz=TZ),
+        freq="h",
+    )
+    frame = _zona(index, {"A|temp": pd.Series(1.0, index=index)})
+
+    tabla = por_ventana(frame.meteo, ["A|temp"]).set_index("ventana")
+
+    enero = tabla.loc["2023-01"]
+    assert enero["horas"] == 744
+    assert enero["completas"] < enero["horas"]
+    assert enero["pct"] == enero["completas"] / 744
+    febrero = tabla.loc["2023-02"]
+    assert febrero["horas"] == 672
+    assert febrero["completas"] == 0
+    assert febrero["pct"] == 0.0
+
+
+def test_37_ventanas_en_eval_y_en_train():
+    frame = _zona(INDEX, {"A|temp": _con_huecos(INDEX)})
+    esperadas = [*partition.windows(), partition.TEST_WINDOW]
+
+    for tramo in ("eval", "train"):
+        tabla = por_ventana(frame.meteo, ["A|temp"], tramo=tramo)
+        assert len(tabla) == 37
+        assert list(tabla["ventana"]) == esperadas
+
+    matriz = por_serie_ventana(frame.meteo, ["A|temp"], tramo="eval")
+    assert matriz.shape == (1, 37)

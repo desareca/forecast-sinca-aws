@@ -5,13 +5,16 @@ su resumen por serie, estado completo del DMDc por ventana y la máscara de MP.
 """
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from ...ingest.config import MET_VARS
+from ...train import partition
 from . import to_long
 from .quality import GAP_COLUMNS, target_gaps
 
 RESUMEN_COLUMNS = ("serie", "n_huecos", "horas_en_huecos", "hueco_max_horas")
+VENTANA_COLUMNS = ("ventana", "ini", "fin", "horas", "completas", "pct")
 
 
 def meteo_variables(sinca: pd.DataFrame) -> list[str]:
@@ -62,3 +65,92 @@ def resumen_huecos(huecos: pd.DataFrame, series) -> pd.DataFrame:
     out = pd.DataFrame({"serie": series}).set_index("serie").join(agg)
     out = out.fillna(0).astype(int).reset_index()
     return out[list(RESUMEN_COLUMNS)]
+
+
+# --- Estado completo del DMDc (design 4) -------------------------------------
+def completo_mask(
+    meteo: pd.DataFrame | None,
+    series,
+    retardos: int = 24,
+) -> pd.Series:
+    """Hora `t` completa si cada serie elegida tiene valor finito en `t-23 … t`."""
+    if meteo is None or meteo.empty:
+        index = pd.DatetimeIndex([]) if meteo is None else meteo.index
+        return pd.Series(False, index=index, dtype=bool)
+    cols = [serie for serie in series if serie in meteo.columns]
+    if not cols:
+        return pd.Series(False, index=meteo.index, dtype=bool)
+    mask = None
+    for col in cols:
+        finito = pd.Series(
+            np.isfinite(meteo[col].to_numpy(dtype=float)), index=meteo.index
+        )
+        ok = finito.rolling(retardos, min_periods=retardos).sum().eq(retardos)
+        mask = ok if mask is None else (mask & ok)
+    return mask.fillna(False).astype(bool)
+
+
+def _tramo_rango(
+    ventana: str, tramo: str
+) -> tuple[pd.Timestamp, pd.Timestamp]:
+    """Rango (`ini`, `fin` inclusivos) de una ventana según el tramo pedido."""
+    rangos = partition.window_ranges(ventana)
+    if tramo == "train":
+        return rangos["train"]
+    if tramo != "eval":
+        raise ValueError(f"tramo desconocido: {tramo!r} (usar 'eval' o 'train')")
+    return rangos["test"] if ventana == partition.TEST_WINDOW else rangos["valid"]
+
+
+def _pct(mask: pd.Series, ini: pd.Timestamp, fin: pd.Timestamp):
+    """Horas del rango y completas; las horas fuera de la grilla no cuentan."""
+    horas = len(pd.date_range(ini, fin, freq="h"))
+    completas = int(mask.loc[(mask.index >= ini) & (mask.index <= fin)].sum())
+    return horas, completas, (completas / horas if horas else 0.0)
+
+
+def por_ventana(
+    meteo: pd.DataFrame | None,
+    series,
+    tramo: str = "eval",
+) -> pd.DataFrame:
+    """% de horas con estado completo por ventana (36 valid + test)."""
+    mask = completo_mask(meteo, series)
+    rows: list[dict] = []
+    for ventana in [*partition.windows(), partition.TEST_WINDOW]:
+        ini, fin = _tramo_rango(ventana, tramo)
+        horas, completas, pct = _pct(mask, ini, fin)
+        rows.append(
+            {
+                "ventana": ventana,
+                "ini": ini,
+                "fin": fin,
+                "horas": horas,
+                "completas": completas,
+                "pct": pct,
+            }
+        )
+    return pd.DataFrame(rows, columns=list(VENTANA_COLUMNS))
+
+
+def por_serie_ventana(
+    meteo: pd.DataFrame | None,
+    series,
+    tramo: str = "eval",
+) -> pd.DataFrame:
+    """Matriz serie × ventana con el % de cada serie sola."""
+    ventanas = [*partition.windows(), partition.TEST_WINDOW]
+    cols = (
+        [serie for serie in series if serie in meteo.columns]
+        if meteo is not None
+        else []
+    )
+    if not cols:
+        return pd.DataFrame(index=pd.Index([], name="serie"), columns=ventanas)
+    filas = {
+        serie: por_ventana(meteo, [serie], tramo).set_index("ventana")["pct"]
+        for serie in cols
+    }
+    out = pd.DataFrame(filas).T
+    out.index.name = "serie"
+    return out[list(ventanas)]
