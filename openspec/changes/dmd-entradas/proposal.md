@@ -1,17 +1,17 @@
 ## Why
 
-El DMD de 009 es autónomo: solo ve las 6 series de MP. Este change prueba si entradas externas lo mejoran: la meteo dentro del estado y el calendario como control (DMDc). Comparativo, no exige ganar. Se suma una campaña de control para atribuir el efecto a las entradas y no al espacio de búsqueda nuevo.
+El DMD de 009 es autónomo: solo ve las 6 series de MP. Este change prueba si entradas externas lo mejoran: meteo en el estado y calendario como control (DMDc). Comparativo, no exige ganar. Una campaña de control separa el efecto de las entradas del efecto del espacio de búsqueda nuevo.
 
 ## What Changes
 
-- Modelo `dmd_entradas` (multiserie, run `zona`) con `params.entradas ⊂ {meteo, calendario}`. El `dmd` de 009 no se toca.
-- Meteo en el estado: variables de la regla B por estación (D19), sin `blh`, 24 h de retardos, huecos ≤ 4 h interpolados. La predicción usa solo las filas de MP.
-- Calendario como control: `z_{t+1} = A z_t + B c_t`, con `c` = hora (sen/cos), día de la semana (sen/cos), feriado y GEC, conocido a futuro. Ridge sobre `[A B]`.
-- Búsqueda de 27 por campaña: `h` {48, 72, 96} × `r` {64, 128, 256} × ridge {1e-2, 1e-3, 1e-4}; selección común (D29).
-- 6 campañas: meteo, calendario, ambos (sin pesos) y control sin entradas (`dmd-base-sin-pesos`); además meteo y calendario con pesos.
+- Modelo `dmd_entradas` (run `zona`) con `params.entradas ⊂ {meteo, calendario}`; el `dmd` de 009 no se toca.
+- Meteo de la regla B (D19), sin `blh`, 24 h de retardos en el estado; la predicción usa solo las filas de MP.
+- Calendario como control: `z_{t+1} = A z_t + B c_t`, con hora, día de la semana, feriado y GEC; ridge sobre `[A B]`.
+- Búsqueda de 27 por campaña (`h` {48, 72, 96} × `r` {64, 128, 256} × ridge {1e-2, 1e-3, 1e-4}).
+- 6 campañas: control sin entradas, meteo, calendario (sin y con pesos) y meteo + calendario.
 - `operadores.npz` guarda `B`; `zona/params.json` anota la dimensión del estado.
-- Guardia en `listar_dmd`: oculta del dashboard DMD y de Diagnóstico → DMD las campañas con meteo.
-- Comparación por horas comunes (D23) contra `dmd-sin-pesos-20261129-0125`, persistencia y LightGBM B.
+- `listar_dmd` oculta las campañas con meteo del dashboard DMD y de Diagnóstico → DMD.
+- Comparación por horas comunes (D23) frente a `dmd-sin-pesos-20261129-0125`, persistencia y LightGBM B.
 
 ## Capabilities
 
@@ -19,21 +19,21 @@ El DMD de 009 es autónomo: solo ve las 6 series de MP. Este change prueba si en
 - `dmd-entradas`: meteo en el estado, calendario como control, ajuste, rollout y búsqueda.
 
 ### Modified Capabilities
-- `entrenamiento`: validación de `entradas` y salida de `zona/params.json`.
+- `entrenamiento`: validación de `entradas` y `zona/params.json`.
 - `modos`: `operadores.npz` con `B` y dimensión del estado.
 - `dashboard-dmd`: el selector omite campañas con meteo.
 
 ## Impact
 
-`src/sinca/train/`, `src/sinca/features/build.py` (calendario factorizado, sin cambiar LightGBM), `dashboard/calc/campaigns.py`, `campaigns/`, `EXPERIMENT-LOG.md`. Sin Terraform ni dependencias nuevas. Costo: 6 jobs `ml.m5.2xlarge`.
+`src/sinca/train/`, `features/build.py` (calendario factorizado), `dashboard/calc/campaigns.py`, `campaigns/`, `EXPERIMENT-LOG.md`. Sin Terraform ni dependencias nuevas. 6 jobs `ml.m5.2xlarge`.
 
 ## Criterio de cierre
 
 1. Las 6 campañas terminan solas en AWS (`COMPLETA`).
-2. Métricas completas (6 series × 36 valid, test y ref), `icap_zona` con clasificación (D32), modos en 37 ventanas con bootstrap en 2023-01, 2025-01 y test, `operadores.npz` con `B` y `dim_estado` anotada.
-3. Tabla en `EXPERIMENT-LOG` por horas comunes (`rmse_pond` y clasificación del `ICAP_zona`) con conclusión, indicando las horas comunes que quedan.
+2. Métricas completas, `icap_zona` con clasificación (D32), modos con bootstrap, `operadores.npz` con `B` y `dim_estado`.
+3. Tabla por horas comunes (`rmse_pond` y clasificación) con conclusión en `EXPERIMENT-LOG`, con las horas comunes que quedan.
 4. `make test` en verde y 009 sin cambios.
 
 ## Fuera de alcance
 
-Pronóstico meteorológico externo, adaptar el dashboard a estados con meteo, `blh`, variables nuevas de meteo, término constante, entradas con retardo.
+Pronóstico meteorológico externo, adaptar el dashboard a estados con meteo, `blh`, variables nuevas de meteo.
