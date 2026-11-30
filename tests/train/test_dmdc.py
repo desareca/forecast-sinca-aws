@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sinca.train import dmdc, dmd, zona_frame
+from sinca.train import config, dmdc, dmd, partition, zona_frame
 
 TZ = "America/Santiago"
 UMBRAL6 = np.array([50.0, 150.0, 50.0, 150.0, 50.0, 150.0])
@@ -16,6 +16,7 @@ def _ventana(
     meteo: int = 9,
     control: bool = True,
     train_fin: int = 140,
+    nombre: str = "sintetica",
 ) -> zona_frame.Ventana:
     """Ventana sintetica `[MP 6 ; meteo]` con control opcional."""
     index = pd.date_range(pd.Timestamp("2025-01-01", tz=TZ), periods=n, freq="h")
@@ -53,7 +54,7 @@ def _ventana(
         c = (control_raw - media_c) / desv_c
 
     return zona_frame.Ventana(
-        nombre="sintetica",
+        nombre=nombre,
         index=index,
         z=z,
         raw=raw,
@@ -245,3 +246,119 @@ def test_fila_t_de_mp_interpolada_no_predice():
 
     assert np.isnan(pred[40 - 24]).all()
     assert np.isfinite(pred[41 - 24]).all()
+
+
+# --- Busqueda y seleccion (3.1) ----------------------------------------------
+def _configs_chicos() -> list[dict]:
+    """27 configuraciones con `h`, `r` y control chicos para el test."""
+    return [
+        {"h": h, "r": r, "control": control}
+        for h in (3, 4, 5)
+        for r in (2, 3, 4)
+        for control in dmdc.CONTROLS
+    ]
+
+
+def test_las_27_configuraciones_en_orden_fijo():
+    configs = dmdc.configs()
+
+    assert len(configs) == 27
+    assert configs[0] == {"h": 48, "r": 64, "control": "ridge-1e-2"}
+    assert configs[-1] == {"h": 96, "r": 256, "control": "ridge-1e-4"}
+    assert dmdc.CONFIGS == configs
+
+
+def test_la_elegida_tiene_el_menor_puntaje_y_es_una_sola():
+    configs = _configs_chicos()
+    elegida, rows = dmdc.select_config([_ventana()], configs=configs)
+
+    assert [row["config"] for row in rows] == configs
+    assert len(rows) == 27
+    assert sum(row["elegida"] for row in rows) == 1
+    elegida_row = next(row for row in rows if row["elegida"])
+    assert elegida_row["config"] == elegida
+    assert elegida_row["puntaje"] == min(row["puntaje"] for row in rows)
+    assert all(row["celdas"] == 6 for row in rows)
+
+
+def _frame_largo_entradas(monkeypatch) -> zona_frame.ZonaFrame:
+    """Frame de las 6 series y 9 de meteo hasta la ultima hora de datos."""
+    monkeypatch.setattr(dmdc, "METEO_DELAYS", 3)
+    index = pd.date_range("2024-01-01", "2026-11-22 23:00", freq="h", tz=TZ)
+    horas = np.arange(len(index), dtype=float)
+    values = {
+        slug: pd.Series(20.0 + 5.0 * np.sin(2 * np.pi * horas / 24.0 + i), index=index)
+        for i, slug in enumerate(config.ALL_SERIES)
+    }
+    meteo = {
+        f"m{j}": pd.Series(5.0 + np.cos(2 * np.pi * horas / 24.0 + j), index=index)
+        for j in range(9)
+    }
+    return zona_frame.build(values, dict(values), meteo=meteo)
+
+
+def test_el_modelo_del_test_no_usa_pares_despues_del_corte(monkeypatch):
+    ventana = zona_frame.ventana_data(
+        _frame_largo_entradas(monkeypatch), partition.TEST_WINDOW
+    )
+    corte = ventana.tramos["train"][1]
+
+    for h in dmdc.DELAYS:
+        pares = dmdc.train_pairs(ventana, h)
+        assert len(pares) > 0
+        assert pares.pos.max() == corte
+
+
+# --- Bootstrap con control (3.4) ---------------------------------------------
+def _ventana_boot(nombre: str = "2023-01") -> zona_frame.Ventana:
+    return _ventana(n=600, train_fin=500, nombre=nombre)
+
+
+def test_bootstrap_solo_en_los_tres_ajustes(monkeypatch):
+    ventanas = [
+        _ventana_boot("2023-01"),
+        _ventana_boot("2025-01"),
+        _ventana_boot("2023-02"),
+        _ventana_boot("test"),
+    ]
+    cfg = {"h": 6, "r": 3, "control": "ridge-1e-4"}
+    delays: list[int] = []
+    operadores: list[tuple] = []
+    train_pairs = dmdc.train_pairs
+    operator = dmdc.operator
+
+    def espia_pares(ventana, h, pesos=False):
+        delays.append(h)
+        return train_pairs(ventana, h, pesos=pesos)
+
+    def espia_operador(factor, r, control):
+        operadores.append((r, control))
+        return operator(factor, r, control)
+
+    monkeypatch.setattr(dmdc, "train_pairs", espia_pares)
+    monkeypatch.setattr(dmdc, "operator", espia_operador)
+
+    filas = dmdc.bootstrap_modes(
+        ventanas, cfg, False, n_boot=2, boot_seed=0, slugs=list(config.ALL_SERIES)
+    )
+
+    assert set(filas["ventana"]) == {"2023-01", "2025-01", "test"}
+    assert sorted(set(filas["replica"])) == [1, 2]
+    assert set(filas["semilla"]) == {0}
+    assert set(delays) == {cfg["h"]}
+    assert set(operadores) == {(cfg["r"], cfg["control"])}
+
+
+def test_bootstrap_misma_semilla_mismos_autovalores():
+    ventana = _ventana_boot()
+    cfg = {"h": 6, "r": 2, "control": "ridge-1e-4"}
+
+    a = dmdc.bootstrap_modes([ventana], cfg, False, 2, 7, list(config.ALL_SERIES))
+    b = dmdc.bootstrap_modes([ventana], cfg, False, 2, 7, list(config.ALL_SERIES))
+
+    assert np.allclose(
+        a[["lambda_re", "lambda_im"]].to_numpy(),
+        b[["lambda_re", "lambda_im"]].to_numpy(),
+    )
+    assert a[["ventana", "replica", "k"]].equals(b[["ventana", "replica", "k"]])
+
