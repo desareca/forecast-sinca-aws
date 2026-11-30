@@ -105,6 +105,150 @@ def emparejamientos(ventanas: list[Ventana] | tuple[Ventana, ...]) -> pd.DataFra
     return pd.concat(partes, ignore_index=True)[list(PARES_COLUMNS)]
 
 
+# --- Cadenas con umbral, numeración y filtros (design 10) ---------------------
+@dataclass(frozen=True)
+class Miembro:
+    """Un modo dentro de una cadena."""
+
+    ventana: str
+    j: int
+    k: int
+    modulo: float
+    angulo: float
+    periodo: float
+    pesos: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class Cadena:
+    """Familia de modos con su numeración estable `n`."""
+
+    n: int
+    miembros: tuple[Miembro, ...]
+    persistencia: int
+    modulo: float
+    angulo: float
+    periodo: float
+    serie: str
+
+    @property
+    def etiqueta(self) -> str:
+        """`F<n> · período · serie dominante`; λ real, "tendencia"."""
+        periodo = (
+            "tendencia"
+            if not np.isfinite(self.periodo)
+            else f"{self.periodo:.1f} h".replace(".", ",")
+        )
+        return f"F{self.n} · {periodo} · {self.serie}"
+
+
+def _miembro(ventana: Ventana, j: int) -> Miembro:
+    return Miembro(
+        ventana=ventana.nombre,
+        j=int(j),
+        k=int(ventana.k[j]),
+        modulo=float(ventana.modulo[j]),
+        angulo=abs(float(np.angle(ventana.lambdas[j]))),
+        periodo=float(ventana.periodo[j]),
+        pesos=tuple(float(valor) for valor in ventana.pesos[:, j]),
+    )
+
+
+def _miembros(
+    ventanas: list[Ventana] | tuple[Ventana, ...],
+    pares: pd.DataFrame,
+    umbral: float,
+) -> list[list[Miembro]]:
+    """Cadenas crudas: un par con similitud >= umbral continúa la familia."""
+    miembros: dict[int, list[Miembro]] = {}
+    anterior: list[int] = []
+    siguiente = 0
+    for indice, ventana in enumerate(ventanas):
+        if indice == 0:
+            anterior = []
+            for j in range(len(ventana.lambdas)):
+                miembros[siguiente] = [_miembro(ventana, j)]
+                anterior.append(siguiente)
+                siguiente += 1
+            continue
+        bloque = pares[pares["ventana"] == ventana.nombre]
+        actuales: list[int | None] = [None] * len(ventana.lambdas)
+        for fila in bloque.itertuples(index=False):
+            if float(fila.similitud) < umbral:
+                continue
+            i, j = int(fila.i), int(fila.j)
+            if 0 <= i < len(anterior):
+                actuales[j] = anterior[i]
+        for j, cadena in enumerate(actuales):
+            if cadena is None:
+                miembros[siguiente] = [_miembro(ventana, j)]
+                actuales[j] = siguiente
+                siguiente += 1
+            else:
+                miembros[cadena].append(_miembro(ventana, j))
+        anterior = [int(valor) for valor in actuales]
+    return list(miembros.values())
+
+
+def _cadena(n: int, miembros: list[Miembro], series: tuple[str, ...]) -> Cadena:
+    modulos = np.array([item.modulo for item in miembros], dtype=float)
+    angulos = np.array([item.angulo for item in miembros], dtype=float)
+    media_angulo = float(angulos.mean()) if len(angulos) else 0.0
+    pesos = np.array([item.pesos for item in miembros], dtype=float)
+    media_pesos = pesos.mean(axis=0) if len(pesos) else np.zeros(len(series))
+    serie = (
+        series[int(np.argmax(media_pesos))]
+        if len(series) and media_pesos.any()
+        else ""
+    )
+    periodo = 2.0 * np.pi / media_angulo if media_angulo > 0 else float("inf")
+    return Cadena(
+        n=n,
+        miembros=tuple(miembros),
+        persistencia=len(miembros),
+        modulo=float(modulos.mean()) if len(modulos) else float("nan"),
+        angulo=media_angulo,
+        periodo=float(periodo),
+        serie=serie,
+    )
+
+
+def familias(
+    ventanas: list[Ventana] | tuple[Ventana, ...],
+    pares: pd.DataFrame,
+    umbral: float,
+    persistencia_min: int = 1,
+    modulo_min: float = 0.0,
+    series: tuple[str, ...] = config.ALL_SERIES,
+) -> list[Cadena]:
+    """Cadenas con `F<n>` estable, filtradas y de la más lenta a la más rápida.
+
+    `n` se asigna sobre todas las cadenas del umbral (persistencia descendente,
+    `|lambda|` medio descendente y ángulo medio ascendente) antes de los
+    filtros: mover la persistencia o el `|lambda|` mínimo no renumera; cambiar
+    el umbral sí. Los filtros se aplican después y el orden de presentación es
+    por ángulo medio ascendente.
+    """
+    crudas = _miembros(ventanas, pares, umbral)
+    orden = sorted(
+        crudas,
+        key=lambda lista: (
+            -len(lista),
+            -float(np.mean([item.modulo for item in lista])),
+            float(np.mean([item.angulo for item in lista])),
+        ),
+    )
+    cadenas = [
+        _cadena(n, lista, series) for n, lista in enumerate(orden, start=1)
+    ]
+    filtradas = [
+        cadena
+        for cadena in cadenas
+        if cadena.persistencia >= persistencia_min and cadena.modulo >= modulo_min
+    ]
+    return sorted(filtradas, key=lambda cadena: cadena.angulo)
+
+
 class Preparado(NamedTuple):
     """Resultado cacheable por campaña: ventanas normalizadas y sus pares."""
 
