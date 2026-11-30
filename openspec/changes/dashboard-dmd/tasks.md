@@ -105,7 +105,7 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta, Tramo 7 (v
   docker compose up dashboard   # http://localhost:8501
   ```
 - [x] 10.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) las 5 páginas y la pestaña DMD cargan las 2 campañas sin error; (2) Σ SHAP + media = `y_pred` del test (con datos reales); (3) `make test` en verde.
-- [ ] 10.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva los `HALLAZGO:` nuevos a `decisions.md`, actualiza `README.md` y el spec, y el implementador corre `/opsx-archive` y crea el tag `010-dashboard-dmd`.
+- [x] 10.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva los `HALLAZGO:` nuevos a `decisions.md`, actualiza `README.md` y el spec, y el implementador corre `/opsx-archive` y crea el tag `010-dashboard-dmd`.
 
 > Traspaso: tramo 10 hecho salvo la confirmación del operador (10.4). Criterio de cierre: (1) las 5 páginas y la pestaña DMD cargan las 2 campañas reales sin error (10.1; Espectro re-verificado tras I3); (2) Σ SHAP + media = `y_pred` del test en las 2 campañas reales (`test_suma_con_datos_reales`, atol 1e-6); (3) `pytest -q`: 526 passed. I3 [espectro] revertida (`8b650fe`): Streamlit estira el gráfico al ancho del contenedor, así que sin `scaleanchor` el círculo se ve elipse; queda el zoom con aspecto fijo y un test que lo fija. Lo probado sin `scaleanchor` y el área cuadrada se borró. Recuentos de D37 calzan (notas).
 
