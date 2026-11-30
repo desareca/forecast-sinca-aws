@@ -94,7 +94,7 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta, Tramo 7 (v
 - [x] 9.3 Vista Detalle: selector de familia (etiqueta `F<n> · período · serie dominante`); |λ| y período por ventana; peso por serie por ventana (barras apiladas, colores como en Datos → Series).
 - [x] 9.4 En Detalle: Forma. Selector de ventana entre las de la familia (defecto: la última) y 6 curvas de 0 a 71 h atrás (el eje usa `filas/6` horas), escala relativa. Smoke de la página con el fixture y con `data/training/` real (se salta si no existe). `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 9 hecho (9.1-9.4): `pages/dmd/familias.py` registrada 5ª (entre Estabilidad y Energía y método), barra lateral solo con la campaña (`dmd_sidebar(con_modo=False)`), filtros en la página (umbral, persistencia y |λ| medio con claves fijas), Mapa (heatmap con período en el hover), Detalle (|λ|, período y peso por serie apilado) y Forma (6 curvas, ventana por defecto la última). Smoke con fixture y con las 2 campañas reales; `pytest -q`: 525 passed. Sigue el Tramo 10 (10.1 contraste D37, 10.2 [OPERADOR], 10.3 criterio y 10.4 cierre).
 
 ## Tramo 10 — Cierre
 
