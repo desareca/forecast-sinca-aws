@@ -97,8 +97,8 @@ def test_espectro_con_replicas(monkeypatch):
     assert not at.exception
 
 
-def test_espectro_zoom_libre():
-    """Sin `scaleanchor`: el zoom estira los ejes; el encuadre inicial es simétrico."""
+def test_espectro_aspecto_fijo():
+    """`scaleanchor`: el círculo unitario se ve círculo; el zoom mantiene la forma."""
     ajuste = pd.DataFrame(
         {
             "lambda_re": [-1.4, 0.5],
@@ -110,18 +110,10 @@ def test_espectro_zoom_libre():
         }
     )
 
-    assert espectro._limite(ajuste, pd.DataFrame()) == pytest.approx(1.54)
     figura = espectro._grafico(ajuste, pd.DataFrame())
-    margen = figura.layout.margin
 
-    assert figura.layout.yaxis.scaleanchor is None
-    assert tuple(figura.layout.xaxis.range) == pytest.approx((-1.54, 1.54))
-    assert tuple(figura.layout.yaxis.range) == pytest.approx((-1.54, 1.54))
-    # Área de dibujo cuadrada: con ejes de igual rango el círculo sale círculo.
-    assert (
-        figura.layout.width - margen.l - margen.r
-        == figura.layout.height - margen.t - margen.b
-    )
+    assert figura.layout.yaxis.scaleanchor == "x"
+    assert figura.layout.yaxis.scaleratio == 1
 
 
 def test_familia_y_semilla_solo_con_mas_de_un_valor(monkeypatch):

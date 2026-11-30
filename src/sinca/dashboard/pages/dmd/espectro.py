@@ -16,12 +16,6 @@ from ....train import config
 TITLE = "Espectro"
 RANGO = "completo"
 
-# Área de dibujo cuadrada: con ejes de igual rango, el círculo unitario sale
-# círculo sin `scaleanchor` (que además fijaría la relación de aspecto al zoom).
-# Los márgenes dejan sitio a los títulos y a la leyenda.
-AREA = 600
-MARGENES = {"l": 60, "r": 20, "t": 50, "b": 50}
-
 COLORES = {
     modes.DIARIO: "#1f77b4",
     modes.SEMIDIARIO: "#ff7f0e",
@@ -91,17 +85,6 @@ def _traza(frame: pd.DataFrame, banda: str, inestable: bool) -> go.Scatter:
     )
 
 
-def _limite(ajuste: pd.DataFrame, replicas: pd.DataFrame) -> float:
-    """Radio del encuadre inicial: cubre el círculo unitario, modos y réplicas."""
-    valores = [1.0]
-    for frame in (ajuste, replicas):
-        if frame.empty:
-            continue
-        valores.extend(frame["lambda_re"].abs().astype(float).tolist())
-        valores.extend(frame["lambda_im"].abs().astype(float).tolist())
-    return float(max(valores)) * 1.1
-
-
 def _grafico(ajuste: pd.DataFrame, replicas: pd.DataFrame) -> go.Figure:
     circulo = np.linspace(0.0, 2.0 * np.pi, 200)
     fig = go.Figure()
@@ -130,18 +113,16 @@ def _grafico(ajuste: pd.DataFrame, replicas: pd.DataFrame) -> go.Figure:
             if grupo.empty:
                 continue
             fig.add_trace(_traza(grupo, banda, inestable))
-    limite = _limite(ajuste, replicas)
     fig.update_layout(
-        width=AREA + MARGENES["l"] + MARGENES["r"],
-        height=AREA + MARGENES["t"] + MARGENES["b"],
-        margin=MARGENES,
-        xaxis=dict(title="Parte real", zeroline=True, zerolinewidth=1,
-                   range=[-limite, limite]),
+        height=600,
+        margin=dict(l=0, r=0, t=10, b=0),
+        xaxis=dict(title="Parte real", zeroline=True, zerolinewidth=1),
         yaxis=dict(
             title="Parte imaginaria",
             zeroline=True,
             zerolinewidth=1,
-            range=[-limite, limite],
+            scaleanchor="x",
+            scaleratio=1,
         ),
         legend=dict(orientation="h", yanchor="bottom", y=1.02),
     )
@@ -170,7 +151,8 @@ def render() -> None:
         return
 
     st.subheader(f"Ventana {seleccion.ventana}")
-    st.plotly_chart(_grafico(ajuste, modes.replicas(frame, seleccion.ventana)))
+    st.plotly_chart(_grafico(ajuste, modes.replicas(frame, seleccion.ventana)),
+                    use_container_width=True)
 
     pesos = modes.pesos_modo(
         frame, seleccion.ventana, seleccion.banda, seleccion.modo
