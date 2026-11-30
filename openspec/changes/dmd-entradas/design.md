@@ -54,7 +54,7 @@ La predicción de `t` promedia `y(t+1…t+24)`. El paso 1 usa `c_t` y los pasos 
 
 ### 8. Config y campañas
 - `params`: `entradas` (lista ⊂ {`meteo`, `calendario`}, sin repetidos; `[]` es el control), `pesos`, `seed`, `n_boot`, `boot_seed`. El error nombra el campo. Run `zona`, `ml.m5.2xlarge`, on-demand.
-- Seis JSON en `campaigns/`: `dmd-base-sin-pesos`, `dmd-meteo-sin-pesos`, `dmd-meteo-con-pesos`, `dmd-cal-sin-pesos`, `dmd-cal-con-pesos`, `dmd-meteo-cal-sin-pesos` (≤ 26 caracteres; con el sufijo de D18, ≤ 37 de los 40). `max_runtime_s` = tiempo de `train-smoke` de `meteo+calendario` × 3.
+- Seis JSON en `campaigns/`: `dmd-base-sin-pesos`, `dmd-meteo-sin-pesos`, `dmd-meteo-con-pesos`, `dmd-cal-sin-pesos`, `dmd-cal-con-pesos`, `dmd-meteo-cal-sin-pesos` (≤ 26 caracteres; con el sufijo de D18, ≤ 37 de los 40). `max_runtime_s` = estimado del job completo × 3 (a múltiplo de 600, mínimo 3600), extrapolado de un smoke reducido de `meteo+calendario` (el job completo no corre en local); el tiempo real sale de la primera campaña en AWS.
 - Sin cambios de Terraform: `sinca-<campaña>-zona` entra en `sinca-*`.
 
 ### 9. Guardia del dashboard
@@ -70,7 +70,7 @@ Antes de la búsqueda se mide en `data/`, para `h` = 48, 72 y 96 con y sin meteo
 
 - [Filas perdidas por meteo] Con 24 h × 9 series finitas, el estado pierde filas y las comunes bajan. → Medición y guardia del Tramo 1 (decisión 10); la conclusión informa cuántas quedan.
 - [Atribución] El espacio nuevo (`h` 96, `r` 256, solo ridge) difiere del de 009. → La campaña `dmd-base-sin-pesos` aísla el efecto de las entradas.
-- [Tiempo y memoria] Estado de hasta 792 filas y 300 refits de bootstrap; `operadores.npz` crece (V_r de 792×256 por ventana, orden de decenas de MB por campaña). → `train-smoke` mide tiempos y tamaño antes de fijar `max_runtime_s`.
+- [Tiempo y memoria] Estado de hasta 792 filas y 300 refits de bootstrap; `operadores.npz` crece (V_r de 792×256 por ventana, orden de decenas de MB por campaña). → un smoke reducido (2 ventanas, 1 configuración, `h` 96 y `r` 256, `n_boot` 2) valida salidas y mide el costo por SVD y ajuste para extrapolar `max_runtime_s`; el tiempo real sale de 5.2.
 - [Cuota de SageMaker] Seis jobs `ml.m5.2xlarge` a la vez pueden pasar la cuota. → Lanzamiento `[OPERADOR]`: primero `meteo+calendario` (el más pesado) y después de a dos si hace falta.
 - [Estabilidad] Sin `recorte`, la elegida puede tener |λ| > 1. → `HALLAZGO:` si pasa; el ridge más fuerte está en el espacio.
 - [Dashboard] Las campañas con meteo no se ven en DMD. → Guardia (decisión 9); la lectura de modos con meteo queda para un change posterior.

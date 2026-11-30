@@ -33,9 +33,14 @@ Tag al cerrar: `011-dmd-entradas`. En el host no hay `make`: usar `docker compos
 - [ ] 3.2 `config.py` (design 8): registrar `dmd_entradas` en `ZONE_MODELS` y validar `params` (`entradas` lista ⊂ {`meteo`, `calendario`} sin repetidos, `[]` por defecto; `pesos`, `seed`, `n_boot`, `boot_seed` como en `dmd`). El error nombra `params.entradas`. Tests: los dos escenarios del spec, el run `zona` ⇔ multiserie y `series_runs` para `dmd_entradas`; `dmd` sigue igual.
 - [ ] 3.3 `dmdc.model` y `zona.py` (design 7): predicciones por serie, modos de `Ã` con `familia = dmd` (`modos.mode_rows` con `V_r @ W`), energía por temporada, y `operadores.npz` con `_K`, `_U`, `_media`, `_desv` y, con calendario, `_B`, `_cmedia` y `_cdesv`. `zona/params.json` suma `entradas`, `dim_estado`, `meteo` y `control` (el `diagnostic` trae un dict `extra` que `zona.py` copia). Test de integración sintético (espacio reducido, 6 series, meteo y calendario): las 6 carpetas y `zona/` con sus 5 archivos, `configs.json` con las entradas del espacio y una elegida, `dim_estado` correcto, `_B` presente solo con calendario.
 - [ ] 3.4 `dmdc.py`: bootstrap con control (design 7): bloques de 168 h sobre los pares (con su `c`), solo con la elegida y en `2023-01`, `2025-01` y `test`, semilla en `zona/params.json`. Tests: réplicas 1…B solo en esos 3 ajustes; misma semilla, mismos autovalores.
-- [ ] 3.5 `train-smoke` local de `dmd_entradas` con `entradas = ["meteo", "calendario"]` sobre `data/` (contenedor dev, salida en `data/training/smoke-entradas*`): primero `n_boot = 0` y luego `n_boot = 2`. Anotar en el traspaso el tiempo por fase (SVD por `h`, búsqueda, repaso, un ajuste de bootstrap), la elegida, el tamaño de `operadores.npz` y el tiempo estimado del job completo (smoke + 300 réplicas); `max_runtime_s` = ese tiempo × 3, redondeado hacia arriba.
+- [ ] 3.5 Smoke reducido de `dmd_entradas` con `entradas = ["meteo", "calendario"]` sobre `data/` (contenedor dev, salida en `data/training/smoke-entradas*`; borrar el `smoke-entradas-nb0` incompleto). **El job completo (27 configuraciones × 36 ventanas) no corre en local.** Dos partes, sin código nuevo en `src/` (un comando o script desechable que acota `CONFIGS` y las ventanas, no se commitea):
+  - **(a) Validar salidas:** 2 ventanas (la primera `valid` y `test`), 1 configuración (`h` 96, `r` 256, `ridge-1e-3`) y `n_boot = 2`. Verificar las 6 carpetas y `zona/` con sus 5 archivos, `configs.json` con la elegida, `dim_estado` y `_B` en `operadores.npz`, y réplicas 1…2 solo en los ajustes que existan en el smoke (sin `2025-01`). Anotar el tamaño de `operadores.npz` por ventana.
+  - **(b) Tiempos:** medir con `h` 96 y `r` 256 (el caso más caro del espacio): una SVD (por ventana), un ajuste del ridge conjunto, una predicción `valid` y un ajuste de bootstrap. Extrapolar al job completo por conteo: 111 SVD (37 ventanas × 3 `h`, tomando todas al costo de `h` 96), 27 × 36 ajustes y predicciones, 37 de repaso y 300 réplicas. `max_runtime_s` = ese estimado × 3, redondeado hacia arriba a múltiplo de 600 y **no menor que 3600** (el provisorio de D30). Anotar en el traspaso cada tiempo medido, el conteo y el resultado.
+  - Es solo una cota: el tiempo real sale de 5.2. Si en 5.2 el job se acerca al tope, se consulta (no se relanza solo).
 - [ ] 3.6 Correr `make test`.
 
+> Nota del arquitecto: el código y los tests de 3.1–3.4 ya están en commits (`21f0ed0`, `0736505`, `68476c4`), pero no se verificaron: 3.1–3.4 se marcan `[x]` solo tras `make test` en verde (3.6), y 3.5 tras sus partes (a) y (b).
+>
 > Traspaso:
 
 ## Tramo 4 — Circuito, guardia del dashboard y campañas
@@ -61,7 +66,7 @@ Tag al cerrar: `011-dmd-entradas`. En el host no hay `make`: usar `docker compos
   docker tag sinca-train:<sha> "${repo}:<sha>"
   docker push "${repo}:<sha>"
   ```
-- [ ] 5.2 [OPERADOR] Lanzar primero `dmd-meteo-cal-sin-pesos` (el más pesado), leer el tiempo del job y confirmar que cabe en `max_runtime_s`. Pasar el id impreso:
+- [ ] 5.2 [OPERADOR] Lanzar primero `dmd-meteo-cal-sin-pesos` (el más pesado), leer el tiempo real del job (`TrainingTimeInSeconds`) y confirmar que cabe en `max_runtime_s` (el del 3.5 es solo una cota extrapolada). Anotar el tiempo real en el traspaso. Pasar el id impreso:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py start campaigns/dmd-meteo-cal-sin-pesos.json --image-tag <sha>
   docker compose run --rm dev python scripts/campaign.py status <campaña-meteo-cal>
