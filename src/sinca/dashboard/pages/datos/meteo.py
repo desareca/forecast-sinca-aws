@@ -10,7 +10,7 @@ import plotly.express as px
 import streamlit as st
 
 from ...calc import meteo, quality
-from ...data import load_sinca
+from ...data import load_meteo_zona, load_sinca
 
 TITLE = "Meteo"
 RANGO = "completo"
@@ -75,6 +75,76 @@ def _huecos(sinca: pd.DataFrame, span) -> None:
     st.dataframe(lista, hide_index=True, use_container_width=True)
 
 
+SIN_NIELOL = "Sin Nielol|rhum"
+TRAMOS = {"Evaluación": "eval", "Train": "train"}
+
+
+def _selector(disponibles: list[str]) -> list[str]:
+    opciones = ["Todas"]
+    if "Nielol|rhum" in disponibles:
+        opciones.append(SIN_NIELOL)
+    opciones.append("Elegir")
+    conjunto = st.radio("Series del estado", opciones, key="meteo_conjunto")
+    if conjunto == "Elegir":
+        return st.multiselect(
+            "Series a incluir", disponibles, default=disponibles, key="meteo_series"
+        )
+    if conjunto == SIN_NIELOL:
+        return [serie for serie in disponibles if serie != "Nielol|rhum"]
+    return list(disponibles)
+
+
+def _tramo() -> str:
+    etiqueta = st.radio("Tramo", list(TRAMOS), key="meteo_tramo")
+    return TRAMOS[etiqueta]
+
+
+def _estado(zona) -> None:
+    if zona.meteo is None or zona.meteo.empty:
+        st.info("La regla B no deja series de meteo para el estado.")
+        return
+    disponibles = list(zona.meteo.columns)
+    series = _selector(disponibles)
+    tramo = _tramo()
+    if not series:
+        st.info("Elige al menos una serie para el estado completo.")
+        return
+
+    st.caption("Solo meteo.")
+    tabla = meteo.por_ventana(zona.meteo, series, tramo=tramo)
+    datos = tabla.assign(pct=tabla["pct"] * 100)
+    fig = px.bar(
+        datos,
+        x="ventana",
+        y="pct",
+        labels={"ventana": "Ventana", "pct": "% horas completas"},
+    )
+    fig.add_hline(
+        y=60.0,
+        line_dash="dash",
+        line_color="gray",
+        annotation_text="60 %",
+        annotation_position="top left",
+    )
+    fig.update_layout(height=320, margin=dict(l=0, r=0, t=10, b=0))
+    st.plotly_chart(fig, use_container_width=True)
+
+    matriz = meteo.por_serie_ventana(zona.meteo, series, tramo=tramo) * 100
+    fig2 = px.imshow(
+        matriz.round(1),
+        aspect="auto",
+        color_continuous_scale="RdBu",
+        zmin=0.0,
+        zmax=100.0,
+        labels={"x": "Ventana", "y": "Serie", "color": "% horas completas"},
+    )
+    fig2.update_layout(
+        height=40 * len(matriz) + 60,
+        margin=dict(l=0, r=0, t=10, b=0),
+    )
+    st.plotly_chart(fig2, use_container_width=True)
+
+
 def render() -> None:
     st.title(TITLE)
     st.caption(
@@ -94,3 +164,6 @@ def render() -> None:
 
     st.subheader("Huecos de más de 4 h")
     _huecos(sinca, span)
+
+    st.subheader("Estado completo (24 retardos)")
+    _estado(load_meteo_zona())
