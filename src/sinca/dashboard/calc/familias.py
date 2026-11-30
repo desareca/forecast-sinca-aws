@@ -21,6 +21,15 @@ from ...train import modos as train_modos
 from . import modes
 
 PARES_COLUMNS: tuple[str, ...] = ("ventana", "i", "j", "similitud")
+DETALLE_COLUMNS: tuple[str, ...] = (
+    "ventana",
+    "k",
+    "modulo",
+    "periodo",
+    "serie",
+    "peso",
+)
+FORMA_COLUMNS: tuple[str, ...] = ("retardo", "serie", "valor")
 
 
 # --- Phi normalizado por ventana (design 10) ----------------------------------
@@ -247,6 +256,86 @@ def familias(
         if cadena.persistencia >= persistencia_min and cadena.modulo >= modulo_min
     ]
     return sorted(filtradas, key=lambda cadena: cadena.angulo)
+
+
+# --- Salidas para las vistas (design 10) ---------------------------------------
+def _matriz(
+    cadenas: list[Cadena] | tuple[Cadena, ...],
+    ventanas: list[str] | tuple[str, ...],
+    atributo: str,
+) -> pd.DataFrame:
+    matriz = pd.DataFrame(
+        np.nan, index=[cadena.n for cadena in cadenas], columns=list(ventanas)
+    )
+    for cadena in cadenas:
+        for miembro in cadena.miembros:
+            if miembro.ventana in matriz.columns:
+                matriz.loc[cadena.n, miembro.ventana] = getattr(
+                    miembro, atributo
+                )
+    return matriz
+
+
+def mapa(
+    cadenas: list[Cadena] | tuple[Cadena, ...],
+    ventanas: list[str] | tuple[str, ...],
+) -> pd.DataFrame:
+    """`|lambda|` de cada familia (fila) en cada ventana (columna); NaN si no está."""
+    return _matriz(cadenas, ventanas, "modulo")
+
+
+def mapa_periodo(
+    cadenas: list[Cadena] | tuple[Cadena, ...],
+    ventanas: list[str] | tuple[str, ...],
+) -> pd.DataFrame:
+    """Período de cada familia y ventana, para el hover del mapa."""
+    return _matriz(cadenas, ventanas, "periodo")
+
+
+def detalle(
+    cadena: Cadena, series: tuple[str, ...] = config.ALL_SERIES
+) -> pd.DataFrame:
+    """`|lambda|`, período y peso por serie de cada ventana de la familia."""
+    filas: list[dict] = []
+    for miembro in cadena.miembros:
+        for indice, serie in enumerate(series):
+            filas.append(
+                {
+                    "ventana": miembro.ventana,
+                    "k": miembro.k,
+                    "modulo": miembro.modulo,
+                    "periodo": miembro.periodo,
+                    "serie": serie,
+                    "peso": miembro.pesos[indice],
+                }
+            )
+    return pd.DataFrame(filas, columns=list(DETALLE_COLUMNS))
+
+
+def forma(
+    ventana: Ventana,
+    j: int,
+    series: tuple[str, ...] = config.ALL_SERIES,
+) -> pd.DataFrame:
+    """Parte real de `Phi` con la fase alineada, `(horas, series)`, escala relativa.
+
+    Alinea la fase a la mayor componente (`Re(Phi * e^-i arg Phi[j*])`), rehace
+    `(filas / series, series)` con el bloque de `t` primero y divide por el
+    máximo absoluto común. Una fila por retardo (0 = `t`).
+    """
+    columna = np.asarray(ventana.formas[:, j], dtype=complex)
+    pico = int(np.argmax(np.abs(columna))) if columna.size else 0
+    alineada = columna * np.exp(-1j * np.angle(columna[pico]))
+    matriz = alineada.real.reshape((-1, len(series)))
+    maximo = float(np.max(np.abs(matriz))) if matriz.size else 0.0
+    if maximo > 0:
+        matriz = matriz / maximo
+    filas = [
+        {"retardo": hora, "serie": serie, "valor": float(matriz[hora, indice])}
+        for hora in range(matriz.shape[0])
+        for indice, serie in enumerate(series)
+    ]
+    return pd.DataFrame(filas, columns=list(FORMA_COLUMNS))
 
 
 class Preparado(NamedTuple):
