@@ -16,8 +16,8 @@ import pandas as pd
 import streamlit as st
 
 from ..ingest.store import Store
-from ..train import compare, config, descartes
-from .calc import dmd_shap, modes
+from ..train import compare, config, descartes, partition
+from .calc import dmd_shap, familias, modes
 from .calc.campaigns import (
     CONFIGS_FILE,
     METRICAS_FILE,
@@ -235,8 +235,34 @@ def load_formas(campana: str) -> dict[str, np.ndarray]:
     return _formas(campana, zona_key(campana))
 
 
+@st.cache_data(show_spinner="Armando las familias de modos…")
+def _familias(campana: str, key: str) -> familias.Preparado:
+    """Phi normalizado y emparejamientos; umbral y filtros quedan fuera."""
+    path = _zona(campana) / OPERADORES_FILE
+    if not path.is_file():
+        return familias.cargar({})
+    with np.load(path) as data:
+        orden = [*partition.windows(), partition.TEST_WINDOW]
+        datos = {
+            ventana: (data[f"{ventana}_K"], data[f"{ventana}_U"])
+            for ventana in orden
+            if f"{ventana}_K" in data.files and f"{ventana}_U" in data.files
+        }
+    return familias.cargar(datos)
+
+
+def load_familias(campana: str) -> familias.Preparado:
+    """Ventanas normalizadas y emparejamientos de una campaña (cacheado)."""
+    return _familias(campana, operadores_key(campana))
+
+
 def shap_key(campana: str) -> str:
     """Clave de caché del SHAP: campaña y `mtime` de `operadores.npz`."""
+    return operadores_key(campana)
+
+
+def operadores_key(campana: str) -> str:
+    """Clave de caché de `operadores.npz`: campaña y su `mtime`."""
     path = _zona(campana) / OPERADORES_FILE
     return f"{campana}/{_mtime(path)}"
 
