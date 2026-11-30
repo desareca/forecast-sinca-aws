@@ -1,19 +1,28 @@
 """Tests de `dashboard/data.py`: recorte por rango y carga local."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
+import pytest
+import streamlit as st
 
 from sinca.dashboard.data import (
     EDA_CUTOFF,
     clip,
     load_features,
     load_feriados,
+    load_meteo_zona,
     load_open_meteo,
     load_quarantine,
     load_quarantine_reasons,
     load_sinca,
     pull_info,
 )
+
+RAIZ = Path(__file__).resolve().parents[2]
+DATA = RAIZ / "data"
+HAY_VALIDATED = (DATA / "validated" / "sinca").is_dir()
 
 
 def test_clip_eda_no_deja_2026():
@@ -84,3 +93,38 @@ def test_pull_info():
     info = pull_info()
     assert info["src"] == "sintetico"
     assert info["last_validated_date"]
+
+
+def test_load_meteo_zona_con_fixture():
+    frame = load_meteo_zona()
+    assert frame.meteo is None or isinstance(frame.meteo, pd.DataFrame)
+
+
+@pytest.mark.skipif(not HAY_VALIDATED, reason="sin data/validated real")
+def test_load_meteo_zona_columnas_reales(monkeypatch):
+    from sinca.ingest.store import Store
+    from sinca.train import config as train_config
+    from sinca.train import data as train_data
+    from sinca.train import entradas as train_entradas
+
+    st.cache_data.clear()
+    monkeypatch.setenv("SINCA_DATA_DIR", str(DATA))
+    frame = load_meteo_zona()
+
+    store = Store(str(DATA))
+    estaciones = sorted({train_config.SERIES[slug][0] for slug in train_config.ALL_SERIES})
+    sinca, open_meteo, feriados = train_data.load_validated(store, estaciones)
+    frames = {
+        slug: train_data.series_frame(
+            sinca, open_meteo, feriados, *train_config.SERIES[slug]
+        )
+        for slug in train_config.ALL_SERIES
+    }
+    esperadas = [
+        f"{estacion}|{variable}"
+        for estacion, variable in train_entradas.series_meteo(frames)
+    ]
+
+    assert frame.meteo is not None
+    assert list(frame.meteo.columns) == esperadas
+    assert len(esperadas) == 9

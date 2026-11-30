@@ -24,6 +24,7 @@ import streamlit as st
 from ..features.build import build_features
 from ..ingest.config import STATIONS, TIMEZONE
 from ..ingest.store import DATA_FILE, REASON_FILE, Store
+from ..train import zona_frame
 
 DEFAULT_DATA_DIR = "data/"
 PULL_FILE = ".pull.json"
@@ -182,6 +183,11 @@ def _load_reasons_cached(directory: str, stamp: str) -> pd.DataFrame:
     return _read_reasons(directory)
 
 
+@st.cache_data(show_spinner=False)
+def _load_meteo_zona_cached(directory: str, stamp: str) -> zona_frame.ZonaFrame:
+    return zona_frame.load(Store(directory), entradas=("meteo",))
+
+
 def load_sinca(rango: str = "completo") -> pd.DataFrame:
     return _load_layer(str(data_dir()), pull_stamp(), rango, "sinca")
 
@@ -206,3 +212,12 @@ def load_quarantine_reasons() -> pd.DataFrame:
 def load_features(rango: str = "eda") -> pd.DataFrame:
     """Dataset supervisado sobre la entrada recortada por rango."""
     return _load_features_cached(str(data_dir()), pull_stamp(), rango)
+
+
+def load_meteo_zona() -> zona_frame.ZonaFrame:
+    """`ZonaFrame` con la meteo y las series de MP que usaría el DMDc.
+
+    `meteo` son las series de la regla B; `values` y `observado`, las 6 de MP.
+    Solo lectura de `validated/`: no escribe nada.
+    """
+    return _load_meteo_zona_cached(str(data_dir()), pull_stamp())
