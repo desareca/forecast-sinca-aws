@@ -11,6 +11,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from sinca.dashboard.calc import campaigns
+from sinca.dashboard.pages.dmd import espectro
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
 AVISO = "Sin campañas DMD"
@@ -94,6 +95,27 @@ def test_espectro_con_replicas(monkeypatch):
     at.selectbox(key="dmd_ventana").set_value("2023-01").run()
 
     assert not at.exception
+
+
+def test_espectro_zoom_libre():
+    """Sin `scaleanchor`: el zoom estira los ejes; el encuadre inicial es simétrico."""
+    ajuste = pd.DataFrame(
+        {
+            "lambda_re": [-1.4, 0.5],
+            "lambda_im": [0.2, -0.9],
+            "modulo": [1.41, 1.03],
+            "periodo_h": [24.0, 12.0],
+            "banda": ["diario", "semidiario"],
+            "inestable": [False, False],
+        }
+    )
+
+    assert espectro._limite(ajuste, pd.DataFrame()) == pytest.approx(1.54)
+    figura = espectro._grafico(ajuste, pd.DataFrame())
+
+    assert figura.layout.yaxis.scaleanchor is None
+    assert tuple(figura.layout.xaxis.range) == pytest.approx((-1.54, 1.54))
+    assert tuple(figura.layout.yaxis.range) == pytest.approx((-1.54, 1.54))
 
 
 def test_familia_y_semilla_solo_con_mas_de_un_valor(monkeypatch):
