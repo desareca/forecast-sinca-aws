@@ -23,6 +23,7 @@ ingest = [
 dashboard = [
     "streamlit>=1.40",
     "plotly>=5.20",
+    "scipy>=1.11",
 ]
 train = [
     "pandas>=2.0,<3.0",
