@@ -159,7 +159,7 @@ def formas_complejas(K: np.ndarray, U: np.ndarray) -> np.ndarray:
     """`Phi = U W` con las columnas en el orden de `modos.parquet` (`k`)."""
     valores, vectores = np.linalg.eig(np.asarray(K, dtype=float))
     orden = train_modos.ordered_indices(valores)
-    return np.asarray(U, dtype=float) @ vectores[:, orden]
+    return np.asarray(U, dtype=complex) @ vectores[:, orden]
 
 
 def similitud_forma(a: np.ndarray, b: np.ndarray) -> float:
