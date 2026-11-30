@@ -16,6 +16,12 @@ from ....train import config
 TITLE = "Espectro"
 RANGO = "completo"
 
+# Área de dibujo cuadrada: con ejes de igual rango, el círculo unitario sale
+# círculo sin `scaleanchor` (que además fijaría la relación de aspecto al zoom).
+# Los márgenes dejan sitio a los títulos y a la leyenda.
+AREA = 600
+MARGENES = {"l": 60, "r": 20, "t": 50, "b": 50}
+
 COLORES = {
     modes.DIARIO: "#1f77b4",
     modes.SEMIDIARIO: "#ff7f0e",
@@ -126,8 +132,9 @@ def _grafico(ajuste: pd.DataFrame, replicas: pd.DataFrame) -> go.Figure:
             fig.add_trace(_traza(grupo, banda, inestable))
     limite = _limite(ajuste, replicas)
     fig.update_layout(
-        height=600,
-        margin=dict(l=0, r=0, t=10, b=0),
+        width=AREA + MARGENES["l"] + MARGENES["r"],
+        height=AREA + MARGENES["t"] + MARGENES["b"],
+        margin=MARGENES,
         xaxis=dict(title="Parte real", zeroline=True, zerolinewidth=1,
                    range=[-limite, limite]),
         yaxis=dict(
@@ -163,8 +170,7 @@ def render() -> None:
         return
 
     st.subheader(f"Ventana {seleccion.ventana}")
-    st.plotly_chart(_grafico(ajuste, modes.replicas(frame, seleccion.ventana)),
-                    use_container_width=True)
+    st.plotly_chart(_grafico(ajuste, modes.replicas(frame, seleccion.ventana)))
 
     pesos = modes.pesos_modo(
         frame, seleccion.ventana, seleccion.banda, seleccion.modo
