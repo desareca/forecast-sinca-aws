@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
-from .pages.datos import calidad, episodios, relaciones, series
+from .pages.datos import calidad, episodios, meteo, relaciones, series
 from .pages.dmd import energia, espectro, estabilidad, familias
 from .pages.dmd import resumen as dmd_resumen
 from .pages.modelos import diagnostico, episodios as modelos_episodios
@@ -40,6 +40,7 @@ def sections() -> tuple[Section, ...]:
                 Page("series", series.TITLE, series.RANGO, series.render),
                 Page("episodios", episodios.TITLE, episodios.RANGO, episodios.render),
                 Page("relaciones", relaciones.TITLE, relaciones.RANGO, relaciones.render),
+                Page("meteo", meteo.TITLE, meteo.RANGO, meteo.render),
             ),
         ),
         Section(

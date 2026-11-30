@@ -17,6 +17,18 @@ def test_secciones_y_paginas():
             assert callable(page.render)
 
 
+def test_datos_tiene_cinco_paginas():
+    datos = next(section for section in sections() if section.title == "Datos")
+    assert [page.title for page in datos.pages] == [
+        "Calidad",
+        "Series",
+        "Episodios",
+        "Relaciones",
+        "Meteo",
+    ]
+    assert [page.id for page in datos.pages][-1] == "meteo"
+
+
 def test_modelos_y_dmd_estan():
     ids = {page.id for page in all_pages()}
     assert {
