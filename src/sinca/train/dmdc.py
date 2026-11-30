@@ -200,3 +200,110 @@ def operator(
     if factor.c.size == 0:
         return g, None
     return g[:, : v.shape[1]], g[:, v.shape[1] :]
+
+
+# --- Rollout (design 5, D28) -------------------------------------------------
+def geometric_sum(A: np.ndarray, m: int) -> np.ndarray:
+    """`S_m = I + A + ... + A^(m-1)` (m terminos)."""
+    A = np.asarray(A, dtype=float)
+    total = np.zeros_like(A)
+    potencia = np.eye(A.shape[0])
+    for _ in range(m):
+        total += potencia
+        potencia = potencia @ A
+    return total
+
+
+def rollout_regressors(
+    A: np.ndarray, B: np.ndarray | None, steps: int = STEPS
+) -> tuple[np.ndarray, list[np.ndarray] | None]:
+    """`P = (1/steps) * sum_{k=1}^{steps} A^k` y las `steps` matrices `Q_j`.
+
+    `Q_j = (1/steps) * S_(steps-j) * B`, con `S_m = sum_{i<m} A^i`; sin control
+    no hay `Q_j`.
+    """
+    A = np.asarray(A, dtype=float)
+    P = dmd.operator_sum(A, steps) / steps
+    if B is None:
+        return P, None
+    B = np.asarray(B, dtype=float)
+    return P, [geometric_sum(A, steps - j) @ B / steps for j in range(steps)]
+
+
+def predict(
+    states: np.ndarray,
+    observado: np.ndarray,
+    control: np.ndarray | None,
+    A: np.ndarray,
+    B: np.ndarray | None,
+    V: np.ndarray,
+    media: np.ndarray,
+    desv: np.ndarray,
+    steps: int = STEPS,
+) -> np.ndarray:
+    """Prediccion en ug/m3 por fila, `(n, series)`; NaN si la fila no es usable.
+
+    `control` cubre las mismas filas que `states` mas `steps-1` horas al final
+    (row `i+j` es `c_{t+j}`). La regla estricta de D28 se aplica solo a las 6
+    series de MP: la meteo puede ir interpolada en cualquier posicion.
+    """
+    states = np.asarray(states, dtype=float)
+    A = np.asarray(A, dtype=float)
+    V = np.asarray(V, dtype=float)
+    media = np.asarray(media, dtype=float)
+    desv = np.asarray(desv, dtype=float)
+    n_series = len(media)
+
+    P, Q = rollout_regressors(A, B, steps)
+    red = (states @ V) @ P.T
+    if Q is not None:
+        control = np.asarray(control, dtype=float)
+        for j, Qj in enumerate(Q):
+            red += control[j : j + len(states)] @ Qj.T
+    z = red @ V[:n_series].T
+    out = z * desv + media
+
+    mask = np.isfinite(states).all(axis=1) & np.asarray(observado, dtype=bool).all(
+        axis=1
+    )
+    out[~mask] = np.nan
+    return out
+
+
+def predict_range(
+    ventana: "Ventana",
+    A: np.ndarray,
+    B: np.ndarray | None,
+    V: np.ndarray,
+    h: int,
+    ini: int,
+    fin: int,
+) -> np.ndarray:
+    """Prediccion `(horas, series)` de las posiciones `[ini, fin]` de la grilla.
+
+    Las posiciones sin estado aumentado completo o con la fila `t` de MP
+    interpolada quedan en NaN.
+    """
+    n = fin - ini + 1
+    out = np.full((max(n, 0), len(ventana.media)), np.nan)
+    if n <= 0:
+        return out
+    meteo_lo = METEO_DELAYS - 1 if ventana.meteo is not None else 0
+    lo = max(ini, h - 1, meteo_lo)
+    if lo > fin:
+        return out
+    states = states_in(ventana, h, lo, fin)
+    control = (
+        None if ventana.c is None else ventana.c[lo : fin + 1 + STEPS - 1]
+    )
+    out[lo - ini :] = predict(
+        states,
+        ventana.observado[lo : fin + 1],
+        control,
+        A,
+        B,
+        V,
+        ventana.media,
+        ventana.desv,
+    )
+    return out

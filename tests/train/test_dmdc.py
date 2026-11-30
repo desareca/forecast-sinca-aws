@@ -170,3 +170,78 @@ def test_pesos_uno_es_igual_al_ajuste_sin_pesos():
         dmdc.operator(sin, 3, "ridge-1e-4")[0],
         dmdc.operator(con, 3, "ridge-1e-4")[0],
     )
+
+
+# --- Rollout (2.3) ------------------------------------------------------------
+def _sistema_rollout(dim: int, r: int = 3, seed: int = 0):
+    rng = np.random.default_rng(seed)
+    q, _ = np.linalg.qr(rng.normal(size=(dim, r)))
+    A = rng.normal(size=(r, r)) * 0.4
+    B = rng.normal(size=(r, 6)) * 0.2
+    return A, B, q
+
+
+def test_prediccion_equivale_a_iterar_24_pasos():
+    ventana = _ventana(meteo=0, control=True)
+    A, B, V = _sistema_rollout(6)
+    t = 40
+    estados = ventana.z[t : t + 1]
+
+    out = dmdc.predict(
+        estados,
+        ventana.observado[t : t + 1],
+        ventana.c[t : t + 24],
+        A,
+        B,
+        V,
+        ventana.media,
+        ventana.desv,
+    )
+
+    x = estados[0] @ V
+    total = np.zeros(len(ventana.media))
+    for k in range(1, dmdc.STEPS + 1):
+        x = A @ x + B @ ventana.c[t + k - 1]
+        total += V @ x
+    esperado = total / dmdc.STEPS * ventana.desv + ventana.media
+
+    assert np.allclose(out[0], esperado)
+
+
+def test_sin_control_da_la_prediccion_de_dmd():
+    ventana = _ventana(meteo=0, control=False)
+    h = 6
+    factor = dmdc.factorize(dmdc.train_pairs(ventana, h))
+    A, B = dmdc.operator(factor, r=4, control="ridge-1e-4")
+    V = dmdc.basis(factor, 4)
+
+    dmdc_pred = dmdc.predict_range(ventana, A, B, V, h, 50, 120)
+    dmd_pred = dmd.predict_range(ventana, A, V, h, 50, 120)
+
+    assert B is None
+    assert np.allclose(dmdc_pred, dmd_pred, equal_nan=True)
+
+
+def test_hueco_de_meteo_de_5_horas_deja_la_fila_sin_prediccion():
+    ventana = _ventana()
+    ventana.meteo = ventana.meteo.copy()
+    ventana.meteo[25:30, 0] = np.nan
+    A, B, V = _sistema_rollout(dmdc.state_dim(ventana, 6))
+
+    pred = dmdc.predict_range(ventana, A, B, V, h=6, ini=24, fin=80)
+
+    # El hueco 25..29 ensucia el estado hasta t = 29 + 23.
+    assert np.isnan(pred[25 - 24 : 53 - 24]).all()
+    assert np.isfinite(pred[53 - 24 :]).all()
+
+
+def test_fila_t_de_mp_interpolada_no_predice():
+    ventana = _ventana()
+    ventana.observado = ventana.observado.copy()
+    ventana.observado[40] = False
+    A, B, V = _sistema_rollout(dmdc.state_dim(ventana, 6))
+
+    pred = dmdc.predict_range(ventana, A, B, V, h=6, ini=24, fin=80)
+
+    assert np.isnan(pred[40 - 24]).all()
+    assert np.isfinite(pred[41 - 24]).all()
