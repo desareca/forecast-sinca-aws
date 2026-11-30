@@ -7,11 +7,12 @@ import pandas as pd
 from sinca.dashboard.calc.meteo import (
     completo_mask,
     huecos_meteo,
+    mp_mask,
     por_serie_ventana,
     por_ventana,
     resumen_huecos,
 )
-from sinca.train import partition, zona_frame
+from sinca.train import dmd, partition, zona_frame
 
 TZ = "America/Santiago"
 
@@ -30,9 +31,14 @@ def _con_huecos(index: pd.DatetimeIndex, holes=()) -> pd.Series:
     return serie
 
 
-def _zona(index: pd.DatetimeIndex, meteo: dict[str, pd.Series]) -> zona_frame.ZonaFrame:
-    values = {"pm25": pd.Series(1.0, index=index)}
-    targets = {"pm25": pd.Series(1.0, index=index)}
+def _zona(
+    index: pd.DatetimeIndex,
+    meteo: dict[str, pd.Series],
+    values: dict[str, pd.Series] | None = None,
+) -> zona_frame.ZonaFrame:
+    if values is None:
+        values = {"pm25": pd.Series(1.0, index=index)}
+    targets = {name: pd.Series(1.0, index=index) for name in values}
     return zona_frame.build(values, targets, meteo=meteo)
 
 
@@ -180,3 +186,79 @@ def test_37_ventanas_en_eval_y_en_train():
 
     matriz = por_serie_ventana(frame.meteo, ["A|temp"], tramo="eval")
     assert matriz.shape == (1, 37)
+
+
+# --- MP (regla estricta de D28) ----------------------------------------------
+def test_hueco_de_mp_de_5_horas_con_h48_deja_5_mas_47():
+    values = {"pm25": _con_huecos(INDEX, [("2023-01-10 10:00", 5)])}
+    frame = _zona(INDEX, {}, values=values)
+
+    mask = mp_mask(frame.values, frame.observado, 48)
+    medido = mask.loc[pd.Timestamp("2022-12-05 00:00", tz=TZ) :]
+
+    assert int((~medido).sum()) == 5 + 47
+
+
+def test_hueco_de_mp_de_4_horas_interpolado_no_es_usable():
+    values = {"pm25": _con_huecos(INDEX, [("2023-01-10 10:00", 4)])}
+    frame = _zona(INDEX, {}, values=values)
+
+    mask = mp_mask(frame.values, frame.observado, 48)
+    medido = mask.loc[pd.Timestamp("2022-12-05 00:00", tz=TZ) :]
+
+    assert int((~medido).sum()) == 4
+
+
+def test_una_serie_de_mp_no_observada_basta_para_descartar_la_hora():
+    values = {
+        "pm25": pd.Series(1.0, index=INDEX),
+        "pm10": pd.Series(1.0, index=INDEX),
+    }
+    frame = _zona(INDEX, {}, values=values)
+    observado = frame.observado.copy()
+    momento = pd.Timestamp("2023-01-10 10:00", tz=TZ)
+    observado.loc[momento, "pm25"] = False
+
+    mask = mp_mask(frame.values, observado, 48)
+
+    assert not mask.loc[momento]
+    assert mask.loc[momento + pd.Timedelta(hours=48)]
+
+
+def test_mp_mask_igual_a_state_mask_del_dmd():
+    values = {
+        "pm25": _con_huecos(INDEX, [("2023-01-10 10:00", 5)]),
+        "pm10": _con_huecos(INDEX, [("2023-01-20 10:00", 4)]),
+    }
+    frame = _zona(INDEX, {}, values=values)
+    h = 48
+
+    observado = frame.observado.to_numpy(dtype=bool)
+    estados = dmd.delay_states(frame.values.to_numpy(dtype=float), h)
+    esperado = dmd.state_mask(estados, observado[h - 1 :])
+    obtenido = mp_mask(frame.values, frame.observado, h).to_numpy()
+
+    assert (obtenido[h - 1 :] == esperado).all()
+
+
+def test_con_mp_el_pct_nunca_supera_al_de_solo_meteo():
+    frame = _zona(
+        INDEX,
+        {"A|temp": _con_huecos(INDEX)},
+        values={"pm25": _con_huecos(INDEX, [("2023-01-10 10:00", 5)])},
+    )
+    solo_meteo = por_ventana(frame.meteo, ["A|temp"]).set_index("ventana")["pct"]
+    con_mp = por_ventana(
+        frame.meteo, ["A|temp"], mp=(frame.values, frame.observado, 48)
+    ).set_index("ventana")["pct"]
+
+    assert (con_mp <= solo_meteo).all()
+    assert con_mp.sum() < solo_meteo.sum()
+
+
+def test_sin_mp_el_resultado_no_cambia():
+    frame = _zona(INDEX, {"A|temp": _con_huecos(INDEX, [("2023-01-10 10:00", 5)])})
+
+    assert por_ventana(frame.meteo, ["A|temp"]).equals(
+        por_ventana(frame.meteo, ["A|temp"], mp=None)
+    )

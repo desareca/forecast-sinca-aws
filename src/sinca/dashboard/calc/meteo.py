@@ -90,6 +90,44 @@ def completo_mask(
     return mask.fillna(False).astype(bool)
 
 
+def mp_mask(
+    values: pd.DataFrame | None,
+    observado,
+    h: int,
+) -> pd.Series:
+    """Hora `t` usable para MP: estado finito en `t-h+1 … t` y `t` observada.
+
+    Es la regla estricta de D28 (`dmd.state_mask`) sin armar la matriz de
+    estados: `values` son las 6 series interpoladas y `observado` su máscara.
+    """
+    if values is None or values.empty:
+        index = pd.DatetimeIndex([]) if values is None else values.index
+        return pd.Series(False, index=index, dtype=bool)
+    mask = None
+    for col in values.columns:
+        finito = pd.Series(
+            np.isfinite(values[col].to_numpy(dtype=float)), index=values.index
+        )
+        ok = finito.rolling(h, min_periods=h).sum().eq(h)
+        mask = ok if mask is None else (mask & ok)
+    observadas = pd.Series(
+        np.asarray(observado, dtype=bool).all(axis=1), index=values.index
+    )
+    return (mask.fillna(False) & observadas).astype(bool)
+
+
+def _estado_mask(meteo, series, mp) -> pd.Series:
+    """Máscara de hora completa: solo meteo o meteo combinada con MP."""
+    mask = completo_mask(meteo, series)
+    if mp is None:
+        return mask
+    values, observado, h = mp
+    extra = mp_mask(values, observado, h)
+    if len(mask) == 0:
+        return extra
+    return mask & extra.reindex(mask.index).fillna(False).astype(bool)
+
+
 def _tramo_rango(
     ventana: str, tramo: str
 ) -> tuple[pd.Timestamp, pd.Timestamp]:
@@ -113,9 +151,14 @@ def por_ventana(
     meteo: pd.DataFrame | None,
     series,
     tramo: str = "eval",
+    mp=None,
 ) -> pd.DataFrame:
-    """% de horas con estado completo por ventana (36 valid + test)."""
-    mask = completo_mask(meteo, series)
+    """% de horas con estado completo por ventana (36 valid + test).
+
+    Con `mp = (values, observado, h)` la hora debe cumplir además la máscara
+    estricta de MP: es el % de horas con estado del DMDc completo.
+    """
+    mask = _estado_mask(meteo, series, mp)
     rows: list[dict] = []
     for ventana in [*partition.windows(), partition.TEST_WINDOW]:
         ini, fin = _tramo_rango(ventana, tramo)
@@ -137,8 +180,9 @@ def por_serie_ventana(
     meteo: pd.DataFrame | None,
     series,
     tramo: str = "eval",
+    mp=None,
 ) -> pd.DataFrame:
-    """Matriz serie × ventana con el % de cada serie sola."""
+    """Matriz serie × ventana con el % de cada serie sola (misma definición y mp)."""
     ventanas = [*partition.windows(), partition.TEST_WINDOW]
     cols = (
         [serie for serie in series if serie in meteo.columns]
@@ -148,7 +192,7 @@ def por_serie_ventana(
     if not cols:
         return pd.DataFrame(index=pd.Index([], name="serie"), columns=ventanas)
     filas = {
-        serie: por_ventana(meteo, [serie], tramo).set_index("ventana")["pct"]
+        serie: por_ventana(meteo, [serie], tramo, mp=mp).set_index("ventana")["pct"]
         for serie in cols
     }
     out = pd.DataFrame(filas).T
