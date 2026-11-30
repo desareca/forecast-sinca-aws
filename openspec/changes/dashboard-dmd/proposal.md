@@ -40,5 +40,5 @@ Cierra el operador tras las iteraciones.
 
 - Cambios al job, reentrenar, SHAP de LightGBM, importancia de AE+DMD.
 - Bootstrap de energía o de importancia.
-- Dependencias, servicios AWS o fuentes nuevas. scipy ya está en la imagen (viene con lightgbm) y no se declara.
+- Dependencias, servicios AWS o fuentes nuevas. scipy ya está en la imagen (viene con lightgbm); se declara en el extra `dashboard` de `pyproject.toml` porque el código lo importa, sin instalar nada nuevo.
 - Familias: sin pesos de emparejamiento distintos a la similitud, sin regularizar ni forzar la continuidad de los modos en el entrenamiento.

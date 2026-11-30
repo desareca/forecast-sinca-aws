@@ -69,7 +69,7 @@ Estabilidad SHALL graficar, por ventana, |λ| y el período del modo elegido de 
 - **THEN** p5 y p95 salen de las réplicas que tienen ese modo y el n es su cantidad
 
 ### Requirement: Familias de modos
-La página Familias SHALL seguir cada modo entre ventanas por su forma Φ = U_r·W de `eig(K)` (`operadores.npz`, alineada con `ordered_indices`, solo Im ≥ 0, cada columna a norma 1), sin usar el orden por |λ|. Entre ventanas consecutivas (2023-01 … 2025-12, `test`) SHALL calcular la similitud `|⟨Φa,Φb⟩|` de todos contra todos y emparejar 1 a 1 maximizando la similitud (`linear_sum_assignment`); un par con similitud ≥ umbral SHALL continuar la familia y uno bajo el umbral SHALL empezar otra. La persistencia de una familia SHALL ser su nº de ventanas. Filtros: campaña (barra lateral), umbral 0,8 / 0,9 / 0,95 (defecto 0,9), persistencia mínima 10 / 20 / 30 / 37 (defecto 30) y |λ| medio ≥ 0,85 (defecto). Mapa: familias en filas, de la más lenta a la más rápida, ventanas en columnas, color |λ| y vacío si no existe, con el período en el hover. Detalle: selector de familia con etiqueta `F<n> · período · serie dominante`; |λ| y período por ventana; peso por serie (|Φ|² de las 6 filas de `t`); y forma (parte real de Φ con la fase alineada a su mayor componente, reshape (72, 6) con el bloque de `t` primero, 6 curvas de 0 a 71 h atrás, escala relativa). Solo lectura, con caché; sin dependencia nueva.
+La página Familias SHALL seguir cada modo entre ventanas por su forma Φ = U_r·W de `eig(K)` (`operadores.npz`, alineada con `ordered_indices`, solo Im ≥ 0, cada columna a norma 1), sin usar el orden por |λ|. Entre ventanas consecutivas (2023-01 … 2025-12, `test`) SHALL calcular la similitud `|⟨Φa,Φb⟩|` de todos contra todos y emparejar 1 a 1 maximizando la similitud (`linear_sum_assignment`); un par con similitud ≥ umbral SHALL continuar la familia y uno bajo el umbral SHALL empezar otra. La persistencia de una familia SHALL ser su nº de ventanas. Filtros: campaña (barra lateral), umbral 0,8 / 0,9 / 0,95 (defecto 0,9), persistencia mínima 10 / 20 / 30 / 37 (defecto 30) y |λ| medio ≥ 0,85 (defecto). Mapa: familias en filas, de la más lenta a la más rápida, ventanas en columnas, color |λ| y vacío si no existe, con el período en el hover. Detalle: selector de familia con etiqueta `F<n> · período · serie dominante`, donde `n` SHALL asignarse sobre la lista completa del umbral elegido (antes de los filtros), ordenada por persistencia descendente y luego |λ| medio descendente, de modo que no cambie al mover persistencia ni |λ| medio; |λ| y período por ventana; peso por serie (|Φ|² de las 6 filas de `t`); y forma (parte real de Φ con la fase alineada a su mayor componente, reshape (72, 6) con el bloque de `t` primero, 6 curvas de 0 a 71 h atrás, escala relativa). Solo lectura, con caché; scipy se declara en el extra `dashboard` (ya está en la imagen).
 
 #### Scenario: Modo que se mantiene
 - **GIVEN** un modo con la misma forma en todas las ventanas
@@ -90,6 +90,11 @@ La página Familias SHALL seguir cada modo entre ventanas por su forma Φ = U_r�
 - **GIVEN** un modo y el mismo modo multiplicado por `e^{iθ}`
 - **WHEN** se calcula la forma
 - **THEN** las 6 curvas son iguales
+
+#### Scenario: Etiqueta estable
+- **GIVEN** una familia con etiqueta `F2` bajo un umbral
+- **WHEN** se mueven la persistencia mínima o el |λ| medio mínimo
+- **THEN** la familia, si sigue visible, conserva `F2`
 
 #### Scenario: Sin familias tras los filtros
 - **WHEN** ninguna familia cumple persistencia y |λ| medio

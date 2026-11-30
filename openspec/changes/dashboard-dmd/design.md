@@ -43,10 +43,11 @@ El 009 dejó en `data/training/<campaña>/zona/` (verificado en `dmd-sin-pesos-2
 - Φ por ventana: `modes.formas_complejas(K, U)` (`U_r·W`, columnas en el orden `k`), solo Im ≥ 0, cada columna a norma 1. La base `U` cambia de ventana en ventana, pero Φ vive en el espacio de estados (6 × `h`), común a todas.
 - Pares de ventanas consecutivas (2023-01 … 2025-12, `test`): matriz de similitud `|Φaᴴ·Φb|` (todos contra todos) y `linear_sum_assignment` que maximiza la similitud total, 1 a 1 (rectangular si los conteos difieren). El umbral se aplica **después** del emparejamiento: un par bajo el umbral no continúa y el modo de la ventana siguiente empieza otra familia. Los pares no dependen del umbral, así que se cachean una vez por campaña.
 - Familia = cadena de modos; compara cada ventana solo con la anterior (no con el primer miembro). Persistencia = nº de ventanas. |λ| medio = media de |λ| de sus miembros. Serie dominante = la de mayor peso medio (`pesos_serie`, las 6 filas de `t`, suma 1 por modo).
-- Orden: de la más lenta a la más rápida por ángulo medio ascendente (λ real primero, que se rotula "tendencia"). Etiqueta `F<n> · período · serie dominante`; `n` es la posición en la lista ya filtrada, así que cambia con los filtros.
+- Numeración estable: `n` se asigna sobre la lista completa del umbral elegido, antes de los filtros, ordenada por persistencia descendente, luego |λ| medio descendente y, de desempate, ángulo medio ascendente. Los filtros se aplican después sin renumerar: la misma familia conserva su `F<n>` al mover persistencia y |λ| medio (solo cambia con el umbral, porque cambian las cadenas).
+- Orden de presentación: de la más lenta a la más rápida por ángulo medio ascendente (λ real primero, que se rotula "tendencia"), con el `n` ya asignado. Etiqueta `F<n> · período · serie dominante`.
 - Forma: `Re(Φ·e^{-i·arg Φ[j*]})` con `j* = argmax|Φ|`, reshape `(h, 6)` (fila = retardo, bloque de `t` primero), 6 curvas de 0 a `h-1` h atrás, divididas por el máximo absoluto común (escala relativa entre series). Vista de una ventana a elegir entre las de la familia (defecto, la última).
 - Filtros de la página: umbral {0,8; 0,9; 0,95}, persistencia {10; 20; 30; 37} y |λ| medio ≥ valor (defecto 0,85); la campaña va en la barra lateral. `operadores.npz` no distingue familia de modelo ni semilla: la página los ignora.
-- Solo lectura; sin dependencia nueva (scipy ya está en la imagen, 1.18.1, transitivo de lightgbm; si se quita lightgbm habría que declararlo).
+- Solo lectura. scipy (`linear_sum_assignment`) ya está en la imagen (1.18.1, transitivo de lightgbm) y se declara en el extra `dashboard` de `pyproject.toml`, así no depende de lightgbm; no instala nada nuevo.
 
 ## Risks / Trade-offs
 
