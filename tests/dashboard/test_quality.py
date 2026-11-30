@@ -1,6 +1,7 @@
 """Tests de `dashboard/calc/quality.py` (design 6)."""
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from sinca.dashboard.calc.quality import (
@@ -68,6 +69,52 @@ def test_huecos_del_target():
     assert gap["inicio"] == pd.Timestamp("2025-01-10 10:00", tz=TZ)
     assert gap["fin"] == pd.Timestamp("2025-01-10 14:00", tz=TZ)
     assert gap["horas"] == 5
+
+
+def test_monthly_completeness_por_defecto_no_cambia():
+    df = _sinca("2025-01-01 00:00", "2025-02-28 23:00", missing=_horas("2025-02-05 00:00", 48))
+
+    mensual = monthly_completeness(df)
+
+    assert len(mensual) == 4
+    assert mensual["horas_esperadas"].sum() == 2 * (744 + 672)
+
+
+def test_monthly_completeness_pollutants_lee_otras_columnas():
+    index = pd.date_range(
+        pd.Timestamp("2025-01-01 00:00", tz=TZ),
+        pd.Timestamp("2025-01-01 23:00", tz=TZ),
+        freq="h",
+    )
+    df = pd.DataFrame(
+        {"estacion": "Nielol", "timestamp": index, "pm25": 1.0, "pm10": 2.0, "temp": 3.0}
+    )
+
+    mensual = monthly_completeness(df, pollutants=["temp"])
+
+    assert list(mensual["serie"]) == ["Nielol|temp"]
+
+
+def test_monthly_completeness_span_serie_vacia_y_mes_sin_datos():
+    index = pd.date_range(
+        pd.Timestamp("2025-01-01 00:00", tz=TZ),
+        pd.Timestamp("2025-03-31 23:00", tz=TZ),
+        freq="h",
+    )
+    enero = index[index < pd.Timestamp("2025-02-01", tz=TZ)]
+    a = pd.DataFrame({"estacion": "A", "timestamp": index, "pm25": 1.0})
+    b = pd.DataFrame({"estacion": "B", "timestamp": enero, "pm25": 1.0})
+    c = pd.DataFrame({"estacion": "C", "timestamp": index, "pm25": np.nan})
+    df = pd.concat([a, b, c], ignore_index=True)
+
+    mensual = monthly_completeness(df, span=(index.min(), index.max()))
+    tabla = mensual.set_index(["serie", "mes"])
+
+    assert (tabla.loc["C|pm25", "completitud"] == 0).all()
+    febrero = pd.Period("2025-02", freq="M")
+    assert tabla.loc[("B|pm25", febrero), "completitud"] == 0
+    assert tabla.loc[("B|pm25", febrero), "horas_esperadas"] == 672
+    assert tabla.loc[("B|pm25", pd.Period("2025-01", freq="M")), "completitud"] == 1.0
 
 
 def test_cuarentenas_por_motivo_y_estacion():

@@ -52,6 +52,12 @@ def _hourly(values: pd.Series) -> tuple[pd.DatetimeIndex, int]:
     return grid, len(grid)
 
 
+def _month_hours(index: pd.DatetimeIndex) -> pd.Series:
+    """Horas por mes local (a partir de un índice horario con o sin zona)."""
+    local = index.tz_localize(None) if index.tz is not None else index
+    return pd.Series(1, index=local.to_period("M")).groupby(level=0).sum()
+
+
 def series_summary(
     sinca: pd.DataFrame,
     quarantine: pd.DataFrame | None = None,
@@ -85,25 +91,34 @@ def series_summary(
     return pd.DataFrame(rows, columns=SUMMARY_COLUMNS)
 
 
-def monthly_completeness(sinca: pd.DataFrame) -> pd.DataFrame:
-    """Completitud de cada serie en cada mes (local), dentro de su tramo."""
-    long = _long(sinca)
+def monthly_completeness(
+    sinca: pd.DataFrame,
+    pollutants=None,
+    span: tuple[pd.Timestamp, pd.Timestamp] | None = None,
+) -> pd.DataFrame:
+    """Completitud de cada serie en cada mes (local).
+
+    Sin `span`, cada serie se mide dentro de su tramo (primer a último dato).
+    Con `span`, la grilla es la del rango y una serie sin datos sale con 0 %.
+    """
+    long = _long(sinca, pollutants)
+    esperadas_rango = None
+    if span is not None:
+        ini, fin = pd.Timestamp(span[0]), pd.Timestamp(span[1])
+        esperadas_rango = _month_hours(pd.date_range(ini, fin, freq="h"))
     rows: list[dict] = []
     for serie, group in long.groupby("serie", sort=True):
         values = group.set_index("timestamp")["valor"].dropna().sort_index()
-        if values.empty:
-            continue
-        grid, _ = _hourly(values)
-        esperadas = (
-            pd.Series(1, index=grid.tz_localize(None).to_period("M"))
-            .groupby(level=0)
-            .sum()
-        )
-        con_dato = (
-            pd.Series(1, index=values.index.tz_localize(None).to_period("M"))
-            .groupby(level=0)
-            .sum()
-        )
+        if span is None:
+            if values.empty:
+                continue
+            grid, _ = _hourly(values)
+            esperadas = _month_hours(grid)
+        else:
+            esperadas = esperadas_rango
+            if not values.empty:
+                values = values[(values.index >= ini) & (values.index <= fin)]
+        con_dato = _month_hours(values.index) if not values.empty else pd.Series(dtype=int)
         for mes, esperadas_mes in esperadas.items():
             dato = int(con_dato.get(mes, 0))
             rows.append(
