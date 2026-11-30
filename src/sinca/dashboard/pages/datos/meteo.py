@@ -100,18 +100,30 @@ def _tramo() -> str:
 
 
 def _estado(zona) -> None:
+    con_mp_previo = bool(st.session_state.get("meteo_mp", False))
+    h_previo = int(st.session_state.get("meteo_h", 96))
+    sufijo = (
+        f" — meteo + MP (h = {h_previo})" if con_mp_previo else " — solo meteo"
+    )
+    st.subheader("Estado completo (24 retardos)" + sufijo)
     if zona.meteo is None or zona.meteo.empty:
         st.info("La regla B no deja series de meteo para el estado.")
         return
     disponibles = list(zona.meteo.columns)
     series = _selector(disponibles)
     tramo = _tramo()
+
+    con_mp = st.checkbox("Con MP (h)", key="meteo_mp")
+    mp = None
+    if con_mp:
+        h = int(st.selectbox("h (MP)", (48, 72, 96), index=2, key="meteo_h"))
+        mp = (zona.values, zona.observado, h)
+
     if not series:
         st.info("Elige al menos una serie para el estado completo.")
         return
 
-    st.caption("Solo meteo.")
-    tabla = meteo.por_ventana(zona.meteo, series, tramo=tramo)
+    tabla = meteo.por_ventana(zona.meteo, series, tramo=tramo, mp=mp)
     datos = tabla.assign(pct=tabla["pct"] * 100)
     fig = px.bar(
         datos,
@@ -129,7 +141,7 @@ def _estado(zona) -> None:
     fig.update_layout(height=320, margin=dict(l=0, r=0, t=10, b=0))
     st.plotly_chart(fig, use_container_width=True)
 
-    matriz = meteo.por_serie_ventana(zona.meteo, series, tramo=tramo) * 100
+    matriz = meteo.por_serie_ventana(zona.meteo, series, tramo=tramo, mp=mp) * 100
     fig2 = px.imshow(
         matriz.round(1),
         aspect="auto",
@@ -165,5 +177,4 @@ def render() -> None:
     st.subheader("Huecos de más de 4 h")
     _huecos(sinca, span)
 
-    st.subheader("Estado completo (24 retardos)")
     _estado(load_meteo_zona())
