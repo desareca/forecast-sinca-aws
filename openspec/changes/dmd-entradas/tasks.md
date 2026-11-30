@@ -23,9 +23,9 @@ Tag al cerrar: `011-dmd-entradas`. En el host no hay `make`: usar `docker compos
 - [x] 2.1 Crear `train/dmdc.py` (design 1, 2 y 4): estado aumentado `[MP 6×h ; meteo 9×24]` por posición (el bloque de MP primero, instante `t` primero), pares `(x_t, c_t, x_{t+1})` del `train` con ambos estados finitos y `t+1` dentro del `train`, y `w` solo con las 6 series de MP (D29). Tests: dimensión `6h + 216`; el bloque de MP es el de `dmd.delay_states`; ningún par usa filas de `valid`; el par con MP2.5 de 80 µg/m³ pesa 31 aunque la meteo tome valores altos.
 - [x] 2.2 `dmdc.py` (design 4): una SVD de `X1` por (ventana, `h`) y, por `r` y ε, el ridge conjunto `[Ã B̃]` con `λ = ε·σ₁²` (resolver con la matriz normal de `[X̃1 | C]`; `r` con tope en la dimensión del estado). Tests: sistema sintético con `A` y `B` conocidas (`r` igual al rango, ε casi nulo) recupera su dinámica; sin calendario `Ã` es igual a `dmd.operator` con el mismo ε (`ridge-1e-4`); con `w = 1` el ajuste ponderado es igual al sin pesos.
 - [x] 2.3 `dmdc.py` (design 5): `P` y las 24 matrices `Q_j` por configuración y ventana, y `predict` con la regla estricta de D28 (fila `t` observada en las 6 series de MP; meteo interpolada permitida; hueco > 4 h sin predicción). Tests: equivale a iterar `x̃_{k+1} = Ã x̃_k + B̃ c_k` 24 pasos y promediar; con `B̃ = 0` da la predicción de `dmd.predict`; un hueco de meteo de 5 h deja la fila sin predicción; la fila `t` interpolada de MP no predice.
-- [ ] 2.4 Correr `make test`.
+- [x] 2.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 completo (`dmdc.py`: estados aumentados, pares con `c`, ridge conjunto `[Ã B̃]`, `P` y 24 `Q_j`, rollout con la regla estricta de MP). `make test`: 549 passed. Sin desvíos ni `[OPERADOR]`. Sigue: Tramo 3 — búsqueda, modelo y salidas.
 
 ## Tramo 3 — Búsqueda, modelo y salidas
 
