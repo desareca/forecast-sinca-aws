@@ -5,17 +5,34 @@ Solo grafica: los cálculos están en `dashboard/calc/familias.py`.
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
+import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
 from ... import filters, models
 from ...calc import familias as calc
+from ....train import config
 
 TITLE = "Familias"
 RANGO = "completo"
 
 UMBRALES = (0.8, 0.9, 0.95)
 PERSISTENCIAS = (10, 20, 30, 37)
+COLORES = dict(zip(config.ALL_SERIES, px.colors.qualitative.Plotly))
+CLAVE_DETALLE = "familias_detalle"
+
+
+def _etiqueta_serie(slug: str) -> str:
+    """Nombre legible de una serie: `MP2.5 · Padre Las Casas II`."""
+    estacion, contaminante = config.SERIES.get(slug, (slug, ""))
+    return f"{filters.POLLUTANT_LABELS.get(contaminante, contaminante)} · {estacion}"
+
+
+def _valida(clave: str, opciones: list) -> None:
+    """Borra el estado de un filtro si su valor ya no está en las opciones."""
+    if st.session_state.get(clave) not in opciones:
+        st.session_state.pop(clave, None)
 
 
 def _filtros() -> tuple[float, int, float]:
@@ -83,6 +100,94 @@ def _mapa(cadenas: list[calc.Cadena], nombres: list[str]) -> None:
     st.plotly_chart(fig, use_container_width=True)
 
 
+def _selector(cadenas: list[calc.Cadena]) -> calc.Cadena:
+    etiquetas = [cadena.etiqueta for cadena in cadenas]
+    _valida(CLAVE_DETALLE, etiquetas)
+    etiqueta = st.selectbox("Familia", etiquetas, key=CLAVE_DETALLE)
+    return cadenas[etiquetas.index(etiqueta)]
+
+
+def _linea(tabla: pd.DataFrame, columna: str, eje: str) -> go.Figure:
+    x = list(range(len(tabla)))
+    valores = pd.to_numeric(tabla[columna], errors="coerce").to_numpy(dtype=float)
+    if columna == "periodo":
+        valores = np.where(np.isfinite(valores), valores, np.nan)
+    fig = go.Figure(
+        go.Scatter(
+            x=x,
+            y=valores,
+            mode="lines+markers",
+            customdata=list(tabla["ventana"]),
+            hovertemplate="%{customdata}<br>%{y:.2f}<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        height=320,
+        margin=dict(l=0, r=0, t=10, b=0),
+        xaxis=dict(
+            title="Ventana",
+            tickmode="array",
+            tickvals=x[::3],
+            ticktext=[str(nombre) for nombre in tabla["ventana"]][::3],
+            tickangle=-45,
+        ),
+        yaxis_title=eje,
+    )
+    return fig
+
+
+def _pesos(detalle: pd.DataFrame) -> go.Figure:
+    nombres = list(dict.fromkeys(detalle["ventana"]))
+    fig = go.Figure()
+    for serie in config.ALL_SERIES:
+        de_serie = detalle[detalle["serie"] == serie].set_index("ventana")
+        fig.add_bar(
+            x=nombres,
+            y=[
+                float(de_serie["peso"].get(nombre, 0.0)) * 100.0
+                for nombre in nombres
+            ],
+            name=_etiqueta_serie(serie),
+            marker_color=COLORES.get(serie),
+            customdata=nombres,
+            hovertemplate=(
+                "%{customdata}<br>%{y:.1f} %<extra>"
+                + _etiqueta_serie(serie)
+                + "</extra>"
+            ),
+        )
+    fig.update_layout(
+        barmode="stack",
+        height=360,
+        margin=dict(l=0, r=0, t=10, b=0),
+        xaxis=dict(title="Ventana", tickangle=-45),
+        yaxis_title="% del modo",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02),
+    )
+    return fig
+
+
+def _detalle(cadena: calc.Cadena) -> None:
+    detalle = calc.detalle(cadena)
+    tabla = detalle.drop_duplicates("ventana")[["ventana", "k", "modulo", "periodo"]]
+    col1, col2 = st.columns(2)
+    with col1:
+        st.plotly_chart(
+            _linea(tabla, "modulo", "|λ| de la familia"),
+            use_container_width=True,
+        )
+    with col2:
+        st.plotly_chart(
+            _linea(tabla, "periodo", "Período (h)"),
+            use_container_width=True,
+        )
+    st.plotly_chart(_pesos(detalle), use_container_width=True)
+    st.caption(
+        "Peso de cada serie en el modo de la familia por ventana (|Φ|² de las 6 "
+        "filas de `t`). Cada ventana suma 100 %."
+    )
+
+
 def render() -> None:
     st.title(TITLE)
     st.caption(
@@ -122,3 +227,7 @@ def render() -> None:
         "la más rápida. Color: |λ|; vacío si la familia no está en esa ventana."
     )
     _mapa(cadenas, nombres)
+
+    st.subheader("Detalle")
+    cadena = _selector(cadenas)
+    _detalle(cadena)
