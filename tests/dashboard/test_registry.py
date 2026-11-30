@@ -28,6 +28,7 @@ def test_modelos_y_dmd_estan():
         "dmd_resumen",
         "dmd_espectro",
         "dmd_estabilidad",
+        "dmd_familias",
         "dmd_energia",
     } <= ids
     modelos = next(section for section in sections() if section.title == "Modelos")
@@ -43,6 +44,7 @@ def test_modelos_y_dmd_estan():
         "Resumen",
         "Espectro",
         "Estabilidad",
+        "Familias",
         "Energía y método",
     ]
 

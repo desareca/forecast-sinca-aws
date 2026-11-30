@@ -162,11 +162,15 @@ def _opcionvalida(clave: str, opciones: list) -> None:
         st.session_state.pop(clave, None)
 
 
-def dmd_sidebar(con_ventana: bool = False) -> DmdSeleccion | None:
+def dmd_sidebar(
+    con_ventana: bool = False, con_modo: bool = True
+) -> DmdSeleccion | None:
     """Selector de DMD: una campaña, banda, modo y (opcional) ventana.
 
     Familia y semilla solo se ofrecen si `modos.parquet` trae más de un valor.
-    Sin campañas aptas devuelve `None` y muestra un aviso.
+    Sin campañas aptas devuelve `None` y muestra un aviso. `con_modo=False`
+    deja solo la campaña (página Familias) y devuelve la banda y el modo por
+    defecto, que esa página no usa.
     """
     aptas = [item.nombre for item in calc_campaigns.listar_dmd(data_dir()).campanas]
     with st.sidebar:
@@ -179,6 +183,8 @@ def dmd_sidebar(con_ventana: bool = False) -> DmdSeleccion | None:
         _opcionvalida("dmd_campana", aptas)
         campana = st.selectbox("Campaña", aptas, key="dmd_campana")
         frame = models.load_modos(campana)
+        if not con_modo:
+            return DmdSeleccion(campana, BANDAS_DMD[0], 1)
 
         familias = sorted(str(value) for value in pd.unique(frame["familia"]))
         if len(familias) > 1:

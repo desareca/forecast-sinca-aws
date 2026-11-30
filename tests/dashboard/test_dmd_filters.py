@@ -135,6 +135,41 @@ def test_sin_campanas_dmd_muestra_aviso(monkeypatch, tmp_path):
     assert any(AVISO in item.value for item in at.info)
 
 
+def test_familias_solo_campana_en_la_barra(monkeypatch):
+    monkeypatch.setenv("DASH_PAGE", "dmd_familias")
+
+    at = _run()
+
+    assert not at.exception
+    claves = {item.key for item in at.selectbox}
+    assert "dmd_campana" in claves
+    assert {
+        "dmd_banda",
+        "dmd_modo",
+        "dmd_familia",
+        "dmd_semilla",
+    }.isdisjoint(claves)
+
+
+def test_familias_filtros_y_vistas(datos_sinteticos, monkeypatch):
+    monkeypatch.setenv("DASH_PAGE", "dmd_familias")
+
+    at = _run()
+
+    assert not at.exception
+    assert at.radio(key="familias_umbral").value == 0.9
+    assert at.selectbox(key="familias_persistencia").value == 30
+    assert at.slider(key="familias_modulo").value == pytest.approx(0.85)
+    assert any("Sin familias tras los filtros" in item.value for item in at.info)
+
+    # El fixture trae 4 ventanas: ningún umbral de persistencia (10 a 37) deja
+    # familias visibles, así que el aviso se mantiene.
+    at.selectbox(key="familias_persistencia").set_value(10).run()
+
+    assert not at.exception
+    assert any("Sin familias tras los filtros" in item.value for item in at.info)
+
+
 def test_resumen_compara_campanas(datos_sinteticos, monkeypatch):
     monkeypatch.setenv("DASH_PAGE", "dmd_resumen")
 

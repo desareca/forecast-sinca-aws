@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from .pages.datos import calidad, episodios, relaciones, series
-from .pages.dmd import energia, espectro, estabilidad
+from .pages.dmd import energia, espectro, estabilidad, familias
 from .pages.dmd import resumen as dmd_resumen
 from .pages.modelos import diagnostico, episodios as modelos_episodios
 from .pages.modelos import resumen, test, ventanas
@@ -73,6 +73,7 @@ def sections() -> tuple[Section, ...]:
                     estabilidad.RANGO,
                     estabilidad.render,
                 ),
+                Page("dmd_familias", familias.TITLE, familias.RANGO, familias.render),
                 Page("dmd_energia", energia.TITLE, energia.RANGO, energia.render),
             ),
         ),
