@@ -68,6 +68,33 @@ Estabilidad SHALL graficar, por ventana, |λ| y el período del modo elegido de 
 - **WHEN** se calcula la banda
 - **THEN** p5 y p95 salen de las réplicas que tienen ese modo y el n es su cantidad
 
+### Requirement: Familias de modos
+La página Familias SHALL seguir cada modo entre ventanas por su forma Φ = U_r·W de `eig(K)` (`operadores.npz`, alineada con `ordered_indices`, solo Im ≥ 0, cada columna a norma 1), sin usar el orden por |λ|. Entre ventanas consecutivas (2023-01 … 2025-12, `test`) SHALL calcular la similitud `|⟨Φa,Φb⟩|` de todos contra todos y emparejar 1 a 1 maximizando la similitud (`linear_sum_assignment`); un par con similitud ≥ umbral SHALL continuar la familia y uno bajo el umbral SHALL empezar otra. La persistencia de una familia SHALL ser su nº de ventanas. Filtros: campaña (barra lateral), umbral 0,8 / 0,9 / 0,95 (defecto 0,9), persistencia mínima 10 / 20 / 30 / 37 (defecto 30) y |λ| medio ≥ 0,85 (defecto). Mapa: familias en filas, de la más lenta a la más rápida, ventanas en columnas, color |λ| y vacío si no existe, con el período en el hover. Detalle: selector de familia con etiqueta `F<n> · período · serie dominante`; |λ| y período por ventana; peso por serie (|Φ|² de las 6 filas de `t`); y forma (parte real de Φ con la fase alineada a su mayor componente, reshape (72, 6) con el bloque de `t` primero, 6 curvas de 0 a 71 h atrás, escala relativa). Solo lectura, con caché; sin dependencia nueva.
+
+#### Scenario: Modo que se mantiene
+- **GIVEN** un modo con la misma forma en todas las ventanas
+- **WHEN** se arman las familias con cualquier umbral
+- **THEN** es una sola familia con persistencia igual al nº de ventanas
+
+#### Scenario: Modo que cambia de forma
+- **GIVEN** un modo cuya forma cambia en una ventana con similitud 0,85 respecto de la anterior
+- **WHEN** el umbral es 0,8 y luego 0,9
+- **THEN** con 0,8 sigue la misma familia y con 0,9 la familia se corta y empieza otra
+
+#### Scenario: Emparejamiento 1 a 1
+- **GIVEN** dos ventanas consecutivas
+- **WHEN** se emparejan sus modos
+- **THEN** cada modo de una ventana tiene a lo más un par en la otra
+
+#### Scenario: Fase de la forma
+- **GIVEN** un modo y el mismo modo multiplicado por `e^{iθ}`
+- **WHEN** se calcula la forma
+- **THEN** las 6 curvas son iguales
+
+#### Scenario: Sin familias tras los filtros
+- **WHEN** ninguna familia cumple persistencia y |λ| medio
+- **THEN** la página muestra un aviso, sin error
+
 ### Requirement: Energía y método
 Energía y método SHALL mostrar, por ventana, la energía GEC y la del resto del modo elegido, el número de condición de la matriz de modos y el reparto de energía por banda (%). La condición SHALL calcularse en local con `eig(K)` de cada ventana (`operadores.npz`), alineada con `modos.parquet` mediante `sinca.train.modos.ordered_indices`. NO SHALL haber bootstrap de energía ni de importancia.
 

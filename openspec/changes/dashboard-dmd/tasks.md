@@ -1,4 +1,4 @@
-Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (tramo 7). Reglas en `AGENTS.md` ("Changes exploratorios"). Tag al cerrar: `010-dashboard-dmd`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test`. Solo lectura de `data/training/` y `data/validated/`; todo es local. Decisiones D33–D36 en `decisions.md`; detalle en `design.md`.
+Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta, Tramo 7 (verificación inicial, hecho), Tramos 8-9 (página nueva "Familias", D37) y cierre (Tramo 10). Reglas en `AGENTS.md` ("Changes exploratorios"). Tag al cerrar: `010-dashboard-dmd`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test`. Solo lectura de `data/training/` y `data/validated/`; todo es local. Decisiones D33–D36 en `decisions.md`; detalle en `design.md`.
 
 ## Tramo 1 — Cálculo de modos y tests
 
@@ -63,7 +63,7 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
 - [x] I1 [espectro] Forma de los modos por serie: mostrar el peso por serie del modo elegido (`peso_<slug>` de `modos.parquet`, ya calculado; no se recalcula Φ). (`38126d2`)
 - [x] I2 [estabilidad] Panel 3: similitud de forma del modo elegido con la ventana anterior (test vs 2025-12). Φ = U_r·W de eig(K) en operadores.npz, alineado con ordered_indices, Im ≥ 0. Similitud = |vdot(Φa,Φb)|/(‖Φa‖·‖Φb‖), eje 0–1. Calc en dashboard/calc con test. (`77631d4`)
 
-## Tramo 7 — Cierre
+## Tramo 7 — Verificación inicial (hecho)
 
 - [x] 7.1 Correr las 4 páginas y la pestaña DMD con las 2 campañas DMD reales (`dmd-sin-pesos-20261129-0125` y `dmd-con-pesos-20261129-0127`, runner del smoke con `SINCA_DATA_DIR=data`) y anotar tiempos y errores.
 - [x] 7.2 [OPERADOR] Levantar el dashboard, recorrer la sección DMD y la pestaña DMD de Diagnóstico y agregar a `## Iteraciones` los ítems que quiera:
@@ -71,9 +71,42 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta y cierre (t
   docker compose up dashboard   # http://localhost:8501
   ```
 - [x] 7.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) las 4 páginas y la pestaña DMD cargan las 2 campañas sin error; (2) Σ SHAP + media = `y_pred` del test (con datos reales); (3) `make test` en verde.
-- [ ] 7.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva los `HALLAZGO:` nuevos a `decisions.md`, actualiza `README.md` y el spec, y el implementador corre `/opsx-archive` y crea el tag `010-dashboard-dmd`.
+- [x] 7.4 (movido al 10.4 por la página Familias) Confirmar el cierre.
 
-> Traspaso: tramo 7 hecho salvo 7.4 [OPERADOR]. Criterio de cierre: (1) las 4 páginas y la pestaña DMD cargan las 2 campañas sin error (Resumen 12,5/4,7 s, Espectro 0,4 s, Estabilidad 1,6 s, Energía 1,2–1,6 s, Diagnóstico DMD 27 s frío; solo avisos de `use_container_width`); (2) Σ SHAP + media = `y_pred` del test con las 2 campañas reales (test sin saltos); (3) `pytest -q`: 504 passed. Iteraciones I1 e I2 hechas (`38126d2`, `77631d4`): peso por serie del modo en Espectro y panel de similitud de forma con la ventana anterior en Estabilidad (test vs 2025-12 ≈ 1,00 en las 2 campañas). Falta que el operador confirme el cierre (7.4).
+> Traspaso: tramo 7 hecho; 7.4 pasa al 10.4 porque el operador sumó la página Familias (Tramos 8-9). Criterio de cierre: (1) las 4 páginas y la pestaña DMD cargan las 2 campañas sin error (Resumen 12,5/4,7 s, Espectro 0,4 s, Estabilidad 1,6 s, Energía 1,2–1,6 s, Diagnóstico DMD 27 s frío; solo avisos de `use_container_width`); (2) Σ SHAP + media = `y_pred` del test con las 2 campañas reales (test sin saltos); (3) `pytest -q`: 504 passed. Iteraciones I1 e I2 hechas (`38126d2`, `77631d4`): peso por serie del modo en Espectro y panel de similitud de forma con la ventana anterior en Estabilidad (test vs 2025-12 ≈ 1,00 en las 2 campañas). Falta que el operador confirme el cierre (ahora 10.4).
+
+## Tramo 8 — Familias: cálculo y test
+
+> Nota: "familia" ya existe en `modos.parquet` (familia de modelo, `dmd`). Aquí es otra cosa (cadena de modos entre ventanas): en código usar `cadena`/`Cadena`, y en pantalla "familia de modos". Detalle del método en `design.md` (10) y D37.
+
+- [ ] 8.1 Crear `dashboard/calc/familias.py`: Φ por ventana con `modes.formas_complejas`, solo los modos con Im ≥ 0 y cada columna normalizada a norma 1. Para cada par de ventanas consecutivas (las 37, `test` al final): similitud `|Φaᴴ·Φb|` de todos contra todos y emparejamiento 1 a 1 con `scipy.optimize.linear_sum_assignment` (maximiza; rectangular si los conteos difieren). Resultado independiente del umbral: pares `(ventana, i, j, similitud)`. scipy 1.18.1 ya está en la imagen (viene con lightgbm): **no se declara en `pyproject.toml`**.
+- [ ] 8.2 En `familias.py`: armar las cadenas dado un umbral (par con similitud ≥ umbral continúa la familia; si no, el modo empieza otra). Por familia: miembros por ventana (`k`, |λ|, período), persistencia (nº de ventanas), |λ| medio, ángulo medio y serie dominante (mayor peso medio, `train.modos.pesos_serie` sobre las 6 filas del instante `t`). Filtros: persistencia mínima y |λ| medio mínimo. Orden de la más lenta a la más rápida (ángulo medio ascendente; λ real primero). Etiqueta `F<n> · período · serie dominante` (n = posición en ese orden; λ real: "tendencia" en vez de período).
+- [ ] 8.3 En `familias.py`: salidas para las vistas. Mapa (familias × ventanas con |λ|, NaN si no existe y período para el hover); detalle (|λ|, período y peso por serie por ventana); forma (parte real de Φ con la fase alineada a su mayor componente, `Re(Φ·e^{-i·arg Φ[argmax|Φ|]})`, reshape `(filas/6, 6)` con el bloque de `t` primero, escala relativa dividiendo por el máximo absoluto común).
+- [ ] 8.4 Caché en `dashboard/models.py` (`st.cache_data`; clave: campaña y `mtime` de `operadores.npz`): Φ y emparejamientos. Umbral y filtros se aplican después, sin recalcular. Medir el tiempo en frío con `data/` real y anotarlo en el traspaso.
+- [ ] 8.5 Tests con fixture sintético armado en el propio test (K y U chicos a mano, no el de `conftest`): un modo que se mantiene en todas las ventanas y otro que cambia de forma en una ventana con similitud ≈ 0,85 (con umbral 0,8 sigue; con 0,9 y 0,95 se corta y nace otra familia). Además: el emparejamiento es 1 a 1; persistencia y |λ| medio filtran; orden lento → rápido; la forma no cambia al multiplicar Φ por `e^{iθ}`; el reshape pone el bloque de `t` primero. `make test` en verde.
+
+> Traspaso:
+
+## Tramo 9 — Familias: página
+
+- [ ] 9.1 Crear `pages/dmd/familias.py` (`TITLE = "Familias"`, `RANGO = "completo"`) y registrarla como 5ª de la sección DMD, entre Estabilidad y Energía y método; actualizar el test del registro y el smoke. Barra lateral: solo la campaña (`dmd_sidebar` sin banda ni modo: agregar un parámetro, sin duplicar el selector). Filtros en la página, con claves fijas: umbral (0,8 / 0,9 / 0,95; defecto 0,9), persistencia mínima (10 / 20 / 30 / 37; defecto 30) y |λ| medio mínimo (slider 0,50–1,00, paso 0,01, defecto 0,85). Sin familias tras los filtros: `st.info`.
+- [ ] 9.2 Vista Mapa: heatmap con familias en filas (de la más lenta a la más rápida, con su etiqueta), ventanas en columnas, color = |λ| y vacío si no existe; hover con el período.
+- [ ] 9.3 Vista Detalle: selector de familia (etiqueta `F<n> · período · serie dominante`); |λ| y período por ventana; peso por serie por ventana (barras apiladas, colores como en Datos → Series).
+- [ ] 9.4 En Detalle: Forma. Selector de ventana entre las de la familia (defecto: la última) y 6 curvas de 0 a 71 h atrás (el eje usa `filas/6` horas), escala relativa. Smoke de la página con el fixture y con `data/training/` real (se salta si no existe). `make test` en verde.
+
+> Traspaso:
+
+## Tramo 10 — Cierre
+
+- [ ] 10.1 Con las 2 campañas DMD reales: cargar las 5 páginas y la pestaña DMD sin error; anotar tiempos. Contrastar los recuentos del hallazgo de D37: sin pesos, familias presentes en las 37 ventanas con umbral 0,8 / 0,9 / 0,95 → 14 / 9 / 5 (|λ| medio ≥ 0,85); con pesos y 0,9 → 3. Si no calzan, anotar las cifras obtenidas y la configuración usada como `HALLAZGO:`, sin cambiar el criterio ni el método.
+- [ ] 10.2 [OPERADOR] Levantar el dashboard, recorrer Familias (Mapa y Detalle) y agregar a `## Iteraciones` los ítems que quiera:
+  ```powershell
+  docker compose up dashboard   # http://localhost:8501
+  ```
+- [ ] 10.3 Verificar el criterio de cierre y dejarlo escrito en el traspaso: (1) las 5 páginas y la pestaña DMD cargan las 2 campañas sin error; (2) Σ SHAP + media = `y_pred` del test (con datos reales); (3) `make test` en verde.
+- [ ] 10.4 [OPERADOR] Confirmar el cierre. Después, el arquitecto lleva los `HALLAZGO:` nuevos a `decisions.md`, actualiza `README.md` y el spec, y el implementador corre `/opsx-archive` y crea el tag `010-dashboard-dmd`.
+
+> Traspaso:
 
 ## Notas de implementación
 
