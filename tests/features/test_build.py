@@ -6,10 +6,13 @@ import pandas as pd
 import pytest
 
 from sinca.features.build import (
+    CALENDARIO_COLS,
     FEATURE_COLUMNS,
     TARGET_COLUMN,
     _station_base,
     build_features,
+    calendar_features,
+    holiday_dates,
 )
 
 TZ = "America/Santiago"
@@ -74,6 +77,42 @@ def test_variable_meteo_ausente_en_nan():
     assert set(FEATURE_COLUMNS) - {"lag_1h", "lag_24h", "lag_48h", "lag_72h", "lag_168h"} <= set(base.columns)
     assert base["met_glob_lag24"].isna().all()
     assert base["met_temp_lag24"].notna().any()
+
+
+# --- Calendario factorizado (DMDc, design 3) ---------------------------------
+def test_calendario_valores_conocidos():
+    index = pd.DatetimeIndex(
+        [
+            pd.Timestamp("2025-05-21 06:00", tz="UTC"),
+            pd.Timestamp("2025-08-10 12:00", tz="UTC"),
+            pd.Timestamp("2025-03-31 12:00", tz="UTC"),
+        ]
+    )
+    cal = calendar_features(index, {pd.Timestamp("2025-05-21").date()})
+
+    assert list(cal.columns) == list(CALENDARIO_COLS)
+    # 06:00 UTC: la armonica diaria vale sin=1, cos=0.
+    assert cal["fourier_daily_sin"].iloc[0] == pytest.approx(1.0)
+    assert cal["fourier_daily_cos"].iloc[0] == pytest.approx(0.0, abs=1e-9)
+    # 12:00 UTC: sin=0, cos=-1.
+    assert cal["fourier_daily_sin"].iloc[1] == pytest.approx(0.0, abs=1e-9)
+    assert cal["fourier_daily_cos"].iloc[1] == pytest.approx(-1.0)
+    assert cal["is_holiday"].tolist() == [1, 0, 0]
+    assert cal["gec_window"].tolist() == [1, 1, 0]
+    # 2025-05-21 es miercoles (dayofweek 2).
+    assert cal["dow_sin"].iloc[0] == pytest.approx(np.sin(2 * np.pi * 2 / 7))
+    assert cal["dow_cos"].iloc[0] == pytest.approx(np.cos(2 * np.pi * 2 / 7))
+
+
+def test_calendario_factorizado_igual_a_build_features(sinca, open_meteo, feriados):
+    out = build_features(sinca, open_meteo, feriados)
+    serie = out[out["serie"] == "Nielol|pm10"]
+    cal = calendar_features(pd.DatetimeIndex(serie["timestamp"]), holiday_dates(feriados))
+
+    for column in CALENDARIO_COLS:
+        assert np.allclose(
+            cal[column].to_numpy(dtype=float), serie[column].to_numpy(dtype=float)
+        )
 
 
 # --- Lags y target -----------------------------------------------------------

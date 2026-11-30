@@ -64,6 +64,17 @@ GEC_END = (9, 15)
 IDENTITY_COLUMNS: tuple[str, ...] = ("estacion", "pollutant", "timestamp")
 TARGET_COLUMN = "target"
 
+# Calendario compartido con DMDc: la hora (armonica diaria), el dia de la
+# semana, feriado y ventana GEC. Columnas conocidas a futuro.
+CALENDARIO_COLS: tuple[str, ...] = (
+    "fourier_daily_sin",
+    "fourier_daily_cos",
+    "dow_sin",
+    "dow_cos",
+    "is_holiday",
+    "gec_window",
+)
+
 FEATURE_COLUMNS: tuple[str, ...] = (
     tuple(f"lag_{h}h" for h in LAGS_HOURS)
     + tuple(f"met_{c}_lag24" for c in MET_COLUMNS)
@@ -86,6 +97,11 @@ def _holiday_dates(feriados: pd.DataFrame | None) -> set:
     return set(pd.to_datetime(feriados["fecha"]).dt.date)
 
 
+def holiday_dates(feriados: pd.DataFrame | None) -> set:
+    """Fechas de feriado (locales) de la tabla `feriados`."""
+    return _holiday_dates(feriados)
+
+
 def _blh_series(open_meteo: pd.DataFrame | None) -> pd.Series:
     if (
         open_meteo is None
@@ -106,6 +122,34 @@ def _to_hours(index: pd.DatetimeIndex) -> np.ndarray:
 
 
 # --- Construccion de features ------------------------------------------------
+
+
+def calendar_features(
+    index: pd.DatetimeIndex, holiday_dates: set
+) -> pd.DataFrame:
+    """Calendario analitico de un indice horario (design 3 del DMDc).
+
+    Devuelve `CALENDARIO_COLS` con los mismos valores que las features de
+    LightGBM. `fourier_daily` se mide en horas UTC (como la referencia); el
+    dia de semana, el feriado y GEC usan la fecha local del indice.
+    """
+    index = pd.DatetimeIndex(index)
+    cal = pd.DataFrame(index=index)
+
+    cal["is_holiday"] = pd.Index(index.date).isin(holiday_dates).astype(int)
+    month_day = index.month * 100 + index.day
+    gec_start = GEC_START[0] * 100 + GEC_START[1]
+    gec_end = GEC_END[0] * 100 + GEC_END[1]
+    cal["gec_window"] = ((month_day >= gec_start) & (month_day <= gec_end)).astype(int)
+
+    dow_angle = 2.0 * np.pi * index.dayofweek / 7.0
+    cal["dow_sin"] = np.sin(dow_angle)
+    cal["dow_cos"] = np.cos(dow_angle)
+
+    angle = 2.0 * np.pi * _to_hours(index) / FOURIER_PERIODS_HOURS["daily"]
+    cal["fourier_daily_sin"] = np.sin(angle)
+    cal["fourier_daily_cos"] = np.cos(angle)
+    return cal[list(CALENDARIO_COLS)]
 
 
 def _station_base(
@@ -145,21 +189,18 @@ def _station_base(
     base["blh"] = blh_regular
     base["blh_lag24"] = blh_regular.shift(BLH_LAG_HOURS)
 
-    ts = base.index
-    local_dates = pd.Index(ts.date)
-    base["is_holiday"] = local_dates.isin(holiday_dates).astype(int)
-
-    month_day = ts.month * 100 + ts.day
-    gec_start = GEC_START[0] * 100 + GEC_START[1]
-    gec_end = GEC_END[0] * 100 + GEC_END[1]
-    base["gec_window"] = ((month_day >= gec_start) & (month_day <= gec_end)).astype(int)
-
-    dow_angle = 2.0 * np.pi * ts.dayofweek / 7.0
-    base["dow_sin"] = np.sin(dow_angle)
-    base["dow_cos"] = np.cos(dow_angle)
+    cal = calendar_features(index, holiday_dates)
+    base["is_holiday"] = cal["is_holiday"]
+    base["gec_window"] = cal["gec_window"]
+    base["dow_sin"] = cal["dow_sin"]
+    base["dow_cos"] = cal["dow_cos"]
 
     hours = _to_hours(index)
     for name, period in FOURIER_PERIODS_HOURS.items():
+        if name == "daily":
+            base["fourier_daily_sin"] = cal["fourier_daily_sin"]
+            base["fourier_daily_cos"] = cal["fourier_daily_cos"]
+            continue
         angle = 2.0 * np.pi * hours / period
         base[f"fourier_{name}_sin"] = np.sin(angle)
         base[f"fourier_{name}_cos"] = np.cos(angle)
