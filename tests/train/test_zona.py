@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 from sinca.ingest.store import Store, write_open_meteo, write_sinca
-from sinca.train import config, dmd, modos, partition, runner
+from sinca.train import config, dmd, dmdc, modos, partition, runner, zona_frame
 
 TZ = "America/Santiago"
 CAMPANA = "dmd-20260101-0000"
@@ -71,13 +71,13 @@ def validated(tmp_path_factory) -> object:
     return root
 
 
-def _campaign(root) -> str:
+def _campaign(root, modelo: str = "dmd", params: dict | None = None) -> str:
     store = Store(str(root))
     store.write_parquet(runner.PARTITION_FILE, partition.partition_table())
     doc = {
         "campana": CAMPANA,
-        "modelo": "dmd",
-        "params": {"n_boot": 0},
+        "modelo": modelo,
+        "params": {"n_boot": 0} if params is None else params,
         "series": config.ZONA,
         "image_tag": "test",
     }
@@ -187,3 +187,113 @@ def test_zona_requiere_el_run_multiserie():
     assert config.ZONE_MODELS["dmd"] is dmd.model
     assert cfg["modelo"] == "dmd"
     assert "serie" not in cfg
+
+
+# --- `dmd_entradas`: meteo en el estado y calendario como control (3.3) ------
+SMALL_ENTRADAS = [
+    {"h": h, "r": r, "control": control}
+    for h in (3, 4)
+    for r in (2, 3, 4)
+    for control in dmdc.CONTROLS
+]
+
+
+def test_zona_dmd_entradas_con_meteo_y_calendario(validated, monkeypatch):
+    monkeypatch.setattr(dmdc, "CONFIGS", SMALL_ENTRADAS)
+    monkeypatch.setattr(dmdc, "METEO_DELAYS", 3)
+    out = validated / "out-entradas"
+    code = runner.main(
+        [
+            "--data", str(validated / "data"),
+            "--out", str(out),
+            "--campaign", _campaign(
+                validated,
+                "dmd_entradas",
+                {"entradas": ["meteo", "calendario"], "n_boot": 0},
+            ),
+            "--run", config.ZONA,
+        ]
+    )
+
+    assert code == 0
+    base = out / "training" / CAMPANA
+    elegida = None
+    for slug in config.ALL_SERIES:
+        folder = base / slug
+        assert (folder / runner.PARAMS_FILE).exists()
+        assert (folder / runner.METRICS_FILE).exists()
+        assert (folder / runner.PREDICTIONS_FILE).exists()
+        params = json.loads((folder / runner.PARAMS_FILE).read_text(encoding="utf-8"))
+        assert params["modelo"] == "dmd_entradas"
+        if elegida is None:
+            elegida = params["config"]
+        assert params["config"] == elegida
+
+    zona = base / config.ZONA
+    for nombre in (
+        runner.PARAMS_FILE,
+        "configs.json",
+        "modos.parquet",
+        "modos_temporada.parquet",
+        "operadores.npz",
+    ):
+        assert (zona / nombre).exists(), nombre
+
+    zona_params = json.loads(
+        (zona / runner.PARAMS_FILE).read_text(encoding="utf-8")
+    )
+    zona_configs = json.loads((zona / "configs.json").read_text(encoding="utf-8"))
+    assert zona_params["entradas"] == ["meteo", "calendario"]
+    assert zona_params["dim_estado"] == 6 * elegida["h"] + 12 * 3
+    assert len(zona_params["meteo"]) == 12
+    assert zona_params["control"] == [
+        "fourier_daily_sin",
+        "fourier_daily_cos",
+        "dow_sin",
+        "dow_cos",
+        "is_holiday",
+        "gec_window",
+    ]
+    assert len(zona_configs["configs"]) == len(SMALL_ENTRADAS)
+    assert sum(row["elegida"] for row in zona_configs["configs"]) == 1
+    assert zona_configs["elegida"] == elegida
+
+    modos_frame = pd.read_parquet(zona / "modos.parquet")
+    assert set(modos_frame["familia"]) == {"dmd"}
+    with np.load(zona / "operadores.npz") as operadores:
+        claves = set(operadores.files)
+    for nombre in [*partition.windows(), partition.TEST_WINDOW]:
+        for sufijo in ("K", "U", "media", "desv", "B", "cmedia", "cdesv"):
+            assert f"{nombre}_{sufijo}" in claves, (nombre, sufijo)
+
+
+def test_operadores_sin_calendario_no_traen_b():
+    n = 140
+    index = pd.date_range("2023-01-01", periods=n, freq="h", tz=TZ)
+    horas = np.arange(n, dtype=float)
+    raw = np.column_stack(
+        [10.0 + 3.0 * np.sin(2 * np.pi * horas / 24.0 + i) for i in range(6)]
+    )
+    media = raw[:121].mean(axis=0)
+    desv = raw[:121].std(axis=0)
+    ventana = zona_frame.Ventana(
+        nombre="2023-01",
+        index=index,
+        z=(raw - media) / desv,
+        raw=raw,
+        observado=np.ones((n, 6), dtype=bool),
+        target=raw,
+        media=media,
+        desv=desv,
+        umbrales=np.array([50.0, 150.0, 50.0, 150.0, 50.0, 150.0]),
+        tramos={"train": (0, 120), "valid": (121, n - 1)},
+    )
+    cfg = {"h": 6, "r": 2, "control": "ridge-1e-4"}
+    fits = dmdc.window_fits([ventana], cfg)
+
+    _, _, operadores = dmdc.modes_replica(
+        [ventana], fits, cfg, config.ALL_SERIES
+    )
+
+    sufijos = {clave.split("_", 1)[1] for clave in operadores}
+    assert sufijos == {"K", "U", "media", "desv"}

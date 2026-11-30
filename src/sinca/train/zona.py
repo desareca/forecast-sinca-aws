@@ -30,7 +30,9 @@ OPERADORES_FILE = "operadores.npz"
 def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
     """Corre el run `zona` y escribe las 6 carpetas y la de `zona`."""
     table, origen = runner.load_partition(location)
-    frame = zona_frame.load(Store(data_target))
+    frame = zona_frame.load(
+        Store(data_target), entradas=cfg["params"].get("entradas", ())
+    )
     predicciones, diagnostic = config.ZONE_MODELS[cfg["modelo"]](frame, cfg["params"])
 
     out = Store(out_target)
@@ -88,6 +90,7 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
         "n_boot": cfg["params"].get("n_boot", 0),
         "boot_seed": cfg["params"].get("boot_seed", 0),
         "creado": creado,
+        **diagnostic.get("extra", {}),
     }
     out.write_json(f"{prefix}/{config.ZONA}/{runner.PARAMS_FILE}", zona_params)
     out.write_json(
