@@ -62,6 +62,7 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta, Tramo 7 (v
 
 - [x] I1 [espectro] Forma de los modos por serie: mostrar el peso por serie del modo elegido (`peso_<slug>` de `modos.parquet`, ya calculado; no se recalcula Φ). (`38126d2`)
 - [x] I2 [estabilidad] Panel 3: similitud de forma del modo elegido con la ventana anterior (test vs 2025-12). Φ = U_r·W de eig(K) en operadores.npz, alineado con ordered_indices, Im ≥ 0. Similitud = |vdot(Φa,Φb)|/(‖Φa‖·‖Φb‖), eje 0–1. Calc en dashboard/calc con test. (`77631d4`)
+- [x] I3 [espectro] Zoom con relación de aspecto variable: quitar `scaleanchor` y encuadrar al inicio con ejes simétricos que cubren el círculo unitario. (`60f69a2`)
 
 ## Tramo 7 — Verificación inicial (hecho)
 
@@ -99,7 +100,7 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta, Tramo 7 (v
 ## Tramo 10 — Cierre
 
 - [x] 10.1 Con las 2 campañas DMD reales: cargar las 5 páginas y la pestaña DMD sin error; anotar tiempos. Contrastar los recuentos del hallazgo de D37, con persistencia 37 y el slider de |λ| medio **en 0,50** (sin filtro): sin pesos, familias presentes en las 37 ventanas con umbral 0,8 / 0,9 / 0,95 → 14 / 9 / 5 (con 0,9 y |λ| ≥ 0,85 también 9: las 9 tienen |λ| medio > 0,95); con pesos y 0,9 → 5 (con |λ| medio ≥ 0,85 → 3). Si no calzan, anotar las cifras obtenidas y la configuración usada como `HALLAZGO:`, sin cambiar el criterio ni el método.
-- [ ] 10.2 [OPERADOR] Levantar el dashboard, recorrer Familias (Mapa y Detalle) y agregar a `## Iteraciones` los ítems que quiera:
+- [x] 10.2 [OPERADOR] Levantar el dashboard, recorrer Familias (Mapa y Detalle) y agregar a `## Iteraciones` los ítems que quiera:
   ```powershell
   docker compose up dashboard   # http://localhost:8501
   ```
