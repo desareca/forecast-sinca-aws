@@ -98,7 +98,7 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta, Tramo 7 (v
 
 ## Tramo 10 — Cierre
 
-- [ ] 10.1 Con las 2 campañas DMD reales: cargar las 5 páginas y la pestaña DMD sin error; anotar tiempos. Contrastar los recuentos del hallazgo de D37, con persistencia 37 y el slider de |λ| medio **en 0,50** (sin filtro): sin pesos, familias presentes en las 37 ventanas con umbral 0,8 / 0,9 / 0,95 → 14 / 9 / 5 (con 0,9 y |λ| ≥ 0,85 también 9: las 9 tienen |λ| medio > 0,95); con pesos y 0,9 → 5 (con |λ| medio ≥ 0,85 → 3). Si no calzan, anotar las cifras obtenidas y la configuración usada como `HALLAZGO:`, sin cambiar el criterio ni el método.
+- [x] 10.1 Con las 2 campañas DMD reales: cargar las 5 páginas y la pestaña DMD sin error; anotar tiempos. Contrastar los recuentos del hallazgo de D37, con persistencia 37 y el slider de |λ| medio **en 0,50** (sin filtro): sin pesos, familias presentes en las 37 ventanas con umbral 0,8 / 0,9 / 0,95 → 14 / 9 / 5 (con 0,9 y |λ| ≥ 0,85 también 9: las 9 tienen |λ| medio > 0,95); con pesos y 0,9 → 5 (con |λ| medio ≥ 0,85 → 3). Si no calzan, anotar las cifras obtenidas y la configuración usada como `HALLAZGO:`, sin cambiar el criterio ni el método.
 - [ ] 10.2 [OPERADOR] Levantar el dashboard, recorrer Familias (Mapa y Detalle) y agregar a `## Iteraciones` los ítems que quiera:
   ```powershell
   docker compose up dashboard   # http://localhost:8501
@@ -117,4 +117,6 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta, Tramo 7 (v
 - Familias no recalcula Φ ni los pares al mover umbral, persistencia o |λ| mínimo: solo el umbral cambia las cadenas y, con eso, el `F<n>`.
 - Recuentos de D37 con `data/` real (persistencia 37, |λ| medio 0,50): sin pesos, umbral 0,8/0,9/0,95 → 14/9/5 familias en las 37 ventanas; con pesos y 0,9 → 5. Calza con el hallazgo; el contraste formal queda en 10.1.
 - El fixture DMD trae 4 ventanas y la página Familias ofrece persistencia mínima 10/20/30/37: con el fixture siempre queda el `st.info` de "sin familias". El smoke con fixture cubre la barra lateral y los filtros; Mapa, Detalle y Forma se ejercitan en el smoke con `data/training/` real (se salta si no existe).
+- 10.1 con `data/` real (AppTest, `SINCA_DATA_DIR=data`), sin errores en las 2 campañas: Resumen 5,3/3,1 s, Espectro 0,5/0,4 s, Estabilidad 2,2/2,2 s, Familias 1,9/1,7 s, Energía 2,6/7,3 s, pestaña DMD de Diagnóstico 30,9/30,0 s (SHAP en frío).
+- 10.1 recuentos de D37 con `data/` real (persistencia 37): sin pesos con |λ| ≥ 0,50 y umbral 0,8/0,9/0,95 → 14/9/5; con 0,9 y |λ| ≥ 0,85 → 9. Con pesos: 0,9 y |λ| ≥ 0,50 → 5; 0,9 y |λ| ≥ 0,85 → 3 (y 0,8/0,95 dan 7/3). Calza con el hallazgo; sin `HALLAZGO:` nuevo.
 
