@@ -1,12 +1,13 @@
 # AGENTS.md
 
-Leer antes de actuar: este archivo y `decisions.md`.
+Leer antes de actuar: este archivo. El arquitecto lee además `decisions.md`; el implementador no, y trabaja con `proposal.md`, `design.md` y `tasks.md` del change.
 
 ## Roles
 
 - **Operador:** decide. Corre `terraform apply`, deploys, Training Jobs y borrados. Aprueba propuestas y push.
 - **`arquitecto`:** piensa y planifica. No implementa.
   - Explora y redacta `proposal.md`, `design.md` y `tasks.md` (`/opsx-explore`, `/opsx-propose`).
+  - Copia en `design.md` las decisiones de `decisions.md` que el change necesita.
   - Corta `tasks.md` en tramos (ver abajo) y marca las paradas `[OPERADOR]`.
   - Propone el criterio de cierre. El operador lo aprueba. No inventa criterios nuevos después.
   - Al cerrar un change: revisa las notas del implementador y actualiza `decisions.md` y `README.md`.
@@ -32,7 +33,7 @@ Un solo change abierto a la vez.
 - Cada tramo cabe en una sesión y termina con `make test` en verde.
 - Al terminar un tramo, el implementador llena la línea `> Traspaso:` del tramo con lo que quedó hecho, lo que sigue y cualquier desvío, en 2 o 3 líneas. La sesión siguiente parte leyendo esa línea.
 - Si un tramo se alarga, el implementador termina la tarea en curso, deja el traspaso y pide una sesión nueva.
-- Si el operador escribe `> Traspaso:` en el chat, el implementador llena la línea `> Traspaso:` vigente de `tasks.md` y devuelve un prompt listo para la sesión siguiente: leer `AGENTS.md`, `decisions.md` y ese traspaso, y luego `/opsx-apply <nombre>`.
+- Si el operador escribe `> Traspaso:` en el chat, el implementador llena la línea `> Traspaso:` vigente de `tasks.md` y devuelve un prompt listo para la sesión siguiente: leer `AGENTS.md` y ese traspaso, y luego `/opsx-apply <nombre>`.
 
 ## Changes exploratorios
 
@@ -82,6 +83,6 @@ Son `[OPERADOR]` siempre: `terraform apply/destroy`, `docker push` y cualquier d
 - **Desarrollo y tests:** en Docker (`make test`).
 - **Sin sobreingeniería:**
   - Lo mínimo que cumpla el criterio de cierre.
-  - Ningún servicio AWS ni herramienta que no esté en `decisions.md`.
-- Si algo no está en `decisions.md` y es ambiguo, se pregunta una sola vez.
+  - Ningún servicio AWS ni herramienta que no esté en `decisions.md` o en el `design.md` del change.
+- Si algo no está en `decisions.md` (arquitecto) o en el `design.md` del change (implementador) y es ambiguo, se pregunta una sola vez.
 - Si el operador dice que algo está hecho o que cierta evidencia basta, se acepta.
