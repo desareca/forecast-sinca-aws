@@ -90,7 +90,7 @@ Change exploratorio (D13): tramos base 1-6, `## Iteraciones` abierta, Tramo 7 (v
 ## Tramo 9 — Familias: página
 
 - [x] 9.1 Crear `pages/dmd/familias.py` (`TITLE = "Familias"`, `RANGO = "completo"`) y registrarla como 5ª de la sección DMD, entre Estabilidad y Energía y método; actualizar el test del registro y el smoke. Barra lateral: solo la campaña (`dmd_sidebar` sin banda ni modo: agregar un parámetro, sin duplicar el selector). Filtros en la página, con claves fijas: umbral (0,8 / 0,9 / 0,95; defecto 0,9), persistencia mínima (10 / 20 / 30 / 37; defecto 30) y |λ| medio mínimo (slider 0,50–1,00, paso 0,01, defecto 0,85). Sin familias tras los filtros: `st.info`.
-- [ ] 9.2 Vista Mapa: heatmap con familias en filas (de la más lenta a la más rápida, con su etiqueta), ventanas en columnas, color = |λ| y vacío si no existe; hover con el período.
+- [x] 9.2 Vista Mapa: heatmap con familias en filas (de la más lenta a la más rápida, con su etiqueta), ventanas en columnas, color = |λ| y vacío si no existe; hover con el período.
 - [ ] 9.3 Vista Detalle: selector de familia (etiqueta `F<n> · período · serie dominante`); |λ| y período por ventana; peso por serie por ventana (barras apiladas, colores como en Datos → Series).
 - [ ] 9.4 En Detalle: Forma. Selector de ventana entre las de la familia (defecto: la última) y 6 curvas de 0 a 71 h atrás (el eje usa `filas/6` horas), escala relativa. Smoke de la página con el fixture y con `data/training/` real (se salta si no existe). `make test` en verde.
 

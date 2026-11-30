@@ -4,6 +4,8 @@ Solo grafica: los cálculos están en `dashboard/calc/familias.py`.
 """
 from __future__ import annotations
 
+import numpy as np
+import plotly.graph_objects as go
 import streamlit as st
 
 from ... import filters, models
@@ -47,6 +49,40 @@ def _filtros() -> tuple[float, int, float]:
     return float(umbral), int(persistencia), float(modulo)
 
 
+def _periodo(valor: float) -> str:
+    return "tendencia" if not np.isfinite(valor) else f"{valor:.1f} h"
+
+
+def _mapa(cadenas: list[calc.Cadena], nombres: list[str]) -> None:
+    matriz = calc.mapa(cadenas, nombres)
+    periodos = calc.mapa_periodo(cadenas, nombres)
+    hover = np.array(
+        [[_periodo(valor) for valor in fila] for fila in periodos.to_numpy()],
+        dtype=object,
+    )
+    fig = go.Figure(
+        go.Heatmap(
+            z=matriz.to_numpy(),
+            x=nombres,
+            y=[cadena.etiqueta for cadena in cadenas],
+            customdata=hover,
+            colorscale="Viridis",
+            colorbar=dict(title="|λ|"),
+            hovertemplate=(
+                "%{y}<br>%{x}<br>|λ| %{z:.3f}<br>"
+                "período %{customdata}<extra></extra>"
+            ),
+        )
+    )
+    fig.update_layout(
+        height=max(320, 40 * len(cadenas) + 140),
+        margin=dict(l=0, r=0, t=10, b=0),
+        xaxis=dict(title="Ventana", tickangle=-45),
+        yaxis_title=None,
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+
 def render() -> None:
     st.title(TITLE)
     st.caption(
@@ -79,3 +115,10 @@ def render() -> None:
             "|λ| medio mínimo."
         )
         return
+
+    st.subheader("Mapa")
+    st.caption(
+        f"{len(cadenas)} familias en {len(nombres)} ventanas, de la más lenta a "
+        "la más rápida. Color: |λ|; vacío si la familia no está en esa ventana."
+    )
+    _mapa(cadenas, nombres)
