@@ -43,8 +43,26 @@ La página Meteo SHALL mostrar, por ventana (36 valid y el test), el porcentaje 
 - **WHEN** se elige el conjunto de ambas
 - **THEN** una hora es completa solo si lo es en las dos, y quitar una serie no baja el porcentaje
 
+### Requirement: Estado completo con MP
+La página Meteo SHALL ofrecer un check "Con MP (h)", con `h` en 48, 72 o 96, que combine la meteo elegida con la máscara de MP de la regla estricta de D28: la hora `t` es usable si las 6 series de MP tienen valor (interpolado ≤ 4 h) en `t-h+1 … t` y la fila `t` está observada en las 6 sin interpolar. Con el check, el porcentaje por ventana y el heatmap serie × ventana SHALL medir el estado del DMDc completo (meteo y MP). Sin el check, SHALL medir solo la meteo.
+
+#### Scenario: Hora de MP interpolada
+- **GIVEN** una hora `t` con la meteo completa, el estado de MP finito y una serie de MP interpolada en `t`
+- **WHEN** se calcula el estado completo con MP
+- **THEN** `t` no cuenta como completa
+
+#### Scenario: Hueco de MP de 5 horas
+- **GIVEN** un hueco de 5 h en una serie de MP y `h = 48`
+- **WHEN** se calcula el estado completo con MP
+- **THEN** quedan sin estado las 5 horas del hueco y las 47 siguientes
+
+#### Scenario: Sin el check
+- **GIVEN** una hora con la meteo completa y MP con un hueco de 5 h
+- **WHEN** se calcula sin el check
+- **THEN** la hora cuenta como completa
+
 ### Requirement: Selector de series
-La página Meteo SHALL ofrecer un selector con `Todas`, `Sin Nielol|rhum` y `Elegir` (multiselección para quitar de a una serie) y un cuadro con el efecto de quitar cada serie: media y mínimo de las 36 valid, ventanas bajo 60 % y porcentaje en test. Un conjunto vacío SHALL mostrar un aviso, no un error.
+La página Meteo SHALL ofrecer un selector con `Todas`, `Sin Nielol|rhum` y `Elegir` (multiselección para quitar de a una serie), y el estado completo SHALL graficarse como barras por ventana (con línea de referencia en 60 %) y heatmap serie × ventana. Un conjunto vacío SHALL mostrar un aviso, no un error.
 
 #### Scenario: Sin Nielol|rhum
 - **WHEN** el operador elige `Sin Nielol|rhum`
