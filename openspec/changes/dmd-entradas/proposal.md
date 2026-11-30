@@ -5,7 +5,7 @@ El DMD de 009 es autónomo: solo ve las 6 series de MP. Este change prueba si en
 ## What Changes
 
 - Modelo `dmd_entradas` (run `zona`) con `params.entradas ⊂ {meteo, calendario}`; el `dmd` de 009 no se toca.
-- Meteo de la regla B (D19), sin `blh`, 24 h de retardos en el estado; la predicción usa solo las filas de MP.
+- Meteo de la regla B (D19, misma función que LightGBM), sin `blh`, 24 h de retardos en el estado; la predicción usa solo las filas de MP.
 - Calendario como control: `z_{t+1} = A z_t + B c_t`, con hora, día de la semana, feriado y GEC; ridge sobre `[A B]`.
 - Búsqueda de 27 por campaña (`h` {48, 72, 96} × `r` {64, 128, 256} × ridge {1e-2, 1e-3, 1e-4}).
 - 6 campañas: control sin entradas, meteo, calendario (sin y con pesos) y meteo + calendario.

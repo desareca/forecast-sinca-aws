@@ -12,11 +12,15 @@ El modelo `dmd_entradas` SHALL aceptar `params.entradas` como lista sin repetido
 - **THEN** el runner termina con error que menciona `params.entradas` y no lee datos
 
 ### Requirement: Meteo en el estado
-Con `meteo`, el estado SHALL ser `[MP 6×h ; meteo × 24 h]`: las 6 series de MP con `h` retardos y las series de meteo con 24 retardos, sin `blh`. Las series de meteo SHALL ser las (estación, variable) de `temp`, `rhum`, `pres`, `wspd` y `glob` de SINCA con cobertura ≥ 0,5 de la columna cruda entre 2024-01-01 y 2025-12-31 00:00 (hora local), calculadas por código y fijas para las 37 ventanas. Los huecos de meteo de hasta 4 h SHALL interpolarse; uno mayor SHALL dejar el estado sin usar. Cada serie SHALL normalizarse con la media y la desviación de sus valores observados en el `train` de la ventana. La predicción SHALL tomar solo las filas de MP en `t`.
+Con `meteo`, el estado SHALL ser `[MP 6×h ; meteo × 24 h]`: las 6 series de MP con `h` retardos y las series de meteo con 24 retardos, sin `blh`. Las series de meteo SHALL ser las (estación, variable) de `temp`, `rhum`, `pres`, `wspd` y `glob` de SINCA que la regla B de D19 no excluye, calculada por código con la misma función que LightGBM (cobertura sobre las filas con target en el ajuste del test, umbral 0,5), y fijas para las 37 ventanas. Los huecos de meteo de hasta 4 h SHALL interpolarse; uno mayor SHALL dejar el estado sin usar. Cada serie SHALL normalizarse con la media y la desviación de sus valores observados en el `train` de la ventana. La predicción SHALL tomar solo las filas de MP en `t`.
 
 #### Scenario: Series seleccionadas
 - **WHEN** se aplica la regla sobre `data/validated/`
 - **THEN** quedan 9 series: Ñielol `temp`, `rhum`, `pres`, `wspd`; Las Encinas `temp`, `pres`, `wspd`; Padre Las Casas II `pres`, `wspd`
+
+#### Scenario: Misma regla que LightGBM
+- **WHEN** se calculan las exclusiones de meteo de una estación
+- **THEN** salen de `lgbm.excluded_features` sobre las features `met_<variable>_lag24`, no de otro cálculo
 
 #### Scenario: Dimensión del estado
 - **WHEN** `h = 72` y hay 9 series de meteo
