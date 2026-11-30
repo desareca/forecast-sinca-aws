@@ -108,3 +108,65 @@ def test_peso_solo_con_mp_aunque_la_meteo_sea_alta():
 
     assert peso[50] == pytest.approx(31.0)
     assert peso[49] == pytest.approx(1.0)
+
+
+# --- Ajuste (2.2) -------------------------------------------------------------
+def test_sistema_con_control_recupera_a_y_b():
+    rng = np.random.default_rng(0)
+    dim, n_control = 3, 2
+    A = np.array([[0.8, 0.1, 0.0], [-0.1, 0.7, 0.2], [0.0, -0.2, 0.6]])
+    B = np.array([[0.3, -0.1], [0.2, 0.4], [-0.3, 0.1]])
+    n = 3000
+    control = rng.normal(size=(n, n_control))
+    x = np.zeros((n, dim))
+    for t in range(n - 1):
+        x[t + 1] = x[t] @ A.T + control[t] @ B.T
+
+    pares = dmdc.Pares(
+        x0=x[:-1],
+        c=control[:-1],
+        x1=x[1:],
+        w=np.ones(n - 1),
+        pos=np.arange(1, n),
+    )
+    factor = dmdc.factorize(pares)
+    a_hat, b_hat = dmdc.operator(factor, r=dim, control="ridge-1e-4")
+    v = dmdc.basis(factor, dim)
+
+    assert a_hat.shape == (dim, dim) and b_hat.shape == (dim, n_control)
+    assert np.allclose(a_hat, v.T @ A @ v, atol=5e-3)
+    assert np.allclose(b_hat, v.T @ B, atol=1e-3)
+
+
+def test_sin_calendario_a_es_el_operador_de_dmd():
+    rng = np.random.default_rng(1)
+    dim = 4
+    x0 = rng.normal(size=(200, dim))
+    x1 = rng.normal(size=(200, dim))
+    pares = dmdc.Pares(
+        x0=x0, c=np.empty((200, 0)), x1=x1, w=np.ones(200), pos=np.arange(1, 201)
+    )
+
+    factor = dmdc.factorize(pares)
+    a_hat, b_hat = dmdc.operator(factor, r=3, control="ridge-1e-4")
+    esperado = dmd.operator(dmd.factorize(x0, x1), 3, "ridge-1e-4")
+
+    assert b_hat is None
+    assert np.allclose(a_hat, esperado)
+
+
+def test_pesos_uno_es_igual_al_ajuste_sin_pesos():
+    rng = np.random.default_rng(2)
+    x0 = rng.normal(size=(150, 4))
+    x1 = rng.normal(size=(150, 4))
+    c = rng.normal(size=(150, 2))
+    pares = dmdc.Pares(x0=x0, c=c, x1=x1, w=np.ones(150), pos=np.arange(1, 151))
+
+    sin = dmdc.factorize(pares, pesos=False)
+    con = dmdc.factorize(pares, pesos=True)
+
+    assert np.allclose(sin.s, con.s)
+    assert np.allclose(
+        dmdc.operator(sin, 3, "ridge-1e-4")[0],
+        dmdc.operator(con, 3, "ridge-1e-4")[0],
+    )
