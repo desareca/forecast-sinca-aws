@@ -6,15 +6,17 @@ import pandas as pd
 import pytest
 
 from sinca.dashboard.calc.meteo_imputacion import (
+    CALIDAD_COLUMNS,
     HUECO_COLUMNS,
     LARGOS,
     SEPARACION_HORAS,
+    TRAMOS,
     ancho_meteo,
     evaluar,
     huecos_artificiales,
     sinca_imputado,
 )
-from sinca.features.imputacion import imputar_meteo
+from sinca.features.imputacion import AJUSTE_COLUMNS, imputar_meteo
 
 TZ = "America/Santiago"
 ESTACIONES = ("Padre Las Casas II", "Nielol", "Las Encinas")
@@ -248,4 +250,37 @@ def test_rmse_interp_usa_las_mismas_horas_del_metodo():
     assert not np.isclose(
         fila["rmse_interp"], float(np.sqrt(np.mean(completo**2)))
     )
+
+
+def test_tabla_con_columnas_y_filas_esperadas():
+    ancho = _pres_perfecta(2000)
+
+    tabla, ajustes = evaluar(ancho, huecos=[_hueco("A|pres", "5-12", 100, 10)])
+
+    assert list(tabla.columns) == list(CALIDAD_COLUMNS)
+    assert len(tabla) == len(TRAMOS) + 1
+    assert list(tabla["variable"]) == ["pres"] * (len(TRAMOS) + 1)
+    assert list(tabla["metodo"]) == ["vecina"] * (len(TRAMOS) + 1)
+    assert list(tabla["largo"]) == [*TRAMOS, "todos"]
+    assert list(ajustes.columns) == list(AJUSTE_COLUMNS)
+    assert len(ajustes) == 2
+
+
+def test_largo_todos_suma_los_tramos():
+    ancho = _pres_perfecta(3000)
+    huecos = [
+        _hueco("A|pres", "5-12", 100, 10),
+        _hueco("A|pres", "25-48", 500, 30),
+        _hueco("B|pres", "169-720", 1500, 200),
+    ]
+
+    tabla, _ = evaluar(ancho, huecos=[pd.concat(huecos, ignore_index=True)])
+
+    filas = _indice(tabla)
+    tramos = tabla[tabla["largo"] != "todos"]
+    todos = filas.loc[("pres", "vecina", "todos")]
+    assert todos["n_huecos"] == tramos["n_huecos"].sum() == 3
+    assert todos["n"] == tramos["n"].sum() == 240
+    assert todos["cobertura"] == 1.0
+
 
