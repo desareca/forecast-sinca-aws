@@ -6,12 +6,14 @@ import pandas as pd
 
 from sinca.dashboard.calc.meteo import (
     completo_mask,
+    con_imputacion,
     huecos_meteo,
     mp_mask,
     por_serie_ventana,
     por_ventana,
     resumen_huecos,
 )
+from sinca.features.imputacion import imputar_meteo
 from sinca.train import dmd, partition, zona_frame
 
 TZ = "America/Santiago"
@@ -262,3 +264,38 @@ def test_sin_mp_el_resultado_no_cambia():
     assert por_ventana(frame.meteo, ["A|temp"]).equals(
         por_ventana(frame.meteo, ["A|temp"], mp=None)
     )
+
+
+# --- Con imputación (design 14) ----------------------------------------------
+def test_con_imputacion_columnas_y_sin_hueco_igual():
+    series = {f"E{i}|temp": pd.Series(1.0, index=INDEX) for i in range(9)}
+    frame = _zona(INDEX, series)
+    imp = imputar_meteo(pd.DataFrame(series))
+
+    relleno = con_imputacion(frame, imp)
+
+    assert list(relleno.meteo.columns) == list(frame.meteo.columns)
+    assert por_ventana(relleno.meteo, list(series)).equals(
+        por_ventana(frame.meteo, list(series))
+    )
+
+
+def test_con_imputacion_con_hueco_de_10_horas_sube_o_igual_y_nunca_baja():
+    serie = _con_huecos(INDEX, [("2023-01-10 10:00", 10)])
+    frame = _zona(INDEX, {"Nielol|temp": serie})
+    imp = imputar_meteo(pd.DataFrame({"Nielol|temp": serie}))
+    assert int(imp.imputado.to_numpy().sum()) == 10
+
+    relleno = con_imputacion(frame, imp)
+    antes = por_ventana(frame.meteo, ["Nielol|temp"]).set_index("ventana")["pct"]
+    despues = por_ventana(relleno.meteo, ["Nielol|temp"]).set_index("ventana")["pct"]
+
+    assert (despues >= antes).all()
+    assert despues.loc["2023-01"] > antes.loc["2023-01"]
+
+
+def test_con_imputacion_sin_imputacion_devuelve_el_mismo_frame():
+    frame = _zona(INDEX, {"A|temp": pd.Series(1.0, index=INDEX)})
+    imp = imputar_meteo(pd.DataFrame())
+
+    assert con_imputacion(frame, imp) is frame

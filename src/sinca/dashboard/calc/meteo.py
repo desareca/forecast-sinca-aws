@@ -5,11 +5,13 @@ su resumen por serie, estado completo del DMDc por ventana y la máscara de MP.
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 
 from ...ingest.config import MET_VARS
-from ...train import partition
+from ...train import partition, zona_frame
 from . import to_long
 from .quality import GAP_COLUMNS, target_gaps
 
@@ -68,6 +70,38 @@ def resumen_huecos(huecos: pd.DataFrame, series) -> pd.DataFrame:
 
 
 # --- Estado completo del DMDc (design 4) -------------------------------------
+def con_imputacion(zona: zona_frame.ZonaFrame, imp) -> zona_frame.ZonaFrame:
+    """`ZonaFrame` con `meteo` reconstruida desde `imp.valores` (design 14).
+
+    Toma las mismas series de `zona.meteo` desde lo imputado, reindexa a la
+    grilla y vuelve a aplicar `interpolate_gaps` (≤ 4 h), como en `build`.
+    `values`, `observado` y el resto del frame no cambian; sin datos devuelve
+    `zona` tal cual.
+    """
+    if (
+        zona.meteo is None
+        or zona.meteo.empty
+        or imp is None
+        or imp.valores is None
+        or imp.valores.empty
+    ):
+        return zona
+    cols = [col for col in zona.meteo.columns if col in imp.valores.columns]
+    if not cols:
+        return zona
+    index = zona.meteo.index
+    meteo = pd.DataFrame(
+        {
+            col: zona_frame.interpolate_gaps(
+                imp.valores[col].reindex(index).to_numpy(dtype=float)
+            )
+            for col in cols
+        },
+        index=index,
+    )
+    return replace(zona, meteo=meteo)
+
+
 def completo_mask(
     meteo: pd.DataFrame | None,
     series,
