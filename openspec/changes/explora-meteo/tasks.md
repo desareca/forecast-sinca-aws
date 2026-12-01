@@ -78,9 +78,9 @@ Cambios en `data.py`, `calc/meteo.py` y `pages/datos/meteo.py`. Detalle en `desi
 - [x] 7.2 Agregar a `## Notas de implementación` un segundo `HALLAZGO:` con solo cifras (design 16): con imputación, % de estado completo con `Todas` y quitando cada serie (valid: media, mínimo, ventanas bajo 60 %; test), solo meteo y con MP (h = 48, 72, 96), junto a los de antes; horas imputadas por serie y método (total y en las ventanas valid y test); y las filas de la tabla de calidad (por variable, método y largo, con los huecos de más de 48 h), más la tabla de ajustes. Calculado en un comando desechable que no se commitea. Sin recomendar series ni reglas.
 - [x] 7.3 [OPERADOR] Abrir la página (`make dashboard` o `docker compose up dashboard`), confirmar que las vistas sirven (completitud, huecos, estado completo con los dos checks, calidad de la imputación) y pasar los dos HALLAZGO al arquitecto. El arquitecto deja la propuesta de series y regla en `decisions.md`; **el operador decide** (qué series salen) y retoma `dmd-entradas` con eso. Confirmar al terminar.
 - [x] 7.4 Correr `make test` y verificar el criterio de cierre (1 a 3 de `proposal.md`); el 4 lo cumple el arquitecto en 7.3.
-- [ ] 7.5 Solo cuando el arquitecto lo indique: `/opsx-archive explora-meteo` y crear el tag `explora-meteo`.
+- [x] 7.5 Solo cuando el arquitecto lo indique: `/opsx-archive explora-meteo` y crear el tag `explora-meteo`.
 
-> Traspaso: Tramo 7 hecho salvo 7.5: 7.1 verificación real, 7.2 segundo HALLAZGO en notas, 7.3 vistas confirmadas por el operador, 7.4 `make test` verde (633). `train/` sin cambios. Falta 7.5 (`/opsx-archive` + tag), solo cuando el arquitecto deje la propuesta en `decisions.md` y el operador decida las series.
+> Traspaso: Change cerrado (7.1-7.5): verificación real, dos `HALLAZGO`, vistas confirmadas por el operador, `make test` verde (633) y archivo con tag `explora-meteo`. `train/` sin cambios. Pendiente fuera del change: propuesta de series y regla del arquitecto en `decisions.md` y decisión del operador para retomar `dmd-entradas`.
 
 ## Notas de implementación
 
@@ -278,3 +278,5 @@ Cifras calculadas con `dashboard/calc/meteo.py` y `meteo_imputacion.py` en un co
 - 7.3 El operador abrió la página y confirmó que las vistas sirven. Queda para el arquitecto la propuesta de series y regla en `decisions.md` y para el operador la decisión de qué series salen; 7.5 espera eso.
 
 - 7.4 `make test` en verde: 633 pasan en 388 s (Docker). Criterio de cierre 1 a 3 cumplido: página real con las vistas y los dos checks (confirmada por el operador), tests sintéticos de los cálculos con `train/` sin cambios (ningún commit del change toca `train/`), y los dos `HALLAZGO` con las cifras. El 4 queda al arquitecto.
+
+- 7.5 Cerrado por indicación del operador: `/opsx-archive explora-meteo` y tag `explora-meteo`. El criterio 4 (propuesta de series y regla en `decisions.md`) sigue pendiente a cargo del arquitecto; la decisión de qué series salen es del operador al retomar `dmd-entradas`.
