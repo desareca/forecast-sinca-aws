@@ -75,7 +75,7 @@ Cambios en `data.py`, `calc/meteo.py` y `pages/datos/meteo.py`. Detalle en `desi
 ## Tramo 7 — Verificación, HALLAZGO y cierre
 
 - [x] 7.1 Verificar con `data/validated/` real: la página carga sin error con y sin los checks de imputación; sin imputar, el test con `Todas` y "Con MP (h)" sigue coincidiendo con la medición de 3.1 (±0,2); con imputación, el % de estado completo nunca baja respecto del de antes en ninguna ventana. Anotar tiempos de carga.
-- [ ] 7.2 Agregar a `## Notas de implementación` un segundo `HALLAZGO:` con solo cifras (design 16): con imputación, % de estado completo con `Todas` y quitando cada serie (valid: media, mínimo, ventanas bajo 60 %; test), solo meteo y con MP (h = 48, 72, 96), junto a los de antes; horas imputadas por serie y método (total y en las ventanas valid y test); y las filas de la tabla de calidad (por variable, método y largo, con los huecos de más de 48 h), más la tabla de ajustes. Calculado en un comando desechable que no se commitea. Sin recomendar series ni reglas.
+- [x] 7.2 Agregar a `## Notas de implementación` un segundo `HALLAZGO:` con solo cifras (design 16): con imputación, % de estado completo con `Todas` y quitando cada serie (valid: media, mínimo, ventanas bajo 60 %; test), solo meteo y con MP (h = 48, 72, 96), junto a los de antes; horas imputadas por serie y método (total y en las ventanas valid y test); y las filas de la tabla de calidad (por variable, método y largo, con los huecos de más de 48 h), más la tabla de ajustes. Calculado en un comando desechable que no se commitea. Sin recomendar series ni reglas.
 - [ ] 7.3 [OPERADOR] Abrir la página (`make dashboard` o `docker compose up dashboard`), confirmar que las vistas sirven (completitud, huecos, estado completo con los dos checks, calidad de la imputación) y pasar los dos HALLAZGO al arquitecto. El arquitecto deja la propuesta de series y regla en `decisions.md`; **el operador decide** (qué series salen) y retoma `dmd-entradas` con eso. Confirmar al terminar.
 - [ ] 7.4 Correr `make test` y verificar el criterio de cierre (1 a 3 de `proposal.md`); el 4 lo cumple el arquitecto en 7.3.
 - [ ] 7.5 Solo cuando el arquitecto lo indique: `/opsx-archive explora-meteo` y crear el tag `explora-meteo`.
@@ -152,3 +152,125 @@ Los 3 más largos: `Nielol|glob` 2024-03-12 21:00 → 2026-11-21 23:00 (23619 h)
 - 6.1 Tiempos reales (`data/validated/`): primera `load_imputacion` 6,8 s (`ancho` 51623 × 12); primera `load_calidad_imputacion` 7,9 s (tabla 48 filas, 18 de ajustes). Bajo el umbral de 60 s.
 
 - 7.1 Verificado con `data/validated/` real. La página carga sin error con y sin los checks de imputación (`test_meteo_imputacion_con_datos_reales` y `test_meteo_con_datos_reales` en verde). Sin imputar, `Todas` + MP, test: 41,2 / 39,9 / 38,8 % (h = 48 / 72 / 96), igual que 3.1 (diferencia ≤ 0,03 puntos). Con imputación ninguna ventana baja, en eval y en train, con y sin MP. Tiempos: `load_meteo_zona` 26,4 s, `load_imputacion` 4,9 s, `con_imputacion` 0,3 s, `load_calidad_imputacion` 7,9 s.
+
+**HALLAZGO (con imputación):** cifras sobre `data/validated/` al 2026-11-21, `imputar_meteo(fit=None)`, mismas 9 series. Sin recomendar series ni reglas. Las cifras sin imputar están arriba.
+
+(a) Estado completo con `Todas`, tramo eval (36 valid + test), antes → después de imputar; media / mínimo / nº de valid bajo 60 % / test:
+
+| modo | valid media | valid mín | valid < 60 % | test |
+| --- | --- | --- | --- | --- |
+| solo meteo | 82,7 → 94,4 | 1,9 → 31,1 | 3 → 1 | 43,8 → 75,5 |
+| MP h = 48 | 75,4 → 80,2 | 0,0 → 20,0 | 6 → 3 | 41,2 → 67,9 |
+| MP h = 72 | 71,7 → 76,2 | 0,0 → 13,6 | 7 → 4 | 39,9 → 65,7 |
+| MP h = 96 | 67,9 → 72,2 | 0,0 → 7,1 | 10 → 6 | 38,8 → 64,0 |
+
+Tramo train (mismas 37 ventanas), antes → después: solo 88,8 → 97,2 / 83,2 → 94,5 / 0 → 0 / 80,7 → 94,0; MP 48: 82,1 → 84,6 / 77,0 → 80,3 / 0 / 74,7 → 81,2; MP 72: 79,0 → 81,5 / 73,2 → 76,7 / 0 / 71,1 → 77,2; MP 96: 75,8 → 78,3 / 69,2 → 73,1 / 0 / 67,4 → 73,2.
+
+Quitando una serie (eval, con imputación): solo cambia al quitar `Nielol|rhum`. Las otras 8 dan exactamente lo de `Todas` (94,4 / 31,1 / 1 / 75,5 solo; 67,9 · 65,7 · 64,0 con MP 48 · 72 · 96).
+
+| quitada | solo: media / mín / < 60 / test | test MP 48 | test MP 72 | test MP 96 |
+| --- | --- | --- | --- | --- |
+| Nielol\|rhum | 99,4 / 89,0 / 0 / 99,7 | 91,2 | 89,0 | 87,0 |
+
+Con MP y quitando `Nielol|rhum`, valid: 83,2 / 20,0 / 3 (h = 48), 78,9 / 13,6 / 3 (72), 74,6 / 7,1 / 3 (96).
+
+(b) Horas imputadas por serie y método (total, en las 36 valid y en test). Incluye series fuera de la regla B que alimentan vecina y perfil:
+
+| serie | método | total | valid | test |
+| --- | --- | --- | --- | --- |
+| Padre Las Casas II\|pres | vecina | 600 | 518 | 75 |
+| Padre Las Casas II\|temp | vecina | 549 | 542 | 0 |
+| Padre Las Casas II\|wspd | vecina | 863 | 580 | 276 |
+| Padre Las Casas II\|wspd | perfil | 34 | 34 | 0 |
+| Padre Las Casas II\|rhum | rocio | 660 | 40 | 0 |
+| Nielol\|pres | vecina | 150 | 107 | 15 |
+| Nielol\|temp | vecina | 145 | 102 | 15 |
+| Nielol\|temp | perfil | 16 | 16 | 0 |
+| Nielol\|wspd | perfil | 97 | 54 | 15 |
+| Nielol\|rhum | rocio | 2001 | 590 | 1229 |
+| Las Encinas\|pres | vecina | 1148 | 841 | 63 |
+| Las Encinas\|temp | vecina | 1207 | 828 | 63 |
+| Las Encinas\|temp | perfil | 16 | 16 | 0 |
+| Las Encinas\|wspd | vecina | 1246 | 875 | 63 |
+| Las Encinas\|wspd | perfil | 34 | 34 | 0 |
+| Las Encinas\|rhum | rocio | 253 | 209 | 0 |
+
+(c) Ventanas bajo 60 % con `Todas` (eval, con imputación; en train no hay ninguna). Solo meteo (1): 2025-11 31,1. MP h = 48 (3): 2023-01 20,0; 2024-02 59,9; 2025-11 23,2. MP h = 72 (4): 2023-01 13,6; 2023-10 57,9; 2024-02 53,0; 2025-11 19,9. MP h = 96 (6): 2023-01 7,1; 2023-04 58,0; 2023-10 52,6; 2024-02 46,1; 2025-04 56,3; 2025-11 16,8.
+
+(d) Tabla de calidad (huecos artificiales, 5 rondas, semilla 0). `—` = método sin horas en ese tramo:
+
+| variable | método | largo | huecos | n | cobertura | rmse | mae | sesgo | rmse_interp |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| pres | vecina | 5-12 | 45 | 388 | 100,0 % | 0,6 | 0,5 | 0,1 | 2,3 |
+| pres | vecina | 13-24 | 45 | 819 | 100,0 % | 2,0 | 0,4 | -0,1 | 1,5 |
+| pres | vecina | 25-48 | 45 | 1717 | 100,0 % | 0,5 | 0,4 | -0,1 | 2,5 |
+| pres | vecina | 49-168 | 45 | 5118 | 100,0 % | 0,7 | 0,4 | 0,0 | 4,4 |
+| pres | vecina | 169-720 | 45 | 20805 | 99,9 % | 1,2 | 0,4 | -0,1 | 5,4 |
+| pres | vecina | todos | 225 | 28847 | 99,9 % | 1,1 | 0,4 | -0,0 | 5,0 |
+| temp | vecina | 5-12 | 45 | 406 | 100,0 % | 1,0 | 0,7 | 0,2 | 2,6 |
+| temp | vecina | 13-24 | 45 | 782 | 100,0 % | 1,3 | 0,9 | -0,0 | 4,4 |
+| temp | vecina | 25-48 | 45 | 1711 | 99,9 % | 1,2 | 0,8 | 0,0 | 5,1 |
+| temp | vecina | 49-168 | 45 | 4868 | 98,7 % | 1,5 | 1,0 | -0,1 | 6,0 |
+| temp | vecina | 169-720 | 42 | 18522 | 99,5 % | 1,6 | 1,0 | 0,0 | 6,1 |
+| temp | vecina | todos | 222 | 26289 | 99,4 % | 1,6 | 1,0 | 0,0 | 5,9 |
+| temp | perfil | 5-12 | 45 | 406 | 100,0 % | 1,7 | 1,2 | 0,5 | 2,6 |
+| temp | perfil | 13-24 | 45 | 782 | 100,0 % | 2,4 | 1,6 | 0,4 | 4,4 |
+| temp | perfil | 25-48 | 45 | 1669 | 97,5 % | 2,6 | 2,0 | -0,2 | 5,1 |
+| temp | perfil | 49-168 | 45 | 0 | 0,0 % | — | — | — | — |
+| temp | perfil | 169-720 | 42 | 0 | 0,0 % | — | — | — | — |
+| temp | perfil | todos | 222 | 2857 | 10,8 % | 2,5 | 1,8 | 0,1 | 4,6 |
+| temp | regla | 5-12 | 45 | 406 | 100,0 % | 1,0 | 0,7 | 0,2 | 2,6 |
+| temp | regla | 13-24 | 45 | 782 | 100,0 % | 1,3 | 0,9 | -0,0 | 4,4 |
+| temp | regla | 25-48 | 45 | 1711 | 99,9 % | 1,2 | 0,8 | 0,0 | 5,1 |
+| temp | regla | 49-168 | 45 | 4868 | 98,7 % | 1,5 | 1,0 | -0,1 | 6,0 |
+| temp | regla | 169-720 | 42 | 18589 | 99,8 % | 1,6 | 1,0 | 0,1 | 6,1 |
+| temp | regla | todos | 222 | 26356 | 99,6 % | 1,6 | 1,0 | 0,0 | 5,9 |
+| wspd | vecina | 5-12 | 45 | 349 | 100,0 % | 1,2 | 0,8 | -0,4 | 0,8 |
+| wspd | vecina | 13-24 | 45 | 809 | 100,0 % | 0,9 | 0,7 | 0,1 | 1,0 |
+| wspd | vecina | 25-48 | 45 | 1807 | 100,0 % | 1,0 | 0,8 | 0,1 | 1,3 |
+| wspd | vecina | 49-168 | 45 | 4810 | 100,0 % | 1,0 | 0,7 | -0,1 | 1,3 |
+| wspd | vecina | 169-720 | 45 | 18674 | 100,0 % | 0,9 | 0,7 | 0,1 | 1,3 |
+| wspd | vecina | todos | 225 | 26449 | 100,0 % | 0,9 | 0,7 | 0,0 | 1,3 |
+| wspd | perfil | 5-12 | 45 | 344 | 98,6 % | 1,4 | 0,9 | -0,3 | 0,8 |
+| wspd | perfil | 13-24 | 45 | 809 | 100,0 % | 0,9 | 0,7 | 0,1 | 1,0 |
+| wspd | perfil | 25-48 | 45 | 1807 | 100,0 % | 0,9 | 0,7 | -0,1 | 1,3 |
+| wspd | perfil | 49-168 | 45 | 0 | 0,0 % | — | — | — | — |
+| wspd | perfil | 169-720 | 45 | 0 | 0,0 % | — | — | — | — |
+| wspd | perfil | todos | 225 | 2960 | 11,2 % | 1,0 | 0,7 | -0,0 | 1,2 |
+| wspd | regla | 5-12 | 45 | 349 | 100,0 % | 1,4 | 0,8 | -0,1 | 0,8 |
+| wspd | regla | 13-24 | 45 | 808 | 99,9 % | 0,9 | 0,6 | 0,1 | 1,0 |
+| wspd | regla | 25-48 | 45 | 1807 | 100,0 % | 1,0 | 0,7 | 0,0 | 1,3 |
+| wspd | regla | 49-168 | 45 | 3121 | 64,9 % | 1,0 | 0,6 | 0,0 | 1,3 |
+| wspd | regla | 169-720 | 45 | 12132 | 65,0 % | 0,8 | 0,6 | 0,1 | 1,3 |
+| wspd | regla | todos | 225 | 18217 | 68,9 % | 0,9 | 0,6 | 0,1 | 1,3 |
+| rhum | rocio | 5-12 | 44 | 264 | 67,5 % | 4,7 | 2,3 | -0,6 | 9,2 |
+| rhum | rocio | 13-24 | 39 | 581 | 78,8 % | 8,6 | 4,2 | -1,1 | 20,2 |
+| rhum | rocio | 25-48 | 37 | 1095 | 84,3 % | 7,9 | 4,4 | -0,5 | 17,5 |
+| rhum | rocio | 49-168 | 32 | 0 | 0,0 % | — | — | — | — |
+| rhum | rocio | 169-720 | 23 | 0 | 0,0 % | — | — | — | — |
+| rhum | rocio | todos | 175 | 1940 | 12,4 % | 7,8 | 4,0 | -0,7 | 17,5 |
+
+Ajustes de la vecina (`fit = None`; `r`, pendiente e intercepto vacíos en `pres`, offset vacío en `temp` y `wspd`):
+
+| serie | vecina | n | r | pendiente | intercepto | offset | rmse | elegida | usa_vecina |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Padre Las Casas II\|pres | Nielol\|pres | 50638 | 1,0 | — | — | 3,2 | 1,3 | 1 | 1 |
+| Padre Las Casas II\|pres | Las Encinas\|pres | 49793 | 1,0 | — | — | -2,1 | 0,9 | 1 | 1 |
+| Padre Las Casas II\|temp | Nielol\|temp | 20128 | 1,0 | 1,0 | -1,1 | — | 2,0 | 1 | 1 |
+| Padre Las Casas II\|temp | Las Encinas\|temp | 19416 | 1,0 | 1,0 | 0,1 | — | 1,6 | 1 | 1 |
+| Padre Las Casas II\|wspd | Nielol\|wspd | 50420 | 0,5 | 0,6 | 0,4 | — | 1,0 | 0 | 0 |
+| Padre Las Casas II\|wspd | Las Encinas\|wspd | 49363 | 0,7 | 0,7 | 0,4 | — | 0,8 | 1 | 1 |
+| Nielol\|pres | Padre Las Casas II\|pres | 50638 | 1,0 | — | — | -3,2 | 1,3 | 1 | 1 |
+| Nielol\|pres | Las Encinas\|pres | 50093 | 0,9 | — | — | -5,2 | 1,6 | 1 | 1 |
+| Nielol\|temp | Padre Las Casas II\|temp | 20128 | 1,0 | 0,9 | 2,1 | — | 1,8 | 1 | 1 |
+| Nielol\|temp | Las Encinas\|temp | 50053 | 1,0 | 1,0 | 1,2 | — | 1,2 | 1 | 1 |
+| Nielol\|wspd | Padre Las Casas II\|wspd | 50420 | 0,5 | 0,5 | 0,9 | — | 1,0 | 0 | 0 |
+| Nielol\|wspd | Las Encinas\|wspd | 50047 | 0,6 | 0,6 | 0,8 | — | 0,9 | 0 | 0 |
+| Las Encinas\|pres | Padre Las Casas II\|pres | 49793 | 1,0 | — | — | 2,1 | 0,9 | 1 | 1 |
+| Las Encinas\|pres | Nielol\|pres | 50093 | 0,9 | — | — | 5,2 | 1,6 | 1 | 1 |
+| Las Encinas\|temp | Padre Las Casas II\|temp | 19416 | 1,0 | 0,9 | 0,7 | — | 1,5 | 1 | 1 |
+| Las Encinas\|temp | Nielol\|temp | 50053 | 1,0 | 1,0 | -0,7 | — | 1,2 | 1 | 1 |
+| Las Encinas\|wspd | Padre Las Casas II\|wspd | 49363 | 0,7 | 0,7 | 0,3 | — | 0,8 | 1 | 1 |
+| Las Encinas\|wspd | Nielol\|wspd | 50047 | 0,6 | 0,6 | 0,2 | — | 0,9 | 0 | 0 |
+
+Cifras calculadas con `dashboard/calc/meteo.py` y `meteo_imputacion.py` en un comando desechable (no se commitea).
