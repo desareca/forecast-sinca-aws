@@ -72,6 +72,33 @@ La página Meteo SHALL ofrecer un selector con `Todas`, `Sin Nielol|rhum` y `Ele
 - **WHEN** el operador quita todas las series
 - **THEN** la página muestra un aviso y no lanza error
 
+### Requirement: Con imputación
+La página Meteo SHALL ofrecer un check "Con imputación" en Completitud mensual y otro, independiente, en Estado completo, apagados por defecto. En Completitud, el check SHALL calcular la completitud mensual con los valores imputados de `pres`, `temp`, `wspd` y `rhum` (`rain` y `glob` sin cambio). En Estado completo, SHALL medir el estado con los mismos selectores, el mismo check "Con MP (h)" y las mismas 9 series de la regla B, con la meteo imputada (y luego interpolada ≤ 4 h); el título SHALL indicar si es con o sin imputación. La imputación usa todo el historial para sus ajustes.
+
+#### Scenario: Antes y después
+- **GIVEN** series con un hueco de 10 h que la imputación rellena
+- **WHEN** el operador activa "Con imputación" en Estado completo
+- **THEN** el % de horas completas sube o queda igual, nunca baja, y sin el check coincide con el de antes
+
+#### Scenario: Series del estado
+- **WHEN** se activa el check
+- **THEN** las series del estado siguen siendo las 9 de la regla B
+
+#### Scenario: Completitud con imputación
+- **WHEN** se activa "Con imputación" en Completitud
+- **THEN** los meses con huecos de 5 h o más rellenados suben, y `rain` y `glob` no cambian
+
+### Requirement: Calidad de la imputación
+La página Meteo SHALL mostrar la tabla de error de la imputación en huecos artificiales (variable, método, largo, horas, cobertura, RMSE, MAE, sesgo y RMSE de la interpolación lineal en las mismas horas) con filtros por variable y por largo, y la tabla de ajustes de la vecina (vecina, horas, `r`, pendiente, intercepto, offset, si se usa). La página NO SHALL decidir qué series entran al estado.
+
+#### Scenario: Tabla de error
+- **WHEN** se abre la sección
+- **THEN** la tabla muestra una fila por variable, método y largo, con los huecos de más de 48 h incluidos
+
+#### Scenario: Filtros
+- **WHEN** el operador elige una variable y un largo
+- **THEN** la tabla muestra solo esas filas
+
 ### Requirement: Solo lectura y sin cambios al modelo
 La página y sus cálculos SHALL leer `data/validated/` sin escribir ni modificar `train/`.
 
