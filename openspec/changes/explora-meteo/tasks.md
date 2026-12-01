@@ -80,7 +80,7 @@ Cambios en `data.py`, `calc/meteo.py` y `pages/datos/meteo.py`. Detalle en `desi
 - [ ] 7.4 Correr `make test` y verificar el criterio de cierre (1 a 3 de `proposal.md`); el 4 lo cumple el arquitecto en 7.3.
 - [ ] 7.5 Solo cuando el arquitecto lo indique: `/opsx-archive explora-meteo` y crear el tag `explora-meteo`.
 
-> Traspaso: (se llena al terminar el Tramo 7)
+> Traspaso: Tramo 7 a medias (7.1-7.2 hechos): verificación con datos reales (sin imputar coincide con 3.1, ±0,03; con imputación ninguna ventana baja; página en verde con los dos checks) y segundo HALLAZGO en notas. Frena en 7.3 (`[OPERADOR]`): falta que el operador abra la página, confirme las vistas y decida qué series salen. Sigue: 7.4 `make test` + criterio de cierre; 7.5 solo si el arquitecto lo indica.
 
 ## Notas de implementación
 
