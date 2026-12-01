@@ -63,14 +63,14 @@ Archivo nuevo `dashboard/calc/meteo_imputacion.py` (sin streamlit) y `tests/dash
 
 Cambios en `data.py`, `calc/meteo.py` y `pages/datos/meteo.py`. Detalle en `design.md` (14).
 
-- [ ] 6.1 `data.load_imputacion()` (`st.cache_data`, clave: carpeta y `pull_stamp`): `ancho_meteo` de `load_sinca("completo")` e `imputar_meteo(fit=None)`. `data.load_calidad_imputacion()` (caché igual): corre `evaluar` y devuelve la tabla y los ajustes. Test con el fixture (devuelve `Imputacion` y tablas sin error) y, con `data/validated/` real, que carga (se salta si no existe). Anotar los tiempos de la primera carga de cada una (si pasan de ~60 s, consultar).
-- [ ] 6.2 `calc/meteo.con_imputacion(zona, imp)` (design 14): `ZonaFrame` con `meteo` de las mismas 9 columnas desde `imp.valores`, reindexado a la grilla y con `interpolate_gaps` aplicado. Tests: con un hueco de 10 h rellenado, `por_ventana` sube (o queda igual) y nunca baja; sin hueco el resultado es igual; las columnas son las 9.
-- [ ] 6.3 En `meteo.py`: check **"Con imputación"** en Completitud mensual (`meteo_imp_comp`), con `sinca_imputado`. Test: con el fixture, el check activo no lanza error y la completitud no baja.
-- [ ] 6.4 En `meteo.py`: check **"Con imputación"** en Estado completo (`meteo_imp_estado`, independiente), con `con_imputacion`, el mismo selector de series y "Con MP (h)"; el título dice "con imputación" o "sin imputación". Solo las 9 series. Test: con el fixture, el % con el check no baja respecto del % sin él.
-- [ ] 6.5 En `meteo.py`: sección **Calidad de la imputación** con la tabla de error (filtros por variable y por largo, `st.selectbox` con claves `meteo_cal_variable` y `meteo_cal_largo`) y la tabla de ajustes. Smoke con el fixture y, con `data/validated/` real, en un test aparte que se salta si no existe.
-- [ ] 6.6 Correr `make test`.
+- [x] 6.1 `data.load_imputacion()` (`st.cache_data`, clave: carpeta y `pull_stamp`): `ancho_meteo` de `load_sinca("completo")` e `imputar_meteo(fit=None)`. `data.load_calidad_imputacion()` (caché igual): corre `evaluar` y devuelve la tabla y los ajustes. Test con el fixture (devuelve `Imputacion` y tablas sin error) y, con `data/validated/` real, que carga (se salta si no existe). Anotar los tiempos de la primera carga de cada una (si pasan de ~60 s, consultar).
+- [x] 6.2 `calc/meteo.con_imputacion(zona, imp)` (design 14): `ZonaFrame` con `meteo` de las mismas 9 columnas desde `imp.valores`, reindexado a la grilla y con `interpolate_gaps` aplicado. Tests: con un hueco de 10 h rellenado, `por_ventana` sube (o queda igual) y nunca baja; sin hueco el resultado es igual; las columnas son las 9.
+- [x] 6.3 En `meteo.py`: check **"Con imputación"** en Completitud mensual (`meteo_imp_comp`), con `sinca_imputado`. Test: con el fixture, el check activo no lanza error y la completitud no baja.
+- [x] 6.4 En `meteo.py`: check **"Con imputación"** en Estado completo (`meteo_imp_estado`, independiente), con `con_imputacion`, el mismo selector de series y "Con MP (h)"; el título dice "con imputación" o "sin imputación". Solo las 9 series. Test: con el fixture, el % con el check no baja respecto del % sin él.
+- [x] 6.5 En `meteo.py`: sección **Calidad de la imputación** con la tabla de error (filtros por variable y por largo, `st.selectbox` con claves `meteo_cal_variable` y `meteo_cal_largo`) y la tabla de ajustes. Smoke con el fixture y, con `data/validated/` real, en un test aparte que se salta si no existe.
+- [x] 6.6 Correr `make test`.
 
-> Traspaso: (se llena al terminar el Tramo 6)
+> Traspaso: Tramo 6 hecho (6.1-6.6): `load_imputacion`/`load_calidad_imputacion`, `con_imputacion`, checks de imputación en completitud y estado, y sección de calidad. `make test` en verde (633). 6.3-6.5 en un commit (mismo archivo). Sigue: Tramo 7 (verificación, HALLAZGO y [OPERADOR] en 7.3).
 
 ## Tramo 7 — Verificación, HALLAZGO y cierre
 
@@ -148,3 +148,5 @@ Con MP y quitando `Nielol|rhum`, valid: 81,9 / 20,0 / 4 (h = 48), 77,6 / 13,6 / 
 Los 3 más largos: `Nielol|glob` 2024-03-12 21:00 → 2026-11-21 23:00 (23619 h); `Padre Las Casas II|glob` 2024-03-12 21:00 → 2026-11-21 23:00 (23619 h); `Padre Las Casas II|glob` 2021-01-01 01:00 → 2023-04-21 09:00 (20170 h). Mayor hueco de cada serie de la regla B: Padre Las Casas II `pres` y `wspd` 2023-10-23 09:00 → 2023-10-28 15:00 (127 h); Nielol `temp`, `pres` y `wspd` 2025-11-18 09:00 → 2025-11-20 16:00 (56 h); Nielol `rhum` 2025-10-29 18:00 → 2025-11-16 13:00 (428 h); Las Encinas `temp` y `pres` 2022-12-22 08:00 → 2023-01-20 09:00 (698 h); Las Encinas `wspd` 2022-12-22 08:00 → 2023-01-20 11:00 (700 h).
 
 (d) Ventanas bajo 60 % con `Todas` (eval; en train no hay ninguna). Solo meteo (4): 2023-01 34,0 %; 2025-11 1,9 %; 2025-12 34,1 %; test 43,8 %. MP h = 48 (7): 2023-01 20,0; 2023-04 57,4; 2023-10 57,9; 2024-02 59,9; 2025-11 0,0; 2025-12 33,2; test 41,2. MP h = 72 (8): 2023-01 13,6; 2023-04 54,1; 2023-10 54,7; 2024-02 53,0; 2025-02 56,5; 2025-11 0,0; 2025-12 33,2; test 39,9. MP h = 96 (11): 2023-01 7,1; 2023-04 50,8; 2023-10 49,3; 2024-02 46,1; 2024-04 59,9; 2025-02 53,0; 2025-04 54,4; 2025-10 58,3; 2025-11 0,0; 2025-12 32,4; test 38,8.
+
+- 6.1 Tiempos reales (`data/validated/`): primera `load_imputacion` 6,8 s (`ancho` 51623 × 12); primera `load_calidad_imputacion` 7,9 s (tabla 48 filas, 18 de ajustes). Bajo el umbral de 60 s.
