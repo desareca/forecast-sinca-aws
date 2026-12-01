@@ -18,6 +18,23 @@ from ...train import data
 ESTACIONES: tuple[str, ...] = tuple(STATIONS)
 VARIABLES: tuple[str, ...] = IMPUTABLES
 
+# Tramos de largo de los huecos artificiales (horas, inclusive).
+LARGOS: dict[str, tuple[int, int]] = {
+    "5-12": (5, 12),
+    "13-24": (13, 24),
+    "25-48": (25, 48),
+    "49-168": (49, 168),
+    "169-720": (169, 720),
+}
+TRAMOS: tuple[str, ...] = tuple(LARGOS)
+
+# Huecos de una misma serie, separados al menos 8 días.
+SEPARACION_HORAS = 8 * 24
+# Tope de horas observadas que se pueden borrar en una serie.
+TOPE_FRACCION = 0.10
+
+HUECO_COLUMNS: tuple[str, ...] = ("serie", "tramo", "ini", "fin", "horas")
+
 
 def _variable(serie: str) -> str:
     """`Estacion|variable` -> variable ('' si no hay separador)."""
@@ -86,3 +103,99 @@ def sinca_imputado(sinca: pd.DataFrame, imp) -> pd.DataFrame:
             valores = imp.valores[col].reindex(timestamps).to_numpy()
             out.loc[filas, variable] = valores[filas]
     return out
+
+
+# --- Huecos artificiales (design 13) -----------------------------------------
+def _inicio(
+    obs: np.ndarray,
+    ocupado: np.ndarray,
+    bloqueado: np.ndarray,
+    largo: int,
+    rng: np.random.Generator,
+) -> int | None:
+    """Inicio aleatorio de una corrida válida de `largo` horas, o `None`.
+
+    La corrida debe estar completamente observada, con la hora previa y la
+    posterior observadas, sin ocupar horas ya tomadas por otra serie de la
+    ronda y fuera del bloqueo de separación de la propia serie.
+    """
+    total = len(obs)
+    ini, fin = 1, total - largo - 1
+    if fin < ini:
+        return None
+    starts = np.arange(ini, fin + 1)
+    cum_obs = np.concatenate(([0], np.cumsum(obs)))
+    cum_ocu = np.concatenate(([0], np.cumsum(ocupado)))
+    cum_blo = np.concatenate(([0], np.cumsum(bloqueado)))
+    lleno = (cum_obs[starts + largo] - cum_obs[starts]) == largo
+    bordes = obs[starts - 1] & obs[starts + largo]
+    libre = (cum_ocu[starts + largo] - cum_ocu[starts]) == 0
+    separado = (cum_blo[starts + largo] - cum_blo[starts]) == 0
+    validos = starts[lleno & bordes & libre & separado]
+    if len(validos) == 0:
+        return None
+    return int(rng.choice(validos))
+
+
+def huecos_artificiales(
+    ancho: pd.DataFrame,
+    rondas: int = 5,
+    por_ronda: int = 3,
+    semilla: int = 0,
+) -> list[pd.DataFrame]:
+    """Huecos sintéticos sobre corridas observadas, uno por ronda.
+
+    Por ronda y por serie de las 4 variables se intenta `por_ronda` huecos en
+    cada tramo de largo; quedan a ≥ 8 días entre sí en la misma serie, sin
+    solape entre series de la ronda y sin borrar más del 10 % de las horas
+    observadas de la serie. Columnas `serie, tramo, ini, fin, horas` con
+    posiciones de la grilla de `ancho` (inclusive). Con la misma semilla el
+    resultado es el mismo.
+    """
+    if ancho is None or ancho.empty:
+        return []
+    series = [col for col in ancho.columns if _variable(col) in IMPUTABLES]
+    if not series:
+        return []
+    rng = np.random.default_rng(semilla)
+    total = len(ancho)
+    obs = {serie: np.isfinite(ancho[serie].to_numpy(dtype=float)) for serie in series}
+    tope = {
+        serie: int(np.floor(TOPE_FRACCION * obs[serie].sum())) for serie in series
+    }
+    tareas = [
+        (serie, tramo, k)
+        for serie in series
+        for tramo in TRAMOS
+        for k in range(por_ronda)
+    ]
+    salida: list[pd.DataFrame] = []
+    for _ in range(rondas):
+        ocupado = np.zeros(total, dtype=bool)
+        bloqueado = {serie: np.zeros(total, dtype=bool) for serie in series}
+        usado = {serie: 0 for serie in series}
+        rows: list[dict] = []
+        for pos in rng.permutation(len(tareas)):
+            serie, tramo, _ = tareas[pos]
+            lo, hi = LARGOS[tramo]
+            largo = int(rng.integers(lo, hi + 1))
+            if usado[serie] + largo > tope[serie]:
+                continue
+            m = _inicio(obs[serie], ocupado, bloqueado[serie], largo, rng)
+            if m is None:
+                continue
+            ocupado[m : m + largo] = True
+            desde = max(0, m - SEPARACION_HORAS)
+            bloqueado[serie][desde : m + largo + SEPARACION_HORAS] = True
+            usado[serie] += largo
+            rows.append(
+                {
+                    "serie": serie,
+                    "tramo": tramo,
+                    "ini": m,
+                    "fin": m + largo - 1,
+                    "horas": largo,
+                }
+            )
+        salida.append(pd.DataFrame(rows, columns=list(HUECO_COLUMNS)))
+    return salida
