@@ -76,7 +76,7 @@ Cambios en `data.py`, `calc/meteo.py` y `pages/datos/meteo.py`. Detalle en `desi
 
 - [x] 7.1 Verificar con `data/validated/` real: la página carga sin error con y sin los checks de imputación; sin imputar, el test con `Todas` y "Con MP (h)" sigue coincidiendo con la medición de 3.1 (±0,2); con imputación, el % de estado completo nunca baja respecto del de antes en ninguna ventana. Anotar tiempos de carga.
 - [x] 7.2 Agregar a `## Notas de implementación` un segundo `HALLAZGO:` con solo cifras (design 16): con imputación, % de estado completo con `Todas` y quitando cada serie (valid: media, mínimo, ventanas bajo 60 %; test), solo meteo y con MP (h = 48, 72, 96), junto a los de antes; horas imputadas por serie y método (total y en las ventanas valid y test); y las filas de la tabla de calidad (por variable, método y largo, con los huecos de más de 48 h), más la tabla de ajustes. Calculado en un comando desechable que no se commitea. Sin recomendar series ni reglas.
-- [ ] 7.3 [OPERADOR] Abrir la página (`make dashboard` o `docker compose up dashboard`), confirmar que las vistas sirven (completitud, huecos, estado completo con los dos checks, calidad de la imputación) y pasar los dos HALLAZGO al arquitecto. El arquitecto deja la propuesta de series y regla en `decisions.md`; **el operador decide** (qué series salen) y retoma `dmd-entradas` con eso. Confirmar al terminar.
+- [x] 7.3 [OPERADOR] Abrir la página (`make dashboard` o `docker compose up dashboard`), confirmar que las vistas sirven (completitud, huecos, estado completo con los dos checks, calidad de la imputación) y pasar los dos HALLAZGO al arquitecto. El arquitecto deja la propuesta de series y regla en `decisions.md`; **el operador decide** (qué series salen) y retoma `dmd-entradas` con eso. Confirmar al terminar.
 - [ ] 7.4 Correr `make test` y verificar el criterio de cierre (1 a 3 de `proposal.md`); el 4 lo cumple el arquitecto en 7.3.
 - [ ] 7.5 Solo cuando el arquitecto lo indique: `/opsx-archive explora-meteo` y crear el tag `explora-meteo`.
 
@@ -274,3 +274,5 @@ Ajustes de la vecina (`fit = None`; `r`, pendiente e intercepto vacíos en `pres
 | Las Encinas\|wspd | Nielol\|wspd | 50047 | 0,6 | 0,6 | 0,2 | — | 0,9 | 0 | 0 |
 
 Cifras calculadas con `dashboard/calc/meteo.py` y `meteo_imputacion.py` en un comando desechable (no se commitea).
+
+- 7.3 El operador abrió la página y confirmó que las vistas sirven. Queda para el arquitecto la propuesta de series y regla en `decisions.md` y para el operador la decisión de qué series salen; 7.5 espera eso.
