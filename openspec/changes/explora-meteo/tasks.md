@@ -28,7 +28,7 @@ Change exploratorio (D13): tramos base 1-2, `## Iteraciones` abierta y Tramo 3 d
 
 ## Tramo 3 — Verificación, HALLAZGO y cierre
 
-- [ ] 3.1 Verificar con `data/validated/` real: la página carga sin error, las columnas de `load_meteo_zona().meteo` son las 9 de la regla B y, con `Todas` y "Con MP (h)", el % del test coincide (±2 puntos) con la medición 1.4 del traspaso de `dmd-entradas` (h = 48: 41,3; 72: 40,1; 96: 38,9; ese cálculo no cuenta como incompletas las horas sin target y este sí las de fuera de la grilla). Si no coincide, anotar la diferencia y parar (caso 2). Anotar el tiempo de la primera carga (si pasa de ~30 s, consultar).
+- [x] 3.1 Verificar con `data/validated/` real: la página carga sin error, las columnas de `load_meteo_zona().meteo` son las 9 de la regla B y, con `Todas` y "Con MP (h)", el % del test coincide (±2 puntos) con la medición 1.4 del traspaso de `dmd-entradas` (h = 48: 41,3; 72: 40,1; 96: 38,9; ese cálculo no cuenta como incompletas las horas sin target y este sí las de fuera de la grilla). Si no coincide, anotar la diferencia y parar (caso 2). Anotar el tiempo de la primera carga (si pasa de ~30 s, consultar).
 - [ ] 3.2 Escribir en `## Notas de implementación` un `HALLAZGO:` con solo cifras (sin recomendar series ni reglas): (a) % de estado completo con `Todas` y quitando cada serie (calculado con `por_ventana` en un comando desechable, no se commitea), solo meteo y con MP (h = 48, 72, 96), en valid (media, mínimo, ventanas bajo 60 %) y en test; (b) por serie, cobertura en `train` y en evaluación (mínimo y mediana entre las 37 ventanas); (c) huecos de más de 4 h por serie (cantidad, horas totales, mayor) y los 3 más largos con fecha; (d) ventanas donde el conjunto cae bajo 60 % con `Todas`.
 - [ ] 3.3 [OPERADOR] Abrir la página (`make dashboard` o `docker compose up dashboard`), confirmar que las tres vistas sirven y pasar el HALLAZGO al arquitecto. El arquitecto deja la propuesta de series y regla en `decisions.md`; **el operador decide** y retoma `dmd-entradas` con eso. Confirmar al terminar.
 - [ ] 3.4 Correr `make test` y verificar el criterio de cierre (1 a 3 de `proposal.md`); el 4 lo cumple el arquitecto en 3.3.
@@ -37,3 +37,5 @@ Change exploratorio (D13): tramos base 1-2, `## Iteraciones` abierta y Tramo 3 d
 > Traspaso:
 
 ## Notas de implementación
+
+- 3.1 Verificado con `data/validated/` real. La página carga sin error (smoke `test_meteo_con_datos_reales` en verde) y `load_meteo_zona().meteo` trae las 9 de la regla B en el orden de `entradas.series_meteo`: Padre Las Casas II `pres, wspd`; Nielol `temp, rhum, pres, wspd`; Las Encinas `temp, pres, wspd`. Con `Todas` + MP, test: 41,2 / 39,9 / 38,8 % (h = 48 / 72 / 96) frente a 41,3 / 40,1 / 38,9 de `dmd-entradas` 1.4 (diferencia ≤ 0,2 puntos). Primera carga de `load_meteo_zona`: 31,1 s en frío (28,8 s en una medición repetida); al pasar de ~30 s queda la consulta al operador en 3.3.
