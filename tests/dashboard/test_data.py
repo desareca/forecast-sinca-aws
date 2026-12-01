@@ -10,8 +10,10 @@ import streamlit as st
 from sinca.dashboard.data import (
     EDA_CUTOFF,
     clip,
+    load_calidad_imputacion,
     load_features,
     load_feriados,
+    load_imputacion,
     load_meteo_zona,
     load_open_meteo,
     load_quarantine,
@@ -19,6 +21,7 @@ from sinca.dashboard.data import (
     load_sinca,
     pull_info,
 )
+from sinca.features.imputacion import Imputacion
 
 RAIZ = Path(__file__).resolve().parents[2]
 DATA = RAIZ / "data"
@@ -98,6 +101,40 @@ def test_pull_info():
 def test_load_meteo_zona_con_fixture():
     frame = load_meteo_zona()
     assert frame.meteo is None or isinstance(frame.meteo, pd.DataFrame)
+
+
+def test_load_imputacion_con_fixture():
+    imp = load_imputacion()
+    tabla, ajustes = load_calidad_imputacion()
+
+    assert isinstance(imp, Imputacion)
+    assert isinstance(imp.valores, pd.DataFrame)
+    assert list(tabla.columns) == [
+        "variable",
+        "metodo",
+        "largo",
+        "n_huecos",
+        "n",
+        "cobertura",
+        "rmse",
+        "mae",
+        "sesgo",
+        "rmse_interp",
+    ]
+    assert isinstance(ajustes, pd.DataFrame)
+
+
+@pytest.mark.skipif(not HAY_VALIDATED, reason="sin data/validated real")
+def test_load_imputacion_con_datos_reales(monkeypatch):
+    st.cache_data.clear()
+    monkeypatch.setenv("SINCA_DATA_DIR", str(DATA))
+
+    imp = load_imputacion()
+    tabla, _ = load_calidad_imputacion()
+
+    assert not imp.valores.empty
+    assert imp.valores.shape[1] == 12
+    assert not tabla.empty
 
 
 @pytest.mark.skipif(not HAY_VALIDATED, reason="sin data/validated real")

@@ -22,9 +22,11 @@ import pandas as pd
 import streamlit as st
 
 from ..features.build import build_features
+from ..features.imputacion import Imputacion, imputar_meteo
 from ..ingest.config import STATIONS, TIMEZONE
 from ..ingest.store import DATA_FILE, REASON_FILE, Store
 from ..train import zona_frame
+from .calc import meteo_imputacion
 
 DEFAULT_DATA_DIR = "data/"
 PULL_FILE = ".pull.json"
@@ -188,6 +190,18 @@ def _load_meteo_zona_cached(directory: str, stamp: str) -> zona_frame.ZonaFrame:
     return zona_frame.load(Store(directory), entradas=("meteo",))
 
 
+@st.cache_data(show_spinner=False)
+def _load_imputacion_cached(directory: str, stamp: str) -> Imputacion:
+    return imputar_meteo(meteo_imputacion.ancho_meteo(load_sinca("completo")), fit=None)
+
+
+@st.cache_data(show_spinner=False)
+def _load_calidad_imputacion_cached(
+    directory: str, stamp: str
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return meteo_imputacion.evaluar(meteo_imputacion.ancho_meteo(load_sinca("completo")))
+
+
 def load_sinca(rango: str = "completo") -> pd.DataFrame:
     return _load_layer(str(data_dir()), pull_stamp(), rango, "sinca")
 
@@ -221,3 +235,18 @@ def load_meteo_zona() -> zona_frame.ZonaFrame:
     Solo lectura de `validated/`: no escribe nada.
     """
     return _load_meteo_zona_cached(str(data_dir()), pull_stamp())
+
+
+def load_imputacion() -> Imputacion:
+    """`Imputacion` de las 12 series de meteo desde SINCA completo.
+
+    Corre `imputar_meteo` con todo el historial (`fit = None`). Solo lectura de
+    `validated/`: no escribe nada.
+    """
+    return _load_imputacion_cached(str(data_dir()), pull_stamp())
+
+
+def load_calidad_imputacion() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Tabla de error en huecos artificiales y tabla de ajustes de la vecina."""
+    return _load_calidad_imputacion_cached(str(data_dir()), pull_stamp())
+
