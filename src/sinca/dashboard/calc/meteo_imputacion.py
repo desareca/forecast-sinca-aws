@@ -199,3 +199,193 @@ def huecos_artificiales(
             )
         salida.append(pd.DataFrame(rows, columns=list(HUECO_COLUMNS)))
     return salida
+
+
+# --- Calidad de la imputacion (design 13) ------------------------------------
+CALIDAD_COLUMNS: tuple[str, ...] = (
+    "variable",
+    "metodo",
+    "largo",
+    "n_huecos",
+    "n",
+    "cobertura",
+    "rmse",
+    "mae",
+    "sesgo",
+    "rmse_interp",
+)
+
+# Metodos que se miden por variable (`regla` es la cascada por defecto).
+METODOS_EVAL: dict[str, tuple[str, ...]] = {
+    "pres": ("vecina",),
+    "temp": ("vecina", "perfil", "regla"),
+    "wspd": ("vecina", "perfil", "regla"),
+    "rhum": ("rocio",),
+}
+
+# Metodos forzados en `imputar_meteo` para cada corrida de la evaluacion.
+_FORZADOS: dict[str, dict[str, str] | None] = {
+    "vecina": {"pres": "vecina", "temp": "vecina", "wspd": "vecina"},
+    "perfil": {"temp": "perfil", "wspd": "perfil"},
+    "rocio": {"rhum": "rocio"},
+    "regla": None,
+}
+
+
+def _vacio() -> dict:
+    return {
+        "n_huecos": 0,
+        "horas": 0,
+        "n": 0,
+        "sse": 0.0,
+        "sae": 0.0,
+        "sesgo": 0.0,
+        "sse_interp": 0.0,
+    }
+
+
+def _sumar(total: dict, parte: dict) -> None:
+    for clave, valor in parte.items():
+        total[clave] += valor
+
+
+def _fila(variable: str, metodo: str, largo: str, acc: dict) -> dict:
+    n = int(acc["n"])
+    horas = int(acc["horas"])
+    return {
+        "variable": variable,
+        "metodo": metodo,
+        "largo": largo,
+        "n_huecos": int(acc["n_huecos"]),
+        "n": n,
+        "cobertura": (n / horas) if horas else 0.0,
+        "rmse": float(np.sqrt(acc["sse"] / n)) if n else np.nan,
+        "mae": float(acc["sae"] / n) if n else np.nan,
+        "sesgo": float(acc["sesgo"] / n) if n else np.nan,
+        "rmse_interp": float(np.sqrt(acc["sse_interp"] / n)) if n else np.nan,
+    }
+
+
+def _borrar(ancho: pd.DataFrame, filas: pd.DataFrame) -> pd.DataFrame:
+    """Copia de `ancho` con las horas de los huecos en NaN."""
+    out = ancho.copy()
+    for row in filas.itertuples(index=False):
+        if row.serie not in out.columns:
+            continue
+        col = out.columns.get_loc(row.serie)
+        out.iloc[row.ini : row.fin + 1, col] = np.nan
+    return out
+
+
+def _interpolar(ancho: pd.DataFrame, filas: pd.DataFrame) -> pd.DataFrame:
+    """Referencia: interpolación lineal entre los bordes de cada hueco."""
+    out = ancho.copy()
+    total = len(out)
+    for row in filas.itertuples(index=False):
+        if row.serie not in out.columns or row.ini < 1 or row.fin + 1 >= total:
+            continue
+        col = out.columns.get_loc(row.serie)
+        izq = out.iat[row.ini - 1, col]
+        der = out.iat[row.fin + 1, col]
+        paso = np.arange(1, row.horas + 1) / (row.horas + 1)
+        out.iloc[row.ini : row.fin + 1, col] = izq + (der - izq) * paso
+    return out
+
+
+def evaluar(
+    ancho: pd.DataFrame,
+    fit: tuple[pd.Timestamp, pd.Timestamp] | None = None,
+    rondas: int = 5,
+    por_ronda: int = 3,
+    semilla: int = 0,
+    huecos: list[pd.DataFrame] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Error de la imputación en huecos artificiales y la tabla de ajustes.
+
+    Por ronda borra los huecos, corre `imputar_meteo` con cada método forzado
+    (`vecina`, `perfil`, `rocio`) y con la regla por defecto (`regla`), y
+    compara con el valor real. `rmse_interp` mide la interpolación lineal entre
+    bordes en las mismas horas que imputó el método. La tabla trae una fila por
+    variable, método y tramo, más `largo = "todos"` (ponderado por hora). Los
+    ajustes son los del `ancho` completo.
+    """
+    if ancho is None or ancho.empty:
+        return pd.DataFrame(columns=list(CALIDAD_COLUMNS)), pd.DataFrame()
+    if huecos is None:
+        huecos = huecos_artificiales(
+            ancho, rondas=rondas, por_ronda=por_ronda, semilla=semilla
+        )
+    variables = [
+        variable
+        for variable in METODOS_EVAL
+        if any(_variable(col) == variable for col in ancho.columns)
+    ]
+    columnas = {
+        variable: [col for col in ancho.columns if _variable(col) == variable]
+        for variable in variables
+    }
+    real = ancho.to_numpy(dtype=float)
+    acumulado: dict[tuple[str, str, str], dict] = {}
+    for filas in huecos:
+        if filas is None or filas.empty:
+            continue
+        filas = filas[filas["serie"].isin(ancho.columns)]
+        if filas.empty:
+            continue
+        borrado = _borrar(ancho, filas)
+        referencia = _interpolar(ancho, filas).to_numpy(dtype=float)
+        mascara = {}
+        for tramo in TRAMOS:
+            marcado = np.zeros(ancho.shape, dtype=bool)
+            for row in filas[filas["tramo"] == tramo].itertuples(index=False):
+                marcado[
+                    row.ini : row.fin + 1, ancho.columns.get_loc(row.serie)
+                ] = True
+            mascara[tramo] = marcado
+        for metodo, forzados in _FORZADOS.items():
+            res = imputar_meteo(borrado, fit=fit, metodos=forzados)
+            valores = res.valores.reindex(
+                index=ancho.index, columns=ancho.columns
+            ).to_numpy(dtype=float)
+            for variable in variables:
+                if metodo not in METODOS_EVAL[variable]:
+                    continue
+                pos = [ancho.columns.get_loc(col) for col in columnas[variable]]
+                for tramo in TRAMOS:
+                    sub = filas[
+                        (filas["tramo"] == tramo)
+                        & filas["serie"].isin(columnas[variable])
+                    ]
+                    if sub.empty:
+                        continue
+                    ok = mascara[tramo][:, pos] & np.isfinite(valores[:, pos])
+                    ok &= np.isfinite(real[:, pos])
+                    parte = _vacio()
+                    parte["n_huecos"] = len(sub)
+                    parte["horas"] = int(sub["horas"].sum())
+                    n = int(ok.sum())
+                    parte["n"] = n
+                    if n:
+                        error = (valores[:, pos] - real[:, pos])[ok]
+                        error_interp = (referencia[:, pos] - real[:, pos])[ok]
+                        parte["sse"] = float(np.sum(error**2))
+                        parte["sae"] = float(np.sum(np.abs(error)))
+                        parte["sesgo"] = float(np.sum(error))
+                        parte["sse_interp"] = float(np.sum(error_interp**2))
+                    total = acumulado.setdefault(
+                        (variable, metodo, tramo), _vacio()
+                    )
+                    _sumar(total, parte)
+
+    rows: list[dict] = []
+    for variable in variables:
+        for metodo in METODOS_EVAL[variable]:
+            total = _vacio()
+            for tramo in TRAMOS:
+                parte = acumulado.get((variable, metodo, tramo)) or _vacio()
+                rows.append(_fila(variable, metodo, tramo, parte))
+                _sumar(total, parte)
+            rows.append(_fila(variable, metodo, "todos", total))
+    tabla = pd.DataFrame(rows, columns=list(CALIDAD_COLUMNS))
+    ajustes = imputar_meteo(ancho, fit=fit).ajustes
+    return tabla, ajustes

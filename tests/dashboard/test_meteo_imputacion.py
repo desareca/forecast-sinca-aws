@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from sinca.dashboard.calc.meteo_imputacion import (
+    HUECO_COLUMNS,
     LARGOS,
     SEPARACION_HORAS,
     ancho_meteo,
+    evaluar,
     huecos_artificiales,
     sinca_imputado,
 )
@@ -156,3 +159,93 @@ def test_huecos_artificiales_no_borran_horas_faltantes():
         for row in propios.itertuples(index=False):
             assert np.isfinite(valores[row.ini : row.fin + 1]).all()
     assert con_huecos > 0
+
+
+# --- Evaluacion (design 13) ---------------------------------------------------
+def _pres_perfecta(periodos: int = 3000) -> pd.DataFrame:
+    index = pd.date_range(
+        pd.Timestamp("2025-01-01", tz=TZ), periods=periodos, freq="h"
+    )
+    h = np.arange(periodos, dtype=float)
+    b = 1000.0 + 3.0 * np.sin(2 * np.pi * h / 24.0)
+    return pd.DataFrame({"A|pres": b - 3.0, "B|pres": b}, index=index)
+
+
+def _hueco(serie: str, tramo: str, ini: int, horas: int) -> pd.DataFrame:
+    return pd.DataFrame(
+        [
+            {
+                "serie": serie,
+                "tramo": tramo,
+                "ini": ini,
+                "fin": ini + horas - 1,
+                "horas": horas,
+            }
+        ],
+        columns=list(HUECO_COLUMNS),
+    )
+
+
+def _indice(tabla: pd.DataFrame) -> pd.DataFrame:
+    return tabla.set_index(["variable", "metodo", "largo"])
+
+
+def test_imputacion_perfecta_da_error_cero():
+    ancho = _pres_perfecta()
+
+    tabla, ajustes = evaluar(ancho, huecos=[_hueco("A|pres", "5-12", 100, 10)])
+
+    fila = _indice(tabla).loc[("pres", "vecina", "5-12")]
+    assert fila["n_huecos"] == 1
+    assert fila["n"] == 10
+    assert fila["cobertura"] == 1.0
+    assert fila["rmse"] == pytest.approx(0.0, abs=1e-6)
+    assert fila["mae"] == pytest.approx(0.0, abs=1e-6)
+    assert fila["sesgo"] == pytest.approx(0.0, abs=1e-6)
+    assert list(ajustes["serie"]) == ["A|pres", "B|pres"]
+
+
+def test_perfil_no_cubre_el_tramo_49_168():
+    index = pd.date_range(
+        pd.Timestamp("2025-01-01", tz=TZ), periods=3000, freq="h"
+    )
+    h = np.arange(len(index), dtype=float)
+    a = 11.0 + 6.0 * np.sin(2 * np.pi * h / 24.0)
+    ancho = pd.DataFrame({"A|temp": a, "B|temp": a + 2.0}, index=index)
+
+    tabla, _ = evaluar(ancho, huecos=[_hueco("A|temp", "49-168", 100, 60)])
+
+    filas = _indice(tabla)
+    perfil = filas.loc[("temp", "perfil", "49-168")]
+    assert perfil["n_huecos"] == 1
+    assert perfil["n"] == 0
+    assert pd.isna(perfil["rmse"])
+    assert pd.isna(perfil["rmse_interp"])
+    assert filas.loc[("temp", "perfil", "todos"), "n"] == 0
+    assert filas.loc[("temp", "vecina", "49-168"), "n"] == 60
+    assert filas.loc[("temp", "regla", "49-168"), "n"] == 60
+
+
+def test_rmse_interp_usa_las_mismas_horas_del_metodo():
+    ancho = _pres_perfecta(2000)
+    # La vecina no tiene dato en una hora dentro del hueco: el método imputa 9.
+    ancho.iloc[105, ancho.columns.get_loc("B|pres")] = np.nan
+
+    tabla, _ = evaluar(ancho, huecos=[_hueco("A|pres", "5-12", 100, 10)])
+
+    fila = _indice(tabla).loc[("pres", "vecina", "5-12")]
+    assert fila["n"] == 9
+    assert fila["cobertura"] == pytest.approx(0.9)
+    real = ancho["A|pres"].to_numpy(dtype=float)
+    izq, der = real[99], real[110]
+    interp = izq + (der - izq) * np.arange(1, 11) / 11.0
+    horas = [pos for pos in range(100, 110) if pos != 105]
+    deseado = (interp[[pos - 100 for pos in horas]] - real[horas])
+    completo = interp - real[100:110]
+    assert fila["rmse_interp"] == pytest.approx(
+        float(np.sqrt(np.mean(deseado**2))), rel=1e-9
+    )
+    assert not np.isclose(
+        fila["rmse_interp"], float(np.sqrt(np.mean(completo**2)))
+    )
+
