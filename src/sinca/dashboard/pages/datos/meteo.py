@@ -1,7 +1,8 @@
 """Página Meteo (rango completo): completitud, huecos y estado del DMDc.
 
-Solo lee `data/validated/`; los cálculos están en `dashboard/calc/meteo.py` y
-`dashboard/calc/quality.py` (design 1, 2 y 7).
+Solo lee `data/validated/`; los cálculos están en `dashboard/calc/meteo.py`,
+`dashboard/calc/quality.py` y `dashboard/calc/meteo_imputacion.py` (design 1,
+2, 7 y 14).
 """
 from __future__ import annotations
 
@@ -9,8 +10,13 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from ...calc import meteo, quality
-from ...data import load_meteo_zona, load_sinca
+from ...calc import meteo, meteo_imputacion, quality
+from ...data import (
+    load_calidad_imputacion,
+    load_imputacion,
+    load_meteo_zona,
+    load_sinca,
+)
 
 TITLE = "Meteo"
 RANGO = "completo"
@@ -22,6 +28,30 @@ RESUMEN_LABELS = {
     "hueco_max_horas": "Hueco mayor (h)",
 }
 HUECOS_LABELS = {"serie": "Serie", "inicio": "Inicio", "fin": "Fin", "horas": "Horas"}
+CALIDAD_LABELS = {
+    "variable": "Variable",
+    "metodo": "Método",
+    "largo": "Largo (h)",
+    "n_huecos": "Huecos",
+    "n": "Horas imputadas",
+    "cobertura": "Cobertura",
+    "rmse": "RMSE",
+    "mae": "MAE",
+    "sesgo": "Sesgo",
+    "rmse_interp": "RMSE interp",
+}
+AJUSTES_LABELS = {
+    "serie": "Serie",
+    "vecina": "Vecina",
+    "n": "Horas",
+    "r": "r",
+    "pendiente": "Pendiente",
+    "intercepto": "Intercepto",
+    "offset": "Offset",
+    "rmse": "RMSE",
+    "elegida": "Elegida",
+    "usa_vecina": "Usa vecina",
+}
 
 
 def _span(sinca: pd.DataFrame) -> tuple[pd.Timestamp, pd.Timestamp]:
@@ -38,8 +68,10 @@ def _series_meteo(sinca: pd.DataFrame) -> list[str]:
 
 
 def _completitud(sinca: pd.DataFrame, span) -> None:
+    con_imp = st.checkbox("Con imputación", key="meteo_imp_comp")
+    datos = sinca if not con_imp else meteo_imputacion.sinca_imputado(sinca, load_imputacion())
     mensual = quality.monthly_completeness(
-        sinca, pollutants=meteo.meteo_variables(sinca), span=span
+        datos, pollutants=meteo.meteo_variables(datos), span=span
     )
     if mensual.empty:
         st.info("Sin series de meteo para el rango.")
@@ -102,10 +134,12 @@ def _tramo() -> str:
 def _estado(zona) -> None:
     con_mp_previo = bool(st.session_state.get("meteo_mp", False))
     h_previo = int(st.session_state.get("meteo_h", 96))
-    sufijo = (
-        f" — meteo + MP (h = {h_previo})" if con_mp_previo else " — solo meteo"
+    imp_previo = bool(st.session_state.get("meteo_imp_estado", False))
+    mp_titulo = (
+        f"meteo + MP (h = {h_previo})" if con_mp_previo else "solo meteo"
     )
-    st.subheader("Estado completo (24 retardos)" + sufijo)
+    imp_titulo = "con imputación" if imp_previo else "sin imputación"
+    st.subheader(f"Estado completo (24 retardos) — {mp_titulo} — {imp_titulo}")
     if zona.meteo is None or zona.meteo.empty:
         st.info("La regla B no deja series de meteo para el estado.")
         return
@@ -119,11 +153,14 @@ def _estado(zona) -> None:
         h = int(st.selectbox("h (MP)", (48, 72, 96), index=2, key="meteo_h"))
         mp = (zona.values, zona.observado, h)
 
+    con_imp = st.checkbox("Con imputación", key="meteo_imp_estado")
+    fuente = zona if not con_imp else meteo.con_imputacion(zona, load_imputacion())
+
     if not series:
         st.info("Elige al menos una serie para el estado completo.")
         return
 
-    tabla = meteo.por_ventana(zona.meteo, series, tramo=tramo, mp=mp)
+    tabla = meteo.por_ventana(fuente.meteo, series, tramo=tramo, mp=mp)
     datos = tabla.assign(pct=tabla["pct"] * 100)
     fig = px.bar(
         datos,
@@ -141,7 +178,7 @@ def _estado(zona) -> None:
     fig.update_layout(height=320, margin=dict(l=0, r=0, t=10, b=0))
     st.plotly_chart(fig, use_container_width=True)
 
-    matriz = meteo.por_serie_ventana(zona.meteo, series, tramo=tramo, mp=mp) * 100
+    matriz = meteo.por_serie_ventana(fuente.meteo, series, tramo=tramo, mp=mp) * 100
     fig2 = px.imshow(
         matriz.round(1),
         aspect="auto",
@@ -155,6 +192,30 @@ def _estado(zona) -> None:
         margin=dict(l=0, r=0, t=10, b=0),
     )
     st.plotly_chart(fig2, use_container_width=True)
+
+
+def _calidad() -> None:
+    st.subheader("Calidad de la imputación")
+    tabla, ajustes = load_calidad_imputacion()
+    if tabla is None or tabla.empty:
+        st.info("Sin datos de meteo para evaluar la imputación.")
+        return
+    largos = ["todos", *[t for t in meteo_imputacion.TRAMOS if t in set(tabla["largo"])]]
+    variables = ["Todas", *sorted(tabla["variable"].unique())]
+    variable = st.selectbox("Variable", variables, key="meteo_cal_variable")
+    largo = st.selectbox("Largo del hueco (h)", largos, key="meteo_cal_largo")
+    vista = tabla[tabla["largo"] == largo]
+    if variable != "Todas":
+        vista = vista[vista["variable"] == variable]
+    tabla_vista = vista[list(CALIDAD_LABELS)].rename(columns=CALIDAD_LABELS)
+    st.dataframe(tabla_vista, hide_index=True, use_container_width=True)
+
+    st.subheader("Ajustes de la vecina")
+    if ajustes is None or ajustes.empty:
+        st.info("Sin ajustes de vecina.")
+        return
+    ajustes_vista = ajustes[list(AJUSTES_LABELS)].rename(columns=AJUSTES_LABELS)
+    st.dataframe(ajustes_vista, hide_index=True, use_container_width=True)
 
 
 def render() -> None:
@@ -178,3 +239,4 @@ def render() -> None:
     _huecos(sinca, span)
 
     _estado(load_meteo_zona())
+    _calidad()
