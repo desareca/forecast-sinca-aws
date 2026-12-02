@@ -98,7 +98,7 @@ Sin código nuevo en `src/`: comandos o scripts desechables que no se commitean.
 
 ## Tramo 5 — AWS y cierre
 
-- [ ] 5.1 [OPERADOR] Empujar la imagen. Confirmar al terminar:
+- [x] 5.1 [OPERADOR] Empujar la imagen (`dbb070c46833`, digest `sha256:5778a05b…`). Confirmar al terminar:
   ```powershell
   $repo = terraform -chdir=infra output -raw ecr_train_url
   aws ecr get-login-password --region us-east-1 --profile desareca_dev | Set-Content -NoNewline -Encoding ascii $env:TEMP\ecr.txt
