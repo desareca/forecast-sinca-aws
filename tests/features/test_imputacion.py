@@ -383,3 +383,134 @@ def test_sin_metodos_aplica_cascada_en_temp():
     metodos = set(imp.metodo["Nielol|temp"].iloc[1200:1212])
 
     assert metodos == {"vecina", "perfil"}
+
+
+# --- Modo causal (D42) --------------------------------------------------------
+def _causal(ancho: pd.DataFrame, **kwargs):
+    return imputar_meteo(ancho, metodos={"temp": "vecina"}, causal=True, **kwargs)
+
+
+def _ancho_temp(index: pd.DatetimeIndex, serie, vecina) -> pd.DataFrame:
+    return pd.DataFrame(
+        {"Nielol|temp": serie, "Las Encinas|temp": vecina}, index=index
+    )
+
+
+def test_causal_imputa_hueco_de_2_horas_y_el_abierto_del_final():
+    index = _index(2000)
+    vecina = _ciclo(index)
+    serie = 2.0 * vecina + 1.0
+    serie[500:502] = np.nan
+    serie[-10:] = np.nan
+
+    imp = _causal(_ancho_temp(index, serie, vecina))
+    col = imp.valores["Nielol|temp"]
+
+    assert col.iloc[500:502].notna().all()
+    assert col.iloc[-10:].notna().all()
+    assert np.allclose(col.iloc[500:502].to_numpy(), (2.0 * vecina + 1.0)[500:502])
+    assert np.allclose(col.iloc[-10:].to_numpy(), (2.0 * vecina + 1.0)[-10:])
+
+
+def test_causal_imputa_hueco_inicial():
+    index = _index(2000)
+    vecina = _ciclo(index)
+    serie = 2.0 * vecina + 1.0
+    serie[:20] = np.nan
+
+    imp = _causal(_ancho_temp(index, serie, vecina))
+    col = imp.valores["Nielol|temp"]
+
+    assert col.iloc[:20].notna().all()
+    assert (imp.metodo["Nielol|temp"].iloc[:20] == "vecina").all()
+
+
+def test_causal_corta_en_720_horas_desde_el_inicio_del_hueco():
+    index = _index(3000)
+    vecina = _ciclo(index)
+    serie = 2.0 * vecina + 1.0
+    serie[300:1100] = np.nan
+
+    imp = _causal(_ancho_temp(index, serie, vecina))
+    col = imp.valores["Nielol|temp"]
+
+    assert col.iloc[300:1020].notna().all()
+    assert col.iloc[1020:1100].isna().all()
+
+
+def test_causal_recupera_la_recta_con_la_vecina():
+    index = _index(2000)
+    vecina = _ciclo(index)
+    serie = _con_hueco(2.0 * vecina + 1.0, 900, 10)
+
+    imp = _causal(_ancho_temp(index, serie, vecina))
+
+    assert np.allclose(
+        imp.valores["Nielol|temp"].iloc[900:910].to_numpy(),
+        2.0 * vecina[900:910] + 1.0,
+        atol=1e-9,
+    )
+
+
+def test_causal_sin_vecina_en_esas_horas_queda_nan():
+    index = _index(2000)
+    vecina = _ciclo(index)
+    serie = 2.0 * vecina + 1.0
+    serie[500:510] = np.nan
+    vecina = vecina.copy()
+    vecina[504:506] = np.nan
+
+    imp = _causal(_ancho_temp(index, serie, vecina))
+    col = imp.valores["Nielol|temp"].iloc[500:510]
+
+    assert col.isna().sum() == 2
+    assert col.iloc[4:6].isna().all()
+    assert col.drop(col.index[4:6]).notna().all()
+
+
+def test_causal_truncar_en_t_da_lo_mismo_hasta_t():
+    index = _index(2000)
+    vecina = _ciclo(index)
+    serie = 2.0 * vecina + 1.0
+    serie[500:520] = np.nan
+    serie[900:910] = np.nan
+    ancho = _ancho_temp(index, serie, vecina)
+    fit = (index[100], index[1500])
+    t = 905
+
+    largo = _causal(ancho, fit=fit)
+    corto = _causal(ancho.iloc[: t + 1], fit=fit)
+
+    pd.testing.assert_series_equal(
+        largo.valores["Nielol|temp"].iloc[: t + 1],
+        corto.valores["Nielol|temp"],
+    )
+    pd.testing.assert_series_equal(
+        largo.imputado["Nielol|temp"].iloc[: t + 1],
+        corto.imputado["Nielol|temp"],
+    )
+
+
+def test_causal_no_toca_mp_rain_glob_ni_observados():
+    index = _index(2000)
+    vecina = _ciclo(index)
+    serie = _con_hueco(2.0 * vecina + 1.0, 500, 10)
+    ancho = pd.DataFrame(
+        {
+            "Nielol|temp": serie,
+            "Las Encinas|temp": vecina,
+            "Nielol|pm25": _con_hueco(np.full(len(index), 12.0), 600, 10),
+            "Nielol|rain": _con_hueco(np.zeros(len(index)), 650, 10),
+            "Nielol|glob": _con_hueco(np.full(len(index), 50.0), 700, 10),
+        },
+        index=index,
+    )
+
+    imp = _causal(ancho)
+
+    for columna in ("Nielol|pm25", "Nielol|rain", "Nielol|glob"):
+        pd.testing.assert_series_equal(imp.valores[columna], ancho[columna])
+    observados = ancho["Nielol|temp"].notna()
+    pd.testing.assert_series_equal(
+        imp.valores["Nielol|temp"][observados], ancho["Nielol|temp"][observados]
+    )

@@ -122,6 +122,23 @@ def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
     return out
 
 
+def _runs_all(mask: np.ndarray) -> list[tuple[int, int]]:
+    """Corridas `[i, j)` de True, incluidas las del borde inicial y final."""
+    out: list[tuple[int, int]] = []
+    total = len(mask)
+    i = 0
+    while i < total:
+        if not mask[i]:
+            i += 1
+            continue
+        j = i
+        while j < total and mask[j]:
+            j += 1
+        out.append((i, j))
+        i = j
+    return out
+
+
 def _corr(x: np.ndarray, y: np.ndarray) -> float:
     if np.std(x) == 0 or np.std(y) == 0:
         return 0.0
@@ -226,6 +243,45 @@ def _rellenar_vecina(
         if n < min_horas or n > max_horas:
             continue
         for pos in range(i, j):
+            for vecina, valores in fuentes:
+                x = valores[pos]
+                if not np.isfinite(x):
+                    continue
+                valor = vecina.aplicar(float(x))
+                if variable == "wspd":
+                    valor = max(0.0, valor)
+                if not np.isfinite(valor):
+                    continue
+                col[pos] = valor
+                imputado.iat[pos, col_pos] = True
+                metodo.iat[pos, col_pos] = "vecina"
+                break
+    frame[serie] = col
+
+
+def _rellenar_vecina_causal(
+    serie: str,
+    variable: str,
+    frame: pd.DataFrame,
+    base: pd.DataFrame,
+    vecinas: list[_Vecina],
+    imputado: pd.DataFrame,
+    metodo: pd.DataFrame,
+    col_pos: int,
+    max_horas: int,
+) -> None:
+    """Vecina causal (D42): cada hora faltante con vecina observada en esa hora.
+
+    Vale para huecos abiertos e iniciales y sin largo minimo; se corta en
+    `max_horas` contadas desde la primera hora faltante de la serie observada
+    (lo imputado no corre el inicio). No mira datos posteriores a la hora.
+    """
+    col = frame[serie].to_numpy(dtype=float, copy=True)
+    fuentes = [(v, base[v.vecina].to_numpy(dtype=float)) for v in vecinas]
+    faltantes = np.isnan(base[serie].to_numpy(dtype=float))
+    for i, j in _runs_all(faltantes):
+        fin = min(j, i + max_horas)
+        for pos in range(i, fin):
             for vecina, valores in fuentes:
                 x = valores[pos]
                 if not np.isfinite(x):
@@ -392,12 +448,15 @@ def imputar_meteo(
     r_min: float = 0.7,
     dias_perfil: int = 7,
     min_dias: int = 3,
+    causal: bool = False,
 ) -> Imputacion:
     """Rellena los huecos internos de `pres`, `temp`, `wspd` y `rhum`.
 
     `ancho` trae una columna por serie `Estacion|variable` en indice horario.
     `fit = (ini, fin)` limita las horas del ajuste de la vecina; `metodos`
-    (`{variable: vecina|perfil|rocio}`) fuerza un metodo por variable.
+    (`{variable: vecina|perfil|rocio}`) fuerza un metodo por variable. Con
+    `causal`, la vecina imputa tambien huecos abiertos o iniciales, sin largo
+    minimo y hasta `max_horas_vecina` desde el inicio del hueco (D42).
     """
     metodos = dict(metodos or {})
     _validar_metodos(metodos)
@@ -474,18 +533,31 @@ def imputar_meteo(
         if forced != "perfil":
             vecinas = [c for c in ajustes.get(serie, []) if c.usa_vecina]
             if vecinas:
-                _rellenar_vecina(
-                    serie,
-                    variable,
-                    frame,
-                    base,
-                    vecinas,
-                    imputado,
-                    metodo,
-                    k,
-                    min_horas,
-                    max_horas_vecina,
-                )
+                if causal:
+                    _rellenar_vecina_causal(
+                        serie,
+                        variable,
+                        frame,
+                        base,
+                        vecinas,
+                        imputado,
+                        metodo,
+                        k,
+                        max_horas_vecina,
+                    )
+                else:
+                    _rellenar_vecina(
+                        serie,
+                        variable,
+                        frame,
+                        base,
+                        vecinas,
+                        imputado,
+                        metodo,
+                        k,
+                        min_horas,
+                        max_horas_vecina,
+                    )
         if variable in {"temp", "wspd"} and forced != "vecina":
             _rellenar_perfil(
                 serie,
