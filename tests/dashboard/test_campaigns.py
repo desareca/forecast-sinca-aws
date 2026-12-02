@@ -35,12 +35,22 @@ def _campana(
 def _zona(folder, archivo: str = campaigns.MODOS_FILE) -> None:
     """Archivo suelto de `zona/` (el fixture no lee su contenido)."""
     zona = folder / "zona"
-    zona.mkdir()
+    zona.mkdir(exist_ok=True)
     path = zona / archivo
     if archivo.endswith(".parquet"):
         pd.DataFrame({"ventana": [], "k": []}).to_parquet(path, index=False)
     else:
         path.write_bytes(b"")
+
+
+def _params_zona(folder, entradas=None) -> None:
+    """`zona/params.json` (design 9): sin `entradas` se omite el campo."""
+    zona = folder / "zona"
+    zona.mkdir(exist_ok=True)
+    doc = {"campana": folder.name, "modelo": "dmd_entradas"}
+    if entradas is not None:
+        doc["entradas"] = entradas
+    (zona / "params.json").write_text(json.dumps(doc), encoding="utf-8")
 
 
 def _resumen(*estados: str, estado: str | None = None) -> dict:
@@ -202,6 +212,40 @@ def test_listar_dmd_con_operadores(tmp_path):
         item.nombre
         for item in campaigns.listar_dmd(tmp_path, campaigns.OPERADORES_FILE).campanas
     ] == ["con-operadores"]
+
+
+def test_listar_dmd_omite_la_campana_con_meteo(tmp_path):
+    meteo = _campana(tmp_path, "dmd-meteo", _resumen("SUCCEEDED"))
+    _params_zona(meteo, ["meteo", "calendario"])
+    cal = _campana(tmp_path, "dmd-cal", _resumen("SUCCEEDED"))
+    _params_zona(cal, ["calendario"])
+    control = _campana(tmp_path, "dmd-base", _resumen("SUCCEEDED"))
+    _params_zona(control, [])
+    vieja = _campana(tmp_path, "dmd-sin-entradas", _resumen("SUCCEEDED"))
+    for folder in (meteo, cal, control, vieja):
+        for archivo in (campaigns.MODOS_FILE, campaigns.OPERADORES_FILE):
+            _zona(folder, archivo)
+
+    for archivo in (campaigns.MODOS_FILE, campaigns.OPERADORES_FILE):
+        nombres = [
+            item.nombre for item in campaigns.listar_dmd(tmp_path, archivo).campanas
+        ]
+        assert nombres == ["dmd-base", "dmd-cal", "dmd-sin-entradas"]
+
+    assert [item.nombre for item in campaigns.listar(tmp_path).campanas] == [
+        "dmd-base",
+        "dmd-cal",
+        "dmd-meteo",
+        "dmd-sin-entradas",
+    ]
+
+
+def test_listar_dmd_con_params_ilegibles_mantiene_la_campana(tmp_path):
+    folder = _campana(tmp_path, "rota", _resumen("SUCCEEDED"))
+    _zona(folder)
+    (folder / "zona" / "params.json").write_text("{ no es json", encoding="utf-8")
+
+    assert [item.nombre for item in campaigns.listar_dmd(tmp_path).campanas] == ["rota"]
 
 
 def test_fixture_dmd_es_la_campana_dmd(datos_sinteticos):

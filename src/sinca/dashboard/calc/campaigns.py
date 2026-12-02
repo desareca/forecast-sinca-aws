@@ -103,6 +103,22 @@ def _descartada(folder: Path) -> bool:
     return descartes.campana_descartada(doc) or bool(descartes.runs_descartados(doc))
 
 
+def _usa_meteo(folder: Path) -> bool:
+    """`True` si `zona/params.json` trae `meteo` en `entradas` (D38, design 9).
+
+    Sin `entradas`, sin archivo o ilegible la campaña se mantiene.
+    """
+    path = Path(folder) / ZONA_DIR / "params.json"
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(doc, dict):
+        return False
+    entradas = doc.get("entradas")
+    return isinstance(entradas, list) and "meteo" in entradas
+
+
 def listar(directory: str | Path) -> Inventario:
     """Campañas de `<directory>/training/` que pueden mostrarse."""
     root = Path(directory) / TRAINING_DIR
@@ -136,10 +152,12 @@ def listar(directory: str | Path) -> Inventario:
 
 
 def listar_dmd(directory: str | Path, archivo: str = MODOS_FILE) -> Inventario:
-    """Campañas de `listar` que además traen `zona/<archivo>`.
+    """Campañas de `listar` que además traen `zona/<archivo>` y no usan meteo.
 
     Las páginas DMD piden `modos.parquet`; la pestaña DMD de Diagnóstico,
-    `operadores.npz`.
+    `operadores.npz`. Las campañas con meteo en el estado quedan fuera (design
+    9): el estado no es de 6·h y `B` no se lee todavía. `listar` (Modelos) no
+    filtra.
     """
     inventario = listar(directory)
     root = Path(directory) / TRAINING_DIR
@@ -147,6 +165,7 @@ def listar_dmd(directory: str | Path, archivo: str = MODOS_FILE) -> Inventario:
         campana
         for campana in inventario.campanas
         if (root / campana.nombre / ZONA_DIR / archivo).is_file()
+        and not _usa_meteo(root / campana.nombre)
     )
     return Inventario(aptas, inventario.avisos)
 
