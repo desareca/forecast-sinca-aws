@@ -12,7 +12,7 @@ El modelo `dmd_entradas` SHALL aceptar `params.entradas` como lista sin repetido
 - **THEN** el runner termina con error que menciona `params.entradas` y no lee datos
 
 ### Requirement: Meteo en el estado
-Con `meteo`, el estado SHALL ser `[MP 6×h ; meteo × 24 h]`: las 6 series de MP con `h` retardos y las series de meteo con 24 retardos, sin `blh`. Las series de meteo SHALL ser una lista fija de 5 (estación, variable) de SINCA, en este orden: Ñielol `pres`, Ñielol `temp`, Las Encinas `temp`, Las Encinas `wspd` y Padre Las Casas II `wspd` (D42), igual para las 37 ventanas y sin cálculo de cobertura. Las horas faltantes SHALL imputarse solo con la vecina (siguiente requisito); lo que quede sin imputar SHALL rellenarse con el último valor observado de la serie hasta 4 h contadas desde el inicio del hueco (sin interpolar), y una hora que quede sin valor SHALL dejar el estado sin usar. La meteo NO SHALL usar `interpolate_gaps` (MP sigue con D28). Cada serie SHALL normalizarse con la media y la desviación de sus valores observados (no imputados) en el `train` de la ventana. La predicción SHALL tomar solo las filas de MP en `t`.
+Con `meteo`, el estado SHALL ser `[MP 6×h ; meteo × 24 h]`: las 6 series de MP con `h` retardos y las series de meteo con 24 retardos, sin `blh`. Las series de meteo SHALL ser una lista fija de 5 (estación, variable) de SINCA, en este orden: Ñielol `pres`, Ñielol `temp`, Las Encinas `temp`, Las Encinas `wspd` y Padre Las Casas II `wspd` (D42), igual para las 37 ventanas y sin cálculo de cobertura. Las horas faltantes SHALL imputarse solo con la vecina (siguiente requisito); lo que quede sin imputar SHALL rellenarse con el último valor disponible de la serie (observado o imputado por la vecina) hasta 4 h consecutivas después de ese valor (sin interpolar), y una hora que quede sin valor SHALL dejar el estado sin usar. La meteo NO SHALL usar `interpolate_gaps` (MP sigue con D28). Cada serie SHALL normalizarse con la media y la desviación de sus valores observados (no imputados) en el `train` de la ventana. La predicción SHALL tomar solo las filas de MP en `t`.
 
 #### Scenario: Series fijas
 - **WHEN** se arma el frame con `meteo` sobre `data/validated/`
@@ -51,7 +51,7 @@ Con `meteo`, para cada ventana el modelo SHALL imputar `pres`, `temp` y `wspd` c
 #### Scenario: Sin perfil
 - **GIVEN** un hueco de 10 h sin vecina observada en esas horas
 - **WHEN** se arma la ventana
-- **THEN** no hay perfil de respaldo: solo las 4 primeras horas toman el último valor observado y las 6 siguientes quedan sin valor
+- **THEN** no hay perfil de respaldo: solo las 4 primeras horas toman el último valor disponible y las 6 siguientes quedan sin valor
 
 #### Scenario: Ffill corto
 - **GIVEN** un hueco de 3 h sin vecina observada en esas horas
@@ -62,6 +62,11 @@ Con `meteo`, para cada ventana el modelo SHALL imputar `pres`, `temp` y `wspd` c
 - **GIVEN** un hueco de 5 h sin vecina observada
 - **WHEN** se arma la ventana
 - **THEN** las 4 primeras horas toman el último valor observado y la quinta queda sin valor
+
+#### Scenario: Ffill desde un valor imputado
+- **GIVEN** un hueco de 10 h con la vecina observada solo en las 2 primeras horas
+- **WHEN** se arma la ventana
+- **THEN** las 2 primeras horas se imputan con la vecina, las 4 siguientes repiten el valor imputado de la hora 2 y las 4 últimas quedan sin valor
 
 #### Scenario: Hueco inicial sin vecina
 - **GIVEN** una serie que empieza con 3 h faltantes y sin vecina observada
