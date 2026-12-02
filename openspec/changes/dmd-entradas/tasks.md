@@ -84,16 +84,17 @@ Sin código nuevo en `src/`: comandos o scripts desechables que no se commitean.
 
 ## Tramo 4 — Circuito, guardia del dashboard y campañas
 
-- [ ] 4.1 `import_run.py` y `compare.py`: campañas `dmd_entradas` (6 carpetas vía `series_runs`, estado desde `zona`, `operadores.npz` a `data/` sin ir a MLflow). Tests: carga de una campaña `dmd_entradas` sintética y `compare` con 9 campañas sintéticas (horas comunes de las 9; el chequeo contra `metricas.parquet` pasa). Sin cambios de código si ya funciona.
-- [ ] 4.2 `dashboard/calc/campaigns.py` (design 9): `listar_dmd` omite las campañas cuyo `zona/params.json` tenga `meteo` en `entradas`; sin `entradas`, sin archivo o ilegible se mantienen. Fixture sintético con una campaña de meteo. Tests: la de meteo no aparece en `listar_dmd` con `modos.parquet` ni con `operadores.npz`, sí en `listar` (Modelos); solo calendario, `entradas = []` y la de 009 aparecen. Es la única edición al dashboard.
-- [ ] 4.3 Crear en `campaigns/` los 6 JSON (`dmd-base-sin-pesos`, `dmd-meteo-sin-pesos`, `dmd-meteo-con-pesos`, `dmd-cal-sin-pesos`, `dmd-cal-con-pesos`, `dmd-meteo-cal-sin-pesos`): `modelo` `dmd_entradas`, `series` `zona`, `params` `{"entradas": [...], "pesos": ..., "seed": 0, "n_boot": 100, "boot_seed": 0}`, `ml.m5.2xlarge`, on-demand y `max_runtime_s` del 3c.2 (no el del 3.5). Test que los valida con `campaign.py` (nombres y largo de D18).
-- [ ] 4.4 Commitear todo (el árbol debe quedar limpio) y construir la imagen; anotar el tag impreso:
+- [x] 4.1 `import_run.py` y `compare.py`: campañas `dmd_entradas` (6 carpetas vía `series_runs`, estado desde `zona`, `operadores.npz` a `data/` sin ir a MLflow). Tests: carga de una campaña `dmd_entradas` sintética y `compare` con 9 campañas sintéticas (horas comunes de las 9; el chequeo contra `metricas.parquet` pasa). Sin cambios de código si ya funciona.
+- [x] 4.2 `dashboard/calc/campaigns.py` (design 9): `listar_dmd` omite las campañas cuyo `zona/params.json` tenga `meteo` en `entradas`; sin `entradas`, sin archivo o ilegible se mantienen. Fixture sintético con una campaña de meteo. Tests: la de meteo no aparece en `listar_dmd` con `modos.parquet` ni con `operadores.npz`, sí en `listar` (Modelos); solo calendario, `entradas = []` y la de 009 aparecen. Es la única edición al dashboard.
+- [x] 4.3 Crear en `campaigns/` los 6 JSON (`dmd-base-sin-pesos`, `dmd-meteo-sin-pesos`, `dmd-meteo-con-pesos`, `dmd-cal-sin-pesos`, `dmd-cal-con-pesos`, `dmd-meteo-cal-sin-pesos`): `modelo` `dmd_entradas`, `series` `zona`, `params` `{"entradas": [...], "pesos": ..., "seed": 0, "n_boot": 100, "boot_seed": 0}`, `ml.m5.2xlarge`, on-demand y `max_runtime_s` del 3c.2 (no el del 3.5). Test que los valida con `campaign.py` (nombres y largo de D18).
+- [x] 4.4 Commitear todo (el árbol debe quedar limpio) y construir la imagen; anotar el tag impreso:
   ```powershell
   python scripts/campaign.py build
   ```
-- [ ] 4.5 Correr `make test`.
+- [x] 4.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 4 completo (4.1–4.5). `import_run.py` y `compare.py` no cambiaron: solo tests (campaña `dmd_entradas` con `operadores.npz` en `data/` sin MLflow; `compare` de 9). Guardia en `listar_dmd` (`_usa_meteo` lee `zona/params.json`); las 6 campañas con `max_runtime_s` 9000. Imagen construida: `sinca-train:dbb070c46833` (HEAD `dbb070c`). `make test`: 659 passed.
+> Sigue: Tramo 5 — 5.1 [OPERADOR] push de la imagen `dbb070c46833`.
 
 ## Tramo 5 — AWS y cierre
 
