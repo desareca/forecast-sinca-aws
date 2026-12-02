@@ -244,8 +244,19 @@ def test_zona_dmd_entradas_con_meteo_y_calendario(validated, monkeypatch):
     )
     zona_configs = json.loads((zona / "configs.json").read_text(encoding="utf-8"))
     assert zona_params["entradas"] == ["meteo", "calendario"]
-    assert zona_params["dim_estado"] == 6 * elegida["h"] + 12 * 3
-    assert len(zona_params["meteo"]) == 12
+    assert zona_params["dim_estado"] == 6 * elegida["h"] + 5 * 3
+    assert zona_params["meteo"] == [
+        "Nielol|pres",
+        "Nielol|temp",
+        "Las Encinas|temp",
+        "Las Encinas|wspd",
+        "Padre Las Casas II|wspd",
+    ]
+    assert zona_params["imputacion"] == {
+        "metodo": "vecina",
+        "causal": True,
+        "fit": "train de cada ventana",
+    }
     assert zona_params["control"] == [
         "fourier_daily_sin",
         "fourier_daily_cos",

@@ -13,7 +13,7 @@ UMBRAL6 = np.array([50.0, 150.0, 50.0, 150.0, 50.0, 150.0])
 
 def _ventana(
     n: int = 200,
-    meteo: int = 9,
+    meteo: int = 5,
     control: bool = True,
     train_fin: int = 140,
     nombre: str = "sintetica",
@@ -72,7 +72,7 @@ def _ventana(
 
 # --- Estados y pares (2.1) ----------------------------------------------------
 def test_dimension_del_estado_aumentado():
-    assert dmdc.state_dim(_ventana(meteo=9), 72) == 6 * 72 + 9 * 24
+    assert dmdc.state_dim(_ventana(meteo=5), 72) == 6 * 72 + 5 * 24
     assert dmdc.state_dim(_ventana(meteo=0), 72) == 6 * 72
 
 
@@ -86,7 +86,7 @@ def test_bloque_de_mp_es_el_de_dmd():
     )
 
     assert np.array_equal(estados[:, : h * 6], mp)
-    assert estados.shape[1] == h * 6 + 9 * 24
+    assert estados.shape[1] == h * 6 + 5 * 24
 
 
 def test_ningun_par_usa_filas_de_valid():
@@ -282,7 +282,7 @@ def test_la_elegida_tiene_el_menor_puntaje_y_es_una_sola():
 
 
 def _frame_largo_entradas(monkeypatch) -> zona_frame.ZonaFrame:
-    """Frame de las 6 series y 9 de meteo hasta la ultima hora de datos."""
+    """Frame de las 6 series y 5 de meteo hasta la ultima hora de datos."""
     monkeypatch.setattr(dmdc, "METEO_DELAYS", 3)
     index = pd.date_range("2024-01-01", "2026-11-22 23:00", freq="h", tz=TZ)
     horas = np.arange(len(index), dtype=float)
@@ -292,7 +292,7 @@ def _frame_largo_entradas(monkeypatch) -> zona_frame.ZonaFrame:
     }
     meteo = {
         f"m{j}": pd.Series(5.0 + np.cos(2 * np.pi * horas / 24.0 + j), index=index)
-        for j in range(9)
+        for j in range(5)
     }
     return zona_frame.build(values, dict(values), meteo=meteo)
 

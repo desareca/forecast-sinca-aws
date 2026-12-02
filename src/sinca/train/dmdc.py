@@ -668,6 +668,12 @@ def model(
         "meteo": list(frame.meteo_series),
         "control": [] if frame.calendario is None else list(frame.calendario.columns),
     }
+    if "meteo" in entradas:
+        extra["imputacion"] = {
+            "metodo": "vecina",
+            "causal": True,
+            "fit": "train de cada ventana",
+        }
     diagnostic = {
         "configs": rows,
         "elegida": elegida,
