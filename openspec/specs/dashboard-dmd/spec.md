@@ -4,7 +4,7 @@
 TBD - created by archiving change dashboard-dmd. Update Purpose after archive.
 ## Requirements
 ### Requirement: Selector y filtros de DMD
-La barra lateral de DMD SHALL ofrecer una sola campaña a la vez, tomada de las carpetas de `data/training/` que cumplan las reglas de D26 (`metricas.parquet` y `resumen.json`, sin descartes ni estado `FALLIDA`) y además tengan `zona/modos.parquet`. SHALL ofrecer la banda (diario, semidiario, lento) y el modo de esa banda (defecto 1). SHALL ofrecer familia y semilla solo si `modos.parquet` trae más de un valor. Espectro SHALL ofrecer además la ventana (las 37). Las claves SHALL ser fijas para que persistan entre páginas. Sin campañas aplicables SHALL mostrar un aviso. Solo lectura.
+La barra lateral de DMD SHALL ofrecer una sola campaña a la vez, tomada de las carpetas de `data/training/` que cumplan las reglas de D26 (`metricas.parquet` y `resumen.json`, sin descartes ni estado `FALLIDA`) y además tengan `zona/modos.parquet`. SHALL omitir las campañas cuyo `zona/params.json` declare `meteo` en `entradas`: el dashboard DMD asume un estado de 6 series × h. Una campaña sin `entradas`, sin `zona/params.json` o con el archivo ilegible SHALL mantenerse. La misma regla SHALL aplicar a Diagnóstico → DMD. SHALL ofrecer la banda (diario, semidiario, lento) y el modo de esa banda (defecto 1). SHALL ofrecer familia y semilla solo si `modos.parquet` trae más de un valor. Espectro SHALL ofrecer además la ventana (las 37). Las claves SHALL ser fijas para que persistan entre páginas. Sin campañas aplicables SHALL mostrar un aviso. Solo lectura.
 
 #### Scenario: Campaña sin modos
 - **GIVEN** una campaña LightGBM sin `zona/modos.parquet`
@@ -20,6 +20,21 @@ La barra lateral de DMD SHALL ofrecer una sola campaña a la vez, tomada de las 
 - **GIVEN** un `modos.parquet` con dos valores de `familia`
 - **WHEN** se arman los filtros
 - **THEN** se muestra el filtro de familia
+
+#### Scenario: Campaña con meteo
+- **GIVEN** una campaña con `zona/modos.parquet` y `entradas = ["meteo"]` en `zona/params.json`
+- **WHEN** se arma el selector de DMD o el de Diagnóstico → DMD
+- **THEN** no aparece, y sí aparece en las páginas de Modelos
+
+#### Scenario: Solo calendario o sin entradas
+- **GIVEN** una campaña con `entradas = ["calendario"]` o `entradas = []`
+- **WHEN** se arma el selector
+- **THEN** aparece
+
+#### Scenario: Campaña de 009
+- **GIVEN** una campaña cuyo `zona/params.json` no trae `entradas`
+- **WHEN** se arma el selector
+- **THEN** aparece
 
 ### Requirement: Bandas y modo elegido
 Cada modo SHALL asignarse a una banda por el período `2π/|ángulo de λ|` (Im ≥ 0): diario 22–26 h, semidiario 11–13 h, lento > 72 h o λ real; el resto SHALL ir a "otras". Los modos de una banda en una ventana SHALL ordenarse por |λ| descendente y el filtro elige uno (defecto 1). El número SHALL ser un orden y no una identidad: no se empareja entre ventanas ni réplicas. Todo modo con |λ| > 1 SHALL marcarse siempre. Una ventana sin modos en la banda SHALL quedar vacía, sin error.
@@ -133,3 +148,4 @@ La pestaña DMD de Diagnóstico SHALL calcular el SHAP lineal exacto de la predi
 - **GIVEN** `h = 72`
 - **WHEN** se agrupan los retardos
 - **THEN** quedan 4 grupos: 0–5, 6–23, 24–47 y 48–71 h
+

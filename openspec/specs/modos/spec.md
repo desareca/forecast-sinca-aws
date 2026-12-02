@@ -30,11 +30,23 @@ TBD - created by archiving change dmd. Update Purpose after archive.
 - **THEN** su energía GEC es 4 y la del resto 1
 
 ### Requirement: Configs y operadores
-`zona/configs.json` SHALL listar las 48 configuraciones con su puntaje (media de `rmse_pond`) y marcar la elegida. `zona/operadores.npz` SHALL guardar, por ventana, `K`, la base del SVD y la media y desviación del z-score.
+`zona/configs.json` SHALL listar las configuraciones de la búsqueda (48 en `dmd`, 27 en `dmd_entradas`) con su puntaje (media de `rmse_pond`) y marcar la elegida. `zona/operadores.npz` SHALL guardar, por ventana, `K`, la base del SVD y la media y desviación del z-score. En `dmd_entradas` con calendario SHALL guardar además, por ventana, `B` (en coordenadas reducidas) y la media y desviación del control; la dimensión del estado SHALL quedar anotada en `zona/params.json`, porque con meteo la base no tiene `6·h` filas.
 
 #### Scenario: Configs completas
-- **WHEN** se abre `configs.json`
+- **WHEN** se abre `configs.json` de una campaña `dmd`
 - **THEN** trae 48 entradas con puntaje y una sola marcada como elegida
+
+#### Scenario: Configs de entradas
+- **WHEN** se abre `configs.json` de una campaña `dmd_entradas`
+- **THEN** trae 27 entradas con puntaje y una sola marcada como elegida
+
+#### Scenario: Operadores con control
+- **WHEN** se abre `operadores.npz` de una campaña con calendario
+- **THEN** cada ventana trae `K`, `U`, `B`, la media y desviación del z-score y la del control
+
+#### Scenario: Dimensión del estado
+- **WHEN** la campaña usa meteo
+- **THEN** `U` tiene `dim_estado` filas (más que 6·h) y `zona/params.json` registra ese número
 
 ### Requirement: Bootstrap por bloques
 Después de la selección, y solo con la configuración elegida, SHALL hacerse un bootstrap de bloques de 7 días con ~100 réplicas en los ajustes `2023-01`, `2025-01` y `test`, en el mismo job. Cada réplica remuestrea con reposición los bloques de pares del `train` de ese ajuste, reajusta y agrega sus modos a `modos.parquet` con `replica` 1…B. La semilla del remuestreo SHALL ir en `params.json` y fijar el resultado.
