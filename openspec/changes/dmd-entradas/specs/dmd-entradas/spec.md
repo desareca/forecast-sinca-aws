@@ -12,7 +12,7 @@ El modelo `dmd_entradas` SHALL aceptar `params.entradas` como lista sin repetido
 - **THEN** el runner termina con error que menciona `params.entradas` y no lee datos
 
 ### Requirement: Meteo en el estado
-Con `meteo`, el estado SHALL ser `[MP 6×h ; meteo × 24 h]`: las 6 series de MP con `h` retardos y las series de meteo con 24 retardos, sin `blh`. Las series de meteo SHALL ser una lista fija de 5 (estación, variable) de SINCA, en este orden: Ñielol `pres`, Ñielol `temp`, Las Encinas `temp`, Las Encinas `wspd` y Padre Las Casas II `wspd` (D42), igual para las 37 ventanas y sin cálculo de cobertura. Las horas faltantes SHALL imputarse solo con la vecina (siguiente requisito); lo que quede en NaN y dure hasta 4 h SHALL interpolarse, y una hora que quede sin valor SHALL dejar el estado sin usar. Cada serie SHALL normalizarse con la media y la desviación de sus valores observados (no imputados) en el `train` de la ventana. La predicción SHALL tomar solo las filas de MP en `t`.
+Con `meteo`, el estado SHALL ser `[MP 6×h ; meteo × 24 h]`: las 6 series de MP con `h` retardos y las series de meteo con 24 retardos, sin `blh`. Las series de meteo SHALL ser una lista fija de 5 (estación, variable) de SINCA, en este orden: Ñielol `pres`, Ñielol `temp`, Las Encinas `temp`, Las Encinas `wspd` y Padre Las Casas II `wspd` (D42), igual para las 37 ventanas y sin cálculo de cobertura. Las horas faltantes SHALL imputarse solo con la vecina (siguiente requisito); lo que quede sin imputar SHALL rellenarse con el último valor observado de la serie hasta 4 h contadas desde el inicio del hueco (sin interpolar), y una hora que quede sin valor SHALL dejar el estado sin usar. La meteo NO SHALL usar `interpolate_gaps` (MP sigue con D28). Cada serie SHALL normalizarse con la media y la desviación de sus valores observados (no imputados) en el `train` de la ventana. La predicción SHALL tomar solo las filas de MP en `t`.
 
 #### Scenario: Series fijas
 - **WHEN** se arma el frame con `meteo` sobre `data/validated/`
@@ -41,7 +41,7 @@ Con `meteo`, para cada ventana el modelo SHALL imputar `pres`, `temp` y `wspd` c
 #### Scenario: Hueco corto con vecina
 - **GIVEN** un hueco de 3 h con la vecina observada
 - **WHEN** se arma la ventana
-- **THEN** las 3 h se imputan con la vecina (no se interpolan)
+- **THEN** las 3 h se imputan con la vecina (ni se interpolan ni se arrastra el último valor)
 
 #### Scenario: Hueco abierto
 - **GIVEN** una serie que termina con 10 h faltantes y la vecina observada en esas horas
@@ -51,12 +51,27 @@ Con `meteo`, para cada ventana el modelo SHALL imputar `pres`, `temp` y `wspd` c
 #### Scenario: Sin perfil
 - **GIVEN** un hueco de 10 h sin vecina observada en esas horas
 - **WHEN** se arma la ventana
-- **THEN** esas horas quedan sin imputar (no hay perfil de respaldo)
+- **THEN** no hay perfil de respaldo: solo las 4 primeras horas toman el último valor observado y las 6 siguientes quedan sin valor
+
+#### Scenario: Ffill corto
+- **GIVEN** un hueco de 3 h sin vecina observada en esas horas
+- **WHEN** se arma la ventana
+- **THEN** las 3 h toman el último valor observado antes del hueco, sin usar el valor que lo cierra
+
+#### Scenario: Ffill con tope
+- **GIVEN** un hueco de 5 h sin vecina observada
+- **WHEN** se arma la ventana
+- **THEN** las 4 primeras horas toman el último valor observado y la quinta queda sin valor
+
+#### Scenario: Hueco inicial sin vecina
+- **GIVEN** una serie que empieza con 3 h faltantes y sin vecina observada
+- **WHEN** se arma la ventana
+- **THEN** esas horas quedan sin valor (no hay valor previo)
 
 #### Scenario: Sin dato futuro
-- **GIVEN** una serie con datos hasta el final y la misma serie cortada en `t`
-- **WHEN** se imputan ambas con el mismo `fit`
-- **THEN** los valores y las horas imputadas hasta `t` son idénticos
+- **GIVEN** la meteo de una ventana con datos hasta el final y la misma cortada en `t`
+- **WHEN** se arman ambas con el mismo `fit`
+- **THEN** los valores de meteo y las horas imputadas hasta `t` son idénticos
 
 #### Scenario: Ajuste solo con el train
 - **WHEN** se cambian los valores de `valid` de una ventana

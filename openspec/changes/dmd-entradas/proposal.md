@@ -6,7 +6,7 @@ El DMD de 009 es autónomo: solo ve las 6 series de MP. Este change prueba si en
 
 - Modelo `dmd_entradas` (run `zona`) con `params.entradas ⊂ {meteo, calendario}`; el `dmd` de 009 no se toca.
 - Meteo: 5 series fijas (D42: Ñielol `pres` y `temp`, Las Encinas `temp` y `wspd`, Padre Las Casas II `wspd`), sin `blh`, 24 h de retardos en el estado (`6h + 120`); la predicción usa solo las filas de MP.
-- Imputación de la meteo solo con la vecina y la misma hora, en modo causal (cualquier hora faltante con vecina, también en huecos abiertos, tope de 720 h desde el inicio del hueco; D41/D42), con `fit` = `train` de cada ventana. Suma el modo `causal` (apagado por defecto) al módulo de `explora-meteo`.
+- Imputación de la meteo solo con la vecina y la misma hora, en modo causal (cualquier hora faltante con vecina, también en huecos abiertos, tope de 720 h desde el inicio del hueco; sin vecina, ffill del último valor observado hasta 4 h, sin interpolar; D41/D42), con `fit` = `train` de cada ventana. Suma el modo `causal` (apagado por defecto) al módulo de `explora-meteo`.
 - Calendario como control: `z_{t+1} = A z_t + B c_t`, con hora, día de la semana, feriado y GEC; ridge sobre `[A B]`.
 - Búsqueda de 27 por campaña (`h` {48, 72, 96} × `r` {64, 128, 256} × ridge {1e-2, 1e-3, 1e-4}).
 - 6 campañas: control sin entradas, meteo, calendario (sin y con pesos) y meteo + calendario.
