@@ -101,14 +101,23 @@ def _write_campaign(store: Store, series=ALL_SERIES, fallos=()):
     )
 
 
-def _write_zona(store: Store, estado: str = "SUCCEEDED", error=None, causa=None):
+def _write_zona(
+    store: Store,
+    estado: str = "SUCCEEDED",
+    error=None,
+    causa=None,
+    modelo: str = "dmd",
+    params: dict | None = None,
+    extra: dict | None = None,
+):
     """Campaña multiserie: `campaign.json`, `zona/` y, si termino, 6 carpetas."""
+    params = dict(params or {"pesos": False, "seed": 0, "n_boot": 0, "boot_seed": 0})
     store.write_json(
         f"training/{CAMPANA}/campaign.json",
         {
             "campana": CAMPANA,
-            "modelo": "dmd",
-            "params": {"pesos": False, "seed": 0, "n_boot": 0, "boot_seed": 0},
+            "modelo": modelo,
+            "params": params,
             "series": "zona",
             "image_tag": "abc123def456",
             "sha": "abc123def456",
@@ -119,12 +128,13 @@ def _write_zona(store: Store, estado: str = "SUCCEEDED", error=None, causa=None)
         {
             "campana": CAMPANA,
             "run": "zona",
-            "modelo": "dmd",
-            "params": {"pesos": False, "seed": 0, "n_boot": 0, "boot_seed": 0},
+            "modelo": modelo,
+            "params": params,
             "elegida": {"h": 72, "r": 128, "control": "exacto"},
             "seed": 0,
             "boot_seed": 0,
             "n_boot": 0,
+            **(extra or {}),
         },
     )
     store.write_json(
@@ -135,6 +145,7 @@ def _write_zona(store: Store, estado: str = "SUCCEEDED", error=None, causa=None)
         f"training/{CAMPANA}/zona/modos.parquet",
         pd.DataFrame({"ventana": ["2023-01"], "k": [0]}),
     )
+    store.put(f"training/{CAMPANA}/zona/operadores.npz", b"npz")
     if estado == "SUCCEEDED":
         for index, serie in enumerate(ALL_SERIES):
             pollutant = "pm25" if serie.startswith("pm25") else "pm10"
@@ -145,8 +156,8 @@ def _write_zona(store: Store, estado: str = "SUCCEEDED", error=None, causa=None)
                     "serie": serie,
                     "estacion": "Nielol",
                     "pollutant": pollutant,
-                    "modelo": "dmd",
-                    "params": {"pesos": False, "seed": 0, "n_boot": 0, "boot_seed": 0},
+                    "modelo": modelo,
+                    "params": params,
                     "image_tag": "abc123def456",
                     "sha": "abc123def456",
                 },
@@ -351,6 +362,32 @@ def test_import_zona_crea_seis_runs_y_artefactos_en_campana(tmp_path):
     assert second["runs_creados"] == []
     assert len(second["runs_omitidos"]) == 7
     assert len(_runs(client)) == 7
+
+
+def test_import_dmd_entradas_carga_las_seis_y_deja_operadores_en_data(tmp_path):
+    """`dmd_entradas`: 6 carpetas, `operadores.npz` queda en `data/` sin MLflow."""
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    params = {"entradas": ["meteo", "calendario"], "pesos": False, "seed": 0, "n_boot": 0, "boot_seed": 0}
+    _write_zona(
+        store,
+        modelo="dmd_entradas",
+        params=params,
+        extra={"entradas": ["meteo", "calendario"], "dim_estado": 696},
+    )
+    dest = tmp_path / "local" / CAMPANA
+    client = _client(tmp_path)
+
+    result = script.import_campaign(CAMPANA, store=store, dest=dest, client=client)
+
+    assert len(result["runs_creados"]) == 7
+    assert (dest / "zona" / "operadores.npz").is_file()
+    runs = {run.data.tags["sinca.run_key"]: run for run in _runs(client)}
+    campana_run = runs[f"{CAMPANA}/_campana"]
+    artifacts = {item.path for item in client.list_artifacts(campana_run.info.run_id)}
+    assert {"modos.parquet", "configs.json"} <= artifacts
+    assert "operadores.npz" not in artifacts
+    assert campana_run.data.params["modelo"] == "dmd_entradas"
 
 
 def test_zona_fallida_deja_run_zona_failed_y_campana_incompleta(tmp_path):

@@ -414,6 +414,39 @@ def test_zona_sin_estado_queda_fuera_de_las_comunes(tmp_path):
     assert comparison.comunes == (len(BASE_ROWS) - 1) * len(ALL_SERIES)
 
 
+def test_compare_con_nueve_campanas_dmd_entradas(tmp_path):
+    """9 campanas: 3 del baseline y 6 `dmd_entradas`; comunes de las 9 y chequeo."""
+    nombres = [
+        "persistencia-20261127-2352",
+        "lightgbm-b-20261128-1128",
+        "dmd-sin-pesos-20261129-0125",
+        "dmd-base-sin-pesos",
+        "dmd-meteo-sin-pesos",
+        "dmd-meteo-con-pesos",
+        "dmd-cal-sin-pesos",
+        "dmd-cal-con-pesos",
+        "dmd-meteo-cal-sin-pesos",
+    ]
+    for nombre in nombres:
+        if nombre == "dmd-cal-sin-pesos":
+            # Una campana nueva sin una hora: las comunes de las 9 la pierden.
+            _write_campaign(
+                tmp_path,
+                nombre,
+                _frames(drop=("2023-01-10 01:00",)),
+                series=config.ZONA,
+            )
+            continue
+        _write_campaign(tmp_path, nombre, _frames())
+
+    comparison = compare.build(nombres, data_dir=tmp_path, nombre="nueve")
+
+    assert comparison.campanas == tuple(nombres)
+    assert comparison.comunes == (len(BASE_ROWS) - 1) * len(ALL_SERIES)
+    zona = comparison.tabla[comparison.tabla["campana"] == "dmd-meteo-cal-sin-pesos"]
+    assert _get(zona, "pm25-plc2", "test", "test", "rmse", base=compare.COMUNES) is not None
+
+
 # --- Clasificacion (Tramo 6) -------------------------------------------------
 def _episode_rows(drop_days=()) -> list[tuple[str, str, str, float, float]]:
     """10 dias a las 23:00: 3 tp, 1 fn, 2 fp y 4 tn (ICAP > 100 con 200)."""
