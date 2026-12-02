@@ -106,14 +106,15 @@ Sin código nuevo en `src/`: comandos o scripts desechables que no se commitean.
   docker tag sinca-train:<sha> "${repo}:<sha>"
   docker push "${repo}:<sha>"
   ```
-- [ ] 5.2 [OPERADOR] Lanzar primero `dmd-meteo-cal-sin-pesos` (el más pesado), leer el tiempo real del job (`TrainingTimeInSeconds`) y confirmar que cabe en `max_runtime_s` (el del 3c.2 es solo una cota extrapolada). Anotar el tiempo real en el traspaso. Pasar el id impreso:
+- [x] 5.2 [OPERADOR] Lanzar primero `dmd-meteo-cal-sin-pesos` (el más pesado), leer el tiempo real del job (`TrainingTimeInSeconds`) y confirmar que cabe en `max_runtime_s` (el del 3c.2 es solo una cota extrapolada). Anotar el tiempo real en el traspaso. Pasar el id impreso:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py start campaigns/dmd-meteo-cal-sin-pesos.json --image-tag <sha>
   docker compose run --rm dev python scripts/campaign.py status <campaña-meteo-cal>
   aws sagemaker describe-training-job --training-job-name sinca-<campaña-meteo-cal>-zona --profile desareca_dev --query "[TrainingJobStatus,TrainingTimeInSeconds,BillableTimeInSeconds]"
   ```
   Verificar `COMPLETA` en `resumen.json`. Un `Stopped` por timeout se lee en `TrainingJobStatus`: parar y consultar; subir `max_runtime_s` y relanzar es decisión del operador.
-- [ ] 5.3 [OPERADOR] Lanzar las otras 5, de a dos si la cuota de `ml.m5.2xlarge` no alcanza (un `ResourceLimitExceeded` se lee en `status`). Revisar la cuota antes si se quiere, y pasar los 5 ids impresos:
+  Hecho: `dmd-meteo-cal-sin-pesos-20261202-0002`, `COMPLETA`, 496 s (5,5 % de la cota 9000 s).
+- [x] 5.3 [OPERADOR] Lanzar las otras 5, de a dos si la cuota de `ml.m5.2xlarge` no alcanza (un `ResourceLimitExceeded` se lee en `status`). Revisar la cuota antes si se quiere, y pasar los 5 ids impresos:
   ```powershell
   aws service-quotas list-service-quotas --service-code sagemaker --profile desareca_dev --query "Quotas[?contains(QuotaName,'ml.m5.2xlarge') && contains(QuotaName,'training job usage')].[QuotaName,Value]"
   docker compose run --rm dev python scripts/campaign.py start campaigns/dmd-base-sin-pesos.json --image-tag <sha>
@@ -124,6 +125,7 @@ Sin código nuevo en `src/`: comandos o scripts desechables que no se commitean.
   docker compose run --rm dev python scripts/campaign.py status <campaña>
   ```
   Verificar que cada una termina sola con `estado` `COMPLETA`.
+  Hecho: `dmd-base-sin-pesos-20261202-0014` (555 s), `dmd-meteo-sin-pesos-20261202-0015` (631 s), `dmd-meteo-con-pesos-20261202-0017` (665 s), `dmd-cal-sin-pesos-20261202-0027` (576 s), `dmd-cal-con-pesos-20261202-0031` (585 s). Todas `COMPLETA`.
 - [ ] 5.4 [OPERADOR] Importar las 6 campañas (`docker compose up -d mlflow` antes si hace falta). Confirmar al terminar:
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña-base>
