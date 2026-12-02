@@ -6,7 +6,7 @@ El DMD de 009 es autónomo: solo ve las 6 series de MP. Este change prueba si en
 
 - Modelo `dmd_entradas` (run `zona`) con `params.entradas ⊂ {meteo, calendario}`; el `dmd` de 009 no se toca.
 - Meteo: 5 series fijas (D42: Ñielol `pres` y `temp`, Las Encinas `temp` y `wspd`, Padre Las Casas II `wspd`), sin `blh`, 24 h de retardos en el estado (`6h + 120`); la predicción usa solo las filas de MP.
-- Imputación de huecos de meteo de 5 a 720 h solo con la vecina y la misma hora (módulo de `explora-meteo`, D41/D42), con `fit` = `train` de cada ventana.
+- Imputación de la meteo solo con la vecina y la misma hora, en modo causal (cualquier hora faltante con vecina, también en huecos abiertos, tope de 720 h desde el inicio del hueco; D41/D42), con `fit` = `train` de cada ventana. Suma el modo `causal` (apagado por defecto) al módulo de `explora-meteo`.
 - Calendario como control: `z_{t+1} = A z_t + B c_t`, con hora, día de la semana, feriado y GEC; ridge sobre `[A B]`.
 - Búsqueda de 27 por campaña (`h` {48, 72, 96} × `r` {64, 128, 256} × ridge {1e-2, 1e-3, 1e-4}).
 - 6 campañas: control sin entradas, meteo, calendario (sin y con pesos) y meteo + calendario.
@@ -20,13 +20,14 @@ El DMD de 009 es autónomo: solo ve las 6 series de MP. Este change prueba si en
 - `dmd-entradas`: meteo en el estado, calendario como control, ajuste, rollout y búsqueda.
 
 ### Modified Capabilities
+- `imputacion-meteo`: modo `causal` opcional.
 - `entrenamiento`: validación de `entradas` y `zona/params.json`.
 - `modos`: `operadores.npz` con `B` y dimensión del estado.
 - `dashboard-dmd`: el selector omite campañas con meteo.
 
 ## Impact
 
-`src/sinca/train/`, `features/build.py` (calendario factorizado), `dashboard/calc/campaigns.py`, `campaigns/`, `EXPERIMENT-LOG.md`. `features/imputacion.py` (se usa, no cambia). Sin Terraform ni dependencias nuevas. 6 jobs `ml.m5.2xlarge`.
+`src/sinca/train/`, `features/build.py` (calendario factorizado), `dashboard/calc/campaigns.py`, `campaigns/`, `EXPERIMENT-LOG.md`. `features/imputacion.py` (modo `causal` opcional). Sin Terraform ni dependencias nuevas. 6 jobs `ml.m5.2xlarge`.
 
 ## Criterio de cierre
 

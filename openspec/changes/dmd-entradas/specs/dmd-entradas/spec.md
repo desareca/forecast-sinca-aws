@@ -12,7 +12,7 @@ El modelo `dmd_entradas` SHALL aceptar `params.entradas` como lista sin repetido
 - **THEN** el runner termina con error que menciona `params.entradas` y no lee datos
 
 ### Requirement: Meteo en el estado
-Con `meteo`, el estado SHALL ser `[MP 6×h ; meteo × 24 h]`: las 6 series de MP con `h` retardos y las series de meteo con 24 retardos, sin `blh`. Las series de meteo SHALL ser una lista fija de 5 (estación, variable) de SINCA, en este orden: Ñielol `pres`, Ñielol `temp`, Las Encinas `temp`, Las Encinas `wspd` y Padre Las Casas II `wspd` (D42), igual para las 37 ventanas y sin cálculo de cobertura. Los huecos de meteo de hasta 4 h SHALL interpolarse; los de 5 a 720 h SHALL imputarse solo con la vecina (siguiente requisito); uno que quede sin imputar SHALL dejar el estado sin usar. Cada serie SHALL normalizarse con la media y la desviación de sus valores observados (no imputados) en el `train` de la ventana. La predicción SHALL tomar solo las filas de MP en `t`.
+Con `meteo`, el estado SHALL ser `[MP 6×h ; meteo × 24 h]`: las 6 series de MP con `h` retardos y las series de meteo con 24 retardos, sin `blh`. Las series de meteo SHALL ser una lista fija de 5 (estación, variable) de SINCA, en este orden: Ñielol `pres`, Ñielol `temp`, Las Encinas `temp`, Las Encinas `wspd` y Padre Las Casas II `wspd` (D42), igual para las 37 ventanas y sin cálculo de cobertura. Las horas faltantes SHALL imputarse solo con la vecina (siguiente requisito); lo que quede en NaN y dure hasta 4 h SHALL interpolarse, y una hora que quede sin valor SHALL dejar el estado sin usar. Cada serie SHALL normalizarse con la media y la desviación de sus valores observados (no imputados) en el `train` de la ventana. La predicción SHALL tomar solo las filas de MP en `t`.
 
 #### Scenario: Series fijas
 - **WHEN** se arma el frame con `meteo` sobre `data/validated/`
@@ -31,30 +31,41 @@ Con `meteo`, el estado SHALL ser `[MP 6×h ; meteo × 24 h]`: las 6 series de MP
 - **THEN** la media y la desviación de la meteo de esa ventana no cambian
 
 ### Requirement: Imputación de meteo con la vecina
-Con `meteo`, para cada ventana el modelo SHALL imputar los huecos de `pres`, `temp` y `wspd` con `imputar_meteo` forzado al método `vecina` (sin perfil ni punto de rocío), con `fit` = `train` de la ventana, a partir de las series observadas de las 3 estaciones (también las que no están en el estado). Los huecos de 5 a 720 h con vecina observada en esa hora SHALL rellenarse; los de 4 h o menos SHALL seguir interpolándose. El valor imputado de una hora SHALL depender solo de la vecina en esa hora y del ajuste del `train`: no de datos posteriores a la hora ni del borde del hueco. Ningún valor observado SHALL cambiar y ninguno imputado SHALL usarse para imputar otro. La imputación SHALL hacerse una vez por ventana.
+Con `meteo`, para cada ventana el modelo SHALL imputar `pres`, `temp` y `wspd` con `imputar_meteo` en modo `causal`, forzado al método `vecina` (sin perfil ni punto de rocío), con `fit` = `train` de la ventana, a partir de las series observadas de las 3 estaciones (también las que no están en el estado). Cada hora faltante con vecina observada en esa hora SHALL imputarse, también en huecos abiertos y desde la primera hora del hueco, hasta 720 h contadas desde el inicio del hueco; las horas siguientes SHALL quedar sin imputar. Ni el valor ni la disponibilidad de una hora imputada SHALL depender de datos posteriores a esa hora. Ningún valor observado SHALL cambiar y ninguno imputado SHALL usarse para imputar otro. La imputación SHALL hacerse una vez por ventana.
 
 #### Scenario: Hueco de 10 h con vecina
 - **GIVEN** `Ñielol|temp` con un hueco de 10 h y `Las Encinas|temp` observada
 - **WHEN** se arma la ventana
 - **THEN** las 10 h quedan con el valor de la regresión con la vecina y el estado de esas horas se puede usar
 
+#### Scenario: Hueco corto con vecina
+- **GIVEN** un hueco de 3 h con la vecina observada
+- **WHEN** se arma la ventana
+- **THEN** las 3 h se imputan con la vecina (no se interpolan)
+
+#### Scenario: Hueco abierto
+- **GIVEN** una serie que termina con 10 h faltantes y la vecina observada en esas horas
+- **WHEN** se arma la ventana
+- **THEN** esas 10 h se imputan
+
 #### Scenario: Sin perfil
 - **GIVEN** un hueco de 10 h sin vecina observada en esas horas
 - **WHEN** se arma la ventana
 - **THEN** esas horas quedan sin imputar (no hay perfil de respaldo)
 
-#### Scenario: Causal
-- **GIVEN** un hueco dentro de `valid`
-- **WHEN** se cambian los valores observados de la serie posteriores al hueco (incluido el borde que lo cierra)
-- **THEN** los valores imputados dentro del hueco no cambian
+#### Scenario: Sin dato futuro
+- **GIVEN** una serie con datos hasta el final y la misma serie cortada en `t`
+- **WHEN** se imputan ambas con el mismo `fit`
+- **THEN** los valores y las horas imputadas hasta `t` son idénticos
 
 #### Scenario: Ajuste solo con el train
 - **WHEN** se cambian los valores de `valid` de una ventana
 - **THEN** el offset, la pendiente, el intercepto y la correlación de la vecina de esa ventana no cambian
 
-#### Scenario: Largo máximo
-- **WHEN** hay huecos de 4, 5, 720 y 721 h con vecina observada
-- **THEN** el de 4 h se interpola, los de 5 y 720 h se imputan y el de 721 h queda sin imputar
+#### Scenario: Tope de 720 h
+- **GIVEN** un hueco de 800 h con la vecina observada en todas esas horas
+- **WHEN** se imputa
+- **THEN** las primeras 720 h del hueco se imputan y las 80 siguientes quedan sin imputar
 
 ### Requirement: Calendario como control
 Con `calendario`, el control `c_t` SHALL tener 6 columnas: seno y coseno de `fourier_daily`, seno y coseno del día de la semana, `is_holiday` y `gec_window`, con los mismos valores que las features de LightGBM (una sola función compartida). SHALL calcularse sobre la grilla y 23 h más al final, y normalizarse con la media y la desviación del `train` de la ventana (desviación 0 → 1). `fourier_daily` SHALL medirse en UTC igual que LightGBM.

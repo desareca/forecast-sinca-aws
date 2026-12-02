@@ -36,4 +36,4 @@ El run `zona` SHALL evaluar la partición compartida para las 6 series con un so
 
 #### Scenario: Entradas anotadas
 - **WHEN** se abre `zona/params.json` de una campaña `dmd_entradas` con meteo y `h = 72`
-- **THEN** trae `entradas`, `dim_estado` = 552 (6·72 + 5·24), las 5 series de meteo, `imputacion` (método `vecina`, `fit` = `train` de cada ventana) y, si hay calendario, las 6 columnas de control
+- **THEN** trae `entradas`, `dim_estado` = 552 (6·72 + 5·24), las 5 series de meteo, `imputacion` (método `vecina`, `causal`, `fit` = `train` de cada ventana) y, si hay calendario, las 6 columnas de control
