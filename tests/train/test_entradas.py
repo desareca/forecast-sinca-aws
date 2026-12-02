@@ -93,3 +93,24 @@ def test_regla_b_sobre_data_deja_las_9_series_del_spec():
         ("Las Encinas", "pres"),
         ("Las Encinas", "wspd"),
     ]
+
+
+def test_series_meteo_fijas_en_orden_d42():
+    assert entradas.SERIES_METEO == (
+        ("Nielol", "pres"),
+        ("Nielol", "temp"),
+        ("Las Encinas", "temp"),
+        ("Las Encinas", "wspd"),
+        ("Padre Las Casas II", "wspd"),
+    )
+
+
+@pytest.mark.skipif(not DATA.exists(), reason="sin data/validated/")
+def test_series_meteo_fijas_existen_en_data():
+    store = Store("data")
+    estaciones = list(dict.fromkeys(estacion for estacion, _ in config.SERIES.values()))
+    sinca = data.load_validated(store, estaciones)[0]
+
+    for estacion, variable in entradas.SERIES_METEO:
+        assert variable in sinca.columns
+        assert (sinca["estacion"] == estacion).any()

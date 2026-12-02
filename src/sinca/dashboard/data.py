@@ -187,7 +187,9 @@ def _load_reasons_cached(directory: str, stamp: str) -> pd.DataFrame:
 
 @st.cache_data(show_spinner=False)
 def _load_meteo_zona_cached(directory: str, stamp: str) -> zona_frame.ZonaFrame:
-    return zona_frame.load(Store(directory), entradas=("meteo",))
+    return zona_frame.load(
+        Store(directory), entradas=("meteo",), series_meteo="regla_b"
+    )
 
 
 @st.cache_data(show_spinner=False)

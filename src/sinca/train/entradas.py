@@ -16,6 +16,20 @@ from . import config, lgbm, partition
 # Variables de meteo de SINCA que pueden entrar al estado (sin `blh`).
 METEO_VARIABLES: tuple[str, ...] = ("temp", "rhum", "pres", "wspd", "glob")
 
+# Series fijas de meteo del estado (D42), en este orden, iguales para las 37
+# ventanas. Es la meteo del DMDc; la regla B queda para el dashboard.
+SERIES_METEO: tuple[tuple[str, str], ...] = (
+    ("Nielol", "pres"),
+    ("Nielol", "temp"),
+    ("Las Encinas", "temp"),
+    ("Las Encinas", "wspd"),
+    ("Padre Las Casas II", "wspd"),
+)
+
+# Variables del ancho de meteo: las 3 de las 3 estaciones (las 5 del estado y
+# las demas, que solo sirven de vecinas).
+METEO_ANCHO_VARIABLES: tuple[str, ...] = ("pres", "temp", "wspd")
+
 # Misma cobertura minima que LightGBM B (regla B de D19).
 MIN_COBERTURA = lgbm.DEFAULT_MIN_COBERTURA
 

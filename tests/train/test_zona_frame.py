@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from sinca.train import partition, zona_frame
+from sinca.train import config, data, entradas, partition, zona_frame
 
 TZ = "America/Santiago"
 
@@ -260,3 +260,214 @@ def test_from_validated_con_entradas_arma_meteo_y_control(sinca, open_meteo, fer
     # Las Encinas no publica `glob`: la regla B la excluye.
     assert "Las Encinas|glob" not in frame.meteo.columns
     assert frame.calendario.shape[0] == len(frame.index) + zona_frame.CONTROL_EXTRA_HOURS
+
+
+# --- Meteo fija, ancho e imputacion causal (Tramo 3b, D42) -------------------
+def _sinca_tres(sinca: pd.DataFrame) -> pd.DataFrame:
+    """Fixture con una tercera estacion (Padre Las Casas II)."""
+    tercera = sinca[sinca["estacion"] == "Las Encinas"].copy()
+    tercera["estacion"] = "Padre Las Casas II"
+    return pd.concat([sinca, tercera], ignore_index=True)
+
+
+def test_meteo_fijas_en_orden_y_ancho_sin_interpolar(sinca, open_meteo, feriados):
+    frame = zona_frame.from_validated(
+        _sinca_tres(sinca), open_meteo, feriados, entradas=("meteo",)
+    )
+
+    assert list(frame.meteo.columns) == [f"{e}|{v}" for e, v in entradas.SERIES_METEO]
+    assert list(frame.meteo_ancho.columns) == [
+        f"{estacion}|{variable}"
+        for estacion in ("Padre Las Casas II", "Nielol", "Las Encinas")
+        for variable in ("pres", "temp", "wspd")
+    ]
+    # El hueco de 3 h de Nielol se interpola en `meteo` y queda en NaN en el ancho.
+    assert frame.meteo["Nielol|temp"].iloc[100:103].notna().all()
+    assert frame.meteo_ancho["Nielol|temp"].iloc[100:103].isna().all()
+
+
+def test_regla_b_mantiene_las_series_de_antes(sinca, open_meteo, feriados):
+    slugs = ("pm25-nie", "pm10-nie", "pm25-enc", "pm10-enc")
+    frames = {
+        slug: data.series_frame(sinca, open_meteo, feriados, *config.SERIES[slug])
+        for slug in slugs
+    }
+    esperadas = [f"{e}|{v}" for e, v in entradas.series_meteo(frames)]
+
+    frame = zona_frame.from_validated(
+        sinca,
+        open_meteo,
+        feriados,
+        slugs=slugs,
+        entradas=("meteo",),
+        series_meteo="regla_b",
+    )
+
+    assert list(frame.meteo.columns) == esperadas
+
+
+def test_series_meteo_desconocida_falla(sinca, open_meteo, feriados):
+    import pytest
+
+    with pytest.raises(ValueError, match="series_meteo"):
+        zona_frame.from_validated(
+            sinca, open_meteo, feriados, entradas=("meteo",), series_meteo="otra"
+        )
+
+
+def _frame_imputacion(
+    start: int,
+    largo: int,
+    vecina_faltante: tuple[int, int] | None = None,
+    cerrar_alterado: bool = False,
+) -> tuple[zona_frame.ZonaFrame, np.ndarray, np.ndarray]:
+    """Frame de 800 dias con `Nielol|temp = 2*vecina + 1` y un hueco."""
+    index = pd.date_range(
+        pd.Timestamp("2021-01-01", tz=TZ), periods=800 * 24, freq="h"
+    )
+    horas = np.arange(len(index), dtype=float)
+    ciclo = 10.0 + 3.0 * np.sin(2 * np.pi * horas / 24.0)
+    serie = 2.0 * ciclo + 1.0
+    vecina = ciclo.copy()
+    serie[start : start + largo] = np.nan
+    if cerrar_alterado:
+        serie[start + largo] = 999.0
+    if vecina_faltante is not None:
+        ini, n = vecina_faltante
+        vecina[ini : ini + n] = np.nan
+    mp = pd.Series(20.0 + 5.0 * np.sin(2 * np.pi * horas / 24.0), index=index)
+    frame = zona_frame.build(
+        {"pm25-plc2": mp},
+        {"pm25-plc2": mp},
+        meteo={"Nielol|temp": pd.Series(serie, index=index)},
+        meteo_ancho={
+            "Nielol|temp": pd.Series(serie, index=index),
+            "Las Encinas|temp": pd.Series(vecina, index=index),
+        },
+    )
+    return frame, serie, vecina
+
+
+def _meteo_raw(ventana: zona_frame.Ventana, columna: int = 0) -> np.ndarray:
+    return (
+        ventana.meteo[:, columna] * ventana.meteo_desv[columna]
+        + ventana.meteo_media[columna]
+    )
+
+
+def test_ventana_hueco_de_10_horas_recupera_la_regresion():
+    frame, _, vecina = _frame_imputacion(5000, 10)
+    ventana = zona_frame.ventana_data(frame, "2023-01")
+
+    assert np.allclose(
+        _meteo_raw(ventana)[5000:5010], 2.0 * vecina[5000:5010] + 1.0, atol=1e-9
+    )
+
+
+def test_ventana_hueco_de_3_horas_con_vecina_usa_la_vecina():
+    frame, _, vecina = _frame_imputacion(5000, 3)
+    ventana = zona_frame.ventana_data(frame, "2023-01")
+
+    assert np.allclose(
+        _meteo_raw(ventana)[5000:5003], 2.0 * vecina[5000:5003] + 1.0, atol=1e-9
+    )
+
+
+def test_ventana_hueco_de_3_horas_sin_vecina_usa_el_ultimo_observado():
+    frame, serie, _ = _frame_imputacion(5000, 3, vecina_faltante=(5000, 3))
+    otro, _, _ = _frame_imputacion(
+        5000, 3, vecina_faltante=(5000, 3), cerrar_alterado=True
+    )
+
+    ventana = zona_frame.ventana_data(frame, "2023-01")
+    ventana_otro = zona_frame.ventana_data(otro, "2023-01")
+
+    assert np.allclose(_meteo_raw(ventana)[5000:5003], serie[4999])
+    assert np.allclose(_meteo_raw(ventana_otro)[5000:5003], serie[4999])
+
+
+def test_ventana_hueco_de_5_horas_sin_vecina_tiene_4_con_ffill():
+    frame, serie, _ = _frame_imputacion(5000, 5, vecina_faltante=(5000, 5))
+    ventana = zona_frame.ventana_data(frame, "2023-01")
+    valores = _meteo_raw(ventana)[5000:5005]
+
+    assert np.allclose(valores[:4], serie[4999])
+    assert np.isnan(valores[4])
+
+
+def test_ventana_hueco_de_10_horas_con_vecina_solo_en_las_2_primeras():
+    frame, _, vecina = _frame_imputacion(5000, 10, vecina_faltante=(5002, 8))
+    ventana = zona_frame.ventana_data(frame, "2023-01")
+    valores = _meteo_raw(ventana)[5000:5010]
+    hora_2 = 2.0 * vecina[5001] + 1.0
+
+    assert np.allclose(valores[:2], 2.0 * vecina[5000:5002] + 1.0, atol=1e-9)
+    assert np.allclose(valores[2:6], hora_2)
+    assert np.isnan(valores[6:]).all()
+
+
+def test_ventana_hueco_inicial_sin_vecina_queda_nan():
+    frame, _, _ = _frame_imputacion(0, 3, vecina_faltante=(0, 3))
+    ventana = zona_frame.ventana_data(frame, "2023-01")
+
+    assert np.isnan(_meteo_raw(ventana)[:3]).all()
+
+
+def test_ventana_truncar_la_meteo_da_lo_mismo_hasta_t():
+    frame, _, _ = _frame_imputacion(5000, 10, vecina_faltante=(5002, 8))
+    t = int(frame.index.get_loc(pd.Timestamp("2023-01-20", tz=TZ)))
+    truncado = zona_frame.ZonaFrame(
+        values=frame.values.iloc[: t + 1],
+        observado=frame.observado.iloc[: t + 1],
+        targets=frame.targets.iloc[: t + 1],
+        meteo=frame.meteo.iloc[: t + 1],
+        meteo_observado=frame.meteo_observado.iloc[: t + 1],
+        meteo_ancho=frame.meteo_ancho.iloc[: t + 1],
+    )
+
+    a = zona_frame.ventana_data(frame, "2023-01")
+    b = zona_frame.ventana_data(truncado, "2023-01")
+
+    assert np.allclose(a.meteo[: t + 1], b.meteo, equal_nan=True)
+
+
+def test_ventana_valid_no_cambia_la_meteo_ni_su_normalizacion():
+    frame, _, _ = _frame_imputacion(5000, 10, vecina_faltante=(5002, 8))
+    ini, fin = partition.window_ranges("2023-01")["valid"]
+    otro = zona_frame.ZonaFrame(
+        values=frame.values.copy(),
+        observado=frame.observado.copy(),
+        targets=frame.targets.copy(),
+        meteo=frame.meteo.copy(),
+        meteo_observado=frame.meteo_observado.copy(),
+        meteo_ancho=frame.meteo_ancho.copy(),
+    )
+    mask = (otro.index >= ini) & (otro.index <= fin)
+    otro.meteo.loc[mask] = 999.0
+    otro.meteo_ancho.loc[mask] = 999.0
+
+    a = zona_frame.ventana_data(frame, "2023-01")
+    b = zona_frame.ventana_data(otro, "2023-01")
+
+    assert np.allclose(a.meteo_media, b.meteo_media)
+    assert np.allclose(a.meteo_desv, b.meteo_desv)
+    # El ajuste y lo imputado en el train no dependen de `valid`.
+    assert np.allclose(a.meteo[:5000], b.meteo[:5000], equal_nan=True)
+    assert np.allclose(a.meteo[5000:5010], b.meteo[5000:5010], equal_nan=True)
+
+
+def test_ventana_cache_una_imputacion_por_ventana(monkeypatch):
+    frame, _, _ = _frame_imputacion(5000, 10)
+    llamados: list[int] = []
+    original = zona_frame.imputar_meteo
+
+    def espia(*args, **kwargs):
+        llamados.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(zona_frame, "imputar_meteo", espia)
+    a = zona_frame.ventana_data(frame, "2023-01")
+    b = zona_frame.ventana_data(frame, "2023-01")
+
+    assert llamados == [1]
+    assert np.allclose(a.meteo, b.meteo, equal_nan=True)

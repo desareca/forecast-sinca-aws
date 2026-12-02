@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 from ..features.build import calendar_features, holiday_dates
+from ..features.imputacion import imputar_meteo
 from ..ingest.store import Store
 from . import config, data, entradas as entradas_mod, metrics, partition
 
@@ -27,6 +28,12 @@ MAX_GAP_HOURS = 4
 # Horas de control que se calculan despues del fin de la grilla (rollout de 24).
 CONTROL_EXTRA_HOURS = 23
 
+# Relleno con el ultimo valor de la meteo (D42): horas consecutivas tras el.
+METEO_FFILL_LIMIT = 4
+
+# Metodos de imputacion de la meteo por ventana (solo vecina, D42).
+METEO_METODOS: dict[str, str] = {"pres": "vecina", "temp": "vecina", "wspd": "vecina"}
+
 
 @dataclass
 class ZonaFrame:
@@ -34,8 +41,10 @@ class ZonaFrame:
 
     `meteo` y `calendario` son opcionales (DMDc): sin entradas quedan en `None`
     y el frame es el de 009. `meteo` es la matriz interpolada de las series de
-    meteo sobre la misma grilla y `meteo_observado` su mascara. `calendario`
-    cubre la grilla y `CONTROL_EXTRA_HOURS` horas mas al final.
+    meteo sobre la misma grilla y `meteo_observado` su mascara. `meteo_ancho`
+    trae las 9 series `pres`, `temp` y `wspd` de las 3 estaciones sin
+    interpolar (las usa la imputacion por ventana). `calendario` cubre la grilla
+    y `CONTROL_EXTRA_HOURS` horas mas al final.
     """
 
     values: pd.DataFrame
@@ -43,6 +52,7 @@ class ZonaFrame:
     targets: pd.DataFrame
     meteo: pd.DataFrame | None = None
     meteo_observado: pd.DataFrame | None = None
+    meteo_ancho: pd.DataFrame | None = None
     calendario: pd.DataFrame | None = None
 
     @property
@@ -99,13 +109,15 @@ def build(
     meteo: dict[str, pd.Series] | None = None,
     feriado_dates: set | None = None,
     calendario: bool = False,
+    meteo_ancho: dict[str, pd.Series] | None = None,
 ) -> ZonaFrame:
     """Arma el frame: grilla comun, interpolacion y mascara.
 
     `values` es la concentracion real de cada serie (huecos en NaN) y
     `targets` el target de `build_features`. `meteo` agrega la matriz de meteo
     (interpolada igual que las series) y `calendario` el control de la grilla
-    mas `CONTROL_EXTRA_HOURS` horas.
+    mas `CONTROL_EXTRA_HOURS` horas. `meteo_ancho` agrega las series de meteo
+    sin interpolar (entrada de la imputacion por ventana).
     """
     if not values:
         raise ValueError("sin series para el frame multiserie")
@@ -139,6 +151,13 @@ def build(
         )
         meteo_observado = meteo_real.notna()
 
+    ancho = None
+    if meteo_ancho:
+        ancho = pd.DataFrame(
+            {name: meteo_ancho[name].reindex(index) for name in meteo_ancho},
+            index=index,
+        )
+
     control = None
     if calendario:
         fin = index[-1] + pd.Timedelta(hours=CONTROL_EXTRA_HOURS)
@@ -151,6 +170,7 @@ def build(
         targets=target,
         meteo=meteo_filled,
         meteo_observado=meteo_observado,
+        meteo_ancho=ancho,
         calendario=control,
     )
 
@@ -165,19 +185,40 @@ def _meteo_series(
     }
 
 
+def _ancho_seleccion(slugs: tuple[str, ...]) -> list[tuple[str, str]]:
+    """Las 9 series `pres`, `temp` y `wspd` de las estaciones de `slugs`."""
+    estaciones: list[str] = []
+    for slug in slugs:
+        estacion = config.SERIES[slug][0]
+        if estacion not in estaciones:
+            estaciones.append(estacion)
+    return [
+        (estacion, variable)
+        for estacion in estaciones
+        for variable in entradas_mod.METEO_ANCHO_VARIABLES
+    ]
+
+
 def from_validated(
     sinca: pd.DataFrame,
     open_meteo: pd.DataFrame | None,
     feriados: pd.DataFrame | None,
     slugs: tuple[str, ...] = config.ALL_SERIES,
     entradas: tuple[str, ...] | list[str] = (),
+    series_meteo: str = "fijas",
 ) -> ZonaFrame:
     """Frame de las series pedidas desde los datasets validados.
 
     El target sale de `data.series_frame`; el valor, de la serie SINCA validada
     (`series_frame` descarta las filas sin target y perderia horas reales del
-    estado). Con `meteo`, las series de la regla B; con `calendario`, el control.
+    estado). Con `meteo`, `series_meteo` elige las 5 fijas (`"fijas"`, D42) o
+    las de la regla B (`"regla_b"`, dashboard); `meteo_ancho` trae siempre las
+    9 series `pres`, `temp` y `wspd`. Con `calendario`, el control.
     """
+    if series_meteo not in {"fijas", "regla_b"}:
+        raise ValueError(
+            f"series_meteo desconocido: {series_meteo!r} (usar 'fijas' o 'regla_b')"
+        )
     values: dict[str, pd.Series] = {}
     targets: dict[str, pd.Series] = {}
     frames: dict[str, pd.DataFrame] = {}
@@ -188,17 +229,22 @@ def from_validated(
         targets[slug] = frame["target"]
         frames[slug] = frame
 
-    meteo = (
-        _meteo_series(sinca, entradas_mod.series_meteo(frames))
-        if "meteo" in entradas
-        else None
-    )
+    meteo = ancho = None
+    if "meteo" in entradas:
+        seleccion = (
+            list(entradas_mod.SERIES_METEO)
+            if series_meteo == "fijas"
+            else entradas_mod.series_meteo(frames)
+        )
+        meteo = _meteo_series(sinca, seleccion)
+        ancho = _meteo_series(sinca, _ancho_seleccion(slugs))
     return build(
         values,
         targets,
         meteo=meteo,
         feriado_dates=holiday_dates(feriados),
         calendario="calendario" in entradas,
+        meteo_ancho=ancho,
     )
 
 
@@ -206,11 +252,19 @@ def load(
     store: Store,
     slugs: tuple[str, ...] = config.ALL_SERIES,
     entradas: tuple[str, ...] | list[str] = (),
+    series_meteo: str = "fijas",
 ) -> ZonaFrame:
     """Lee `validated/` y arma el frame multiserie."""
     estaciones = sorted({config.SERIES[slug][0] for slug in slugs})
     sinca, open_meteo, feriados = data.load_validated(store, estaciones)
-    return from_validated(sinca, open_meteo, feriados, slugs=slugs, entradas=entradas)
+    return from_validated(
+        sinca,
+        open_meteo,
+        feriados,
+        slugs=slugs,
+        entradas=entradas,
+        series_meteo=series_meteo,
+    )
 
 
 # --- Z-score por ventana (design 3) -------------------------------------------
@@ -291,12 +345,44 @@ def _stats(
     return media, desv.where(desv > 0, 1.0)
 
 
+def _meteo_imputada(
+    frame: ZonaFrame, ventana: str, train_ini: pd.Timestamp, train_fin: pd.Timestamp
+) -> pd.DataFrame:
+    """Meteo de la ventana imputada con la vecina y con ffill corto (D42).
+
+    Una imputacion por ventana: se cachea por nombre de ventana y frame.
+    """
+    global _METEO_CACHE
+    if _METEO_CACHE.get("frame") is not frame:
+        _METEO_CACHE = {"frame": frame, "ventanas": {}}
+    cache = _METEO_CACHE["ventanas"]
+    if ventana in cache:
+        return cache[ventana]
+
+    ancho = frame.meteo_ancho
+    imputada = imputar_meteo(
+        ancho,
+        fit=(train_ini, train_fin),
+        metodos=dict(METEO_METODOS),
+        causal=True,
+    ).valores
+    columnas = [c for c in frame.meteo.columns if c in imputada.columns]
+    valores = imputada[columnas].ffill(limit=METEO_FFILL_LIMIT)
+    valores = valores.reindex(columns=list(frame.meteo.columns))
+    cache[ventana] = valores
+    return valores
+
+
+# Cache de la meteo imputada del frame en uso (una entrada por ventana).
+_METEO_CACHE: dict = {"frame": None, "ventanas": {}}
+
+
 def ventana_data(frame: ZonaFrame, ventana: str) -> Ventana:
     """Ventana normalizada con su `train` y las posiciones de cada tramo.
 
     Un rango se recorta a la grilla: `build_features` quita las filas sin
     target (las ultimas 24 h) y el primer dato puede empezar despues del borde
-    de la ventana.
+    de la ventana. Con `meteo_ancho`, la meteo se imputa una vez por ventana.
     """
     media, desv = window_stats(frame, ventana)
     umbrales = np.array(
@@ -316,7 +402,12 @@ def ventana_data(frame: ZonaFrame, ventana: str) -> Ventana:
         meteo_media_s, meteo_desv_s = _stats(
             frame.meteo, frame.meteo_observado, train_ini, train_fin
         )
-        meteo = standardize(frame.meteo, meteo_media_s, meteo_desv_s).to_numpy(
+        meteo_raw = (
+            frame.meteo
+            if frame.meteo_ancho is None
+            else _meteo_imputada(frame, ventana, train_ini, train_fin)
+        )
+        meteo = standardize(meteo_raw, meteo_media_s, meteo_desv_s).to_numpy(
             dtype=float
         )
         meteo_observado = frame.meteo_observado.to_numpy(dtype=bool)
