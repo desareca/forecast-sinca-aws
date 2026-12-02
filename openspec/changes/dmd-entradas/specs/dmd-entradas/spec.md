@@ -12,27 +12,49 @@ El modelo `dmd_entradas` SHALL aceptar `params.entradas` como lista sin repetido
 - **THEN** el runner termina con error que menciona `params.entradas` y no lee datos
 
 ### Requirement: Meteo en el estado
-Con `meteo`, el estado SHALL ser `[MP 6×h ; meteo × 24 h]`: las 6 series de MP con `h` retardos y las series de meteo con 24 retardos, sin `blh`. Las series de meteo SHALL ser las (estación, variable) de `temp`, `rhum`, `pres`, `wspd` y `glob` de SINCA que la regla B de D19 no excluye, calculada por código con la misma función que LightGBM (cobertura sobre las filas con target en el ajuste del test, umbral 0,5), y fijas para las 37 ventanas. Los huecos de meteo de hasta 4 h SHALL interpolarse; uno mayor SHALL dejar el estado sin usar. Cada serie SHALL normalizarse con la media y la desviación de sus valores observados en el `train` de la ventana. La predicción SHALL tomar solo las filas de MP en `t`.
+Con `meteo`, el estado SHALL ser `[MP 6×h ; meteo × 24 h]`: las 6 series de MP con `h` retardos y las series de meteo con 24 retardos, sin `blh`. Las series de meteo SHALL ser una lista fija de 5 (estación, variable) de SINCA, en este orden: Ñielol `pres`, Ñielol `temp`, Las Encinas `temp`, Las Encinas `wspd` y Padre Las Casas II `wspd` (D42), igual para las 37 ventanas y sin cálculo de cobertura. Los huecos de meteo de hasta 4 h SHALL interpolarse; los de 5 a 720 h SHALL imputarse solo con la vecina (siguiente requisito); uno que quede sin imputar SHALL dejar el estado sin usar. Cada serie SHALL normalizarse con la media y la desviación de sus valores observados (no imputados) en el `train` de la ventana. La predicción SHALL tomar solo las filas de MP en `t`.
 
-#### Scenario: Series seleccionadas
-- **WHEN** se aplica la regla sobre `data/validated/`
-- **THEN** quedan 9 series: Ñielol `temp`, `rhum`, `pres`, `wspd`; Las Encinas `temp`, `pres`, `wspd`; Padre Las Casas II `pres`, `wspd`
-
-#### Scenario: Misma regla que LightGBM
-- **WHEN** se calculan las exclusiones de meteo de una estación
-- **THEN** salen de `lgbm.excluded_features` sobre las features `met_<variable>_lag24`, no de otro cálculo
+#### Scenario: Series fijas
+- **WHEN** se arma el frame con `meteo` sobre `data/validated/`
+- **THEN** la meteo trae exactamente esas 5 series, en ese orden
 
 #### Scenario: Dimensión del estado
-- **WHEN** `h = 72` y hay 9 series de meteo
-- **THEN** el estado tiene 6·72 + 9·24 = 648 filas, con las 6 de MP en `t` primero
+- **WHEN** `h = 72` y hay 5 series de meteo
+- **THEN** el estado tiene 6·72 + 5·24 = 552 filas, con las 6 de MP en `t` primero
 
-#### Scenario: Hueco de meteo
-- **WHEN** falta una serie de meteo durante 5 h dentro de las 24 h del estado
+#### Scenario: Hueco de meteo sin vecina
+- **WHEN** falta una serie de meteo durante 5 h dentro de las 24 h del estado y la vecina tampoco tiene dato en esas horas
 - **THEN** no hay predicción en esa `t`
 
 #### Scenario: Sin fuga
 - **WHEN** se cambian los valores de `valid` de una ventana
 - **THEN** la media y la desviación de la meteo de esa ventana no cambian
+
+### Requirement: Imputación de meteo con la vecina
+Con `meteo`, para cada ventana el modelo SHALL imputar los huecos de `pres`, `temp` y `wspd` con `imputar_meteo` forzado al método `vecina` (sin perfil ni punto de rocío), con `fit` = `train` de la ventana, a partir de las series observadas de las 3 estaciones (también las que no están en el estado). Los huecos de 5 a 720 h con vecina observada en esa hora SHALL rellenarse; los de 4 h o menos SHALL seguir interpolándose. El valor imputado de una hora SHALL depender solo de la vecina en esa hora y del ajuste del `train`: no de datos posteriores a la hora ni del borde del hueco. Ningún valor observado SHALL cambiar y ninguno imputado SHALL usarse para imputar otro. La imputación SHALL hacerse una vez por ventana.
+
+#### Scenario: Hueco de 10 h con vecina
+- **GIVEN** `Ñielol|temp` con un hueco de 10 h y `Las Encinas|temp` observada
+- **WHEN** se arma la ventana
+- **THEN** las 10 h quedan con el valor de la regresión con la vecina y el estado de esas horas se puede usar
+
+#### Scenario: Sin perfil
+- **GIVEN** un hueco de 10 h sin vecina observada en esas horas
+- **WHEN** se arma la ventana
+- **THEN** esas horas quedan sin imputar (no hay perfil de respaldo)
+
+#### Scenario: Causal
+- **GIVEN** un hueco dentro de `valid`
+- **WHEN** se cambian los valores observados de la serie posteriores al hueco (incluido el borde que lo cierra)
+- **THEN** los valores imputados dentro del hueco no cambian
+
+#### Scenario: Ajuste solo con el train
+- **WHEN** se cambian los valores de `valid` de una ventana
+- **THEN** el offset, la pendiente, el intercepto y la correlación de la vecina de esa ventana no cambian
+
+#### Scenario: Largo máximo
+- **WHEN** hay huecos de 4, 5, 720 y 721 h con vecina observada
+- **THEN** el de 4 h se interpola, los de 5 y 720 h se imputan y el de 721 h queda sin imputar
 
 ### Requirement: Calendario como control
 Con `calendario`, el control `c_t` SHALL tener 6 columnas: seno y coseno de `fourier_daily`, seno y coseno del día de la semana, `is_holiday` y `gec_window`, con los mismos valores que las features de LightGBM (una sola función compartida). SHALL calcularse sobre la grilla y 23 h más al final, y normalizarse con la media y la desviación del `train` de la ventana (desviación 0 → 1). `fourier_daily` SHALL medirse en UTC igual que LightGBM.
@@ -83,7 +105,7 @@ La búsqueda SHALL probar 27 configuraciones por campaña: `h` ∈ {48, 72, 96} 
 - **THEN** el ajuste usa la dimensión del estado
 
 ### Requirement: Medición de cobertura de estados
-Antes de lanzar campañas, SHALL medirse sobre `data/` el porcentaje de pares de ajuste con ambos estados finitos, con y sin meteo, para `h` = 48, 72 y 96, en 2024-2025 y en test. Si con `h = 96` y meteo el porcentaje de 2024-01 a 2025-12-31 00:00 es menor que 60 %, SHALL detenerse la implementación para consultar.
+Antes de lanzar campañas, SHALL medirse sobre `data/` el porcentaje de pares de ajuste con ambos estados finitos, con y sin meteo (5 series con imputación, `fit` = `train` del test), para `h` = 48, 72 y 96, en 2024-2025 y en test. Si con `h = 96` y meteo el porcentaje de 2024-01 a 2025-12-31 00:00 es menor que 60 %, SHALL detenerse la implementación para consultar.
 
 #### Scenario: Bajo el umbral
 - **WHEN** los pares con `h = 96` y meteo en 2024-2025 son el 55 %

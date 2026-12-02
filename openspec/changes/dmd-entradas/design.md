@@ -2,7 +2,7 @@
 
 009 dejó el circuito multiserie (run `zona`, un job por campaña, modos, bootstrap, `compare`). Este change agrega un modelo hermano, `dmd_entradas`, que reutiliza ese circuito y las funciones de `dmd.py` sin tocar el `dmd` de 009 (D28–D31 siguen vigentes).
 
-Cambios a `decisions.md` (ya agregados): D38 (modelo y búsqueda) y D39 (comparación); el plan §8 suma este change como 11. Al cerrar, el arquitecto suma los `HALLAZGO:` de las notas.
+Cambios a `decisions.md` (ya agregados): D38 (modelo y búsqueda), D39 (comparación) y D42 (2026-12-01: 5 series fijas de meteo e imputación con vecina, que ajusta D38 y D39); el plan §8 suma este change como 11. Al cerrar, el arquitecto suma los `HALLAZGO:` de las notas.
 
 ## Goals / Non-Goals
 
@@ -14,17 +14,20 @@ Cambios a `decisions.md` (ya agregados): D38 (modelo y búsqueda) y D39 (compara
 
 ### 1. Módulos
 - `features/build.py`: se factoriza `calendar_features(index, holiday_dates)` (hoy dentro de `_station_base`). Devuelve las mismas columnas y valores; LightGBM no cambia (test de regresión de igualdad).
-- `train/entradas.py`: series de meteo (regla B) y matriz de control `c`.
-- `zona_frame.py`: `ZonaFrame` suma `meteo`, `meteo_observado` y `calendario` (opcionales); `Ventana` suma la meteo en z-score y `c` en z-score.
+- `train/entradas.py`: las 5 series fijas de meteo (`SERIES_METEO`, D42) y la matriz de control `c`. `series_meteo(frames)` (regla B, 9 series) se mantiene sin cambios: la usa la página Meteo del dashboard; el modelo no.
+- `features/imputacion.py` (de `explora-meteo`, no cambia): `imputar_meteo` con `metodos` forzado a `vecina`.
+- `zona_frame.py`: `ZonaFrame` suma `meteo_ancho`, `meteo`, `meteo_observado` y `calendario` (opcionales); `Ventana` suma la meteo imputada en z-score y `c` en z-score. `from_validated` recibe `series_meteo` (`"fijas"` por defecto, `"regla_b"` para el dashboard).
 - `train/dmdc.py`: pares, ajuste, rollout, búsqueda y `model`. Importa funciones de `dmd.py` (que no importa `config`); `zona_frame` se importa dentro de la función, como en `dmd.model`.
 - `config.py`: `ZONE_MODELS["dmd_entradas"]` y validación de `params`. `zona.py` y `modos.py` no cambian de contrato.
 
 ### 2. Meteo en el estado
-- Fuente: columnas `temp`, `rhum`, `pres`, `wspd`, `glob` de la serie SINCA de cada estación (no Open-Meteo). Sin `blh` (H4).
-- Regla B (D19), **una sola definición**: se reutiliza `lgbm.excluded_features` (cobertura sobre las filas con target de `data.series_frame`, en el tramo de ajuste del test `partition.window_ranges("test")["train"]`, umbral 0,5) sobre las features `met_<variable>_lag24`; no se escribe otra función de cobertura. Una (estación, variable) entra al estado si ninguna de las dos series de esa estación la excluye. El conjunto es fijo para las 37 ventanas y va en `zona/params.json`. Los frames por serie ya los arma `zona_frame.from_validated`; `entradas.py` los recibe.
-- Esperado (cobertura cruda medida en `data/`, 91–99 % en las que se quedan): 9 series (Ñielol temp, rhum, pres, wspd; Las Encinas temp, pres, wspd; PLC II pres, wspd), el mismo conjunto de D19 (quedan fuera PLC II temp, rhum, glob; Las Encinas rhum, glob; Ñielol glob). Un test con `data/` lo fija y verifica que las dos series de cada estación excluyen lo mismo; si no calza, el implementador se detiene (caso 2).
-- Estado `x_t = [MP 6×h ; meteo 9×24]`: primero el bloque de MP (instante `t` primero, como en 009) y después la meteo con sus 24 retardos (`t`, …, `t−23`). Dimensión `6h + 216`. La meteo es del sistema completo (las 9 series entran en el estado de las 6).
-- Huecos de meteo ≤ 4 h interpolados con `interpolate_gaps` (D28); mayores quedan en NaN y el estado que los incluya no se usa. Z-score por ventana con los valores observados del `train` (desviación 0 → 1). La regla estricta de D28 (fila `t` observada) vale solo para las 6 filas de MP; la meteo puede ir interpolada en cualquier posición.
+- Fuente: columnas `pres`, `temp` y `wspd` de la serie SINCA de cada estación (no Open-Meteo). Sin `blh` (H4).
+- **Series fijas (D42)**, en este orden: Ñielol `pres`, Ñielol `temp`, Las Encinas `temp`, Las Encinas `wspd`, Padre Las Casas II `wspd`. Constante `SERIES_METEO` en `entradas.py`, sin cálculo de cobertura ni reglas; igual para las 37 ventanas. Va en `zona/params.json`. La regla B (D19) ya no decide la meteo del DMDc.
+- Estado `x_t = [MP 6×h ; meteo 5×24]`: primero el bloque de MP (instante `t` primero, como en 009) y después la meteo con sus 24 retardos (`t`, …, `t−23`). Dimensión `6h + 120` (h = 96: 696; h = 72: 552; h = 48: 408). La meteo es del sistema completo (las 5 series entran en el estado de las 6).
+- **Imputación (D42).** `ZonaFrame.meteo_ancho` guarda, sin interpolar, las 9 series `pres`, `temp` y `wspd` de las 3 estaciones (las 5 del estado y las otras 4, que solo sirven de vecinas). Por ventana, `ventana_data` corre `imputar_meteo(meteo_ancho, fit=<rango del train de la ventana>, metodos={"pres": "vecina", "temp": "vecina", "wspd": "vecina"})`, toma las 5 columnas y aplica `interpolate_gaps` (≤ 4 h). Solo vecina (sin perfil ni rocío): el valor de la hora `s` sale de la vecina en `s` y de los ajustes (offset o regresión) del `train`; no usa datos posteriores ni el borde del hueco. Huecos de 5 a 720 h; el resto queda en NaN y el estado que lo incluya no se usa. Una imputación por ventana, reutilizada por la búsqueda, el repaso y el bootstrap (caché por nombre de ventana; son 37, no 37 × 27).
+- **Supuesto:** `imputar_meteo` impone que el hueco sea interno (cierra) y de ≤ 720 h; eso es dato futuro y decide solo si la fila se usa, no su valor. La exigencia de D41 "hueco cerrado antes de `t`" no aplica (era para los métodos de borde). Se anota en `EXPERIMENT-LOG`.
+- Z-score por ventana con los valores **observados** (no imputados) del `train` (desviación 0 → 1); los imputados se normalizan con esa media y desviación. `meteo_observado` marca las horas observadas antes de imputar. La regla estricta de D28 (fila `t` observada) vale solo para las 6 filas de MP; la meteo puede ir interpolada o imputada en cualquier posición.
+- La página Meteo del dashboard sigue con las 9 series de la regla B (exploración): `load_meteo_zona` pide `series_meteo="regla_b"` y su resultado no cambia.
 - La predicción toma solo las 6 filas de MP en `t`: `C = V_r[:6]`, igual que 009, así que `modos.py` calcula pesos por serie sin cambios.
 
 ### 3. Calendario como control
@@ -49,35 +52,37 @@ La predicción de `t` promedia `y(t+1…t+24)`. El paso 1 usa `c_t` y los pasos 
 ### 7. Salidas
 - Las mismas de 009. `modos.parquet` usa `familia = dmd` (los modos son de `Ã`, que sigue siendo DMD), así que los filtros del dashboard no cambian.
 - `operadores.npz`, por ventana: `_K` (= `Ã`), `_U` (= `V_r`, `D×r`), `_media`, `_desv` y, con calendario, `_B` (= `B̃`, `r×6`), `_cmedia` y `_cdesv`.
-- `zona/params.json` suma `entradas`, `dim_estado` (`D`), `meteo` (series incluidas) y `control` (columnas de `c`). Las campañas de 009 no traen `entradas`: se leen como sin entradas.
+- `zona/params.json` suma `entradas`, `dim_estado` (`D`), `meteo` (las 5 series), `imputacion` (`{"metodo": "vecina", "fit": "train de cada ventana"}` con meteo) y `control` (columnas de `c`). Las campañas de 009 no traen `entradas`: se leen como sin entradas.
 - Bootstrap (D31): igual, con `c` en los pares; solo con la configuración elegida y en 2023-01, 2025-01 y test.
 
 ### 8. Config y campañas
 - `params`: `entradas` (lista ⊂ {`meteo`, `calendario`}, sin repetidos; `[]` es el control), `pesos`, `seed`, `n_boot`, `boot_seed`. El error nombra el campo. Run `zona`, `ml.m5.2xlarge`, on-demand.
-- Seis JSON en `campaigns/`: `dmd-base-sin-pesos`, `dmd-meteo-sin-pesos`, `dmd-meteo-con-pesos`, `dmd-cal-sin-pesos`, `dmd-cal-con-pesos`, `dmd-meteo-cal-sin-pesos` (≤ 26 caracteres; con el sufijo de D18, ≤ 37 de los 40). `max_runtime_s` = estimado del job completo × 3 (a múltiplo de 600, mínimo 3600), extrapolado de un smoke reducido de `meteo+calendario` (el job completo no corre en local); el tiempo real sale de la primera campaña en AWS.
+- Seis JSON en `campaigns/`: `dmd-base-sin-pesos`, `dmd-meteo-sin-pesos`, `dmd-meteo-con-pesos`, `dmd-cal-sin-pesos`, `dmd-cal-con-pesos`, `dmd-meteo-cal-sin-pesos` (≤ 26 caracteres; con el sufijo de D18, ≤ 37 de los 40). `max_runtime_s` = estimado del job completo × 3 (a múltiplo de 600, mínimo 3600), extrapolado de un smoke reducido de `meteo+calendario` (el job completo no corre en local) que incluye el tiempo de las 37 imputaciones (D42); se midió de nuevo en el Tramo 3b con las 5 series (el valor del smoke de 9 series, 6600, queda descartado); el tiempo real sale de la primera campaña en AWS.
 - Sin cambios de Terraform: `sinca-<campaña>-zona` entra en `sinca-*`.
 
 ### 9. Guardia del dashboard
 `listar_dmd` lee `zona/params.json` de cada campaña y omite las que tengan `meteo` en `entradas`. Sin `entradas`, sin archivo o ilegible, la campaña se mantiene. Afecta a las páginas DMD y a Diagnóstico → DMD (ambas usan `listar_dmd`); Modelos no cambia. Las campañas solo con calendario sí aparecen: su estado es de 6·h y `B` se ignora. Es la única edición al dashboard; no adapta nada.
 
 ### 10. Medición y guardia de filas
-Antes de la búsqueda se mide en `data/`, para `h` = 48, 72 y 96 con y sin meteo: % de pares de ajuste con ambos estados finitos (total, 2024-2025 y test) y % de horas con predicción posible bajo la regla estricta. **Guardia:** si con `h = 96` y meteo los pares de 2024-01 → 2025-12-31 00:00 bajan de 60 %, el implementador se detiene (caso 2) y consulta. Estimación previa: 68 % de estados finitos con `h = 96` (76 % solo MP).
+Antes de la búsqueda se mide en `data/`, para `h` = 48, 72 y 96 con y sin meteo: % de pares de ajuste con ambos estados finitos (total, 2024-2025 y test) y % de horas con predicción posible bajo la regla estricta. **Guardia:** si con `h = 96` y meteo los pares de 2024-01 → 2025-12-31 00:00 bajan de 60 %, el implementador se detiene (caso 2) y consulta. Primera medición (9 series sin imputar): 68,0 % con `h = 96` (76,0 % solo MP), test 39 %. **Se repite en el Tramo 3b** con las 5 series e imputación, usando como `fit` el `train` del test para todo el historial (es exacto en 2024-2025 y en test; en el resto del historial es una aproximación, y se anota así). Referencia de explora-meteo (8 series sin Ñielol `rhum`, imputación con `fit` de todo el historial, con MP): test 87,0 % con `h = 96`.
 
 ### 11. Comparación
 `compare.py` con 9 campañas: persistencia, LightGBM B, `dmd-sin-pesos-20261129-0125` y las 6 nuevas; horas comunes de las 9 (D23) y `rmse_pond`, `ICAP_zona` y clasificación (D32). Como las comunes de 9 se achican, se reporta además la comparación de cada campaña nueva contra el control y contra 009 en sus horas comunes de a pares. Sin cambios esperados en `compare.py`: un test con 9 campañas sintéticas lo confirma.
 
 ## Risks / Trade-offs
 
-- [Filas perdidas por meteo] Con 24 h × 9 series finitas, el estado pierde filas y las comunes bajan. → Medición y guardia del Tramo 1 (decisión 10); la conclusión informa cuántas quedan.
+- [Filas perdidas por meteo] Con 24 h × 5 series finitas (ya imputadas), el estado pierde menos filas que con las 9 sin imputar, pero las comunes igual bajan. → Medición y guardia del Tramo 3b (decisión 10); la conclusión informa cuántas quedan.
+- [Imputación por ventana] 37 imputaciones sobre toda la grilla suman tiempo al job y al `ZonaFrame`. → Caché por ventana; el costo entra en `max_runtime_s` (3b.5).
+- [Lectura de la meteo imputada] Los valores imputados con la vecina son más suaves que los observados y pueden dar al DMDc una señal más limpia en los huecos. → Se anota; la comparación con el control sigue siendo la referencia.
 - [Atribución] El espacio nuevo (`h` 96, `r` 256, solo ridge) difiere del de 009. → La campaña `dmd-base-sin-pesos` aísla el efecto de las entradas.
-- [Tiempo y memoria] Estado de hasta 792 filas y 300 refits de bootstrap; `operadores.npz` crece (V_r de 792×256 por ventana, orden de decenas de MB por campaña). → un smoke reducido (2 ventanas, 1 configuración, `h` 96 y `r` 256, `n_boot` 2) valida salidas y mide el costo por SVD y ajuste para extrapolar `max_runtime_s`; el tiempo real sale de 5.2.
+- [Tiempo y memoria] Estado de hasta 696 filas y 300 refits de bootstrap; `operadores.npz` crece (V_r de 696×256 por ventana, orden de decenas de MB por campaña). → un smoke reducido (2 ventanas, 1 configuración, `h` 96 y `r` 256, `n_boot` 2) valida salidas y mide el costo por SVD y ajuste para extrapolar `max_runtime_s`; el tiempo real sale de 5.2.
 - [Cuota de SageMaker] Seis jobs `ml.m5.2xlarge` a la vez pueden pasar la cuota. → Lanzamiento `[OPERADOR]`: primero `meteo+calendario` (el más pesado) y después de a dos si hace falta.
 - [Estabilidad] Sin `recorte`, la elegida puede tener |λ| > 1. → `HALLAZGO:` si pasa; el ridge más fuerte está en el espacio.
 - [Dashboard] Las campañas con meteo no se ven en DMD. → Guardia (decisión 9); la lectura de modos con meteo queda para un change posterior.
 
 ## Migration Plan
 
-Orden: entradas y medición → DMDc → búsqueda y salidas (con `train-smoke`) → circuito, guardia y campañas → imagen y AWS. Nada de lo existente cambia de resultado: LightGBM y el `dmd` de 009 conservan sus cifras (regresión).
+Orden: entradas y medición → DMDc → búsqueda y salidas (con `train-smoke`) → **reajuste a 5 series e imputación (Tramo 3b)** → circuito, guardia y campañas → imagen y AWS. Nada de lo existente cambia de resultado: LightGBM y el `dmd` de 009 conservan sus cifras (regresión).
 
 ## Open Questions
 

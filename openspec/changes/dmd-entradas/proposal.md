@@ -5,7 +5,8 @@ El DMD de 009 es autónomo: solo ve las 6 series de MP. Este change prueba si en
 ## What Changes
 
 - Modelo `dmd_entradas` (run `zona`) con `params.entradas ⊂ {meteo, calendario}`; el `dmd` de 009 no se toca.
-- Meteo de la regla B (D19, misma función que LightGBM), sin `blh`, 24 h de retardos en el estado; la predicción usa solo las filas de MP.
+- Meteo: 5 series fijas (D42: Ñielol `pres` y `temp`, Las Encinas `temp` y `wspd`, Padre Las Casas II `wspd`), sin `blh`, 24 h de retardos en el estado (`6h + 120`); la predicción usa solo las filas de MP.
+- Imputación de huecos de meteo de 5 a 720 h solo con la vecina y la misma hora (módulo de `explora-meteo`, D41/D42), con `fit` = `train` de cada ventana.
 - Calendario como control: `z_{t+1} = A z_t + B c_t`, con hora, día de la semana, feriado y GEC; ridge sobre `[A B]`.
 - Búsqueda de 27 por campaña (`h` {48, 72, 96} × `r` {64, 128, 256} × ridge {1e-2, 1e-3, 1e-4}).
 - 6 campañas: control sin entradas, meteo, calendario (sin y con pesos) y meteo + calendario.
@@ -25,7 +26,7 @@ El DMD de 009 es autónomo: solo ve las 6 series de MP. Este change prueba si en
 
 ## Impact
 
-`src/sinca/train/`, `features/build.py` (calendario factorizado), `dashboard/calc/campaigns.py`, `campaigns/`, `EXPERIMENT-LOG.md`. Sin Terraform ni dependencias nuevas. 6 jobs `ml.m5.2xlarge`.
+`src/sinca/train/`, `features/build.py` (calendario factorizado), `dashboard/calc/campaigns.py`, `campaigns/`, `EXPERIMENT-LOG.md`. `features/imputacion.py` (se usa, no cambia). Sin Terraform ni dependencias nuevas. 6 jobs `ml.m5.2xlarge`.
 
 ## Criterio de cierre
 
@@ -36,4 +37,4 @@ El DMD de 009 es autónomo: solo ve las 6 series de MP. Este change prueba si en
 
 ## Fuera de alcance
 
-Pronóstico meteorológico externo, adaptar el dashboard a estados con meteo, `blh`, variables nuevas de meteo.
+Pronóstico meteorológico externo, adaptar el dashboard a estados con meteo, `blh`, variables nuevas de meteo, la regla que reevalúa las series de meteo al reentrenar (producción, D42) y perfil o punto de rocío en la imputación.
