@@ -88,3 +88,61 @@ Una entrada por experimento o change de modelado. Breve: lo que no cabe aquí va
   - Configuración elegida: sin pesos `h=72`, `r=128`, `ridge-1e-4`; con pesos `h=72`, `r=128`, `ridge-1e-2`. Las dos en el borde del espacio en `h` y `r`. Con el `ridge` corregido el control sí mueve el puntaje; las campañas previas (`-0044` y `-0055`, `ridge` sin escalar) quedan descartadas.
   - Efecto de los pesos: sobre las filas propias de cada campaña empeora `rmse_pond` en `valid` (18.60 a 21.53) y `ref` (25.57 a 27.63) y deja `test` casi igual (25.63 a 25.58); empeora el `rmse` horario del `ICAP_zona` (46.2 a 64.2 en `test`) y el `f1` por día (0.63 a 0.59 en `test`). Lo único que mejora es MP2.5 Ñielol de `ref`, de 31.49 a 23.40, el mejor de las cinco bases en esa serie. Los modos de las dos campañas no se comparan como el mismo sistema: los modos con pesos son los del sistema ponderado.
 - **Decisión / siguiente paso:** el DMD sin pesos es un tercer comparable: no gana en `rmse_pond` (queda 0.55 por detrás de la persistencia en `test` y 0.92 en `ref`), pero es el mejor en el `rmse` horario del `ICAP_zona` de `valid` y `test` y empata con la persistencia en la clasificación por día. Los pesos por pico no compensan: solo rescatan una serie. El criterio de cierre no pide ganar.
+
+---
+
+## 2026-12-02 - dmd-entradas: meteo (5 series D42), calendario y pesos en el DMDc
+
+- **Hipótesis:** agregar al DMD (009) un bloque de meteo causal y/o el calendario como control mejora `rmse_pond` e `ICAP_zona` frente al control sin entradas, y los pesos por pico siguen sin compensar.
+- **Qué se probó:** 6 series, 36 ventanas `valid` de 2023-01 a 2025-12, `test` 2026-01-01 a 2026-11-22 y `ref` (2026-07-01 a 2026-10-04, subconjunto de `test`). DMDc con estado `[MP 6×h ; meteo 5×24]` y, si se pide, calendario `6×24`; 27 configuraciones `h` 48/72/96 × `r` 64/128/256 × ridge 1e-2/1e-3/1e-4, selección única por `rmse_pond` medio de las 6 series en las filas comunes de las 27 por ventana (como en 009), bootstrap de bloques de 168 h con 100 réplicas en `2023-01`, `2025-01` y `test`. Imagen `dbb070c46833`, `ml.m5.2xlarge`, jobs de 496 a 665 s (`max_runtime_s` 9000, cota del 3c.2); las 6 campañas `COMPLETA`. Detalle en `data/comparacion/dmd-entradas.md` y `dmd-entradas-*.md`.
+  - La meteo son las 5 series de D42 (Ñielol pres, Ñielol temp, Las Encinas temp, Las Encinas wspd, PLC II wspd) imputadas con la vecina causal (fit = `train` de cada ventana) y ffill de hasta 4 h; ningún valor de meteo en `t` usa datos posteriores a `t`. Horas imputadas por serie (vecina 2024-2025/test; ffill extra; NaN restante): Ñielol pres 204/41 (10/1; 9/0), Ñielol temp 167/38 (16/1; 8/0), Las Encinas temp 354/75 (16/1; 8/0), Las Encinas wspd 412/68 (14/1; 4/0), PLC II wspd 495/299 (14/1; 4/0).
+- **Resultado (`rmse_pond` promedio de las 6 series, horas comunes de las 9 campañas):**
+
+| base | valid | test | ref |
+|---|---|---|---|
+| persistencia | 18.80 | 25.06 | 26.32 |
+| LightGBM B | 19.96 | 23.41 | 23.73 |
+| 009 DMD sin pesos | 19.03 | 25.69 | 25.64 |
+| control (sin entradas) | 18.78 | 25.96 | 25.94 |
+| meteo sin pesos | 18.48 | 24.85 | 24.47 |
+| meteo con pesos | 24.54 | 24.97 | 27.31 |
+| calendario sin pesos | 18.64 | 25.59 | 25.75 |
+| calendario con pesos | 24.19 | 25.43 | 27.04 |
+| meteo + calendario sin pesos | 18.30 | 24.12 | 24.08 |
+
+  - Horas comunes: 138 405 filas (frente a 145 016 en la comparación de 009 con 5 campañas); las 5 campañas sin meteo-cal eligen `h=96`, que recorta más filas.
+  - `ICAP_zona` (comunes), `rmse` horario: control 45.52 / 46.42 / 56.16; meteo sin pesos 43.69 / 44.20 / 53.19; meteo con pesos 63.63 / 64.96 / 76.62; calendario sin pesos 45.06 / 45.47 / 55.30; calendario con pesos 62.81 / 70.59 / 78.73; meteo + calendario sin pesos 42.84 / 43.20 / 52.70 (mejor que persistencia 50.02 / 53.75 / 61.05 y que LightGBM B 64.10 / 57.64 / 58.42).
+  - Clasificación por día del `ICAP_zona` (comunes; `tp/fn/fp/tn · accuracy/recall/precision/f1`; fuente `metricas.parquet`: el MLflow del baseline no tiene estas métricas):
+
+| base | valid | test | ref |
+|---|---|---|---|
+| persistencia | 74/30/38/415 · .88/.71/.66/.69 | 20/11/12/146 · .88/.65/.62/.63 | 7/4/3/38 · .87/.64/.70/.67 |
+| LightGBM B | 97/7/133/320 · .75/.93/.42/.58 | 29/2/24/134 · .86/.94/.55/.69 | 11/0/10/31 · .81/1.00/.52/.69 |
+| 009 DMD sin pesos | 75/29/33/420 · .89/.72/.69/.71 | 20/11/11/147 · .88/.65/.65/.65 | 8/3/5/36 · .85/.73/.62/.67 |
+| control (sin entradas) | 77/27/29/424 · .90/.74/.73/.73 | 20/11/12/146 · .88/.65/.62/.63 | 8/3/5/36 · .85/.73/.62/.67 |
+| meteo sin pesos | 82/22/31/422 · .90/.79/.73/.76 | 22/9/10/148 · .90/.71/.69/.70 | 8/3/4/37 · .87/.73/.67/.70 |
+| meteo con pesos | 89/15/62/391 · .86/.86/.59/.70 | 25/6/27/131 · .83/.81/.48/.60 | 8/3/11/30 · .73/.73/.42/.53 |
+| calendario sin pesos | 80/24/39/414 · .89/.77/.67/.72 | 22/9/12/146 · .89/.71/.65/.68 | 8/3/5/36 · .85/.73/.62/.67 |
+| calendario con pesos | 78/26/54/399 · .86/.75/.59/.66 | 24/7/18/140 · .87/.77/.57/.66 | 9/2/7/34 · .83/.82/.56/.67 |
+| meteo + calendario sin pesos | 87/17/38/415 · .90/.84/.70/.76 | 20/11/14/144 · .87/.65/.59/.62 | 7/4/6/35 · .81/.64/.54/.58 |
+
+  - Configuración elegida (todas con `r` en el tope 256; `dim_estado` y `|λ|` máximo de `Ã` sobre las 37 ventanas):
+
+| campaña | `h` | ridge | `dim_estado` | max `\|λ\|` |
+|---|---|---|---|---|
+| control (sin entradas) | 96 | 1e-4 | 576 | 0.9985 |
+| meteo sin pesos | 96 | 1e-3 | 696 | 0.9972 |
+| meteo con pesos | 96 | 1e-2 | 696 | 0.9954 |
+| calendario sin pesos | 96 | 1e-4 | 576 | 0.9968 |
+| calendario con pesos | 96 | 1e-2 | 576 | 0.9948 |
+| meteo + calendario sin pesos | 48 | 1e-4 | 408 | 0.9919 |
+
+  - Efecto frente al control (horas comunes de cada comparación de a pares, `rmse_pond` valid/test/ref y `ICAP_zona` horario): meteo −0.26 / −1.07 / −1.47 y −1.83 / −2.22 / −2.97; calendario −0.13 / −0.36 / −0.16 y −0.46 / −0.95 / −0.86; los dos −0.41 / −1.76 / −1.90 y −2.68 / −3.22 / −3.46.
+  - Efecto de los pesos (misma meteo o calendario, horas comunes del par): meteo 18.45/24.66/24.37 a 24.55/24.76/27.36; calendario 18.58/25.37/25.68 a 24.04/25.16/27.07. Empeora `valid` entre 5.3 y 5.8, deja `test` casi igual (entre 0.2 y 0.6 mejor) y empeora `ref` entre 1.2 y 1.5; el `ICAP_zona` horario sube entre 17 y 24.
+  - Frente a LightGBM B, la mejor nueva (meteo + calendario sin pesos) queda 0.71 por detrás en `test` (24.12 frente a 23.41) y 0.35 en `ref` (24.08 frente a 23.73), y gana en `valid` (18.30 frente a 19.96).
+  - Los modos con pesos y con entradas no se comparan como el mismo sistema: los modos de cada campaña son los del sistema ajustado con sus pesos y su estado aumentado.
+  - `HALLAZGO:` las 6 elegidas caen en el borde del espacio (`r=256` en las 6; `h=96` en 5 y `h=48` en meteo + calendario).
+  - `HALLAZGO:` `|λ| ≤ 1` en las 37 ventanas de las 6 campañas; el máximo es 0.9985 (control, 2024-07).
+  - `HALLAZGO:` con pesos, `rmse_pond` de `valid` sube 5.3–5.8 y el `ICAP_zona` horario 17–24 en las cuatro campañas ponderadas.
+  - `HALLAZGO:` meteo + calendario sin pesos mejora `rmse_pond` de `test` y `ref` frente al control pero baja el `f1` por día de `test` (0.63 a 0.62) y de `ref` (0.67 a 0.58), por más falsos negativos (11/14 y 4/6).
+- **Decisión / siguiente paso:** la meteo es lo que aporta (mejor `rmse_pond`, `ICAP_zona` y `f1`); el calendario casi no mueve el puntaje y los dos juntos dan el mejor `rmse_pond` del DMDc, a 0.35–0.71 de LightGBM B. Los pesos vuelven a empeorar `valid`, `ref` y el `ICAP_zona`. Las 6 campañas quedan `COMPLETA` e importadas (runs `_campana` `cb56b4d1ae50`, `2cb5c5a98c3a`, `5d55cb166d05`, `7ab267c7896e`, `fcfb47f360d9`, `0ea580c45c62`). Cierre del change.
