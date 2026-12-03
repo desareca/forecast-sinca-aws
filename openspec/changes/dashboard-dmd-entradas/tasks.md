@@ -13,12 +13,12 @@ Las 8 campañas: `dmd-sin-pesos-20261129-0125`, `dmd-con-pesos-20261129-0127`, `
 
 ## Tramo 2 — Retardos según `h`
 
-- [ ] 2.1 `dmd_shap.RETARDOS` suma `(72, 95)`; `retardos(h)` sigue recortando con `ini < h`. `cargar` toma `h` de `zona_info` y valida `dim_estado == U.shape[0]` (design 1 y 2). Actualizar el test que fija `retardos(72) == RETARDOS` (ahora `h` = 72 da 4 grupos). Tests: `h` = 48 → 3, 72 → 4, 96 → 5 grupos.
-- [ ] 2.2 `ENTRADAS_SOPORTADAS` ya cubre `()` (sin entradas). Test de suma con el fixture `h` = 96 sin entradas y, si existe en `data/training/`, con `dmd-base-sin-pesos-20261202-0014` (se salta si no): Σ SHAP + media = `predicho` (atol 1e-6) **y** = `y_pred` de `predictions.parquet` del job (`comparar_con_job`; atol 1e-6 en el fixture, 1e-4 en la real).
-- [ ] 2.3 Regresión de 009: las cifras de SHAP de `dmd-sin-pesos-20261129-0125` y `dmd-con-pesos-20261129-0127` no cambian (comparar contra el cálculo anterior guardado como referencia en el test) y su suma iguala el `predictions.parquet` del job (atol 1e-4); se salta si no están.
-- [ ] 2.4 Diagnóstico → DMD: captions con los grupos de retardo reales de `h` (ya no "0-5, 6-23, 24-47 y 48-71 h" fijo); barras por retardo con 5 grupos si `h` = 96. Smoke con el fixture `h` = 96. `make test` en verde.
+- [x] 2.1 `dmd_shap.RETARDOS` suma `(72, 95)`; `retardos(h)` sigue recortando con `ini < h`. `cargar` toma `h` de `zona_info` y valida `dim_estado == U.shape[0]` (design 1 y 2). Actualizar el test que fija `retardos(72) == RETARDOS` (ahora `h` = 72 da 4 grupos). Tests: `h` = 48 → 3, 72 → 4, 96 → 5 grupos.
+- [x] 2.2 `ENTRADAS_SOPORTADAS` ya cubre `()` (sin entradas). Test de suma con el fixture `h` = 96 sin entradas y, si existe en `data/training/`, con `dmd-base-sin-pesos-20261202-0014` (se salta si no): Σ SHAP + media = `predicho` (atol 1e-6) **y** = `y_pred` de `predictions.parquet` del job (`comparar_con_job`; atol 1e-6 en el fixture, 1e-4 en la real).
+- [x] 2.3 Regresión de 009: las cifras de SHAP de `dmd-sin-pesos-20261129-0125` y `dmd-con-pesos-20261129-0127` no cambian (comparar contra el cálculo anterior guardado como referencia en el test) y su suma iguala el `predictions.parquet` del job (atol 1e-4); se salta si no están.
+- [x] 2.4 Diagnóstico → DMD: captions con los grupos de retardo reales de `h` (ya no "0-5, 6-23, 24-47 y 48-71 h" fijo); barras por retardo con 5 grupos si `h` = 96. Smoke con el fixture `h` = 96. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 2 hecho: `RETARDOS` con 72-95 h, `cargar` toma `h` de `zona_info`, valida `dim_estado == U.shape[0]` y expone `target` (lo pide `comparar_con_job`); tests de suma con el fixture h=96, la base real y la regresión de 009 (referencia fija en el test) contra `predictions.parquet`. Caption de Diagnóstico → DMD con los retardos reales y smoke h=96. `pytest -q`: 678 en verde. Contra el job la diferencia real fue ~3e-13 (atol 1e-4 holgado). Sigue el Tramo 3 (calendario en SHAP).
 
 ## Tramo 3 — Calendario en SHAP
 
@@ -63,4 +63,6 @@ Cada ítem: `- [ ] I<n> [<página o módulo>] <qué>`. El implementador toma 1 a
 > Traspaso:
 
 ## Notas de implementación
+
+- Tramo 2: `cargar` ahora también expone `target` (las horas del test con target finito), que `comparar_con_job` ya pedía; sin eso los tests de suma contra el job no podían correr.
 
