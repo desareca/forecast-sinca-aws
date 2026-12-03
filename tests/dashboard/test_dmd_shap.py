@@ -141,6 +141,32 @@ def test_suma_con_datos_reales(monkeypatch, campana):
     np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
 
 
+BASE = "dmd-base-sin-pesos-20261202-0014"
+HAY_BASE = (RAIZ / "data" / "training" / BASE / "zona" / "operadores.npz").is_file()
+
+
+@pytest.mark.skipif(not HAY_BASE, reason="sin campaña DMD base real en data/")
+def test_suma_con_la_base_real(monkeypatch):
+    monkeypatch.setenv("SINCA_DATA_DIR", str(RAIZ / "data"))
+
+    shap = models.load_shap(BASE)
+
+    assert len(shap.grupos) == 30
+    np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
+    comparar_con_job(shap, RAIZ / "data" / "training" / BASE, atol=1e-4)
+
+
+def test_suma_del_fixture_h_96_iguala_el_job(datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd_base96"]
+    carpeta = datos_sinteticos["root"] / "training" / campana
+
+    shap = models.load_shap(campana)
+
+    assert len(shap.grupos) == 30
+    np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
+    comparar_con_job(shap, carpeta, atol=1e-6)
+
+
 def test_cargar_rechaza_dim_estado_que_no_calza(datos_sinteticos, monkeypatch):
     campana = datos_sinteticos["training"]["dmd"]
     zona = datos_sinteticos["root"] / "training" / campana / "zona"
