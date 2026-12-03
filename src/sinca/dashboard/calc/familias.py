@@ -19,6 +19,7 @@ from scipy.optimize import linear_sum_assignment
 from ...train import config
 from ...train import modos as train_modos
 from . import modes
+from .campaigns import METEO_RETARDOS
 
 PARES_COLUMNS: tuple[str, ...] = ("ventana", "i", "j", "similitud")
 DETALLE_COLUMNS: tuple[str, ...] = (
@@ -312,28 +313,61 @@ def detalle(
     return pd.DataFrame(filas, columns=list(DETALLE_COLUMNS))
 
 
+def _nombres_meteo(n_meteo: int) -> tuple[str, ...]:
+    """Nombres genéricos del bloque de meteo (`meteo1`, `meteo2`…)."""
+    return tuple(f"meteo{k + 1}" for k in range(int(n_meteo)))
+
+
 def forma(
     ventana: Ventana,
     j: int,
+    h: int,
+    n_meteo: int = 0,
     series: tuple[str, ...] = config.ALL_SERIES,
 ) -> pd.DataFrame:
     """Parte real de `Phi` con la fase alineada, `(horas, series)`, escala relativa.
 
-    Alinea la fase a la mayor componente (`Re(Phi * e^-i arg Phi[j*])`), rehace
-    `(filas / series, series)` con el bloque de `t` primero y divide por el
-    máximo absoluto común. Una fila por retardo (0 = `t`).
+    Alinea la fase a la mayor componente (`Re(Phi * e^-i arg Phi[j*])`), separa
+    el bloque de MP (`h × series`, bloque de `t` primero) y, si `n_meteo` > 0,
+    el de meteo (`24 × n_meteo`); dentro de cada bloque rehace la matriz con el
+    bloque de `t` primero y divide todo por el máximo absoluto común. Una fila
+    por retardo (0 = `t`). Las series de meteo salen como `meteo1`, `meteo2`…
     """
     columna = np.asarray(ventana.formas[:, j], dtype=complex)
     pico = int(np.argmax(np.abs(columna))) if columna.size else 0
     alineada = columna * np.exp(-1j * np.angle(columna[pico]))
-    matriz = alineada.real.reshape((-1, len(series)))
-    maximo = float(np.max(np.abs(matriz))) if matriz.size else 0.0
-    if maximo > 0:
-        matriz = matriz / maximo
+    mp = int(h) * len(series)
+    meteo = METEO_RETARDOS * int(n_meteo)
+    if len(alineada) != mp + meteo:
+        raise ValueError(
+            f"dim_estado {len(alineada)} no calza con h={h}, {len(series)} series "
+            f"y {n_meteo} de meteo"
+        )
+    bloques: list[tuple[np.ndarray, tuple[str, ...]]] = [
+        (alineada.real[:mp].reshape((int(h), len(series))), tuple(series))
+    ]
+    if meteo:
+        bloques.append(
+            (
+                alineada.real[mp:].reshape((METEO_RETARDOS, int(n_meteo))),
+                _nombres_meteo(n_meteo),
+            )
+        )
+    maximo = max(
+        (float(np.max(np.abs(bloque))) for bloque, _ in bloques if bloque.size),
+        default=0.0,
+    )
     filas = [
-        {"retardo": hora, "serie": serie, "valor": float(matriz[hora, indice])}
-        for hora in range(matriz.shape[0])
-        for indice, serie in enumerate(series)
+        {
+            "retardo": hora,
+            "serie": serie,
+            "valor": float(
+                bloque[hora, indice] / maximo if maximo > 0 else bloque[hora, indice]
+            ),
+        }
+        for bloque, nombres in bloques
+        for hora in range(bloque.shape[0])
+        for indice, serie in enumerate(nombres)
     ]
     return pd.DataFrame(filas, columns=list(FORMA_COLUMNS))
 

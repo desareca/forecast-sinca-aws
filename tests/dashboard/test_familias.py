@@ -262,10 +262,24 @@ def test_detalle_por_ventana_y_serie():
     assert np.allclose(detalle.groupby("ventana")["peso"].sum(), 1.0)
 
 
+def _ventana_forma(dim: int, valores: dict[int, float] | None = None) -> familias.Ventana:
+    """Ventana de una columna con la forma pedida en `Phi[:, 0]`."""
+    formas = np.zeros((dim, 1), dtype=complex)
+    for fila, valor in (valores or {0: 1.0}).items():
+        formas[fila, 0] = valor
+    return familias.Ventana(
+        nombre="w",
+        formas=formas,
+        lambdas=np.array([0.9]),
+        k=np.array([0]),
+        pesos=np.zeros((len(SERIES), 1)),
+    )
+
+
 def test_forma_con_bloque_t_primero():
     ventana = _ventanas()[0]
 
-    salida = familias.forma(ventana, 1, SERIES)
+    salida = familias.forma(ventana, 1, 2, series=SERIES)
 
     assert list(salida.columns) == list(familias.FORMA_COLUMNS)
     assert sorted(salida["retardo"].unique()) == [0, 1]
@@ -282,6 +296,41 @@ def test_forma_no_cambia_con_la_fase():
     )
 
     assert np.allclose(
-        familias.forma(ventana, 1, SERIES)["valor"],
-        familias.forma(girada, 1, SERIES)["valor"],
+        familias.forma(ventana, 1, 2, series=SERIES)["valor"],
+        familias.forma(girada, 1, 2, series=SERIES)["valor"],
     )
+
+
+def test_forma_sin_meteo_con_h_72():
+    ventana = _ventana_forma(72 * len(SERIES))
+
+    salida = familias.forma(ventana, 0, 72, series=SERIES)
+
+    assert set(salida["serie"]) == set(SERIES)
+    for serie, grupo in salida.groupby("serie"):
+        assert len(grupo) == 72
+        assert list(grupo["retardo"]) == list(range(72))
+    assert salida[salida["serie"] == "s0"]["valor"].iloc[0] == pytest.approx(1.0)
+
+
+def test_forma_separa_mp_y_meteo():
+    h, n_meteo = 96, 5
+    mp = h * len(SERIES)
+    ventana = _ventana_forma(mp + 24 * n_meteo, {0: 1.0, mp: -0.5})
+
+    salida = familias.forma(ventana, 0, h, n_meteo, series=SERIES)
+
+    for serie, grupo in salida.groupby("serie"):
+        puntos = 24 if serie.startswith("meteo") else h
+        assert len(grupo) == puntos
+        assert list(grupo["retardo"]) == list(range(puntos))
+    assert set(salida["serie"]) == set(SERIES) | {f"meteo{k}" for k in range(1, 6)}
+    meteo = salida[salida["serie"] == "meteo1"]
+    assert meteo["valor"].iloc[0] == pytest.approx(-0.5)
+
+
+def test_forma_rechaza_dim_que_no_calza():
+    ventana = _ventana_forma(6 * 72)
+
+    with pytest.raises(ValueError, match="dim_estado"):
+        familias.forma(ventana, 0, 96)

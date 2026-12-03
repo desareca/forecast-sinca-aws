@@ -11,7 +11,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from sinca.dashboard.calc import campaigns
-from sinca.dashboard.pages.dmd import espectro, familias
+from sinca.dashboard.pages.dmd import espectro
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
 AVISO = "Sin campañas DMD"
@@ -229,11 +229,4 @@ def test_resumen_sin_campanas_elegidas_avisa(datos_sinteticos, monkeypatch):
     assert not at.dataframe
 
 
-def test_familias_aviso_de_forma_con_meteo():
-    info = campaigns.ZonaInfo(entradas=("meteo",), h=6, dim_estado=156)
 
-    tema = familias.aviso_forma(info)
-
-    assert tema is not None
-    assert "6·h" in tema
-    assert familias.aviso_forma(campaigns.ZonaInfo(h=72, dim_estado=432)) is None
