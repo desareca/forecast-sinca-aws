@@ -6,7 +6,7 @@ Las 8 campañas: `dmd-sin-pesos-20261129-0125`, `dmd-con-pesos-20261129-0127`, `
 
 - [ ] 1.1 `calc/campaigns.py` (design 1): quitar `_usa_meteo` y su filtro en `listar_dmd`; agregar `zona_info(folder) -> ZonaInfo(entradas, h, dim_estado, meteo, control)` desde `zona/params.json` (sin `entradas` = 009: `()` y `dim_estado` = 6·h; `h` de `elegida.h`; archivo ausente o ilegible = valores de 009). Tests: invertir el de meteo (ahora aparece), calendario, 009, ilegible mantiene la campaña, y `zona_info` de cada caso.
 - [ ] 1.2 Guardias provisorias (design 4): `dmd_shap.ENTRADAS_SOPORTADAS = ()`; `cargar` lanza `ValueError` si la campaña trae entradas fuera del conjunto (la pestaña ya muestra `st.error`); Familias → Forma avisa con `st.info` si `dim_estado` ≠ 6·h. Tests de ambas.
-- [ ] 1.3 Fixture sintético en `tests/dashboard/conftest.py`: campaña con `entradas = ["meteo", "calendario"]`, `h` chico, `dim_estado`, `meteo`, `control`, y `operadores.npz` con `_K`, `_U` (D×r), `_B`, `_media`, `_desv`, `_cmedia`, `_cdesv`; con meteo y calendario sintéticos en `validated/` (pres, temp y wspd en las 3 estaciones). Más una campaña solo con calendario y una con `h = 96` sin entradas (variantes de la misma función). Ajustar los tests que cuentan campañas del fixture.
+- [ ] 1.3 Fixture sintético en `tests/dashboard/conftest.py` (design 2 y Riesgos): campaña con `entradas = ["meteo", "calendario"]`, `h` chico, `dim_estado`, `meteo`, `control`, con meteo y calendario sintéticos en `validated/` (pres, temp y wspd en las 3 estaciones). **`operadores.npz` generado con el fit del job sobre los datos sintéticos**, no inventado: `zona_frame.load` + `ventana_data(frame, "test")` + `dmdc.fit_ventana` / `operator` / `basis` con `r` = `DMD_R` (los `k` de `modos.parquet`); guarda `_K`, `_U` (D×r), `_B`, `_media`, `_desv`, `_cmedia` y `_cdesv` de la ventana `test` (las demás ventanas, si las páginas las piden, con el mismo método o copiando la del test). Escribe también `<slug>/predictions.parquet` (columnas `ventana`, `tramo` = `test`, `timestamp`, `y_true`, `y_pred`) con `dmdc.predict_range`, solo filas con target y `y_pred` finito, como el job. Variantes con la misma función: solo calendario y `h = 96` sin entradas (`B = None`). El fixture de 009 existente no cambia. Helper de test compartido `comparar_con_job(shap, carpeta, atol)` (design 2): une por `timestamp` con el `predictions.parquet` de cada serie, exige que todas las filas del job estén en `shap.horas` y compara `Σ SHAP + media`. Ajustar los tests que cuentan campañas del fixture.
 - [ ] 1.4 Resumen (design 6): `Cifras` suma `info`; filas `Entradas`, `h` y `dim_estado` al inicio de `FILAS`. Tests: 009 muestra `ninguna` y 6·h; el fixture con entradas muestra `meteo + calendario` y su `dim_estado`.
 - [ ] 1.5 Resumen: `multiselect` de campañas a comparar (clave fija, defecto todas; vacío = aviso). Smoke de la página con el fixture. `make test` en verde.
 
@@ -15,8 +15,8 @@ Las 8 campañas: `dmd-sin-pesos-20261129-0125`, `dmd-con-pesos-20261129-0127`, `
 ## Tramo 2 — Retardos según `h`
 
 - [ ] 2.1 `dmd_shap.RETARDOS` suma `(72, 95)`; `retardos(h)` sigue recortando con `ini < h`. `cargar` toma `h` de `zona_info` y valida `dim_estado == U.shape[0]` (design 1 y 2). Actualizar el test que fija `retardos(72) == RETARDOS` (ahora `h` = 72 da 4 grupos). Tests: `h` = 48 → 3, 72 → 4, 96 → 5 grupos.
-- [ ] 2.2 `ENTRADAS_SOPORTADAS` ya cubre `()` (sin entradas). Test de suma (Σ SHAP + media = `predicho`, atol 1e-6) con el fixture `h` = 96 sin entradas y, si existe en `data/training/`, con `dmd-base-sin-pesos-20261202-0014` (se salta si no).
-- [ ] 2.3 Regresión de 009: las cifras de SHAP de `dmd-sin-pesos-20261129-0125` y `dmd-con-pesos-20261129-0127` no cambian (comparar contra el cálculo anterior guardado como referencia en el test; se salta si no están).
+- [ ] 2.2 `ENTRADAS_SOPORTADAS` ya cubre `()` (sin entradas). Test de suma con el fixture `h` = 96 sin entradas y, si existe en `data/training/`, con `dmd-base-sin-pesos-20261202-0014` (se salta si no): Σ SHAP + media = `predicho` (atol 1e-6) **y** = `y_pred` de `predictions.parquet` del job (`comparar_con_job`; atol 1e-6 en el fixture, 1e-4 en la real).
+- [ ] 2.3 Regresión de 009: las cifras de SHAP de `dmd-sin-pesos-20261129-0125` y `dmd-con-pesos-20261129-0127` no cambian (comparar contra el cálculo anterior guardado como referencia en el test) y su suma iguala el `predictions.parquet` del job (atol 1e-4); se salta si no están.
 - [ ] 2.4 Diagnóstico → DMD: captions con los grupos de retardo reales de `h` (ya no "0-5, 6-23, 24-47 y 48-71 h" fijo); barras por retardo con 5 grupos si `h` = 96. Smoke con el fixture `h` = 96. `make test` en verde.
 
 > Traspaso:
@@ -25,7 +25,7 @@ Las 8 campañas: `dmd-sin-pesos-20261129-0125`, `dmd-con-pesos-20261129-0127`, `
 
 - [ ] 3.1 `dmd_shap` (design 2): `Grupo` suma `tipo`; carga con `zona_frame.load(store, entradas=…)` y `ventana_data(frame, "test")`; `A` y `R_j = V[:6]·Q_j` con `dmdc.rollout_regressors`; 4 grupos de calendario por nombre en `control` (hora, día de la semana, feriado, GEC); `predicho` con `dmdc.predict_range` (con `B = None` equivale a `dmd.predict`). `ENTRADAS_SOPORTADAS = ("calendario",)`.
 - [ ] 3.2 Guardia de calce (design 3): `media` y `desv` de MP (y `cmedia`/`cdesv`) de `ventana_data` frente a `operadores.npz`, atol 1e-6; si no calzan, `ValueError("validated/ cambió desde el entrenamiento")`. Test con un `operadores.npz` alterado.
-- [ ] 3.3 Test de suma con el fixture solo con calendario y, si existen en `data/training/`, con `dmd-cal-sin-pesos-20261202-0027` y `dmd-cal-con-pesos-20261202-0031` (se salta si no). Regresión: 009 y `base` siguen iguales.
+- [ ] 3.3 Test de suma con el fixture solo con calendario y, si existen en `data/training/`, con `dmd-cal-sin-pesos-20261202-0027` y `dmd-cal-con-pesos-20261202-0031` (se salta si no): Σ SHAP + media = `predicho` (atol 1e-6) **y** = `predictions.parquet` del job (`comparar_con_job`). Regresión: 009 y `base` siguen iguales.
 - [ ] 3.4 Diagnóstico → DMD (design 5): heatmap con las columnas de calendario tras las series de MP; barras por retardo y propia vs otras solo sobre MP, con el % sobre el total de la salida; caption con el reparto MP / calendario y la nota de que el calendario es relativo a `c` = 0. Smoke con el fixture. Anotar el tiempo frío y con caché en el traspaso. `make test` en verde.
 
 > Traspaso:
@@ -33,7 +33,7 @@ Las 8 campañas: `dmd-sin-pesos-20261129-0125`, `dmd-con-pesos-20261129-0127`, `
 ## Tramo 4 — Meteo en SHAP
 
 - [ ] 4.1 `dmd_shap`: con meteo, estados de `dmdc.states_in` con la meteo reimputada de `ventana_data` (`lo = max(h−1, 23)`, máscara de `predict_range`); 5 grupos de meteo, uno por serie, sumando los 24 retardos; orden MP, meteo, calendario. `ENTRADAS_SOPORTADAS = ("meteo", "calendario")`; se retira la guardia provisoria de SHAP.
-- [ ] 4.2 Test de suma con el fixture meteo + calendario y, si existen, con `dmd-meteo-sin-pesos-20261202-0015`, `dmd-meteo-con-pesos-20261202-0017` y `dmd-meteo-cal-sin-pesos-20261202-0002` (se salta si no). Anotar el tiempo frío de cada una y la memoria aproximada.
+- [ ] 4.2 Test de suma con el fixture meteo + calendario y, si existen, con `dmd-meteo-sin-pesos-20261202-0015`, `dmd-meteo-con-pesos-20261202-0017` y `dmd-meteo-cal-sin-pesos-20261202-0002` (se salta si no): Σ SHAP + media = `predicho` (atol 1e-6) **y** = `predictions.parquet` del job (`comparar_con_job`; es lo que valida la meteo reimputada). Si una real pasa de 1e-4, detenerse (caso 2) y anotar la diferencia máxima, la serie y la hora. Anotar el tiempo frío de cada una y la memoria aproximada.
 - [ ] 4.3 Diagnóstico → DMD: heatmap con las 15 columnas (6 MP, 5 meteo, 4 calendario) y etiquetas legibles (`Nielol|pres` → `Ñielol · presión`, etc.); caption con el reparto MP / meteo / calendario. Smoke con el fixture.
 - [ ] 4.4 Test de que el % suma 100 por salida sumando todos los grupos y de que las tablas por retardo y propia vs otras solo usan MP. `make test` en verde.
 
@@ -44,7 +44,7 @@ Las 8 campañas: `dmd-sin-pesos-20261129-0125`, `dmd-con-pesos-20261129-0127`, `
 - [ ] 5.1 `calc/familias.py` (design 7): `forma(ventana, j, h, n_meteo)` separa el bloque MP (`h × 6`) y el de meteo (`24 × n`); `Preparado`/`cargar` reciben `h` y `n_meteo` de `zona_info`. Sin meteo, igual que antes. Retirar la guardia provisoria de Forma. Tests: `h` = 96 con 5 meteo da 6 curvas de 96 y 5 de 24; 009 `h` = 72 da 6 de 72; la fase no cambia la forma.
 - [ ] 5.2 Página Familias: Forma con las curvas de MP y, si hay meteo, las 5 de meteo (colores distintos, misma escala relativa); pesos por serie sin cambios. Smoke con el fixture.
 - [ ] 5.3 Revisar Espectro, Estabilidad y Energía con el fixture y con campañas con meteo y `h` ≠ 72 (no deberían depender de D); corregir lo que falle. Anotar en el traspaso si Familias con meteo da otro resultado que 009 (`HALLAZGO:` si aplica, solo cifras).
-- [ ] 5.4 Smoke de todas las páginas DMD (Resumen, Espectro, Estabilidad, Familias, Energía) y de Diagnóstico → DMD con las 8 campañas reales (se salta si no están en `data/training/`). Test parametrizado de Σ SHAP + media = `y_pred` del test en las 8 (atol 1e-6; se salta si no están).
+- [ ] 5.4 Smoke de todas las páginas DMD (Resumen, Espectro, Estabilidad, Familias, Energía) y de Diagnóstico → DMD con las 8 campañas reales (se salta si no están en `data/training/`). Test parametrizado de Σ SHAP + media = `y_pred` del test en las 8, contra `predicho` (atol 1e-6) y contra `predictions.parquet` del job (atol 1e-4); se salta si no están.
 - [ ] 5.5 [OPERADOR] Revisión visual: `docker compose up dashboard` y recorrer DMD y Diagnóstico → DMD con una campaña con meteo + calendario. Confirmar que se ve bien o listar ajustes como ítems de `## Iteraciones`.
 
 > Traspaso:
@@ -57,7 +57,7 @@ Cada ítem: `- [ ] I<n> [<página o módulo>] <qué>`. El implementador toma 1 a
 
 ## Tramo 6 — Cierre
 
-- [ ] 6.1 Verificar el criterio de cierre y anotarlo en el traspaso: (1) las 5 páginas DMD y Diagnóstico → DMD cargan las 8 campañas sin error (smoke con `data/training/`); (2) Σ SHAP + media = `y_pred` del test en las 8; (3) `make test` en verde. Las iteraciones no cambian el criterio.
+- [ ] 6.1 Verificar el criterio de cierre y anotarlo en el traspaso: (1) las 5 páginas DMD y Diagnóstico → DMD cargan las 8 campañas sin error (smoke con `data/training/`); (2) Σ SHAP + media = `y_pred` del test en las 8, contra `predicho` y contra `predictions.parquet` del job; (3) `make test` en verde. Las iteraciones no cambian el criterio.
 - [ ] 6.2 [OPERADOR] Confirma el cierre tras las iteraciones.
 - [ ] 6.3 `/opsx-archive` y tag `012-dashboard-dmd-entradas`. El arquitecto revisa las notas y actualiza `decisions.md` (`HALLAZGO:`) y `README.md`.
 

@@ -31,6 +31,8 @@ Grupos, en este orden (`Grupo` suma `tipo` = `mp` / `meteo` / `calendario`):
 
 `predicho` = `dmdc.predict_range` sobre las mismas filas (también para 009 y para el control sin entradas: `B = None`, equivale a `dmd.predict`; el test de regresión de las 2 campañas 009 lo confirma).
 
+**Verdad de referencia: el job.** Los tests de suma comparan además Σ SHAP + media con el `y_pred` de `<slug>/predictions.parquet` (tramo `test`) de cada serie, por `timestamp`: todas las filas del job deben estar entre las horas del SHAP (el SHAP también cubre las últimas 24 h, que no tienen target) y coincidir (atol 1e-6 µg/m³ en sintético; 1e-4 en las campañas reales por diferencias de BLAS entre SageMaker y el contenedor local). Si en una campaña real se pasa de 1e-4, el implementador se detiene (caso 2) y anota la diferencia máxima. Es la única prueba que cubre la meteo reimputada: la guardia de calce (decisión 3) solo ve `media`/`desv`. Un helper de test compartido hace la comparación.
+
 ### 3. Carga y reimputación
 `dmd_shap.cargar` usa el código del job: `zona_frame.load(store, entradas=zona_info.entradas)` (`series_meteo="fijas"`) y `ventana_data(frame, "test")`, que entrega la meteo reimputada (vecina causal + ffill, `fit` = train del test), `c` en z-score, las medias y las desviaciones. Los estados salen de `dmdc.states_in` y la máscara es la de `predict_range` (fila `t` de MP observada, estado finito; `lo = max(h−1, 23)` con meteo).
 - Caché `st.cache_data` por campaña y `mtime` de `operadores.npz`. La imputación del test cuesta ≈ 0,2 s.
@@ -64,7 +66,8 @@ Solo campañas con calendario. Por ventana (36 valid + `test`): sobre las horas 
 ## Risks / Trade-offs
 
 - [Datos locales distintos del entrenamiento] `validated/` se actualizó después de entrenar y los z-score cambian. → Guardia de calce (decisión 3).
-- [Reimputación en el dashboard] Duplica lógica del job. → Se llama al mismo código (`ventana_data`), sin copiarlo; pendiente de D43 la deja de necesitar.
+- [Reimputación en el dashboard] Duplica lógica del job. → Se llama al mismo código (`ventana_data`), sin copiarlo; pendiente de D43 la deja de necesitar. La comparación con `predictions.parquet` del job detecta cualquier diferencia de meteo.
+- [Fixture] Un `operadores.npz` inventado no calza con `ventana_data` y no prueba la suma contra el job. → El fixture con entradas se genera con el fit del job sobre los datos sintéticos (tarea 1.3); incluye su `predictions.parquet`. El fixture de 009 existente (`K` diagonal inventada) no cambia.
 - [Calendario con base en la media del train] El aporte de la hora/día es relativo a `c` = 0; no es "efecto aislado del calendario". → Se anota en la caption.
 - [SHAP lineal con meteo correlacionada] No separa colinealidad (como en 009). → Se dice en la nota de la pestaña.
 - [Familias con meteo] La forma completa cambia la similitud frente a 009. → `HALLAZGO:` si pasa; D37 intacto.

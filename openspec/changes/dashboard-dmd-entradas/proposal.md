@@ -29,7 +29,7 @@ Ninguna.
 ## Criterio de cierre
 
 1. Las 8 campañas cargan en todas las páginas DMD y en Diagnóstico → DMD (smoke con `data/training/`; se salta si no están).
-2. Σ SHAP + media = `y_pred` del test en las 8 (atol 1e-6; se salta si no están).
+2. Σ SHAP + media = `y_pred` del test en las 8, tanto el recalculado en local (atol 1e-6) como el `predictions.parquet` del job (atol 1e-4 µg/m³); se salta si no están.
 3. `make test` en verde. Las iteraciones no cambian este criterio.
 
 Cierra el operador tras las iteraciones.
