@@ -14,9 +14,13 @@ import pandas as pd
 
 from ...train import partition
 from . import modes
+from .campaigns import ZonaInfo
 
 GUION = "—"
 
+ENTRADAS = "Entradas"
+H = "h"
+DIM_ESTADO = "dim_estado"
 CONFIG = "Configuración (test)"
 LAMBDA = "|λ| modo 1 diario (test)"
 VIDA = "Vida media del modo 1 (h, test)"
@@ -28,6 +32,9 @@ ENERGIA = "Energía GEC / resto del modo 1 (test)"
 RANGO = "|λ| modo 1 diario (valid, mín–máx)"
 
 FILAS: tuple[str, ...] = (
+    ENTRADAS,
+    H,
+    DIM_ESTADO,
     CONFIG,
     LAMBDA,
     VIDA,
@@ -48,6 +55,12 @@ class Cifras:
     temporada: pd.DataFrame
     configs: dict
     condicion: dict[str, float]
+    info: ZonaInfo = ZonaInfo()
+
+
+def _entradas(info: ZonaInfo) -> str:
+    """`ninguna`, `meteo`, `calendario` o `meteo + calendario`."""
+    return " + ".join(info.entradas) if info.entradas else "ninguna"
 
 
 def _num(valor, formato: str = ".2f") -> str:
@@ -89,6 +102,9 @@ def valores(cifras: Cifras) -> dict[str, str]:
         ((test["lambda_im"] >= 0) & (test["modulo"] > 1.0)).sum()
     )
     return {
+        ENTRADAS: _entradas(cifras.info),
+        H: str(cifras.info.h),
+        DIM_ESTADO: str(cifras.info.dim_estado),
         CONFIG: _configuracion(cifras.configs),
         LAMBDA: _num(None if elegido is None else elegido["modulo"]),
         VIDA: _num(None if elegido is None else elegido["vida_media_h"], ".1f"),
