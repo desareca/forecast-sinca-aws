@@ -20,21 +20,12 @@ RANGO = "completo"
 CLAVE_DMD = "diagnostico_dmd_campana"
 SIN_DMD = "Sin campañas DMD con `zona/operadores.npz` en `data/training/`."
 
+# Etiquetas de las series de MP; las de meteo salen de `filters.meteo_label`.
 SERIE_LABEL = {
     serie: f"{estacion} {filters.POLLUTANT_LABELS.get(pollutant, pollutant)}"
     for serie, (estacion, pollutant) in config.SERIES.items()
 }
 SERIE_DE = {label: serie for serie, label in SERIE_LABEL.items()}
-
-# Etiquetas de las series de meteo del estado (`Nielol|pres`).
-ESTACION_LABEL = {"Nielol": "Ñielol"}
-VARIABLE_LABEL = {
-    "pres": "presión",
-    "temp": "temperatura",
-    "wspd": "viento",
-    "rhum": "humedad",
-    "glob": "radiación",
-}
 
 
 def _filtro(series) -> str:
@@ -125,9 +116,7 @@ def _campana_dmd() -> str | None:
 
 def _label(serie: str) -> str:
     if "|" in serie:
-        estacion, variable = serie.split("|", 1)
-        estacion = ESTACION_LABEL.get(estacion, estacion)
-        return f"{estacion} · {VARIABLE_LABEL.get(variable, variable)}"
+        return filters.meteo_label(serie)
     return SERIE_LABEL.get(serie, serie)
 
 

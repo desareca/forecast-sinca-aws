@@ -22,6 +22,7 @@ RANGO = "completo"
 UMBRALES = (0.8, 0.9, 0.95)
 PERSISTENCIAS = (10, 20, 30, 37)
 COLORES = dict(zip(config.ALL_SERIES, px.colors.qualitative.Plotly))
+COLORES_METEO = px.colors.qualitative.Set2
 CLAVE_DETALLE = "familias_detalle"
 CLAVE_FORMA = "familias_forma"
 
@@ -204,7 +205,8 @@ def _forma(
     ventana = next(
         item for item in preparado.ventanas if item.nombre == nombre
     )
-    tabla = calc.forma(ventana, cadena.miembros[indice].j, info.h)
+    n_meteo = len(info.meteo) if "meteo" in info.entradas else 0
+    tabla = calc.forma(ventana, cadena.miembros[indice].j, info.h, n_meteo)
     fig = go.Figure()
     for serie in config.ALL_SERIES:
         de_serie = tabla[tabla["serie"] == serie]
@@ -220,6 +222,24 @@ def _forma(
                 + "</extra>"
             ),
         )
+    for k in range(n_meteo):
+        clave = f"meteo{k + 1}"
+        de_meteo = tabla[tabla["serie"] == clave]
+        etiqueta = (
+            filters.meteo_label(info.meteo[k])
+            if k < len(info.meteo)
+            else clave
+        )
+        fig.add_scatter(
+            x=de_meteo["retardo"],
+            y=de_meteo["valor"],
+            mode="lines",
+            name=etiqueta,
+            line=dict(
+                color=COLORES_METEO[k % len(COLORES_METEO)], dash="dot"
+            ),
+            hovertemplate="hace %{x} h<br>%{y:.2f}<extra>" + etiqueta + "</extra>",
+        )
     fig.update_layout(
         height=380,
         margin=dict(l=0, r=0, t=10, b=0),
@@ -230,7 +250,8 @@ def _forma(
     st.plotly_chart(fig, use_container_width=True)
     st.caption(
         "Forma del modo en la ventana elegida: parte real de Φ con la fase "
-        "alineada a su mayor componente, dividida por el máximo absoluto común."
+        "alineada a su mayor componente, dividida por el máximo absoluto común. "
+        "MP de 0 a h−1 h atrás; meteo (punteada) de 0 a 23 h atrás."
     )
 
 

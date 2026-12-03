@@ -11,6 +11,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from sinca.dashboard.calc import campaigns
+from sinca.dashboard.calc import familias as calc_familias
 from sinca.dashboard.pages.dmd import espectro
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
@@ -227,6 +228,36 @@ def test_resumen_sin_campanas_elegidas_avisa(datos_sinteticos, monkeypatch):
     assert not at.exception
     assert any("al menos una campaña" in item.value for item in at.info)
     assert not at.dataframe
+
+
+def test_familias_forma_con_meteo_y_fixture(datos_sinteticos):
+    from sinca.dashboard import models
+
+    campana = datos_sinteticos["training"]["dmd_meteo_cal"]
+    preparado = models.load_familias(campana)
+    info = campaigns.zona_info(datos_sinteticos["root"] / "training" / campana)
+
+    tabla = calc_familias.forma(
+        preparado.ventanas[-1], 0, info.h, len(info.meteo)
+    )
+
+    mp = tabla[~tabla["serie"].str.startswith("meteo")]
+    meteo = tabla[tabla["serie"].str.startswith("meteo")]
+    assert mp.groupby("serie").size().eq(info.h).all()
+    assert meteo.groupby("serie").size().eq(24).all()
+    assert meteo["serie"].nunique() == len(info.meteo) == 5
+
+
+def test_familias_pagina_con_meteo_sin_error(datos_sinteticos, monkeypatch):
+    monkeypatch.setenv("DASH_PAGE", "dmd_familias")
+
+    at = _run()
+    at.selectbox(key="dmd_campana").set_value(
+        datos_sinteticos["training"]["dmd_meteo_cal"]
+    ).run()
+
+    assert not at.exception
+    assert not any("tramo 5" in item.value for item in at.info)
 
 
 

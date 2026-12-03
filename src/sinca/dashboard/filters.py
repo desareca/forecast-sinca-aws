@@ -20,6 +20,25 @@ from .data import data_dir, pull_info
 
 POLLUTANT_LABELS = {"pm25": "MP2.5", "pm10": "MP10"}
 
+# Etiquetas de las series de meteo del estado del DMD (`Nielol|pres`).
+ESTACION_LABEL = {"Nielol": "Ñielol"}
+VARIABLE_LABEL = {
+    "pres": "presión",
+    "temp": "temperatura",
+    "wspd": "viento",
+    "rhum": "humedad",
+    "glob": "radiación",
+}
+
+
+def meteo_label(serie: str) -> str:
+    """Nombre legible de una serie del estado: `Nielol|pres` → `Ñielol · presión`."""
+    if "|" not in serie:
+        return serie
+    estacion, variable = serie.split("|", 1)
+    estacion = ESTACION_LABEL.get(estacion, estacion)
+    return f"{estacion} · {VARIABLE_LABEL.get(variable, variable)}"
+
 # Base de horas de la sección Modelos (design 3).
 HORAS = {"Comunes (horas comunes)": "comunes", "Todas las horas": "todas"}
 
