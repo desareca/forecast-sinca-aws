@@ -137,7 +137,7 @@ La pestaña DMD de Diagnóstico SHALL calcular el SHAP lineal exacto de la predi
 #### Scenario: Suma exacta frente al job
 - **GIVEN** la ventana `test` de una campaña DMD y el `predictions.parquet` de cada serie (tramo `test`) escrito por el job
 - **WHEN** se suman los SHAP de todos los grupos y la media del train de la serie, y se comparan por `timestamp` con el `y_pred` del job
-- **THEN** cada fila del job está entre las horas del SHAP y los valores coinciden (atol 1e-6 µg/m³ con datos sintéticos; en las campañas reales, 1e-4 µg/m³ por diferencias de BLAS). Esto cubre la meteo reimputada, que la guardia de calce (`media`/`desv`) no ve
+- **THEN** el conjunto de horas es el mismo en ambos sentidos (por serie, las horas del SHAP con target finito son exactamente las filas del job: ninguna del job falta en el SHAP y ninguna del SHAP con target falta en el job) y los valores coinciden (atol 1e-6 µg/m³ con datos sintéticos; en las campañas reales, 1e-4 µg/m³ por diferencias de BLAS). Esto cubre la meteo reimputada, que la guardia de calce (`media`/`desv`) no ve
 
 #### Scenario: Porcentaje por salida
 - **GIVEN** los aportes absolutos de una salida
