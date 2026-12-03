@@ -424,7 +424,9 @@ def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
             R = [U[:series] @ Qj for Qj in Q]
             control = ventana.c[lo : fin + 1 + dmd.STEPS - 1]
             partes.append(
-                shap_calendario(control, R, desv, tuple(frame.calendario.columns))
+                shap_calendario(
+                    control, R, desv, tuple(frame.calendario.columns)
+                )[mask]
             )
         shap = np.concatenate(partes, axis=2)
 

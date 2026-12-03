@@ -226,6 +226,41 @@ def test_suma_del_fixture_h_96_iguala_el_job(datos_sinteticos):
     comparar_con_job(shap, carpeta, atol=1e-6)
 
 
+def test_suma_del_fixture_con_calendario_iguala_el_job(datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd_cal"]
+    carpeta = datos_sinteticos["root"] / "training" / campana
+
+    shap = models.load_shap(campana)
+
+    assert shap.shap.shape[1] == 6
+    assert len(shap.grupos) == 6 + 4
+    tipos = [grupo.tipo for grupo in shap.grupos]
+    assert tipos[:6] == [dmd_shap.TIPO_MP] * 6
+    assert tipos[6:] == [dmd_shap.TIPO_CALENDARIO] * 4
+    np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
+    comparar_con_job(shap, carpeta, atol=1e-6)
+
+
+CALENDARIO = ("dmd-cal-sin-pesos-20261202-0027", "dmd-cal-con-pesos-20261202-0031")
+HAY_CALENDARIO = all(
+    (RAIZ / "data" / "training" / nombre / "zona" / "operadores.npz").is_file()
+    for nombre in CALENDARIO
+)
+
+
+@pytest.mark.skipif(not HAY_CALENDARIO, reason="sin campañas con calendario en data/")
+@pytest.mark.parametrize("campana", CALENDARIO)
+def test_suma_con_calendario_real(monkeypatch, campana):
+    monkeypatch.setenv("SINCA_DATA_DIR", str(RAIZ / "data"))
+
+    shap = models.load_shap(campana)
+
+    assert len(shap.grupos) == 30 + 4
+    assert {grupo.tipo for grupo in shap.grupos[-4:]} == {dmd_shap.TIPO_CALENDARIO}
+    np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
+    comparar_con_job(shap, RAIZ / "data" / "training" / campana, atol=1e-4)
+
+
 def test_cargar_rechaza_dim_estado_que_no_calza(datos_sinteticos, monkeypatch):
     campana = datos_sinteticos["training"]["dmd"]
     zona = datos_sinteticos["root"] / "training" / campana / "zona"
