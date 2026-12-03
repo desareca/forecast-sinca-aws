@@ -140,6 +140,34 @@ def test_cuatro_grupos_de_retardo_con_h_72():
     assert len(tabla) == len(salidas) * 4
 
 
+def test_grupos_de_calendario_por_nombre():
+    control = (
+        "fourier_daily_sin",
+        "fourier_daily_cos",
+        "dow_sin",
+        "dow_cos",
+        "is_holiday",
+        "gec_window",
+    )
+
+    grupos = dmd_shap.grupos_calendario(control)
+
+    assert [grupo.serie for grupo in grupos] == [
+        "hora",
+        "día de la semana",
+        "feriado",
+        "GEC",
+    ]
+    assert {grupo.tipo for grupo in grupos} == {dmd_shap.TIPO_CALENDARIO}
+    assert dmd_shap.grupos_calendario(("is_holiday",))[0].nombre == "feriado"
+
+
+def test_grupos_sin_entradas_son_solo_mp():
+    assert {grupo.tipo for grupo in dmd_shap.grupos(("a", "b"), 72)} == {
+        dmd_shap.TIPO_MP
+    }
+
+
 def test_clave_de_cache_usa_el_mtime_de_operadores(datos_sinteticos):
     campana = datos_sinteticos["training"]["dmd"]
     path = (
@@ -208,18 +236,16 @@ def test_cargar_rechaza_dim_estado_que_no_calza(datos_sinteticos, monkeypatch):
         dmd_shap.cargar(Store(str(datos_sinteticos["root"])), zona, campana)
 
 
-def test_sin_entradas_soportadas_por_ahora():
-    assert dmd_shap.ENTRADAS_SOPORTADAS == ()
+def test_soporta_calendario_por_ahora():
+    assert dmd_shap.ENTRADAS_SOPORTADAS == ("calendario",)
 
 
 def test_cargar_rechaza_entradas_no_soportadas(tmp_path):
     zona = tmp_path / "zona"
     zona.mkdir()
-    (zona / "params.json").write_text(
-        '{"entradas": ["calendario"]}', encoding="utf-8"
-    )
+    (zona / "params.json").write_text('{"entradas": ["meteo"]}', encoding="utf-8")
 
-    with pytest.raises(ValueError, match="calendario"):
+    with pytest.raises(ValueError, match="meteo"):
         dmd_shap.cargar(Store(str(tmp_path)), zona, "x")
 
 

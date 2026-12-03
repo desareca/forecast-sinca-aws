@@ -1,18 +1,23 @@
-"""SHAP exacto del DMD lineal sobre la ventana `test` (design 7).
+"""SHAP exacto del DMD lineal sobre la ventana `test` (design 2).
 
-El DMD es lineal en el estado: `y_k = media_k + desv_k * (x · A)_k`, con
-`A = U (U[:6] · ΣK^n / 24)^T` (432 x 6). Como el estado 0 es la media del
-`train`, lo que aporta un grupo `g` a la salida `k` es
-`desv_k * (x_g · A_gk)`; sumar los grupos y la media da `y_pred` sin
-aproximación.
+La predicción es `z = V[:6]·(P·x̃_t + Σ_{j=0}^{23} Q_j·c_{t+j})`, con
+`x̃ = Vᵀx`, `P` y `Q_j` de `dmdc.rollout_regressors` (la misma función del
+job). Es lineal, así que cada grupo aporta de forma exacta:
+- **Estado** (MP y meteo): `A = V·(V[:6]·P)ᵀ` (D×6). Aporte del grupo `g` a
+  la salida `k` = `desv_k · (x_g · A_gk)`.
+- **Calendario:** `R_j = V[:6]·Q_j` (6×6). Aporte del grupo `g` =
+  `desv_k · Σ_j Σ_{m∈g} c_{t+j,m}·R_j[k,m]`.
+El valor base es el estado 0 y `c` = 0 en z-score (la media del train de la
+ventana): Σ SHAP + media = `predicho` sin aproximación (D36).
 
-Grupos: `serie × retardo`, con el retardo en 0-5, 6-23, 24-47, 48-71 y 72-95 h
-(con `h` menor se recortan los grupos que no existen; `h` sale de
-`zona/params.json`). El estado apila las 6 series con la hora `t` primero, así
-que la columna `j` es `lag * 6 + serie`.
+Grupos: MP (`serie × retardo` 0-5, 6-23, 24-47, 48-71 y, si `h` = 96, 72-95 h;
+los que no existen con `h` menor se recortan), meteo (uno por serie, sumando
+sus 24 retardos) y calendario (hora, día de la semana, feriado y GEC, por
+nombre en `control`). El estado apila las 6 series con la hora `t` primero, así
+que la columna `j` de MP es `lag * 6 + serie`.
 
-Lee `data/validated/` con el `Store` y la normalización de `operadores.npz`;
-no escribe nada.
+Lee `data/validated/` con el `Store`, el código del job (`zona_frame`,
+`ventana_data`) y la normalización de `operadores.npz`; no escribe nada.
 """
 from __future__ import annotations
 
@@ -23,10 +28,10 @@ import numpy as np
 import pandas as pd
 
 from ...ingest.store import Store
-from ...train import dmd, partition, zona_frame
+from ...train import dmd, dmdc, partition, zona_frame
 from .campaigns import OPERADORES_FILE, zona_info
 
-# Grupos de retardo (horas), del estado más reciente al más viejo (design 7).
+# Grupos de retardo (horas), del estado más reciente al más viejo (design 2).
 RETARDOS: tuple[tuple[int, int], ...] = (
     (0, 5),
     (6, 23),
@@ -36,19 +41,38 @@ RETARDOS: tuple[tuple[int, int], ...] = (
 )
 
 # Entradas que este SHAP sabe repartir; las demás campañas se avisan (design 4).
-ENTRADAS_SOPORTADAS: tuple[str, ...] = ()
+ENTRADAS_SOPORTADAS: tuple[str, ...] = ("calendario",)
+
+# Tipos de grupo, en el orden de la matriz.
+TIPO_MP = "mp"
+TIPO_METEO = "meteo"
+TIPO_CALENDARIO = "calendario"
+
+# Grupos de calendario, por nombre de columna en el control (design 2).
+CALENDARIO_GRUPOS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("hora", ("fourier_daily_sin", "fourier_daily_cos")),
+    ("día de la semana", ("dow_sin", "dow_cos")),
+    ("feriado", ("is_holiday",)),
+    ("GEC", ("gec_window",)),
+)
+
+# Tolerancia de la guardia de calce (design 3).
+ATOL_CALCE = 1e-6
 
 
 @dataclass(frozen=True)
 class Grupo:
-    """Un grupo de aportes: serie de entrada y rango de retardos."""
+    """Un grupo de aportes: tipo, serie de entrada y rango de retardos."""
 
     serie: str
     ini: int
     fin: int
+    tipo: str = TIPO_MP
 
     @property
     def nombre(self) -> str:
+        if self.tipo == TIPO_CALENDARIO:
+            return self.serie
         return f"{self.serie} {self.ini}-{self.fin} h"
 
 
@@ -61,7 +85,7 @@ class Shap:
     shap: np.ndarray  # (horas, salidas, grupos)
     media: np.ndarray  # (salidas,)
     desv: np.ndarray  # (salidas,)
-    predicho: np.ndarray  # (horas, salidas), `dmd.predict` sobre las mismas filas
+    predicho: np.ndarray  # (horas, salidas), predicción sobre las mismas filas
     grupos: tuple[Grupo, ...]
     salidas: tuple[str, ...]
     target: np.ndarray | None = None  # (horas, salidas), target de la ventana
@@ -77,7 +101,7 @@ def retardos(h: int) -> tuple[tuple[int, int], ...]:
 
 
 def grupos(salidas: tuple[str, ...], h: int) -> tuple[Grupo, ...]:
-    """Grupos en el orden de la matriz: por retardo y, dentro, por serie."""
+    """Grupos MP en el orden de la matriz: por retardo y, dentro, por serie."""
     return tuple(
         Grupo(serie=serie, ini=ini, fin=fin)
         for ini, fin in retardos(h)
@@ -85,20 +109,33 @@ def grupos(salidas: tuple[str, ...], h: int) -> tuple[Grupo, ...]:
     )
 
 
+def grupos_calendario(control: tuple[str, ...]) -> tuple[Grupo, ...]:
+    """Grupos de calendario por nombre en `control`, en el orden del design."""
+    return tuple(
+        Grupo(serie=nombre, ini=0, fin=0, tipo=TIPO_CALENDARIO)
+        for nombre, columnas in CALENDARIO_GRUPOS
+        if any(columna in control for columna in columnas)
+    )
+
+
 def matriz_aporte(
     K: np.ndarray, U: np.ndarray, salidas: int, steps: int = dmd.STEPS
 ) -> np.ndarray:
-    """`A = U @ (U[:salidas] · ΣK^n / steps)^T`, de forma (dim, salidas)."""
+    """`A = U @ (U[:salidas] · P)^T`, de forma (dim, salidas).
+
+    `P` sale de `dmdc.rollout_regressors` (la del job), así que la suma de los
+    grupos no depende de la aproximación de `dmd.operator_sum`.
+    """
     K = np.asarray(K, dtype=float)
     U = np.asarray(U, dtype=float)
-    P = np.asarray(U[: int(salidas)]) @ dmd.operator_sum(K, steps) / steps
-    return U @ P.T
+    P, _ = dmdc.rollout_regressors(K, None, steps)
+    return U @ (U[: int(salidas)] @ P).T
 
 
 def shap_grupos(
     estados: np.ndarray, aporte: np.ndarray, desv: np.ndarray, h: int
 ) -> np.ndarray:
-    """Aporte de cada grupo a cada salida, `(filas, salidas, grupos)`.
+    """Aporte de cada grupo MP a cada salida, `(filas, salidas, grupos)`.
 
     `estados` va en z-score `(filas, h * series)` y `aporte` es la matriz de
     `matriz_aporte`; el aporte sale en µg/m³ (multiplicado por `desv`).
@@ -126,10 +163,45 @@ def shap_grupos(
     return np.stack(partes, axis=2)
 
 
-# --- Agregados de importancia (tramo 6, design 7) ------------------------------
+def shap_calendario(
+    control: np.ndarray,
+    R: list[np.ndarray],
+    desv: np.ndarray,
+    columnas: tuple[str, ...],
+) -> np.ndarray:
+    """Aporte de cada grupo de calendario, `(filas, salidas, grupos)`.
+
+    `control` cubre las mismas filas que el estado más `steps-1` horas al final
+    (fila `i+j` es `c_{t+j}`) y `R_j = V[:salidas]·Q_j`. El aporte sale en
+    µg/m³ y es relativo a `c` = 0 (media del train).
+    """
+    control = np.asarray(control, dtype=float)
+    desv = np.asarray(desv, dtype=float)
+    filas = len(control) - len(R) + 1
+    if filas <= 0:
+        return np.zeros((0, len(desv), 0))
+    partes: list[np.ndarray] = []
+    for _, grupo in CALENDARIO_GRUPOS:
+        columnas_grupo = [
+            columnas.index(columna) for columna in grupo if columna in columnas
+        ]
+        if not columnas_grupo:
+            continue
+        aporte = np.zeros((filas, len(desv)))
+        for j, Rj in enumerate(R):
+            bloque = control[j : j + filas][:, columnas_grupo]
+            aporte += bloque @ Rj[:, columnas_grupo].T
+        partes.append(aporte * desv)
+    if not partes:
+        return np.zeros((filas, len(desv), 0))
+    return np.stack(partes, axis=2)
+
+
+# --- Agregados de importancia (design 5) --------------------------------------
 APORTES_COLUMNS: tuple[str, ...] = (
     "salida",
     "entrada",
+    "tipo",
     "ini",
     "fin",
     "retardo",
@@ -155,7 +227,8 @@ def aportes(shap: Shap) -> pd.DataFrame:
     """`mean|SHAP|` por salida, serie de entrada y grupo de retardo.
 
     `valor` va en µg/m³ (promedio de los aportes absolutos sobre las horas) y
-    `pct` sobre el total de la salida: suma 100 por salida.
+    `pct` sobre el total de la salida: suma 100 por salida, meteo y calendario
+    incluidos.
     """
     if shap.shap.size == 0 or not shap.grupos:
         return pd.DataFrame(columns=list(APORTES_COLUMNS))
@@ -169,9 +242,14 @@ def aportes(shap: Shap) -> pd.DataFrame:
                 {
                     "salida": str(salida),
                     "entrada": str(grupo.serie),
+                    "tipo": str(grupo.tipo),
                     "ini": int(grupo.ini),
                     "fin": int(grupo.fin),
-                    "retardo": _retardo(grupo.ini, grupo.fin),
+                    "retardo": (
+                        grupo.serie
+                        if grupo.tipo == TIPO_CALENDARIO
+                        else _retardo(grupo.ini, grupo.fin)
+                    ),
                     "valor": valor,
                     "pct": 100.0 * valor / float(total[i]) if total[i] > 0 else 0.0,
                 }
@@ -189,22 +267,35 @@ def por_entrada(tabla: pd.DataFrame) -> pd.DataFrame:
     return out[list(ENTRADA_COLUMNS)].reset_index(drop=True)
 
 
+def _solo_mp(tabla: pd.DataFrame) -> pd.DataFrame:
+    """Filas de MP; el resto (meteo y calendario) no tiene serie propia."""
+    if tabla.empty or "tipo" not in tabla.columns:
+        return tabla
+    return tabla[tabla["tipo"] == TIPO_MP]
+
+
 def por_retardo(tabla: pd.DataFrame) -> pd.DataFrame:
-    """Aporte por salida y grupo de retardo, sumando las series de entrada."""
-    if tabla.empty:
+    """Aporte por salida y grupo de retardo, sumando las series de MP.
+
+    El `pct` es sobre el total de la salida (sin reescalar): con meteo o
+    calendario, MP suma menos de 100.
+    """
+    mp = _solo_mp(tabla)
+    if mp.empty:
         return pd.DataFrame(columns=list(RETARDO_COLUMNS))
-    out = tabla.groupby(
+    out = mp.groupby(
         ["salida", "ini", "fin", "retardo"], sort=False, as_index=False
     )[["valor", "pct"]].sum()
     return out[list(RETARDO_COLUMNS)].reset_index(drop=True)
 
 
 def propia_vs_otras(tabla: pd.DataFrame) -> pd.DataFrame:
-    """Aporte de la serie propia frente a las otras cinco, por salida."""
-    if tabla.empty:
+    """Aporte de la serie propia frente a las otras cinco, solo sobre MP."""
+    mp = _solo_mp(tabla)
+    if mp.empty:
         return pd.DataFrame(columns=list(PROPIA_COLUMNS))
     filas: list[dict] = []
-    for salida, grupo in tabla.groupby("salida", sort=False):
+    for salida, grupo in mp.groupby("salida", sort=False):
         propia = grupo[grupo["entrada"] == salida]
         otras = grupo[grupo["entrada"] != salida]
         filas.append(
@@ -219,10 +310,20 @@ def propia_vs_otras(tabla: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(filas, columns=list(PROPIA_COLUMNS))
 
 
-def _posiciones(index: pd.DatetimeIndex, ini_ts, fin_ts) -> tuple[int, int]:
-    ini = max(int(index.searchsorted(ini_ts, side="left")), 0)
-    fin = min(int(index.searchsorted(fin_ts, side="right")), len(index)) - 1
-    return ini, fin
+def reparto(tabla: pd.DataFrame) -> pd.Series:
+    """Aporte absoluto por tipo de entrada (%), sobre el total de la tabla."""
+    if tabla.empty:
+        return pd.Series(dtype=float)
+    total = float(tabla["valor"].sum())
+    suma = tabla.groupby("tipo", sort=False)["valor"].sum()
+    if total <= 0:
+        return suma * 0.0
+    return 100.0 * suma / total
+
+
+def _opcional(data, nombre: str) -> np.ndarray | None:
+    """Array de `operadores.npz` o `None` si la campaña no lo trae."""
+    return np.asarray(data[nombre], dtype=float) if nombre in data.files else None
 
 
 def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
@@ -238,12 +339,13 @@ def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
             + ", ".join(no_soportadas)
             + " (design 4)"
         )
+    nombre = partition.TEST_WINDOW
     with np.load(zona_dir / OPERADORES_FILE) as data:
-        ventana = partition.TEST_WINDOW
-        K = np.asarray(data[f"{ventana}_K"], dtype=float)
-        U = np.asarray(data[f"{ventana}_U"], dtype=float)
-        media = np.asarray(data[f"{ventana}_media"], dtype=float)
-        desv = np.asarray(data[f"{ventana}_desv"], dtype=float)
+        K = np.asarray(data[f"{nombre}_K"], dtype=float)
+        U = np.asarray(data[f"{nombre}_U"], dtype=float)
+        media = np.asarray(data[f"{nombre}_media"], dtype=float)
+        desv = np.asarray(data[f"{nombre}_desv"], dtype=float)
+        B = _opcional(data, f"{nombre}_B")
 
     if int(info.dim_estado) != int(U.shape[0]):
         raise ValueError(
@@ -251,24 +353,33 @@ def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
             f"U de operadores.npz ({U.shape[0]})"
         )
 
-    frame = zona_frame.load(store)
+    frame = zona_frame.load(store, entradas=info.entradas)
+    ventana = zona_frame.ventana_data(frame, nombre)
     series = len(media)
     if frame.values.shape[1] != series:
         raise ValueError("operadores.npz no calza con las series de validated/")
-    salidas = frame.slugs
-    h = int(info.h) if info.h > 0 else int(U.shape[0] // series)
 
-    valores = frame.values.to_numpy(dtype=float)
-    z = (valores - media) / desv
-    ini_ts, fin_ts = partition.window_ranges(partition.TEST_WINDOW)["test"]
-    ini, fin = _posiciones(frame.index, ini_ts, fin_ts)
-    lo = max(ini, h - 1)
+    salidas = frame.slugs
+    meteo = 0 if ventana.meteo is None else dmdc.METEO_DELAYS * ventana.meteo.shape[1]
+    h = int(info.h) if info.h > 0 else max(int(U.shape[0] - meteo) // series, 0)
+
+    grupos_totales = list(grupos(salidas, h))
+    if ventana.c is not None:
+        grupos_totales += list(
+            grupos_calendario(tuple(frame.calendario.columns))
+        )
+
+    meteo_lo = dmdc.METEO_DELAYS - 1 if ventana.meteo is not None else 0
+    ini, fin = ventana.tramos["test"]
+    lo = max(ini, h - 1, meteo_lo)
     if lo > fin:
         estados = np.empty((0, h * series))
         horas = frame.index[:0]
         target = np.empty((0, series))
+        shap = np.zeros((0, series, len(grupos_totales)))
+        predicho = np.empty((0, series))
     else:
-        estados = dmd.states_in(z, h, lo, fin)
+        estados = dmdc.states_in(ventana, h, lo, fin)
         mask = dmd.state_mask(
             estados, frame.observado.to_numpy(dtype=bool)[lo : fin + 1]
         )
@@ -276,13 +387,21 @@ def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
         target = frame.targets.to_numpy(dtype=float)[lo : fin + 1][mask]
         estados = estados[mask]
 
-    aporte = matriz_aporte(K, U, series)
-    shap = shap_grupos(estados, aporte, desv, h)
-    predicho = (
-        dmd.predict(K, U, estados, None, media, desv)
-        if len(estados)
-        else np.empty((0, series))
-    )
+        aporte = matriz_aporte(K, U, series)
+        partes = [shap_grupos(estados, aporte, desv, h)]
+        if ventana.c is not None and B is not None:
+            _, Q = dmdc.rollout_regressors(K, B)
+            R = [U[:series] @ Qj for Qj in Q]
+            control = ventana.c[lo : fin + 1 + dmd.STEPS - 1]
+            partes.append(
+                shap_calendario(control, R, desv, tuple(frame.calendario.columns))
+            )
+        shap = np.concatenate(partes, axis=2)
+
+        predicho = dmdc.predict_range(ventana, K, B, U, h, ini, fin)[
+            lo - ini : fin - ini + 1
+        ][mask]
+
     return Shap(
         campana=campana,
         horas=horas,
@@ -290,7 +409,7 @@ def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
         media=media,
         desv=desv,
         predicho=predicho,
-        grupos=grupos(salidas, h),
+        grupos=tuple(grupos_totales),
         salidas=salidas,
         target=target,
     )

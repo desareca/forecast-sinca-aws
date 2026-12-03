@@ -15,7 +15,14 @@ import pytest
 
 from sinca.ingest.config import STATIONS
 from sinca.ingest.store import Store, write_feriados, write_open_meteo, write_sinca
-from sinca.train import aggregate, config, metrics, modos as train_modos, partition
+from sinca.train import (
+    aggregate,
+    config,
+    metrics,
+    modos as train_modos,
+    partition,
+    zona_frame,
+)
 
 TZ = "America/Santiago"
 START = "2024-12-01 00:00"
@@ -322,10 +329,13 @@ def _write_modos(zona: Path) -> None:
     )
 
 
-def _write_operadores(zona: Path) -> None:
+def _write_operadores(zona: Path, root: Path) -> None:
     """`operadores.npz` chico: `K` diagonal (condición 1), base y normalización.
 
-    `K` y `U` traen `DMD_R` modos, los mismos `k` que `modos.parquet`.
+    `K` y `U` traen `DMD_R` modos, los mismos `k` que `modos.parquet`. La
+    media y la desviación del `test` son las de los datos sintéticos (el SHAP y
+    `predict_range` comparten la normalización); sin `validated/` quedan los
+    valores inventados.
     """
     arrays: dict[str, np.ndarray] = {}
     for ventana in DMD_VENTANAS:
@@ -335,13 +345,21 @@ def _write_operadores(zona: Path) -> None:
         ).reshape(len(DMD_SLUGS) * DMD_H, DMD_R)
         arrays[f"{ventana}_media"] = np.arange(10.0, 70.0, 10.0)
         arrays[f"{ventana}_desv"] = np.arange(2.0, 8.0)
+    try:
+        frame = zona_frame.load(Store(str(root)))
+    except (OSError, KeyError, ValueError):
+        frame = None
+    if frame is not None:
+        media, desv = zona_frame.window_stats(frame, partition.TEST_WINDOW)
+        arrays[f"{partition.TEST_WINDOW}_media"] = media.to_numpy(dtype=float)
+        arrays[f"{partition.TEST_WINDOW}_desv"] = desv.to_numpy(dtype=float)
     np.savez(zona / "operadores.npz", **arrays)
 
 
-def _write_zona_files(zona: Path, nombre: str) -> None:
+def _write_zona_files(zona: Path, nombre: str, root: Path) -> None:
     """Modos, temporada, configs y operadores del run `zona`."""
     _write_modos(zona)
-    _write_operadores(zona)
+    _write_operadores(zona, root)
     (zona / "configs.json").write_text(
         json.dumps(
             {
@@ -617,7 +635,7 @@ def _write_zona_campaign(root: Path, nombre: str) -> Path:
         ),
         encoding="utf-8",
     )
-    _write_zona_files(zona, nombre)
+    _write_zona_files(zona, nombre, root)
 
     runs: dict[str, aggregate.RunData] = {}
     for serie in config.ALL_SERIES:
