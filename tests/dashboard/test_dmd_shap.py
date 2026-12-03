@@ -9,7 +9,7 @@ import pytest
 import streamlit as st
 
 from sinca.dashboard import models
-from sinca.dashboard.calc import dmd_shap
+from sinca.dashboard.calc import campaigns, dmd_shap
 from sinca.ingest.store import Store
 
 from conftest import comparar_con_job
@@ -32,7 +32,15 @@ def cache_limpia():
 def test_retardos_recorta_los_grupos_que_no_existen():
     assert dmd_shap.retardos(2) == ((0, 5),)
     assert len(dmd_shap.retardos(24)) == 2
-    assert dmd_shap.retardos(72) == dmd_shap.RETARDOS
+    assert len(dmd_shap.retardos(48)) == 3
+    assert len(dmd_shap.retardos(72)) == 4
+    assert len(dmd_shap.retardos(96)) == 5
+    assert dmd_shap.retardos(96) == dmd_shap.RETARDOS
+
+
+@pytest.mark.parametrize("h, grupos", [(48, 3), (72, 4), (96, 5)])
+def test_retardos_segun_h(h, grupos):
+    assert len(dmd_shap.grupos(("a",), h)) == grupos * 1
 
 
 def test_shap_grupos_reparte_los_retardos():
@@ -131,6 +139,17 @@ def test_suma_con_datos_reales(monkeypatch, campana):
     assert shap.shap.shape[1] == 6
     assert len(shap.grupos) == 24
     np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
+
+
+def test_cargar_rechaza_dim_estado_que_no_calza(datos_sinteticos, monkeypatch):
+    campana = datos_sinteticos["training"]["dmd"]
+    zona = datos_sinteticos["root"] / "training" / campana / "zona"
+    monkeypatch.setattr(
+        dmd_shap, "zona_info", lambda folder: campaigns.ZonaInfo(h=2, dim_estado=1)
+    )
+
+    with pytest.raises(ValueError, match="dim_estado"):
+        dmd_shap.cargar(Store(str(datos_sinteticos["root"])), zona, campana)
 
 
 def test_sin_entradas_soportadas_por_ahora():

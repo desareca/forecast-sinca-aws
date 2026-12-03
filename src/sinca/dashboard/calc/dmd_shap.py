@@ -6,9 +6,10 @@ El DMD es lineal en el estado: `y_k = media_k + desv_k * (x · A)_k`, con
 `desv_k * (x_g · A_gk)`; sumar los grupos y la media da `y_pred` sin
 aproximación.
 
-Grupos: `serie × retardo`, con el retardo en 0-5, 6-23, 24-47 y 48-71 h (con
-`h` menor se recortan los grupos que no existen). El estado apila las 6 series
-con la hora `t` primero, así que la columna `j` es `lag * 6 + serie`.
+Grupos: `serie × retardo`, con el retardo en 0-5, 6-23, 24-47, 48-71 y 72-95 h
+(con `h` menor se recortan los grupos que no existen; `h` sale de
+`zona/params.json`). El estado apila las 6 series con la hora `t` primero, así
+que la columna `j` es `lag * 6 + serie`.
 
 Lee `data/validated/` con el `Store` y la normalización de `operadores.npz`;
 no escribe nada.
@@ -26,7 +27,13 @@ from ...train import dmd, partition, zona_frame
 from .campaigns import OPERADORES_FILE, zona_info
 
 # Grupos de retardo (horas), del estado más reciente al más viejo (design 7).
-RETARDOS: tuple[tuple[int, int], ...] = ((0, 5), (6, 23), (24, 47), (48, 71))
+RETARDOS: tuple[tuple[int, int], ...] = (
+    (0, 5),
+    (6, 23),
+    (24, 47),
+    (48, 71),
+    (72, 95),
+)
 
 # Entradas que este SHAP sabe repartir; las demás campañas se avisan (design 4).
 ENTRADAS_SOPORTADAS: tuple[str, ...] = ()
@@ -238,12 +245,18 @@ def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
         media = np.asarray(data[f"{ventana}_media"], dtype=float)
         desv = np.asarray(data[f"{ventana}_desv"], dtype=float)
 
+    if int(info.dim_estado) != int(U.shape[0]):
+        raise ValueError(
+            f"dim_estado de zona/params.json ({info.dim_estado}) no calza con "
+            f"U de operadores.npz ({U.shape[0]})"
+        )
+
     frame = zona_frame.load(store)
     series = len(media)
     if frame.values.shape[1] != series:
         raise ValueError("operadores.npz no calza con las series de validated/")
     salidas = frame.slugs
-    h = int(U.shape[0] // series)
+    h = int(info.h) if info.h > 0 else int(U.shape[0] // series)
 
     valores = frame.values.to_numpy(dtype=float)
     z = (valores - media) / desv
@@ -253,12 +266,14 @@ def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
     if lo > fin:
         estados = np.empty((0, h * series))
         horas = frame.index[:0]
+        target = np.empty((0, series))
     else:
         estados = dmd.states_in(z, h, lo, fin)
         mask = dmd.state_mask(
             estados, frame.observado.to_numpy(dtype=bool)[lo : fin + 1]
         )
         horas = frame.index[lo : fin + 1][mask]
+        target = frame.targets.to_numpy(dtype=float)[lo : fin + 1][mask]
         estados = estados[mask]
 
     aporte = matriz_aporte(K, U, series)
@@ -277,4 +292,5 @@ def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
         predicho=predicho,
         grupos=grupos(salidas, h),
         salidas=salidas,
+        target=target,
     )
