@@ -22,12 +22,12 @@ Las 8 campañas: `dmd-sin-pesos-20261129-0125`, `dmd-con-pesos-20261129-0127`, `
 
 ## Tramo 3 — Calendario en SHAP
 
-- [ ] 3.1 `dmd_shap` (design 2): `Grupo` suma `tipo`; carga con `zona_frame.load(store, entradas=…)` y `ventana_data(frame, "test")`; `A` y `R_j = V[:6]·Q_j` con `dmdc.rollout_regressors`; 4 grupos de calendario por nombre en `control` (hora, día de la semana, feriado, GEC); `predicho` con `dmdc.predict_range` (con `B = None` equivale a `dmd.predict`). `ENTRADAS_SOPORTADAS = ("calendario",)`.
-- [ ] 3.2 Guardia de calce (design 3): `media` y `desv` de MP (y `cmedia`/`cdesv`) de `ventana_data` frente a `operadores.npz`, atol 1e-6; si no calzan, `ValueError("validated/ cambió desde el entrenamiento")`. Test con un `operadores.npz` alterado.
-- [ ] 3.3 Test de suma con el fixture solo con calendario y, si existen en `data/training/`, con `dmd-cal-sin-pesos-20261202-0027` y `dmd-cal-con-pesos-20261202-0031` (se salta si no): Σ SHAP + media = `predicho` (atol 1e-6) **y** = `predictions.parquet` del job (`comparar_con_job`). Regresión: 009 y `base` siguen iguales.
-- [ ] 3.4 Diagnóstico → DMD (design 5): heatmap con las columnas de calendario tras las series de MP; barras por retardo y propia vs otras solo sobre MP, con el % sobre el total de la salida; caption con el reparto MP / calendario y la nota de que el calendario es relativo a `c` = 0. Smoke con el fixture. Anotar el tiempo frío y con caché en el traspaso. `make test` en verde.
+- [x] 3.1 `dmd_shap` (design 2): `Grupo` suma `tipo`; carga con `zona_frame.load(store, entradas=…)` y `ventana_data(frame, "test")`; `A` y `R_j = V[:6]·Q_j` con `dmdc.rollout_regressors`; 4 grupos de calendario por nombre en `control` (hora, día de la semana, feriado, GEC); `predicho` con `dmdc.predict_range` (con `B = None` equivale a `dmd.predict`). `ENTRADAS_SOPORTADAS = ("calendario",)`.
+- [x] 3.2 Guardia de calce (design 3): `media` y `desv` de MP (y `cmedia`/`cdesv`) de `ventana_data` frente a `operadores.npz`, atol 1e-6; si no calzan, `ValueError("validated/ cambió desde el entrenamiento")`. Test con un `operadores.npz` alterado.
+- [x] 3.3 Test de suma con el fixture solo con calendario y, si existen en `data/training/`, con `dmd-cal-sin-pesos-20261202-0027` y `dmd-cal-con-pesos-20261202-0031` (se salta si no): Σ SHAP + media = `predicho` (atol 1e-6) **y** = `predictions.parquet` del job (`comparar_con_job`). Regresión: 009 y `base` siguen iguales.
+- [x] 3.4 Diagnóstico → DMD (design 5): heatmap con las columnas de calendario tras las series de MP; barras por retardo y propia vs otras solo sobre MP, con el % sobre el total de la salida; caption con el reparto MP / calendario y la nota de que el calendario es relativo a `c` = 0. Smoke con el fixture. Anotar el tiempo frío y con caché en el traspaso. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 3 hecho: `dmd_shap` carga con `zona_frame`/`ventana_data`, suma MP + 4 grupos de calendario (hora, día, feriado, GEC) con `rollout_regressors` y `predict_range`, y guarda el tipo en `Grupo`/`aporte`; guardia de calce de media/desv y control; Σ SHAP + media = job en el fixture de calendario y en las 2 campañas reales (34 grupos). Diagnóstico → DMD muestra el calendario en el heatmap tras MP, filtra barras y propia vs otras a MP y agrega el caption del reparto. `pytest -q`: 686 en verde. Frío ≈ 29 s, con caché 0,03 s (SHAP 11 MB, 6804 h). Sigue el Tramo 4 (meteo en SHAP). Desvíos en Notas.
 
 ## Tramo 4 — Meteo en SHAP
 
@@ -65,4 +65,5 @@ Cada ítem: `- [ ] I<n> [<página o módulo>] <qué>`. El implementador toma 1 a
 ## Notas de implementación
 
 - Tramo 2: `cargar` ahora también expone `target` (las horas del test con target finito), que `comparar_con_job` ya pedía; sin eso los tests de suma contra el job no podían correr.
+- Tramo 3: el fixture de 009 tenía media/desv inventadas en `operadores.npz`; con la guardia de calce eso lo rechazaba y `predict_range` usaba la media de los datos, así que la suma no igualaba a `predicho`. Se dejó `K` diagonal inventada como decía el fixture, pero la media y la desviación del `test` ahora salen de `window_stats` sobre los datos sintéticos (sin `validated/`, quedan las inventadas).
 
