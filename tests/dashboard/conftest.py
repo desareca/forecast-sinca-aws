@@ -246,6 +246,21 @@ DMD_SLUGS = tuple(config.ALL_SERIES)
 DMD_H = 2
 DMD_R = 7
 
+# Campañas con entradas (011): `operadores.npz` sale del fit del job sobre estos
+# datos sintéticos, no inventado (design 2 y Riesgos). `h` chico con entradas;
+# `h` = 96 sin entradas para los 5 grupos de retardo.
+DMD_CONTROL = "ridge-1e-4"
+DMD_ENTRADAS_H = 6
+DMD_SIN_ENTRADAS_H = 96
+DMD_METEO_CAL = "dmd-meteo-cal-20260101-0000"
+DMD_CAL = "dmd-cal-20260101-0000"
+DMD_BASE96 = "dmd-base96-20260101-0000"
+DMD_ENTRADAS: dict[str, tuple[tuple[str, ...], int]] = {
+    DMD_METEO_CAL: (("meteo", "calendario"), DMD_ENTRADAS_H),
+    DMD_CAL: (("calendario",), DMD_ENTRADAS_H),
+    DMD_BASE96: ((), DMD_SIN_ENTRADAS_H),
+}
+
 
 def _lambdas(diario: float | None) -> np.ndarray:
     """Autovalores del fixture: diario, semidiario, lento e "otras" inestable."""
@@ -341,6 +356,225 @@ def _write_zona_files(zona: Path, nombre: str) -> None:
     )
 
 
+def _fit_entradas(root: Path, entradas: tuple[str, ...], h: int):
+    """Frame, ventana `test` y operadores del fit del job sobre el fixture.
+
+    Mismos pasos del `dmdc.model`: `zona_frame.load`, `ventana_data`,
+    `fit_ventana`, `operator` y `basis` con `r` = `DMD_R`.
+    """
+    from sinca.train import dmdc, zona_frame
+
+    frame = zona_frame.load(Store(str(root)), entradas=entradas)
+    ventana = zona_frame.ventana_data(frame, "test")
+    factor = dmdc.fit_ventana(ventana, h)
+    if factor is None:
+        raise RuntimeError(f"sin pares para ajustar {entradas} con h={h}")
+    A, B = dmdc.operator(factor, DMD_R, DMD_CONTROL)
+    V = dmdc.basis(factor, DMD_R)
+    arrays: dict[str, np.ndarray] = {
+        "_K": A,
+        "_U": V,
+        "_media": np.asarray(ventana.media),
+        "_desv": np.asarray(ventana.desv),
+    }
+    if B is not None:
+        arrays["_B"] = B
+        arrays["_cmedia"] = np.asarray(ventana.c_media)
+        arrays["_cdesv"] = np.asarray(ventana.c_desv)
+    return frame, ventana, arrays
+
+
+def _write_operadores_reales(zona: Path, arrays: dict[str, np.ndarray]) -> None:
+    """`operadores.npz` del fit, copiado a las ventanas del fixture."""
+    salida = {
+        f"{ventana}{sufijo}": valor
+        for ventana in DMD_VENTANAS
+        for sufijo, valor in arrays.items()
+    }
+    np.savez(zona / "operadores.npz", **salida)
+
+
+def _write_modos_reales(zona: Path, arrays: dict[str, np.ndarray]) -> None:
+    """`modos.parquet` del mismo `K`: los `k` calzan con `operadores.npz`."""
+    filas: list[pd.DataFrame] = []
+    temporada: list[pd.DataFrame] = []
+    gec = train_modos.gec_flags(
+        pd.date_range("2025-01-01", periods=4, freq="h", tz=TZ)
+    )
+    for ventana in DMD_VENTANAS:
+        K = arrays["_K"]
+        lambdas, vectores = np.linalg.eig(K)
+        filas.append(
+            train_modos.mode_rows(
+                ventana, lambdas, arrays["_U"] @ vectores, DMD_SLUGS
+            )
+        )
+        temporada.append(
+            train_modos.season_rows(
+                ventana, lambdas, np.ones((4, len(lambdas))), gec
+            )
+        )
+    pd.concat(filas, ignore_index=True).to_parquet(
+        zona / "modos.parquet", index=False
+    )
+    pd.concat(temporada, ignore_index=True).to_parquet(
+        zona / "modos_temporada.parquet", index=False
+    )
+
+
+def _predictions_job(frame, ventana, arrays, h: int) -> dict[str, pd.DataFrame]:
+    """`predictions.parquet` por serie, como el job: target y `y_pred` finitos."""
+    from sinca.train import dmdc
+
+    ini, fin = ventana.tramos["test"]
+    pred = dmdc.predict_range(
+        ventana, arrays["_K"], arrays.get("_B"), arrays["_U"], h, ini, fin
+    )
+    target = ventana.target[ini : fin + 1]
+    index = ventana.index[ini : fin + 1]
+    out: dict[str, pd.DataFrame] = {}
+    for i, serie in enumerate(frame.slugs):
+        keep = np.isfinite(target[:, i]) & np.isfinite(pred[:, i])
+        out[serie] = pd.DataFrame(
+            {
+                "ventana": "test",
+                "tramo": "test",
+                "timestamp": index[keep],
+                "y_true": target[keep, i],
+                "y_pred": pred[keep, i],
+            }
+        )
+    return out
+
+
+def _write_entradas_campaign(
+    root: Path, nombre: str, entradas: tuple[str, ...], h: int
+) -> Path:
+    """Campaña 011 con `operadores.npz` del fit y su `predictions.parquet`."""
+    folder = root / "training" / nombre
+    folder.mkdir(parents=True)
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "modelo": "dmd_entradas",
+                "params": {"entradas": list(entradas), "pesos": False},
+                "series": config.ZONA,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (folder / "resumen.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "estado": "COMPLETA",
+                "corridas": [{"run": config.ZONA, "estado": "SUCCEEDED"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (folder / "descartes.json").write_text(
+        json.dumps({"campana": None, "runs": {}}), encoding="utf-8"
+    )
+
+    frame, ventana, arrays = _fit_entradas(root, entradas, h)
+    zona = folder / config.ZONA
+    zona.mkdir()
+    (zona / "params.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "run": config.ZONA,
+                "modelo": "dmd_entradas",
+                "entradas": list(entradas),
+                "elegida": {"h": h, "r": DMD_R, "control": DMD_CONTROL},
+                "dim_estado": int(arrays["_U"].shape[0]),
+                "meteo": list(frame.meteo_series),
+                "control": (
+                    [] if frame.calendario is None else list(frame.calendario.columns)
+                ),
+            }
+        ),
+        encoding="utf-8",
+    )
+    _write_modos_reales(zona, arrays)
+    _write_operadores_reales(zona, arrays)
+    (zona / "configs.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "elegida": {"h": h, "r": DMD_R, "control": DMD_CONTROL},
+                "configs": [
+                    {
+                        "config": {"h": h, "r": DMD_R, "control": DMD_CONTROL},
+                        "puntaje": 20.0,
+                        "elegida": True,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    predicciones = _predictions_job(frame, ventana, arrays, h)
+    runs: dict[str, aggregate.RunData] = {}
+    for serie in config.ALL_SERIES:
+        pollutant = config.SERIES[serie][1]
+        frame_serie = predicciones[serie]
+        run = folder / serie
+        run.mkdir()
+        frame_serie.to_parquet(run / "predictions.parquet", index=False)
+        (run / "params.json").write_text(
+            json.dumps(
+                {
+                    "campana": nombre,
+                    "serie": serie,
+                    "pollutant": pollutant,
+                    "modelo": "dmd_entradas",
+                    "params": {},
+                }
+            ),
+            encoding="utf-8",
+        )
+        runs[serie] = aggregate.RunData(
+            metricas=_metrics_doc(nombre, serie, frame_serie, pollutant, "dmd"),
+            pollutant=pollutant,
+            predictions=frame_serie,
+        )
+    aggregate.build(nombre, runs).tabla.to_parquet(
+        folder / "metricas.parquet", index=False
+    )
+    return folder
+
+
+def comparar_con_job(shap, carpeta, atol: float = 1e-6) -> None:
+    """Compara Σ SHAP + media con el `predictions.parquet` del job.
+
+    Por serie exige el mismo conjunto de horas en ambos sentidos: las horas del
+    SHAP con target finito iguales a las filas del job del tramo `test`. Las
+    horas sin target (las últimas 24 h) no se comparan (design 2).
+    """
+    assert shap.target is not None, "el Shap no trae target"
+    carpeta = Path(carpeta)
+    suma = shap.suma()
+    for i, salida in enumerate(shap.salidas):
+        job = pd.read_parquet(carpeta / salida / "predictions.parquet")
+        job = job[(job["ventana"] == "test") & (job["tramo"] == "test")]
+        horas_job = pd.DatetimeIndex(pd.to_datetime(job["timestamp"]))
+        propias = shap.horas[np.isfinite(shap.target[:, i])]
+        faltan = propias.difference(horas_job)
+        sobran = horas_job.difference(propias)
+        assert not len(faltan) and not len(sobran), (
+            f"{salida}: faltan en el job {list(faltan)[:5]} "
+            f"y sobran {list(sobran)[:5]}"
+        )
+        posiciones = shap.horas.get_indexer(horas_job)
+        np.testing.assert_allclose(
+            suma[posiciones, i], job["y_pred"].to_numpy(dtype=float), rtol=0, atol=atol
+        )
+
+
 def _write_zona_campaign(root: Path, nombre: str) -> Path:
     """Campaña multiserie `zona`: 6 carpetas de serie y `zona/` con lo suyo."""
     folder = root / "training" / nombre
@@ -377,7 +611,8 @@ def _write_zona_campaign(root: Path, nombre: str) -> Path:
                 "campana": nombre,
                 "run": config.ZONA,
                 "modelo": "dmd",
-                "elegida": {"h": 72, "r": 128, "control": "exacto"},
+                "elegida": {"h": DMD_H, "r": DMD_R, "control": "exacto"},
+                "dim_estado": len(DMD_SLUGS) * DMD_H,
             }
         ),
         encoding="utf-8",
@@ -458,11 +693,17 @@ def _write_training(root: Path) -> dict:
 
     _write_zona_campaign(root, DMD)
 
+    for nombre, (entradas, h) in DMD_ENTRADAS.items():
+        _write_entradas_campaign(root, nombre, entradas, h)
+
     return {
         "baseline": [PERSISTENCIA, LGBM_A, LGBM_B],
         "descartada": DESCARTADA,
         "sin_resumen": SIN_RESUMEN,
         "dmd": DMD,
+        "dmd_meteo_cal": DMD_METEO_CAL,
+        "dmd_cal": DMD_CAL,
+        "dmd_base96": DMD_BASE96,
     }
 
 

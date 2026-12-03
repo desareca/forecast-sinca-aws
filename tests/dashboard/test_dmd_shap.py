@@ -10,6 +10,9 @@ import streamlit as st
 
 from sinca.dashboard import models
 from sinca.dashboard.calc import dmd_shap
+from sinca.ingest.store import Store
+
+from conftest import comparar_con_job
 
 RAIZ = Path(__file__).resolve().parents[2]
 REALES = ("dmd-sin-pesos-20261129-0125", "dmd-con-pesos-20261129-0127")
@@ -128,3 +131,70 @@ def test_suma_con_datos_reales(monkeypatch, campana):
     assert shap.shap.shape[1] == 6
     assert len(shap.grupos) == 24
     np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
+
+
+def test_sin_entradas_soportadas_por_ahora():
+    assert dmd_shap.ENTRADAS_SOPORTADAS == ()
+
+
+def test_cargar_rechaza_entradas_no_soportadas(tmp_path):
+    zona = tmp_path / "zona"
+    zona.mkdir()
+    (zona / "params.json").write_text(
+        '{"entradas": ["calendario"]}', encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="calendario"):
+        dmd_shap.cargar(Store(str(tmp_path)), zona, "x")
+
+
+def _shap_minimo(tmp_path, horas: int = 3):
+    """Shap de 2 series con `carpeta/<serie>/predictions.parquet` del job."""
+    index = pd.date_range("2026-01-01", periods=horas, freq="h", tz="America/Santiago")
+    salidas = ("a", "b")
+    shap = dmd_shap.Shap(
+        campana="x",
+        horas=index,
+        shap=np.zeros((horas, len(salidas), 0)),
+        media=np.zeros(len(salidas)),
+        desv=np.ones(len(salidas)),
+        predicho=np.zeros((horas, len(salidas))),
+        grupos=(),
+        salidas=salidas,
+        target=np.full((horas, len(salidas)), 1.0),
+    )
+    for serie in salidas:
+        (tmp_path / serie).mkdir()
+        pd.DataFrame(
+            {
+                "ventana": "test",
+                "tramo": "test",
+                "timestamp": index,
+                "y_true": 1.0,
+                "y_pred": 0.0,
+            }
+        ).to_parquet(tmp_path / serie / "predictions.parquet", index=False)
+    return shap
+
+
+def test_comparar_con_job_exige_las_mismas_horas(tmp_path):
+    shap = _shap_minimo(tmp_path)
+    comparar_con_job(shap, tmp_path)
+
+    path = tmp_path / "a" / "predictions.parquet"
+    job = pd.read_parquet(path)
+    extra = job.iloc[[-1]].copy()
+    extra["timestamp"] = pd.Timestamp(extra["timestamp"].iloc[0]) + pd.Timedelta(hours=1)
+    pd.concat([job, extra], ignore_index=True).to_parquet(path, index=False)
+
+    with pytest.raises(AssertionError, match="sobran"):
+        comparar_con_job(shap, tmp_path)
+
+
+def test_comparar_con_job_exige_que_no_falte_ninguna(tmp_path):
+    shap = _shap_minimo(tmp_path)
+    path = tmp_path / "b" / "predictions.parquet"
+    pd.read_parquet(path).iloc[:-1].to_parquet(path, index=False)
+
+    with pytest.raises(AssertionError, match="faltan"):
+        comparar_con_job(shap, tmp_path)
