@@ -304,8 +304,6 @@ HAY_METEO = all(
     (RAIZ / "data" / "training" / nombre / "zona" / "operadores.npz").is_file()
     for nombre in METEO
 )
-
-
 @pytest.mark.skipif(not HAY_METEO, reason="sin campañas con meteo en data/")
 @pytest.mark.parametrize("campana", METEO)
 def test_suma_con_meteo_real(monkeypatch, campana):
@@ -422,3 +420,32 @@ def test_comparar_con_job_exige_que_no_falte_ninguna(tmp_path):
 
     with pytest.raises(AssertionError, match="faltan"):
         comparar_con_job(shap, tmp_path)
+
+
+# Las 8 campañas DMD (2 de 009 y 6 de 011): suma exacta contra `predicho` y el
+# `predictions.parquet` del job (tramo 5, tarea 5.4).
+OCHO = (
+    "dmd-sin-pesos-20261129-0125",
+    "dmd-con-pesos-20261129-0127",
+    "dmd-base-sin-pesos-20261202-0014",
+    "dmd-meteo-sin-pesos-20261202-0015",
+    "dmd-meteo-con-pesos-20261202-0017",
+    "dmd-cal-sin-pesos-20261202-0027",
+    "dmd-cal-con-pesos-20261202-0031",
+    "dmd-meteo-cal-sin-pesos-20261202-0002",
+)
+HAY_OCHO = all(
+    (RAIZ / "data" / "training" / nombre / "zona" / "operadores.npz").is_file()
+    for nombre in OCHO
+)
+
+
+@pytest.mark.skipif(not HAY_OCHO, reason="sin las 8 campañas DMD en data/")
+@pytest.mark.parametrize("campana", OCHO)
+def test_suma_exacta_con_las_ocho(monkeypatch, campana):
+    monkeypatch.setenv("SINCA_DATA_DIR", str(RAIZ / "data"))
+
+    shap = models.load_shap(campana)
+
+    np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
+    comparar_con_job(shap, RAIZ / "data" / "training" / campana, atol=1e-4)

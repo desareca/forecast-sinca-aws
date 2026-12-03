@@ -69,6 +69,67 @@ def test_meteo_con_datos_reales(monkeypatch):
     assert not at.exception, f"Meteo falló con datos reales: {at.exception}"
 
 
+# Las 8 campañas DMD de la sección (tramo 5, tarea 5.4).
+OCHO = (
+    "dmd-sin-pesos-20261129-0125",
+    "dmd-con-pesos-20261129-0127",
+    "dmd-base-sin-pesos-20261202-0014",
+    "dmd-meteo-sin-pesos-20261202-0015",
+    "dmd-meteo-con-pesos-20261202-0017",
+    "dmd-cal-sin-pesos-20261202-0027",
+    "dmd-cal-con-pesos-20261202-0031",
+    "dmd-meteo-cal-sin-pesos-20261202-0002",
+)
+HAY_OCHO = all(
+    (DATA / "training" / nombre / "zona" / "operadores.npz").is_file()
+    for nombre in OCHO
+)
+
+
+@pytest.mark.skipif(not HAY_OCHO, reason="sin las 8 campañas DMD en data/training")
+@pytest.mark.parametrize(
+    "page", ("dmd_espectro", "dmd_estabilidad", "dmd_familias", "dmd_energia")
+)
+def test_paginas_dmd_con_las_ocho(page, monkeypatch):
+    monkeypatch.setenv("SINCA_DATA_DIR", str(DATA))
+    monkeypatch.setenv("DASH_PAGE", page)
+
+    at = AppTest.from_file(str(RUNNER), default_timeout=900)
+    at.run()
+    assert not at.exception, f"{page} falló: {at.exception}"
+
+    for campana in OCHO:
+        at.selectbox(key="dmd_campana").set_value(campana).run()
+        assert not at.exception, f"{page} falló con {campana}: {at.exception}"
+
+
+@pytest.mark.skipif(not HAY_OCHO, reason="sin las 8 campañas DMD en data/training")
+def test_resumen_dmd_con_las_ocho(monkeypatch):
+    monkeypatch.setenv("SINCA_DATA_DIR", str(DATA))
+    monkeypatch.setenv("DASH_PAGE", "dmd_resumen")
+
+    at = AppTest.from_file(str(RUNNER), default_timeout=900)
+    at.run()
+
+    assert not at.exception, f"Resumen falló: {at.exception}"
+    tabla = at.dataframe[0].value
+    assert set(OCHO) <= set(tabla.columns)
+
+
+@pytest.mark.skipif(not HAY_OCHO, reason="sin las 8 campañas DMD en data/training")
+def test_diagnostico_dmd_con_las_ocho(monkeypatch):
+    monkeypatch.setenv("SINCA_DATA_DIR", str(DATA))
+    monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
+
+    at = AppTest.from_file(str(RUNNER), default_timeout=900)
+    at.run()
+    assert not at.exception, f"Diagnóstico falló: {at.exception}"
+
+    for campana in OCHO:
+        at.selectbox(key="diagnostico_dmd_campana").set_value(campana).run()
+        assert not at.exception, f"Diagnóstico falló con {campana}: {at.exception}"
+
+
 def test_pagina_rota_falla(tmp_path):
     rota = tmp_path / "rota.py"
     rota.write_text("raise RuntimeError('rota a proposito')", encoding="utf-8")
