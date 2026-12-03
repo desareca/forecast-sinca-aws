@@ -230,6 +230,19 @@ def test_resumen_sin_campanas_elegidas_avisa(datos_sinteticos, monkeypatch):
     assert not at.dataframe
 
 
+@pytest.mark.parametrize("pagina", ["dmd_espectro", "dmd_estabilidad", "dmd_energia"])
+@pytest.mark.parametrize("clave", ["dmd_meteo_cal", "dmd_base96"])
+def test_paginas_de_modos_con_entradas(datos_sinteticos, monkeypatch, pagina, clave):
+    monkeypatch.setenv("DASH_PAGE", pagina)
+
+    at = _run()
+    at.selectbox(key="dmd_campana").set_value(
+        datos_sinteticos["training"][clave]
+    ).run()
+
+    assert not at.exception
+
+
 def test_familias_forma_con_meteo_y_fixture(datos_sinteticos):
     from sinca.dashboard import models
 
