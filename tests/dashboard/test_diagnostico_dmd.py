@@ -67,6 +67,19 @@ def test_dmd_muestra_los_graficos(datos_sinteticos, monkeypatch):
     assert len(propias[0]) == 6
 
 
+def test_dmd_con_h_96_muestra_los_cinco_retardos(datos_sinteticos, monkeypatch):
+    monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
+    at = _run()
+
+    at.selectbox(key="diagnostico_dmd_campana").set_value(
+        datos_sinteticos["training"]["dmd_base96"]
+    ).run()
+
+    assert not at.exception
+    captions = [item.value for item in at.caption]
+    assert any("72-95 h" in caption for caption in captions)
+
+
 def test_sin_validated_muestra_error(zona_campaign, monkeypatch):
     monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
 

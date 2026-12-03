@@ -117,6 +117,14 @@ def _label(serie: str) -> str:
     return SERIE_LABEL.get(serie, serie)
 
 
+def _lista(items) -> str:
+    """Enumeración en castellano: `a, b y c`."""
+    items = [str(item) for item in items]
+    if len(items) < 2:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " y " + items[-1]
+
+
 def _heatmap(tabla: pd.DataFrame, entradas: list[str]) -> None:
     salidas = list(dict.fromkeys(tabla["salida"]))
     matriz = (
@@ -198,7 +206,11 @@ def _dmd() -> None:
 
     st.subheader("Aporte por grupo de retardo")
     _retardos(dmd_shap.por_retardo(tabla))
-    st.caption("Cada salida reparte su aporte entre 0-5, 6-23, 24-47 y 48-71 h.")
+    st.caption(
+        "Cada salida reparte su aporte entre "
+        + _lista(dict.fromkeys(tabla["retardo"]))
+        + "."
+    )
 
     st.subheader("Serie propia frente a las otras cinco")
     _propias(tabla)
