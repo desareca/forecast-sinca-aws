@@ -261,6 +261,63 @@ def test_suma_con_calendario_real(monkeypatch, campana):
     comparar_con_job(shap, RAIZ / "data" / "training" / campana, atol=1e-4)
 
 
+def test_suma_del_fixture_con_meteo_y_calendario_iguala_el_job(datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd_meteo_cal"]
+    carpeta = datos_sinteticos["root"] / "training" / campana
+
+    shap = models.load_shap(campana)
+
+    assert shap.shap.shape[1] == 6
+    assert len(shap.grupos) == 6 + 5 + 4
+    tipos = [grupo.tipo for grupo in shap.grupos]
+    assert tipos[:6] == [dmd_shap.TIPO_MP] * 6
+    assert tipos[6:11] == [dmd_shap.TIPO_METEO] * 5
+    assert tipos[11:] == [dmd_shap.TIPO_CALENDARIO] * 4
+    np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
+    comparar_con_job(shap, carpeta, atol=1e-6)
+
+
+def test_aportes_con_meteo_suman_100_y_las_tablas_son_solo_mp(datos_sinteticos):
+    shap = models.load_shap(datos_sinteticos["training"]["dmd_meteo_cal"])
+    tabla = dmd_shap.aportes(shap)
+
+    assert set(tabla["tipo"]) == {
+        dmd_shap.TIPO_MP,
+        dmd_shap.TIPO_METEO,
+        dmd_shap.TIPO_CALENDARIO,
+    }
+    for _, grupo in tabla.groupby("salida"):
+        assert float(grupo["pct"].sum()) == pytest.approx(100.0)
+
+    retardos = dmd_shap.por_retardo(tabla)
+    assert set(retardos["retardo"]) == {"0-5 h"}
+    propias = dmd_shap.propia_vs_otras(tabla)
+    assert (propias["pct_propia"] + propias["pct_otras"] < 100.0).all()
+
+
+METEO = (
+    "dmd-meteo-sin-pesos-20261202-0015",
+    "dmd-meteo-con-pesos-20261202-0017",
+    "dmd-meteo-cal-sin-pesos-20261202-0002",
+)
+HAY_METEO = all(
+    (RAIZ / "data" / "training" / nombre / "zona" / "operadores.npz").is_file()
+    for nombre in METEO
+)
+
+
+@pytest.mark.skipif(not HAY_METEO, reason="sin campañas con meteo en data/")
+@pytest.mark.parametrize("campana", METEO)
+def test_suma_con_meteo_real(monkeypatch, campana):
+    monkeypatch.setenv("SINCA_DATA_DIR", str(RAIZ / "data"))
+
+    shap = models.load_shap(campana)
+
+    assert [grupo.tipo for grupo in shap.grupos].count(dmd_shap.TIPO_METEO) == 5
+    np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
+    comparar_con_job(shap, RAIZ / "data" / "training" / campana, atol=1e-4)
+
+
 def test_cargar_rechaza_dim_estado_que_no_calza(datos_sinteticos, monkeypatch):
     campana = datos_sinteticos["training"]["dmd"]
     zona = datos_sinteticos["root"] / "training" / campana / "zona"
@@ -272,16 +329,16 @@ def test_cargar_rechaza_dim_estado_que_no_calza(datos_sinteticos, monkeypatch):
         dmd_shap.cargar(Store(str(datos_sinteticos["root"])), zona, campana)
 
 
-def test_soporta_calendario_por_ahora():
-    assert dmd_shap.ENTRADAS_SOPORTADAS == ("calendario",)
+def test_soporta_meteo_y_calendario():
+    assert dmd_shap.ENTRADAS_SOPORTADAS == ("meteo", "calendario")
 
 
 def test_cargar_rechaza_entradas_no_soportadas(tmp_path):
     zona = tmp_path / "zona"
     zona.mkdir()
-    (zona / "params.json").write_text('{"entradas": ["meteo"]}', encoding="utf-8")
+    (zona / "params.json").write_text('{"entradas": ["nieve"]}', encoding="utf-8")
 
-    with pytest.raises(ValueError, match="meteo"):
+    with pytest.raises(ValueError, match="nieve"):
         dmd_shap.cargar(Store(str(tmp_path)), zona, "x")
 
 

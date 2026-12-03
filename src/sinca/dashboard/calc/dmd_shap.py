@@ -41,7 +41,7 @@ RETARDOS: tuple[tuple[int, int], ...] = (
 )
 
 # Entradas que este SHAP sabe repartir; las demás campañas se avisan (design 4).
-ENTRADAS_SOPORTADAS: tuple[str, ...] = ("calendario",)
+ENTRADAS_SOPORTADAS: tuple[str, ...] = ("meteo", "calendario")
 
 # Tipos de grupo, en el orden de la matriz.
 TIPO_MP = "mp"
@@ -118,6 +118,14 @@ def grupos_calendario(control: tuple[str, ...]) -> tuple[Grupo, ...]:
     )
 
 
+def grupos_meteo(meteo: tuple[str, ...]) -> tuple[Grupo, ...]:
+    """Un grupo por serie de meteo, sumando sus 24 retardos."""
+    return tuple(
+        Grupo(serie=serie, ini=0, fin=dmdc.METEO_DELAYS - 1, tipo=TIPO_METEO)
+        for serie in meteo
+    )
+
+
 def matriz_aporte(
     K: np.ndarray, U: np.ndarray, salidas: int, steps: int = dmd.STEPS
 ) -> np.ndarray:
@@ -160,6 +168,37 @@ def shap_grupos(
             partes.append(parte * desv)
     if not partes:
         return np.zeros((filas, series, 0))
+    return np.stack(partes, axis=2)
+
+
+def shap_meteo(
+    estados: np.ndarray,
+    aporte: np.ndarray,
+    desv: np.ndarray,
+    h: int,
+    series: int,
+) -> np.ndarray:
+    """Aporte de cada grupo de meteo, `(filas, salidas, n_meteo)`.
+
+    El estado aumentado va `[MP h*series ; meteo 24*n_meteo]`; cada grupo suma
+    sus 24 retardos. El aporte sale en µg/m³ (multiplicado por `desv`).
+    """
+    estados = np.asarray(estados, dtype=float)
+    aporte = np.asarray(aporte, dtype=float)
+    desv = np.asarray(desv, dtype=float)
+    filas = estados.shape[0]
+    mp = int(h) * int(series)
+    ancho = estados.shape[1] - mp
+    if ancho <= 0 or ancho % dmdc.METEO_DELAYS:
+        return np.zeros((filas, len(desv), 0))
+
+    n_meteo = ancho // dmdc.METEO_DELAYS
+    bloque = estados[:, mp:].reshape(filas, dmdc.METEO_DELAYS, n_meteo)
+    matriz = aporte[mp:].reshape(dmdc.METEO_DELAYS, n_meteo, aporte.shape[1])
+    partes: list[np.ndarray] = []
+    for m in range(n_meteo):
+        parte = np.einsum("nl,lk->nk", bloque[:, :, m], matriz[:, m, :])
+        partes.append(parte * desv)
     return np.stack(partes, axis=2)
 
 
@@ -394,6 +433,8 @@ def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
     h = int(info.h) if info.h > 0 else max(int(U.shape[0] - meteo) // series, 0)
 
     grupos_totales = list(grupos(salidas, h))
+    if ventana.meteo is not None:
+        grupos_totales += list(grupos_meteo(tuple(frame.meteo.columns)))
     if ventana.c is not None:
         grupos_totales += list(
             grupos_calendario(tuple(frame.calendario.columns))
@@ -418,7 +459,10 @@ def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
         estados = estados[mask]
 
         aporte = matriz_aporte(K, U, series)
-        partes = [shap_grupos(estados, aporte, desv, h)]
+        mp = h * series
+        partes = [shap_grupos(estados[:, :mp], aporte[:mp], desv, h)]
+        if ventana.meteo is not None:
+            partes.append(shap_meteo(estados, aporte, desv, h, series))
         if ventana.c is not None and B is not None:
             _, Q = dmdc.rollout_regressors(K, B)
             R = [U[:series] @ Qj for Qj in Q]
