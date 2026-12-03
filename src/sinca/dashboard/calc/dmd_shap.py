@@ -326,6 +326,33 @@ def _opcional(data, nombre: str) -> np.ndarray | None:
     return np.asarray(data[nombre], dtype=float) if nombre in data.files else None
 
 
+def _validar_calce(
+    media: np.ndarray,
+    desv: np.ndarray,
+    cmedia: np.ndarray | None,
+    cdesv: np.ndarray | None,
+    ventana: "zona_frame.Ventana",
+) -> None:
+    """`validated/` debe dar las mismas cifras que `operadores.npz` (design 3).
+
+    Detecta datos locales distintos de los del entrenamiento: si la media o la
+    desviación de MP (o la del control) no calzan, el SHAP no sumaría a
+    `y_pred` del job.
+    """
+    if not (
+        np.allclose(media, ventana.media, rtol=0, atol=ATOL_CALCE)
+        and np.allclose(desv, ventana.desv, rtol=0, atol=ATOL_CALCE)
+    ):
+        raise ValueError("validated/ cambió desde el entrenamiento")
+    if cmedia is None or ventana.c_media is None:
+        return
+    if not (
+        np.allclose(cmedia, ventana.c_media, rtol=0, atol=ATOL_CALCE)
+        and np.allclose(cdesv, ventana.c_desv, rtol=0, atol=ATOL_CALCE)
+    ):
+        raise ValueError("validated/ cambió desde el entrenamiento")
+
+
 def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
     """Lee `validated/` y `operadores.npz` y arma el SHAP del test."""
     zona_dir = Path(zona_dir)
@@ -346,6 +373,8 @@ def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
         media = np.asarray(data[f"{nombre}_media"], dtype=float)
         desv = np.asarray(data[f"{nombre}_desv"], dtype=float)
         B = _opcional(data, f"{nombre}_B")
+        cmedia = _opcional(data, f"{nombre}_cmedia")
+        cdesv = _opcional(data, f"{nombre}_cdesv")
 
     if int(info.dim_estado) != int(U.shape[0]):
         raise ValueError(
@@ -358,6 +387,7 @@ def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
     series = len(media)
     if frame.values.shape[1] != series:
         raise ValueError("operadores.npz no calza con las series de validated/")
+    _validar_calce(media, desv, cmedia, cdesv, ventana)
 
     salidas = frame.slugs
     meteo = 0 if ventana.meteo is None else dmdc.METEO_DELAYS * ventana.meteo.shape[1]

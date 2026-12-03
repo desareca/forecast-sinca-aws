@@ -1,6 +1,7 @@
 """Tests de `dashboard/calc/dmd_shap.py` (design 7)."""
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -247,6 +248,36 @@ def test_cargar_rechaza_entradas_no_soportadas(tmp_path):
 
     with pytest.raises(ValueError, match="meteo"):
         dmd_shap.cargar(Store(str(tmp_path)), zona, "x")
+
+
+def test_cargar_rechaza_operadores_que_no_calzan(datos_sinteticos, tmp_path):
+    campana = datos_sinteticos["training"]["dmd_cal"]
+    origen = datos_sinteticos["root"] / "training" / campana / "zona"
+    zona = tmp_path / "campana" / "zona"
+    zona.mkdir(parents=True)
+    shutil.copy(origen / "params.json", zona / "params.json")
+    with np.load(origen / "operadores.npz") as data:
+        arrays = {nombre: data[nombre].copy() for nombre in data.files}
+    arrays["test_media"] = arrays["test_media"] + 1.0
+    np.savez(zona / "operadores.npz", **arrays)
+
+    with pytest.raises(ValueError, match="validated/"):
+        dmd_shap.cargar(Store(str(datos_sinteticos["root"])), zona, campana)
+
+
+def test_cargar_rechaza_control_que_no_calza(datos_sinteticos, tmp_path):
+    campana = datos_sinteticos["training"]["dmd_cal"]
+    origen = datos_sinteticos["root"] / "training" / campana / "zona"
+    zona = tmp_path / "campana" / "zona"
+    zona.mkdir(parents=True)
+    shutil.copy(origen / "params.json", zona / "params.json")
+    with np.load(origen / "operadores.npz") as data:
+        arrays = {nombre: data[nombre].copy() for nombre in data.files}
+    arrays["test_cmedia"] = arrays["test_cmedia"] + 0.5
+    np.savez(zona / "operadores.npz", **arrays)
+
+    with pytest.raises(ValueError, match="validated/"):
+        dmd_shap.cargar(Store(str(datos_sinteticos["root"])), zona, campana)
 
 
 def _shap_minimo(tmp_path, horas: int = 3):
