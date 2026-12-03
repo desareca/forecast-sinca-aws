@@ -12,6 +12,8 @@ import streamlit as st
 
 from ... import filters, models
 from ...calc import familias as calc
+from ...calc import campaigns as calc_campaigns
+from ...data import data_dir
 from ....train import config
 
 TITLE = "Familias"
@@ -189,9 +191,25 @@ def _detalle(cadena: calc.Cadena) -> None:
     )
 
 
+def aviso_forma(info: calc_campaigns.ZonaInfo) -> str | None:
+    """Aviso mientras la forma con meteo no está dibujada (`dim_estado` ≠ 6·h)."""
+    if info.dim_estado == 6 * info.h:
+        return None
+    return (
+        "La forma con meteo (estado de más de 6·h) todavía no se dibuja: "
+        "llega en el tramo 5."
+    )
+
+
 def _forma(
-    preparado: calc.Preparado, cadena: calc.Cadena
+    preparado: calc.Preparado,
+    cadena: calc.Cadena,
+    info: calc_campaigns.ZonaInfo,
 ) -> None:
+    aviso = aviso_forma(info)
+    if aviso is not None:
+        st.info(aviso)
+        return
     ventanas = [miembro.ventana for miembro in cadena.miembros]
     _valida(CLAVE_FORMA, ventanas)
     st.session_state.setdefault(CLAVE_FORMA, ventanas[-1])
@@ -275,4 +293,10 @@ def render() -> None:
     _detalle(cadena)
 
     st.subheader("Forma")
-    _forma(preparado, cadena)
+    _forma(
+        preparado,
+        cadena,
+        calc_campaigns.zona_info(
+            data_dir() / calc_campaigns.TRAINING_DIR / seleccion.campana
+        ),
+    )

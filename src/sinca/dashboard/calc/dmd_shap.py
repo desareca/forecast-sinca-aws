@@ -23,10 +23,13 @@ import pandas as pd
 
 from ...ingest.store import Store
 from ...train import dmd, partition, zona_frame
-from .campaigns import OPERADORES_FILE
+from .campaigns import OPERADORES_FILE, zona_info
 
 # Grupos de retardo (horas), del estado más reciente al más viejo (design 7).
 RETARDOS: tuple[tuple[int, int], ...] = ((0, 5), (6, 23), (24, 47), (48, 71))
+
+# Entradas que este SHAP sabe repartir; las demás campañas se avisan (design 4).
+ENTRADAS_SOPORTADAS: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -54,6 +57,7 @@ class Shap:
     predicho: np.ndarray  # (horas, salidas), `dmd.predict` sobre las mismas filas
     grupos: tuple[Grupo, ...]
     salidas: tuple[str, ...]
+    target: np.ndarray | None = None  # (horas, salidas), target de la ventana
 
     def suma(self) -> np.ndarray:
         """Σ SHAP de los grupos + media; debe igualar `predicho`."""
@@ -217,6 +221,16 @@ def _posiciones(index: pd.DatetimeIndex, ini_ts, fin_ts) -> tuple[int, int]:
 def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
     """Lee `validated/` y `operadores.npz` y arma el SHAP del test."""
     zona_dir = Path(zona_dir)
+    info = zona_info(zona_dir.parent)
+    no_soportadas = [
+        entrada for entrada in info.entradas if entrada not in ENTRADAS_SOPORTADAS
+    ]
+    if no_soportadas:
+        raise ValueError(
+            "SHAP sin soporte para las entradas: "
+            + ", ".join(no_soportadas)
+            + " (design 4)"
+        )
     with np.load(zona_dir / OPERADORES_FILE) as data:
         ventana = partition.TEST_WINDOW
         K = np.asarray(data[f"{ventana}_K"], dtype=float)
