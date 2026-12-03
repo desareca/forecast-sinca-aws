@@ -26,6 +26,16 @@ SERIE_LABEL = {
 }
 SERIE_DE = {label: serie for serie, label in SERIE_LABEL.items()}
 
+# Etiquetas de las series de meteo del estado (`Nielol|pres`).
+ESTACION_LABEL = {"Nielol": "Ñielol"}
+VARIABLE_LABEL = {
+    "pres": "presión",
+    "temp": "temperatura",
+    "wspd": "viento",
+    "rhum": "humedad",
+    "glob": "radiación",
+}
+
 
 def _filtro(series) -> str:
     etiquetas = [SERIE_LABEL.get(serie, serie) for serie in series]
@@ -114,6 +124,10 @@ def _campana_dmd() -> str | None:
 
 
 def _label(serie: str) -> str:
+    if "|" in serie:
+        estacion, variable = serie.split("|", 1)
+        estacion = ESTACION_LABEL.get(estacion, estacion)
+        return f"{estacion} · {VARIABLE_LABEL.get(variable, variable)}"
     return SERIE_LABEL.get(serie, serie)
 
 
@@ -215,22 +229,23 @@ def _dmd() -> None:
         return
     tabla = dmd_shap.aportes(shap)
     entradas = list(dict.fromkeys(tabla["entrada"]))
+    retardos_mp = list(dict.fromkeys(dmd_shap.por_retardo(tabla)["retardo"]))
 
     st.subheader("Aporte por salida y serie de entrada")
     _heatmap(dmd_shap.por_entrada(tabla), entradas)
     st.caption(
         "Aporte absoluto medio (% dentro de cada salida, sumando los retardos), "
         "sobre las horas del test. Las series de MP van primero; después, las "
-        "columnas de calendario."
+        "de meteo y las columnas de calendario."
     )
 
     st.subheader("Aporte por grupo de retardo")
     _retardos(dmd_shap.por_retardo(tabla))
     st.caption(
         "Solo MP. Cada salida reparte su aporte entre "
-        + _lista(dict.fromkeys(tabla["retardo"]))
-        + "; el % es sobre el total de la salida (con calendario, MP suma menos "
-        "de 100)."
+        + _lista(retardos_mp)
+        + "; el % es sobre el total de la salida (con meteo o calendario, MP "
+        "suma menos de 100)."
     )
 
     st.subheader("Serie propia frente a las otras cinco")

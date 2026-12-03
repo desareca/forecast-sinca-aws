@@ -95,6 +95,35 @@ def test_dmd_con_calendario_muestra_el_reparto(datos_sinteticos, monkeypatch):
     assert any("Solo MP" in caption for caption in captions)
 
 
+def test_dmd_con_meteo_muestra_el_reparto_y_solo_mp(datos_sinteticos, monkeypatch):
+    monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
+    at = _run()
+
+    at.selectbox(key="diagnostico_dmd_campana").set_value(
+        datos_sinteticos["training"]["dmd_meteo_cal"]
+    ).run()
+
+    assert not at.exception
+    assert len(at.get("plotly_chart")) == 2
+    captions = [item.value for item in at.caption]
+    assert any("meteo" in caption and "calendario" in caption for caption in captions)
+    assert any("Solo MP" in caption for caption in captions)
+    propias = [
+        frame.value for frame in at.dataframe if "µg/m³ propia" in frame.value.columns
+    ]
+    assert len(propias) == 1
+    assert len(propias[0]) == 6
+
+
+def test_etiquetas_de_meteo_legibles():
+    from sinca.dashboard.pages.modelos import diagnostico
+
+    assert diagnostico._label("Nielol|pres") == "Ñielol · presión"
+    assert diagnostico._label("Nielol|temp") == "Ñielol · temperatura"
+    assert diagnostico._label("Las Encinas|wspd") == "Las Encinas · viento"
+    assert diagnostico._label("pm25-plc2") == "Padre Las Casas II MP2.5"
+
+
 def test_sin_validated_muestra_error(zona_campaign, monkeypatch):
     monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
 
