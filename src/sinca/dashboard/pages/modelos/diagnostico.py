@@ -181,6 +181,25 @@ def _propias(tabla: pd.DataFrame) -> None:
     st.dataframe(out.round(1), use_container_width=True, hide_index=True)
 
 
+TIPO_LABEL = {
+    dmd_shap.TIPO_MP: "MP",
+    dmd_shap.TIPO_METEO: "meteo",
+    dmd_shap.TIPO_CALENDARIO: "calendario",
+}
+
+
+def _reparto(tabla: pd.DataFrame) -> str:
+    """Caption con el reparto del aporte por tipo de entrada y la base `c` = 0."""
+    partes = dmd_shap.reparto(tabla)
+    detalle = ", ".join(
+        f"{TIPO_LABEL.get(tipo, tipo)} {partes[tipo]:.0f} %" for tipo in partes.index
+    )
+    return (
+        f"Reparto del aporte absoluto medio: {detalle}. "
+        "El calendario es relativo a `c` = 0 (media del train de la ventana)."
+    )
+
+
 def _dmd() -> None:
     campana = _campana_dmd()
     if campana is None:
@@ -201,23 +220,26 @@ def _dmd() -> None:
     _heatmap(dmd_shap.por_entrada(tabla), entradas)
     st.caption(
         "Aporte absoluto medio (% dentro de cada salida, sumando los retardos), "
-        "sobre las horas del test."
+        "sobre las horas del test. Las series de MP van primero; después, las "
+        "columnas de calendario."
     )
 
     st.subheader("Aporte por grupo de retardo")
     _retardos(dmd_shap.por_retardo(tabla))
     st.caption(
-        "Cada salida reparte su aporte entre "
+        "Solo MP. Cada salida reparte su aporte entre "
         + _lista(dict.fromkeys(tabla["retardo"]))
-        + "."
+        + "; el % es sobre el total de la salida (con calendario, MP suma menos "
+        "de 100)."
     )
 
     st.subheader("Serie propia frente a las otras cinco")
     _propias(tabla)
     st.caption(
-        f"SHAP exacto por grupo serie × retardo sobre el test "
+        f"Solo MP: SHAP exacto por grupo serie × retardo sobre el test "
         f"({len(shap.horas)} horas); LightGBM mide ganancia por variable y por serie."
     )
+    st.caption(_reparto(tabla))
 
 
 def render() -> None:
