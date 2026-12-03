@@ -23,10 +23,16 @@ RESUMEN_FILE = "resumen.json"
 
 # Artefactos del run multiserie `zona` que necesita la sección DMD.
 ZONA_DIR = "zona"
+PARAMS_FILE = "params.json"
 MODOS_FILE = "modos.parquet"
 TEMPORADA_FILE = "modos_temporada.parquet"
 CONFIGS_FILE = "configs.json"
 OPERADORES_FILE = "operadores.npz"
+
+# Ventana del modelo final; su `U` da la dimensión del estado.
+VENTANA_TEST = "test"
+# Retardos de la meteo en el estado de 011 (D38).
+METEO_RETARDOS = 24
 
 COMPLETA = "COMPLETA"
 PARCIAL = "PARCIAL"
@@ -58,6 +64,21 @@ class Inventario:
 
     campanas: tuple[Campana, ...] = ()
     avisos: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ZonaInfo:
+    """Entradas, `h` y dimensión del estado de una campaña DMD.
+
+    Lo que `zona/params.json` dejó de 011; las campañas de 009 no traen
+    `entradas` y equivalen a `entradas = ()`.
+    """
+
+    entradas: tuple[str, ...] = ()
+    h: int = 0
+    dim_estado: int = 0
+    meteo: tuple[str, ...] = ()
+    control: tuple[str, ...] = ()
 
 
 def resumen_doc(folder: str | Path) -> dict | None:
@@ -103,20 +124,65 @@ def _descartada(folder: Path) -> bool:
     return descartes.campana_descartada(doc) or bool(descartes.runs_descartados(doc))
 
 
-def _usa_meteo(folder: Path) -> bool:
-    """`True` si `zona/params.json` trae `meteo` en `entradas` (D38, design 9).
-
-    Sin `entradas`, sin archivo o ilegible la campaña se mantiene.
-    """
-    path = Path(folder) / ZONA_DIR / "params.json"
+def _params_doc(folder: Path) -> dict:
+    """Documento de `zona/params.json`; `{}` si falta o no es legible."""
+    path = Path(folder) / ZONA_DIR / PARAMS_FILE
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return False
-    if not isinstance(doc, dict):
-        return False
-    entradas = doc.get("entradas")
-    return isinstance(entradas, list) and "meteo" in entradas
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def _lista(doc: dict, campo: str) -> tuple[str, ...]:
+    """Campo de `params.json` como tupla de strings; vacío si no es lista."""
+    valor = doc.get(campo)
+    if not isinstance(valor, list):
+        return ()
+    return tuple(str(item) for item in valor)
+
+
+def _dimension_u(folder: Path) -> int:
+    """Filas de `U` de la ventana `test`; 0 si `operadores.npz` no está."""
+    import numpy as np
+
+    path = Path(folder) / ZONA_DIR / OPERADORES_FILE
+    try:
+        with np.load(path) as data:
+            return int(data[f"{VENTANA_TEST}_U"].shape[0])
+    except (OSError, KeyError, ValueError):
+        return 0
+
+
+def zona_info(folder: str | Path) -> ZonaInfo:
+    """Entradas, `h` y dimensión del estado desde `zona/params.json`.
+
+    Sin `entradas` (009) vale `()`. Sin `h` en `elegida`, se deduce de `U`: el
+    bloque de MP es `6·h` y, con meteo, `24` retardos por serie. Archivo ausente
+    o ilegible: los valores de 009. `dim_estado` ausente, `6·h`.
+    """
+    folder = Path(folder)
+    doc = _params_doc(folder)
+    entradas = _lista(doc, "entradas")
+    meteo = _lista(doc, "meteo")
+    control = _lista(doc, "control")
+    elegida = doc.get("elegida") if isinstance(doc.get("elegida"), dict) else {}
+    h = elegida.get("h") if isinstance(elegida, dict) else None
+    if h is None:
+        dimension = _dimension_u(folder)
+        if dimension:
+            retardos = METEO_RETARDOS * len(meteo) if "meteo" in entradas else 0
+            h = (dimension - retardos) // 6
+    h = int(h) if h is not None else 0
+    dim_estado = doc.get("dim_estado")
+    dim_estado = int(dim_estado) if isinstance(dim_estado, (int, float)) else 6 * h
+    return ZonaInfo(
+        entradas=entradas,
+        h=h,
+        dim_estado=dim_estado,
+        meteo=meteo,
+        control=control,
+    )
 
 
 def listar(directory: str | Path) -> Inventario:
@@ -152,12 +218,10 @@ def listar(directory: str | Path) -> Inventario:
 
 
 def listar_dmd(directory: str | Path, archivo: str = MODOS_FILE) -> Inventario:
-    """Campañas de `listar` que además traen `zona/<archivo>` y no usan meteo.
+    """Campañas de `listar` que además traen `zona/<archivo>`.
 
     Las páginas DMD piden `modos.parquet`; la pestaña DMD de Diagnóstico,
-    `operadores.npz`. Las campañas con meteo en el estado quedan fuera (design
-    9): el estado no es de 6·h y `B` no se lee todavía. `listar` (Modelos) no
-    filtra.
+    `operadores.npz`. `listar` (Modelos) no filtra.
     """
     inventario = listar(directory)
     root = Path(directory) / TRAINING_DIR
@@ -165,7 +229,6 @@ def listar_dmd(directory: str | Path, archivo: str = MODOS_FILE) -> Inventario:
         campana
         for campana in inventario.campanas
         if (root / campana.nombre / ZONA_DIR / archivo).is_file()
-        and not _usa_meteo(root / campana.nombre)
     )
     return Inventario(aptas, inventario.avisos)
 

@@ -43,14 +43,39 @@ def _zona(folder, archivo: str = campaigns.MODOS_FILE) -> None:
         path.write_bytes(b"")
 
 
-def _params_zona(folder, entradas=None) -> None:
+def _params_zona(
+    folder,
+    entradas=None,
+    *,
+    h=None,
+    dim_estado=None,
+    meteo=None,
+    control=None,
+) -> None:
     """`zona/params.json` (design 9): sin `entradas` se omite el campo."""
     zona = folder / "zona"
     zona.mkdir(exist_ok=True)
     doc = {"campana": folder.name, "modelo": "dmd_entradas"}
     if entradas is not None:
         doc["entradas"] = entradas
+    if h is not None:
+        doc["elegida"] = {"h": h, "r": 7, "control": "ridge-1e-4"}
+    if dim_estado is not None:
+        doc["dim_estado"] = dim_estado
+    if meteo is not None:
+        doc["meteo"] = meteo
+    if control is not None:
+        doc["control"] = control
     (zona / "params.json").write_text(json.dumps(doc), encoding="utf-8")
+
+
+def _operadores(folder, filas: int) -> None:
+    """`operadores.npz` con un `test_U` de `filas` filas (para deducir `h`)."""
+    import numpy as np
+
+    zona = folder / "zona"
+    zona.mkdir(exist_ok=True)
+    np.savez(zona / campaigns.OPERADORES_FILE, test_U=np.zeros((filas, 1)))
 
 
 def _resumen(*estados: str, estado: str | None = None) -> dict:
@@ -172,9 +197,19 @@ def test_fixture_training_lista_el_baseline(datos_sinteticos):
 
     inventario = campaigns.listar(data_dir())
 
-    esperadas = [*datos_sinteticos["training"]["baseline"], datos_sinteticos["training"]["dmd"]]
+    esperadas = [
+        *datos_sinteticos["training"]["baseline"],
+        datos_sinteticos["training"]["dmd"],
+        *campaigns_dmd_fixture(datos_sinteticos),
+    ]
     assert sorted(item.nombre for item in inventario.campanas) == sorted(esperadas)
     assert all(item.estado == campaigns.COMPLETA for item in inventario.campanas)
+
+
+def campaigns_dmd_fixture(datos_sinteticos) -> list[str]:
+    """Las campañas con entradas del fixture (011)."""
+    training = datos_sinteticos["training"]
+    return [training["dmd_base96"], training["dmd_cal"], training["dmd_meteo_cal"]]
 
 
 def test_listar_dmd_sin_modos_no_aparece(tmp_path):
@@ -214,7 +249,7 @@ def test_listar_dmd_con_operadores(tmp_path):
     ] == ["con-operadores"]
 
 
-def test_listar_dmd_omite_la_campana_con_meteo(tmp_path):
+def test_listar_dmd_incluye_las_campanas_con_meteo(tmp_path):
     meteo = _campana(tmp_path, "dmd-meteo", _resumen("SUCCEEDED"))
     _params_zona(meteo, ["meteo", "calendario"])
     cal = _campana(tmp_path, "dmd-cal", _resumen("SUCCEEDED"))
@@ -230,7 +265,7 @@ def test_listar_dmd_omite_la_campana_con_meteo(tmp_path):
         nombres = [
             item.nombre for item in campaigns.listar_dmd(tmp_path, archivo).campanas
         ]
-        assert nombres == ["dmd-base", "dmd-cal", "dmd-sin-entradas"]
+        assert nombres == ["dmd-base", "dmd-cal", "dmd-meteo", "dmd-sin-entradas"]
 
     assert [item.nombre for item in campaigns.listar(tmp_path).campanas] == [
         "dmd-base",
@@ -238,6 +273,76 @@ def test_listar_dmd_omite_la_campana_con_meteo(tmp_path):
         "dmd-meteo",
         "dmd-sin-entradas",
     ]
+
+
+def test_zona_info_con_entradas(tmp_path):
+    folder = _campana(tmp_path, "dmd-meteo-cal", _resumen("SUCCEEDED"))
+    _params_zona(
+        folder,
+        ["meteo", "calendario"],
+        h=96,
+        dim_estado=696,
+        meteo=["Nielol|pres"],
+        control=["fourier_daily_sin", "is_holiday"],
+    )
+
+    info = campaigns.zona_info(folder)
+
+    assert info.entradas == ("meteo", "calendario")
+    assert info.h == 96
+    assert info.dim_estado == 696
+    assert info.meteo == ("Nielol|pres",)
+    assert info.control == ("fourier_daily_sin", "is_holiday")
+
+
+def test_zona_info_solo_con_calendario(tmp_path):
+    folder = _campana(tmp_path, "dmd-cal", _resumen("SUCCEEDED"))
+    _params_zona(folder, ["calendario"], h=6, control=["is_holiday"])
+
+    info = campaigns.zona_info(folder)
+
+    assert info.entradas == ("calendario",)
+    assert info.meteo == ()
+    assert info.dim_estado == 36
+
+
+def test_zona_info_sin_entradas_es_la_de_009(tmp_path):
+    folder = _campana(tmp_path, "dmd-009", _resumen("SUCCEEDED"))
+    _params_zona(folder, h=72)
+
+    info = campaigns.zona_info(folder)
+
+    assert info.entradas == ()
+    assert info.h == 72
+    assert info.dim_estado == 432
+
+
+def test_zona_info_ilegible_deduce_h_de_operadores(tmp_path):
+    folder = _campana(tmp_path, "rota", _resumen("SUCCEEDED"))
+    _zona(folder)
+    (folder / "zona" / "params.json").write_text("{ no es json", encoding="utf-8")
+    _operadores(folder, 6 * 72)
+
+    info = campaigns.zona_info(folder)
+
+    assert info.entradas == ()
+    assert info.h == 72
+    assert info.dim_estado == 432
+
+
+def test_zona_info_deduce_h_con_meteo(tmp_path):
+    folder = _campana(tmp_path, "sin-h", _resumen("SUCCEEDED"))
+    _params_zona(
+        folder,
+        ["meteo"],
+        meteo=["a|pres", "b|temp", "c|wspd"],
+    )
+    _operadores(folder, 6 * 48 + 24 * 3)
+
+    info = campaigns.zona_info(folder)
+
+    assert info.h == 48
+    assert info.dim_estado == 6 * 48
 
 
 def test_listar_dmd_con_params_ilegibles_mantiene_la_campana(tmp_path):
@@ -253,4 +358,7 @@ def test_fixture_dmd_es_la_campana_dmd(datos_sinteticos):
 
     inventario = campaigns.listar_dmd(data_dir())
 
-    assert [item.nombre for item in inventario.campanas] == [datos_sinteticos["training"]["dmd"]]
+    assert [item.nombre for item in inventario.campanas] == [
+        datos_sinteticos["training"]["dmd"],
+        *campaigns_dmd_fixture(datos_sinteticos),
+    ]
