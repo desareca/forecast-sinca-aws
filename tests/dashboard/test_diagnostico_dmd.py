@@ -32,8 +32,12 @@ def test_pestanas_lightgbm_y_dmd(datos_sinteticos, monkeypatch):
     assert not at.exception
     assert [tab.label for tab in at.tabs] == ["LightGBM", "DMD"]
     assert at.selectbox(key="diagnostico_serie").value is not None
+    training = datos_sinteticos["training"]
     assert at.selectbox(key="diagnostico_dmd_campana").options == [
-        datos_sinteticos["training"]["dmd"]
+        training["dmd"],
+        training["dmd_base96"],
+        training["dmd_cal"],
+        training["dmd_meteo_cal"],
     ]
 
 

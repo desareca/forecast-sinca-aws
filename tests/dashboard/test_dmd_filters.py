@@ -11,10 +11,21 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from sinca.dashboard.calc import campaigns
-from sinca.dashboard.pages.dmd import espectro
+from sinca.dashboard.pages.dmd import espectro, familias
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
 AVISO = "Sin campañas DMD"
+
+
+def _dmd_fixture(datos_sinteticos) -> list[str]:
+    """Campañas DMD del fixture en el orden del selector."""
+    training = datos_sinteticos["training"]
+    return [
+        training["dmd"],
+        training["dmd_base96"],
+        training["dmd_cal"],
+        training["dmd_meteo_cal"],
+    ]
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +75,7 @@ def test_selector_solo_ofrece_campanas_dmd(monkeypatch, datos_sinteticos):
 
     assert not at.exception
     selector = at.selectbox(key="dmd_campana")
-    assert selector.options == [datos_sinteticos["training"]["dmd"]]
+    assert selector.options == _dmd_fixture(datos_sinteticos)
 
 
 def test_banda_y_modo_en_la_barra(monkeypatch):
@@ -196,6 +207,33 @@ def test_resumen_compara_campanas(datos_sinteticos, monkeypatch):
     at = _run()
 
     assert not at.exception
+    selector = at.multiselect(key="dmd_resumen_campanas")
+    assert selector.value == _dmd_fixture(datos_sinteticos)
     tabla = at.dataframe[0].value
-    assert list(tabla.columns) == [datos_sinteticos["training"]["dmd"]]
+    assert list(tabla.columns) == _dmd_fixture(datos_sinteticos)
     assert "|λ| modo 1 diario (test)" in tabla.index
+    assert "Entradas" in tabla.index
+    assert tabla.loc["Entradas", datos_sinteticos["training"]["dmd_meteo_cal"]] == (
+        "meteo + calendario"
+    )
+
+
+def test_resumen_sin_campanas_elegidas_avisa(datos_sinteticos, monkeypatch):
+    monkeypatch.setenv("DASH_PAGE", "dmd_resumen")
+
+    at = _run()
+    at.multiselect(key="dmd_resumen_campanas").set_value([]).run()
+
+    assert not at.exception
+    assert any("al menos una campaña" in item.value for item in at.info)
+    assert not at.dataframe
+
+
+def test_familias_aviso_de_forma_con_meteo():
+    info = campaigns.ZonaInfo(entradas=("meteo",), h=6, dim_estado=156)
+
+    tema = familias.aviso_forma(info)
+
+    assert tema is not None
+    assert "6·h" in tema
+    assert familias.aviso_forma(campaigns.ZonaInfo(h=72, dim_estado=432)) is None

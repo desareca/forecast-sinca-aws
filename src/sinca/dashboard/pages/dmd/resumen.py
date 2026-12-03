@@ -13,6 +13,7 @@ from ...data import data_dir
 
 TITLE = "Resumen"
 RANGO = "completo"
+CLAVE_CAMPANAS = "dmd_resumen_campanas"
 
 
 def _cifras(nombre: str) -> dmd_summary.Cifras:
@@ -21,6 +22,9 @@ def _cifras(nombre: str) -> dmd_summary.Cifras:
         temporada=models.load_temporada(nombre),
         configs=models.load_configs(nombre),
         condicion=models.load_condicion(nombre),
+        info=calc_campaigns.zona_info(
+            data_dir() / calc_campaigns.TRAINING_DIR / nombre
+        ),
     )
 
 
@@ -41,5 +45,15 @@ def render() -> None:
         )
         return
 
-    tabla = dmd_summary.resumen({nombre: _cifras(nombre) for nombre in aptas})
+    elegidas = st.multiselect(
+        "Campañas a comparar",
+        aptas,
+        default=aptas,
+        key=CLAVE_CAMPANAS,
+    )
+    if not elegidas:
+        st.info("Elige al menos una campaña para comparar.")
+        return
+
+    tabla = dmd_summary.resumen({nombre: _cifras(nombre) for nombre in elegidas})
     st.dataframe(tabla, use_container_width=True)
