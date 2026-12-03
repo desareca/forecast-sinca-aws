@@ -31,12 +31,12 @@ Las 8 campañas: `dmd-sin-pesos-20261129-0125`, `dmd-con-pesos-20261129-0127`, `
 
 ## Tramo 4 — Meteo en SHAP
 
-- [ ] 4.1 `dmd_shap`: con meteo, estados de `dmdc.states_in` con la meteo reimputada de `ventana_data` (`lo = max(h−1, 23)`, máscara de `predict_range`); 5 grupos de meteo, uno por serie, sumando los 24 retardos; orden MP, meteo, calendario. `ENTRADAS_SOPORTADAS = ("meteo", "calendario")`; se retira la guardia provisoria de SHAP.
-- [ ] 4.2 Test de suma con el fixture meteo + calendario y, si existen, con `dmd-meteo-sin-pesos-20261202-0015`, `dmd-meteo-con-pesos-20261202-0017` y `dmd-meteo-cal-sin-pesos-20261202-0002` (se salta si no): Σ SHAP + media = `predicho` (atol 1e-6) **y** = `predictions.parquet` del job (`comparar_con_job`; es lo que valida la meteo reimputada). Si una real pasa de 1e-4, detenerse (caso 2) y anotar la diferencia máxima, la serie y la hora. Anotar el tiempo frío de cada una y la memoria aproximada.
-- [ ] 4.3 Diagnóstico → DMD: heatmap con las 15 columnas (6 MP, 5 meteo, 4 calendario) y etiquetas legibles (`Nielol|pres` → `Ñielol · presión`, etc.); caption con el reparto MP / meteo / calendario. Smoke con el fixture.
-- [ ] 4.4 Test de que el % suma 100 por salida sumando todos los grupos y de que las tablas por retardo y propia vs otras solo usan MP. `make test` en verde.
+- [x] 4.1 `dmd_shap`: con meteo, estados de `dmdc.states_in` con la meteo reimputada de `ventana_data` (`lo = max(h−1, 23)`, máscara de `predict_range`); 5 grupos de meteo, uno por serie, sumando los 24 retardos; orden MP, meteo, calendario. `ENTRADAS_SOPORTADAS = ("meteo", "calendario")`; se retira la guardia provisoria de SHAP.
+- [x] 4.2 Test de suma con el fixture meteo + calendario y, si existen, con `dmd-meteo-sin-pesos-20261202-0015`, `dmd-meteo-con-pesos-20261202-0017` y `dmd-meteo-cal-sin-pesos-20261202-0002` (se salta si no): Σ SHAP + media = `predicho` (atol 1e-6) **y** = `predictions.parquet` del job (`comparar_con_job`; es lo que valida la meteo reimputada). Si una real pasa de 1e-4, detenerse (caso 2) y anotar la diferencia máxima, la serie y la hora. Anotar el tiempo frío de cada una y la memoria aproximada.
+- [x] 4.3 Diagnóstico → DMD: heatmap con las 15 columnas (6 MP, 5 meteo, 4 calendario) y etiquetas legibles (`Nielol|pres` → `Ñielol · presión`, etc.); caption con el reparto MP / meteo / calendario. Smoke con el fixture.
+- [x] 4.4 Test de que el % suma 100 por salida sumando todos los grupos y de que las tablas por retardo y propia vs otras solo usan MP. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 4 hecho: `dmd_shap` reparte MP + meteo (5 grupos, 24 retardos) + calendario en ese orden, con la meteo reimputada por `ventana_data`; las 3 reales con meteo dan Σ SHAP + media = job (atol 1e-4 holgado, nunca se acercó) y `pytest -q`: 693 en verde. Frío ≈ 31 s por campaña con meteo (sin caché), ≈ 0,01 s con caché; arrays del SHAP ≈ 10–12 MB (estados y operadores aparte). Diagnóstico → DMD con etiquetas (`Ñielol · presión`), 15 columnas y el reparto por tipo. Sigue el Tramo 5 (Forma y páginas de modos con meteo).
 
 ## Tramo 5 — Páginas de modos con meteo
 
@@ -66,4 +66,5 @@ Cada ítem: `- [ ] I<n> [<página o módulo>] <qué>`. El implementador toma 1 a
 
 - Tramo 2: `cargar` ahora también expone `target` (las horas del test con target finito), que `comparar_con_job` ya pedía; sin eso los tests de suma contra el job no podían correr.
 - Tramo 3: el fixture de 009 tenía media/desv inventadas en `operadores.npz`; con la guardia de calce eso lo rechazaba y `predict_range` usaba la media de los datos, así que la suma no igualaba a `predicho`. Se dejó `K` diagonal inventada como decía el fixture, pero la media y la desviación del `test` ahora salen de `window_stats` sobre los datos sintéticos (sin `validated/`, quedan las inventadas).
+- Tramo 4: el caption de barras por retardo ahora lista solo los grupos de MP (`por_retardo`); antes incluía los nombres de calendario (y habría sumado el `0-23 h` de meteo).
 
