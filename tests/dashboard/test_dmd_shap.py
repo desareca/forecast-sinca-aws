@@ -21,6 +21,31 @@ HAY_REALES = all(
     for nombre in REALES
 )
 
+# Cifras del SHAP de 009 (suma de los aportes sobre horas y grupos, por salida)
+# calculadas antes del Tramo 2; no deben cambiar (design 2).
+REFERENCIA_009 = {
+    "dmd-sin-pesos-20261129-0125": np.array(
+        [
+            1368.71655699,
+            124.37528873,
+            -296.03674247,
+            -3671.99731593,
+            1898.79794071,
+            -3593.53408521,
+        ]
+    ),
+    "dmd-con-pesos-20261129-0127": np.array(
+        [
+            -6606.65506444,
+            -7385.99988981,
+            -6145.17802737,
+            -6081.44087331,
+            -7194.27608543,
+            -7212.49158883,
+        ]
+    ),
+}
+
 
 @pytest.fixture(autouse=True)
 def cache_limpia():
@@ -138,7 +163,12 @@ def test_suma_con_datos_reales(monkeypatch, campana):
     assert len(shap.horas) > 0
     assert shap.shap.shape[1] == 6
     assert len(shap.grupos) == 24
+    assert len(shap.horas) == 6966
+    np.testing.assert_allclose(
+        shap.shap.sum(axis=(0, 2)), REFERENCIA_009[campana], rtol=0, atol=1e-6
+    )
     np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
+    comparar_con_job(shap, RAIZ / "data" / "training" / campana, atol=1e-4)
 
 
 BASE = "dmd-base-sin-pesos-20261202-0014"
