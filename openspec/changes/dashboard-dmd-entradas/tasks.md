@@ -40,13 +40,13 @@ Las 8 campañas: `dmd-sin-pesos-20261129-0125`, `dmd-con-pesos-20261129-0127`, `
 
 ## Tramo 5 — Páginas de modos con meteo
 
-- [ ] 5.1 `calc/familias.py` (design 7): `forma(ventana, j, h, n_meteo)` separa el bloque MP (`h × 6`) y el de meteo (`24 × n`); `Preparado`/`cargar` reciben `h` y `n_meteo` de `zona_info`. Sin meteo, igual que antes. Retirar la guardia provisoria de Forma. Tests: `h` = 96 con 5 meteo da 6 curvas de 96 y 5 de 24; 009 `h` = 72 da 6 de 72; la fase no cambia la forma.
-- [ ] 5.2 Página Familias: Forma con las curvas de MP y, si hay meteo, las 5 de meteo (colores distintos, misma escala relativa); pesos por serie sin cambios. Smoke con el fixture.
-- [ ] 5.3 Revisar Espectro, Estabilidad y Energía con el fixture y con campañas con meteo y `h` ≠ 72 (no deberían depender de D); corregir lo que falle. Anotar en el traspaso si Familias con meteo da otro resultado que 009 (`HALLAZGO:` si aplica, solo cifras).
-- [ ] 5.4 Smoke de todas las páginas DMD (Resumen, Espectro, Estabilidad, Familias, Energía) y de Diagnóstico → DMD con las 8 campañas reales (se salta si no están en `data/training/`). Test parametrizado de Σ SHAP + media = `y_pred` del test en las 8, contra `predicho` (atol 1e-6) y contra `predictions.parquet` del job (atol 1e-4); se salta si no están.
+- [x] 5.1 `calc/familias.py` (design 7): `forma(ventana, j, h, n_meteo)` separa el bloque MP (`h × 6`) y el de meteo (`24 × n`); `Preparado`/`cargar` reciben `h` y `n_meteo` de `zona_info`. Sin meteo, igual que antes. Retirar la guardia provisoria de Forma. Tests: `h` = 96 con 5 meteo da 6 curvas de 96 y 5 de 24; 009 `h` = 72 da 6 de 72; la fase no cambia la forma.
+- [x] 5.2 Página Familias: Forma con las curvas de MP y, si hay meteo, las 5 de meteo (colores distintos, misma escala relativa); pesos por serie sin cambios. Smoke con el fixture.
+- [x] 5.3 Revisar Espectro, Estabilidad y Energía con el fixture y con campañas con meteo y `h` ≠ 72 (no deberían depender de D); corregir lo que falle. Anotar en el traspaso si Familias con meteo da otro resultado que 009 (`HALLAZGO:` si aplica, solo cifras).
+- [x] 5.4 Smoke de todas las páginas DMD (Resumen, Espectro, Estabilidad, Familias, Energía) y de Diagnóstico → DMD con las 8 campañas reales (se salta si no están en `data/training/`). Test parametrizado de Σ SHAP + media = `y_pred` del test en las 8, contra `predicho` (atol 1e-6) y contra `predictions.parquet` del job (atol 1e-4); se salta si no están.
 - [ ] 5.5 [OPERADOR] Revisión visual: `docker compose up dashboard` y recorrer DMD y Diagnóstico → DMD con una campaña con meteo + calendario. Confirmar que se ve bien o listar ajustes como ítems de `## Iteraciones`.
 
-> Traspaso:
+> Traspaso: Tramo 5 hecho hasta 5.5: `forma` separa MP (`h × 6`) y meteo (`24 × 5`) con escala común y meteo punteada, sin el aviso de `6·h`; Espectro, Estabilidad y Energía cargan las 8 sin cambios; smoke de las 5 páginas y Diagnóstico → DMD con las 8 y Σ SHAP + media = job en las 8 (8/8, atol 1e-4). `pytest -q`: 717 en verde en ≈20 min con datos reales. HALLAZGO: con Φ completa la similitud media es 0,93 vs 0,78 solo MP (`dmd-meteo-cal-sin-pesos-20261202-0002`, h=48) y 0,87 vs 0,83 (`dmd-meteo-con-pesos-20261202-0017`, h=96); familias con umbral 0,9: 1287 vs 2745 y 1641 vs 2088. Sigue 5.5 [OPERADOR] (revisión visual).
 
 ## Iteraciones
 
@@ -67,4 +67,6 @@ Cada ítem: `- [ ] I<n> [<página o módulo>] <qué>`. El implementador toma 1 a
 - Tramo 2: `cargar` ahora también expone `target` (las horas del test con target finito), que `comparar_con_job` ya pedía; sin eso los tests de suma contra el job no podían correr.
 - Tramo 3: el fixture de 009 tenía media/desv inventadas en `operadores.npz`; con la guardia de calce eso lo rechazaba y `predict_range` usaba la media de los datos, así que la suma no igualaba a `predicho`. Se dejó `K` diagonal inventada como decía el fixture, pero la media y la desviación del `test` ahora salen de `window_stats` sobre los datos sintéticos (sin `validated/`, quedan las inventadas).
 - Tramo 4: el caption de barras por retardo ahora lista solo los grupos de MP (`por_retardo`); antes incluía los nombres de calendario (y habría sumado el `0-23 h` de meteo).
+- Tramo 5: `calc.forma` recibe `h` y `n_meteo` (antes deducía filas de `len(series)`) y nombra la meteo `meteo1…meteoN`; la página la etiqueta con `info.meteo` y `filters.meteo_label` (movido desde Diagnóstico). `dim_estado` que no calza con `h`, series y meteo da `ValueError`.
+- Tramo 5: HALLAZGO: con Φ completa (meteo incluida) la similitud media y las familias cambian frente a usar solo el bloque MP. `dmd-meteo-cal-sin-pesos-20261202-0002` (h=48): similitud media 0,93 vs 0,78 y familias 1287 vs 2745 (umbral 0,9); `dmd-meteo-con-pesos-20261202-0017` (h=96): 0,87 vs 0,83 y 1641 vs 2088.
 
