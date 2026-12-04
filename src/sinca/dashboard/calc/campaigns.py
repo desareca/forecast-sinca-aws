@@ -12,6 +12,7 @@ mientras el resultado sea un string (el origen no se corrige en este change).
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,6 +39,12 @@ COMPLETA = "COMPLETA"
 PARCIAL = "PARCIAL"
 FALLIDA = "FALLIDA"
 ESTADOS: tuple[str, ...] = (COMPLETA, PARCIAL, FALLIDA)
+
+# Grupos de campañas: la fecha de creación que va en el nombre (`-AAAAMMDD-HHMM`),
+# que hoy coincide con el change que las lanzó. `TODOS` es la opción sin filtro.
+TODOS = "Todos"
+SIN_FECHA = "sin fecha"
+_FECHA = re.compile(r"-(\d{8})-\d{4}$")
 
 # Campañas del baseline (D8), preseleccionadas si existen.
 BASELINE: tuple[str, ...] = (
@@ -237,3 +244,32 @@ def baseline_existentes(nombres) -> list[str]:
     """Las campañas del baseline presentes en `nombres`, en su orden."""
     disponibles = set(nombres)
     return [nombre for nombre in BASELINE if nombre in disponibles]
+
+
+def grupo(nombre: str) -> str:
+    """Grupo de una campaña: la fecha del nombre (`2026-12-02`).
+
+    Sin sufijo `-AAAAMMDD-HHMM` queda en `sin fecha`.
+    """
+    match = _FECHA.search(str(nombre))
+    if match is None:
+        return SIN_FECHA
+    fecha = match.group(1)
+    return f"{fecha[:4]}-{fecha[4:6]}-{fecha[6:]}"
+
+
+def grupos(nombres) -> list[str]:
+    """Grupos presentes, para el selector: `Todos`, las fechas y `sin fecha`."""
+    presentes = {grupo(nombre) for nombre in nombres}
+    return [
+        TODOS,
+        *sorted(presentes - {SIN_FECHA}),
+        *([SIN_FECHA] if SIN_FECHA in presentes else []),
+    ]
+
+
+def en_grupo(nombres, seleccion: str) -> list[str]:
+    """Campañas del grupo elegido, en su orden; `Todos` no filtra."""
+    if seleccion == TODOS:
+        return list(nombres)
+    return [nombre for nombre in nombres if grupo(nombre) == seleccion]

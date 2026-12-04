@@ -123,7 +123,7 @@ def correlation_select(key: str = "correlacion") -> str:
 
 
 def models_sidebar() -> Seleccion | None:
-    """Selector global de Modelos: campañas y horas comunes o todas.
+    """Selector global de Modelos: grupo, campañas y horas comunes o todas.
 
     Sin campañas importadas devuelve `None`; sin ninguna seleccionada,
     devuelve la `Seleccion` vacía para que la página se detenga.
@@ -138,10 +138,23 @@ def models_sidebar() -> Seleccion | None:
                 "Corre `scripts/import_run.py <campaña>`."
             )
             return None
+        grupo = st.selectbox(
+            "Grupo",
+            calc_campaigns.grupos(nombres),
+            key="modelos_grupo",
+            help="Fecha de creación de la campaña; hoy coincide con el change.",
+        )
+        visibles = calc_campaigns.en_grupo(nombres, grupo)
+        if st.session_state.get("modelos_grupo_previo") != grupo:
+            st.session_state["modelos_campanas"] = (
+                calc_campaigns.baseline_existentes(visibles)
+                if grupo == calc_campaigns.TODOS
+                else visibles
+            )
+            st.session_state["modelos_grupo_previo"] = grupo
         campanas = st.multiselect(
             "Campañas",
-            nombres,
-            default=calc_campaigns.baseline_existentes(nombres),
+            visibles,
             key="modelos_campanas",
         )
         etiqueta = st.radio(
@@ -200,7 +213,15 @@ def dmd_sidebar(
             )
             return None
         _opcionvalida("dmd_campana", aptas)
-        campana = st.selectbox("Campaña", aptas, key="dmd_campana")
+        grupo = st.selectbox(
+            "Grupo",
+            calc_campaigns.grupos(aptas),
+            key="dmd_grupo",
+            help="Fecha de creación de la campaña; hoy coincide con el change.",
+        )
+        visibles = calc_campaigns.en_grupo(aptas, grupo)
+        _opcionvalida("dmd_campana", visibles)
+        campana = st.selectbox("Campaña", visibles, key="dmd_campana")
         frame = models.load_modos(campana)
         if not con_modo:
             return DmdSeleccion(campana, BANDAS_DMD[0], 1)

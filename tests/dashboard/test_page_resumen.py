@@ -51,6 +51,21 @@ def test_resumen_con_el_fixture(pagina, datos_sinteticos):
     ]
 
 
+def test_resumen_filtra_por_grupo(pagina, datos_sinteticos):
+    at = _run()
+
+    grupo = at.selectbox(key="modelos_grupo")
+    assert grupo.options[0] == campaigns.TODOS
+    assert set(grupo.options) >= {"2026-11-27", "2026-11-28", "2026-01-01"}
+
+    grupo.set_value("2026-11-27").run()
+
+    assert not at.exception
+    assert at.multiselect(key="modelos_campanas").value == [
+        datos_sinteticos["training"]["baseline"][0]
+    ]
+
+
 @pytest.mark.skipif(not REAL.is_dir(), reason="sin data/training/ real")
 def test_resumen_con_datos_reales(pagina, monkeypatch):
     monkeypatch.setenv("SINCA_DATA_DIR", "data")

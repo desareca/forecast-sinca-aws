@@ -79,6 +79,20 @@ def test_selector_solo_ofrece_campanas_dmd(monkeypatch, datos_sinteticos):
     assert selector.options == _dmd_fixture(datos_sinteticos)
 
 
+def test_selector_filtra_por_grupo(monkeypatch, datos_sinteticos):
+    monkeypatch.setenv("DASH_PAGE", "dmd_resumen")
+
+    at = _run()
+
+    grupo = at.selectbox(key="dmd_grupo")
+    assert grupo.options == [campaigns.TODOS, "2026-01-01"]
+
+    grupo.set_value("2026-01-01").run()
+
+    assert not at.exception
+    assert at.selectbox(key="dmd_campana").options == _dmd_fixture(datos_sinteticos)
+
+
 def test_banda_y_modo_en_la_barra(monkeypatch):
     monkeypatch.setenv("DASH_PAGE", "dmd_resumen")
 

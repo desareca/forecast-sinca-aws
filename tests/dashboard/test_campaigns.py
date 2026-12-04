@@ -188,6 +188,31 @@ def test_baseline_existentes_sin_las_tres(tmp_path):
     assert campaigns.baseline_existentes(nombres) == [campaigns.BASELINE[1]]
 
 
+def test_grupo_es_la_fecha_del_nombre():
+    assert campaigns.grupo("dmd-meteo-cal-sin-pesos-20261202-0002") == "2026-12-02"
+    assert campaigns.grupo("persistencia-20261127-2352") == "2026-11-27"
+    assert campaigns.grupo("smoke") == campaigns.SIN_FECHA
+
+
+def test_grupos_todos_primero_y_fechas_ordenadas():
+    nombres = ["b-20261202-0002", "a-20261129-0125", "smoke", "c-20261202-0001"]
+
+    assert campaigns.grupos(nombres) == [
+        campaigns.TODOS,
+        "2026-11-29",
+        "2026-12-02",
+        campaigns.SIN_FECHA,
+    ]
+
+
+def test_en_grupo_filtra_y_todos_no_filtra():
+    nombres = ["a-20261129-0125", "b-20261202-0002", "smoke"]
+
+    assert campaigns.en_grupo(nombres, campaigns.TODOS) == nombres
+    assert campaigns.en_grupo(nombres, "2026-12-02") == ["b-20261202-0002"]
+    assert campaigns.en_grupo(nombres, campaigns.SIN_FECHA) == ["smoke"]
+
+
 def test_estado_derivado_sin_corridas_es_fallida():
     assert campaigns.estado({"corridas": []}) == campaigns.FALLIDA
 
