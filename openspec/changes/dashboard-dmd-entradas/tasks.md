@@ -53,9 +53,9 @@ Las 8 campañas: `dmd-sin-pesos-20261129-0125`, `dmd-con-pesos-20261129-0127`, `
 Cada ítem: `- [ ] I<n> [<página o módulo>] <qué>`. El implementador toma 1 a 3 por sesión, en orden, un commit por ítem y `make test` en verde; marca `[x]` con el hash. Se detiene si un ítem pide una página nueva, una fuente de datos o una dependencia nueva.
 
 - [ ] I1 [Energía] Empuje del calendario (design 8): solo campañas con calendario, razón `‖B̃c_t‖ / ‖Ãx̃_t‖` en el estado reducido, con mediana y p5–p95 por ventana (36 valid + `test`) sobre las horas usables del tramo `valid` (el `test` para la 37ª). Con meteo usa la reimputación por ventana, con caché. Anotar el tiempo frío; si pasa de 2 min, detenerse (caso 2). Sin calendario, aviso.
-- [ ] I2 [Modelos / DMD] Selector `Grupo` en las barras laterales: fecha de creación del nombre (`-AAAAMMDD-`), ordenada, con `Todos` primero (decisión del operador: por fecha, que hoy coincide con el change).
-- [ ] I3 [Modelos → Resumen] Transponer las tablas: campañas en las filas y métricas (tramo × serie; y en ICAP, campaña × tramo) en las columnas.
-- [ ] I4 [DMD → Resumen] Transponer la tabla: campañas en las filas y cifras en las columnas.
+- [x] I2 [Modelos / DMD] Selector `Grupo` en las barras laterales: fecha de creación del nombre (`-AAAAMMDD-`), ordenada, con `Todos` primero (decisión del operador: por fecha, que hoy coincide con el change). `84f0d1c`.
+- [x] I3 [Modelos → Resumen] Transponer las tablas: campañas en las filas y métricas (tramo × serie; y en ICAP, campaña × tramo) en las columnas. `0203f4a`.
+- [x] I4 [DMD → Resumen] Transponer la tabla: campañas en las filas y cifras en las columnas. `a577e1e`.
 
 ## Tramo 6 — Cierre
 
