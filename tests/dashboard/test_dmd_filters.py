@@ -225,10 +225,10 @@ def test_resumen_compara_campanas(datos_sinteticos, monkeypatch):
     selector = at.multiselect(key="dmd_resumen_campanas")
     assert selector.value == _dmd_fixture(datos_sinteticos)
     tabla = at.dataframe[0].value
-    assert list(tabla.columns) == _dmd_fixture(datos_sinteticos)
-    assert "|λ| modo 1 diario (test)" in tabla.index
-    assert "Entradas" in tabla.index
-    assert tabla.loc["Entradas", datos_sinteticos["training"]["dmd_meteo_cal"]] == (
+    assert list(tabla.index) == _dmd_fixture(datos_sinteticos)
+    assert "|λ| modo 1 diario (test)" in tabla.columns
+    assert "Entradas" in tabla.columns
+    assert tabla.loc[datos_sinteticos["training"]["dmd_meteo_cal"], "Entradas"] == (
         "meteo + calendario"
     )
 

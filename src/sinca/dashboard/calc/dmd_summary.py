@@ -1,4 +1,4 @@
-"""Resumen de DMD: una columna por campaña con las cifras del test (design 6).
+"""Resumen de DMD: una fila por campaña con las cifras del test (design 6).
 
 Puro y sin streamlit. Las cifras son las del modelo final (ventana `test`), sin
 medianas ni promedios: configuración elegida, modo 1 diario (`|lambda|`, vida
@@ -118,6 +118,8 @@ def valores(cifras: Cifras) -> dict[str, str]:
 
 
 def resumen(campanas: dict[str, Cifras]) -> pd.DataFrame:
-    """Tabla con las filas de `FILAS` y una columna por campaña."""
-    columnas = {nombre: valores(cifras) for nombre, cifras in campanas.items()}
-    return pd.DataFrame(columnas, index=list(FILAS))
+    """Tabla con una fila por campaña y las cifras de `FILAS` en las columnas."""
+    filas = {nombre: valores(cifras) for nombre, cifras in campanas.items()}
+    tabla = pd.DataFrame.from_dict(filas, orient="index", columns=list(FILAS))
+    tabla.index.name = "Campaña"
+    return tabla

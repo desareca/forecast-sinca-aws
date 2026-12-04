@@ -1,4 +1,4 @@
-"""Página Resumen de DMD: una columna por campaña con las cifras del test.
+"""Página Resumen de DMD: una fila por campaña con las cifras del test.
 
 Solo grafica: los cálculos están en `dashboard/calc/dmd_summary.py`.
 """
@@ -31,9 +31,9 @@ def _cifras(nombre: str) -> dmd_summary.Cifras:
 def render() -> None:
     st.title(TITLE)
     st.caption(
-        "¿Cómo se comporta cada campaña DMD? Esta página compara: una columna "
-        "por campaña con las cifras del test (el modelo final) y el rango de "
-        "`|λ|` del modo 1 diario en las 36 ventanas valid."
+        "¿Cómo se comporta cada campaña DMD? Una fila por campaña con las cifras "
+        "del test (el modelo final) y el rango de `|λ|` del modo 1 diario en las "
+        "36 ventanas valid."
     )
 
     filters.dmd_sidebar()

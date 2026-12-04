@@ -113,7 +113,7 @@ def test_resumen_dmd_con_las_ocho(monkeypatch):
 
     assert not at.exception, f"Resumen falló: {at.exception}"
     tabla = at.dataframe[0].value
-    assert set(OCHO) <= set(tabla.columns)
+    assert set(OCHO) <= set(tabla.index)
 
 
 @pytest.mark.skipif(not HAY_OCHO, reason="sin las 8 campañas DMD en data/training")
