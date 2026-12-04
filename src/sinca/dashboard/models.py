@@ -17,7 +17,7 @@ import streamlit as st
 
 from ..ingest.store import Store
 from ..train import compare, config, descartes, partition
-from .calc import dmd_shap, familias, modes
+from .calc import dmd_shap, empuje, familias, modes
 from .calc.campaigns import (
     CONFIGS_FILE,
     METRICAS_FILE,
@@ -275,6 +275,16 @@ def _shap(campana: str, key: str) -> dmd_shap.Shap:
 def load_shap(campana: str) -> dmd_shap.Shap:
     """SHAP del test de una campaña, desde `validated/` y `operadores.npz`."""
     return _shap(campana, shap_key(campana))
+
+
+@st.cache_data(show_spinner="Calculando el empuje del calendario…")
+def _empuje(campana: str, key: str) -> pd.DataFrame:
+    return empuje.calcular(Store(str(data_dir())), _zona(campana))
+
+
+def load_empuje(campana: str) -> pd.DataFrame:
+    """Empuje del calendario por ventana, desde `validated/` y `operadores.npz`."""
+    return _empuje(campana, operadores_key(campana))
 
 
 @st.cache_data(show_spinner=False)

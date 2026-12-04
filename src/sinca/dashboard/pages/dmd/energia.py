@@ -9,7 +9,9 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from ... import filters, models
+from ...calc import campaigns as calc_campaigns
 from ...calc import modes
+from ...data import data_dir
 
 TITLE = "Energía y método"
 RANGO = "completo"
@@ -107,6 +109,46 @@ def _reparto(tabla: pd.DataFrame) -> None:
     )
 
 
+def _empuje_calendario(tabla: pd.DataFrame) -> None:
+    nombres = list(tabla["ventana"])
+    x = list(range(len(nombres)))
+    fig = go.Figure()
+    fig.add_scatter(
+        x=x,
+        y=tabla["p95"].to_numpy(),
+        mode="lines",
+        line=dict(width=0),
+        hoverinfo="skip",
+        showlegend=False,
+    )
+    fig.add_scatter(
+        x=x,
+        y=tabla["p05"].to_numpy(),
+        mode="lines",
+        line=dict(width=0),
+        fill="tonexty",
+        fillcolor="rgba(31,119,180,0.18)",
+        name="p5–p95",
+        hoverinfo="skip",
+    )
+    fig.add_scatter(
+        x=x,
+        y=tabla["mediana"].to_numpy(),
+        mode="lines+markers",
+        name="mediana",
+        customdata=list(zip(nombres, tabla["horas"])),
+        hovertemplate="%{customdata[0]}<br>%{y:.2f} · %{customdata[1]} h usables<extra></extra>",
+    )
+    fig.update_layout(yaxis_title="‖B̃·c‖ / ‖Ã·x̃‖")
+    _eje_ventanas(fig, nombres)
+    st.plotly_chart(fig, use_container_width=True)
+    st.caption(
+        "Mediana y banda p5–p95 de la razón por ventana, sobre las horas usables "
+        "del tramo valid (el test en la 37ª). El calendario es relativo a `c` = 0, "
+        "la media del train; valores altos indican que manda el control."
+    )
+
+
 def render() -> None:
     st.title(TITLE)
     st.caption(
@@ -144,3 +186,16 @@ def render() -> None:
         st.info("Sin energía por banda en las ventanas de la campaña.")
     else:
         _reparto(reparto)
+
+    st.subheader("Empuje del calendario")
+    info = calc_campaigns.zona_info(
+        data_dir() / calc_campaigns.TRAINING_DIR / seleccion.campana
+    )
+    if "calendario" not in info.entradas:
+        st.info("Sin calendario en la campaña: no hay empuje que medir.")
+        return
+    empuje = models.load_empuje(seleccion.campana)
+    if empuje.empty:
+        st.info("Sin `B` de calendario en `zona/operadores.npz`.")
+    else:
+        _empuje_calendario(empuje)

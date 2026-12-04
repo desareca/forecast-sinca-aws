@@ -244,6 +244,31 @@ def test_resumen_sin_campanas_elegidas_avisa(datos_sinteticos, monkeypatch):
     assert not at.dataframe
 
 
+def test_energia_muestra_empuje_del_calendario(monkeypatch, datos_sinteticos):
+    monkeypatch.setenv("DASH_PAGE", "dmd_energia")
+
+    at = _run()
+    at.selectbox(key="dmd_campana").set_value(
+        datos_sinteticos["training"]["dmd_cal"]
+    ).run()
+
+    assert not at.exception
+    assert "Empuje del calendario" in {item.value for item in at.subheader}
+    assert not any("Sin calendario" in item.value for item in at.info)
+
+
+def test_energia_sin_calendario_avisa(monkeypatch, datos_sinteticos):
+    monkeypatch.setenv("DASH_PAGE", "dmd_energia")
+
+    at = _run()
+    at.selectbox(key="dmd_campana").set_value(
+        datos_sinteticos["training"]["dmd"]
+    ).run()
+
+    assert not at.exception
+    assert any("Sin calendario" in item.value for item in at.info)
+
+
 @pytest.mark.parametrize("pagina", ["dmd_espectro", "dmd_estabilidad", "dmd_energia"])
 @pytest.mark.parametrize("clave", ["dmd_meteo_cal", "dmd_base96"])
 def test_paginas_de_modos_con_entradas(datos_sinteticos, monkeypatch, pagina, clave):
