@@ -60,11 +60,11 @@ Cada ítem: `- [ ] I<n> [<página o módulo>] <qué>`. El implementador toma 1 a
 
 ## Tramo 6 — Cierre
 
-- [ ] 6.1 Verificar el criterio de cierre y anotarlo en el traspaso: (1) las 5 páginas DMD y Diagnóstico → DMD cargan las 8 campañas sin error (smoke con `data/training/`); (2) Σ SHAP + media = `y_pred` del test en las 8, contra `predicho` y contra `predictions.parquet` del job; (3) `make test` en verde. Las iteraciones no cambian el criterio.
+- [x] 6.1 Verificar el criterio de cierre y anotarlo en el traspaso: (1) las 5 páginas DMD y Diagnóstico → DMD cargan las 8 campañas sin error (smoke con `data/training/`); (2) Σ SHAP + media = `y_pred` del test en las 8, contra `predicho` y contra `predictions.parquet` del job; (3) `make test` en verde. Las iteraciones no cambian el criterio.
 - [ ] 6.2 [OPERADOR] Confirma el cierre tras las iteraciones.
 - [ ] 6.3 `/opsx-archive` y tag `012-dashboard-dmd-entradas`. El arquitecto revisa las notas y actualiza `decisions.md` (`HALLAZGO:`) y `README.md`.
 
-> Traspaso:
+> Traspaso: 6.1 hecho: criterio verificado — (1) smoke de las 5 páginas DMD y Diagnóstico → DMD con las 8 campañas reales, (2) Σ SHAP + media = `y_pred` en las 8 contra `predicho` y `predictions.parquet` del job, (3) `pytest -q`: 729 en verde (21:43, con las 8 reales). Sigue 6.2: el operador confirma el cierre; después 6.3 `/opsx-archive` y tag `012-dashboard-dmd-entradas`.
 
 ## Notas de implementación
 
