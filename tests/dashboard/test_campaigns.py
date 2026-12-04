@@ -213,6 +213,12 @@ def test_en_grupo_filtra_y_todos_no_filtra():
     assert campaigns.en_grupo(nombres, campaigns.SIN_FECHA) == ["smoke"]
 
 
+def test_etiqueta_agrega_la_descripcion():
+    assert campaigns.etiqueta("2026-12-02") == "2026-12-02 · 011 DMD con entradas"
+    assert campaigns.etiqueta("2026-01-01") == "2026-01-01"
+    assert campaigns.etiqueta(campaigns.TODOS) == campaigns.TODOS
+
+
 def test_estado_derivado_sin_corridas_es_fallida():
     assert campaigns.estado({"corridas": []}) == campaigns.FALLIDA
 

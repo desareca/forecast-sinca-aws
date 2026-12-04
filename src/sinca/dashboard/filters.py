@@ -141,6 +141,7 @@ def models_sidebar() -> Seleccion | None:
         grupo = st.selectbox(
             "Grupo",
             calc_campaigns.grupos(nombres),
+            format_func=calc_campaigns.etiqueta,
             key="modelos_grupo",
             help="Fecha de creación de la campaña; hoy coincide con el change.",
         )
@@ -216,6 +217,7 @@ def dmd_sidebar(
         grupo = st.selectbox(
             "Grupo",
             calc_campaigns.grupos(aptas),
+            format_func=calc_campaigns.etiqueta,
             key="dmd_grupo",
             help="Fecha de creación de la campaña; hoy coincide con el change.",
         )

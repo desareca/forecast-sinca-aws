@@ -46,6 +46,15 @@ TODOS = "Todos"
 SIN_FECHA = "sin fecha"
 _FECHA = re.compile(r"-(\d{8})-\d{4}$")
 
+# Descripción legible de cada grupo, escrita a mano: hoy cada fecha corresponde
+# a un change. Sin descripción, el selector muestra solo la fecha.
+DESCRIPCIONES: dict[str, str] = {
+    "2026-11-27": "006 baseline · persistencia",
+    "2026-11-28": "006 baseline · LightGBM",
+    "2026-11-29": "009 DMD",
+    "2026-12-02": "011 DMD con entradas",
+}
+
 # Campañas del baseline (D8), preseleccionadas si existen.
 BASELINE: tuple[str, ...] = (
     "persistencia-20261127-2352",
@@ -273,3 +282,9 @@ def en_grupo(nombres, seleccion: str) -> list[str]:
     if seleccion == TODOS:
         return list(nombres)
     return [nombre for nombre in nombres if grupo(nombre) == seleccion]
+
+
+def etiqueta(seleccion: str) -> str:
+    """Texto del selector: `2026-12-02 · 011 DMD con entradas`."""
+    descripcion = DESCRIPCIONES.get(seleccion)
+    return f"{seleccion} · {descripcion}" if descripcion else seleccion
