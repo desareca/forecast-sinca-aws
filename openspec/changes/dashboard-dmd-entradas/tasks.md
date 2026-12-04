@@ -56,6 +56,7 @@ Cada ítem: `- [ ] I<n> [<página o módulo>] <qué>`. El implementador toma 1 a
 - [x] I2 [Modelos / DMD] Selector `Grupo` en las barras laterales: fecha de creación del nombre (`-AAAAMMDD-`), ordenada, con `Todos` primero (decisión del operador: por fecha, que hoy coincide con el change). `84f0d1c`.
 - [x] I3 [Modelos → Resumen] Transponer las tablas: campañas en las filas y métricas (tramo × serie; y en ICAP, campaña × tramo) en las columnas. `0203f4a`.
 - [x] I4 [DMD → Resumen] Transponer la tabla: campañas en las filas y cifras en las columnas. `a577e1e`.
+- [x] I5 [Modelos / DMD] Descripción manual de cada grupo (fecha → change) en `campaigns.DESCRIPCIONES`; el selector muestra `2026-12-02 · 011 DMD con entradas`. `b2a9bc3`.
 
 ## Tramo 6 — Cierre
 
