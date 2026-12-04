@@ -36,40 +36,44 @@ def _celda(valor, desvio, k: int, promedio: bool) -> str:
 
 
 def _tabla(resumen: pd.DataFrame, metrica: str) -> pd.DataFrame:
-    """Filas por (tramo, campaña), columnas las 6 series y el promedio.
+    """Filas por campaña, columnas (tramo, serie).
 
-    Primero todas las filas del test y después las de valid, para que la tabla
-    se lea igual con más modelos.
+    Primero el test y después valid en las columnas, para que la tabla se lea
+    igual con más modelos.
     """
     campanas = list(pd.unique(resumen["campana"]))
     series = list(model_summary.SERIES)
-    filas: dict[tuple[str, str], list[str]] = {}
-    for tramo in ("test", "valid"):
-        for campana in campanas:
-            part = resumen[resumen["campana"] == campana].set_index("serie")
-            valores = []
+    filas: dict[str, dict[tuple[str, str], str]] = {}
+    columnas: list[tuple[str, str]] = []
+    for campana in campanas:
+        part = resumen[resumen["campana"] == campana].set_index("serie")
+        valores: dict[tuple[str, str], str] = {}
+        for tramo in ("test", "valid"):
             for serie in series:
+                columna = (tramo, SERIE_LABEL.get(serie, serie))
+                if columna not in columnas:
+                    columnas.append(columna)
                 if serie not in part.index:
-                    valores.append("-")
+                    valores[columna] = "-"
                     continue
                 fila = part.loc[serie]
                 es_promedio = serie == model_summary.PROMEDIO
                 desvio = fila["sd"] if tramo == "valid" else float("nan")
                 cuenta = fila["k_valid"] if tramo == "valid" else fila["k_test"]
-                valores.append(_celda(fila[tramo], desvio, int(cuenta), es_promedio))
-            filas[(tramo, campana)] = valores
+                valores[columna] = _celda(fila[tramo], desvio, int(cuenta), es_promedio)
+        filas[campana] = valores
     return pd.DataFrame(
         list(filas.values()),
-        index=pd.MultiIndex.from_tuples(filas, names=["Tramo", "Campaña"]),
-        columns=[SERIE_LABEL.get(serie, serie) for serie in series],
+        index=pd.Index(filas, name="Campaña"),
+        columns=pd.MultiIndex.from_tuples(columnas, names=["Tramo", "Serie"]),
     )
 
 
 def _resaltar(mejores: dict[tuple[str, str], str]):
     def estilo(fila: pd.Series) -> list[str]:
-        tramo, campana = fila.name
+        campana = fila.name
         marcas = []
-        for etiqueta in fila.index:
+        for tramo, etiqueta in fila.index:
             serie = SERIE_DE.get(etiqueta, etiqueta)
             mejor = mejores.get((str(serie), str(tramo))) == str(campana)
             marcas.append(RESALTADO if mejor else "")
@@ -144,8 +148,11 @@ def _icap(tabla: pd.DataFrame) -> None:
     if all(valor == "-" for valores in filas.values() for valor in valores):
         st.info("Sin `icap_zona`: falta alguna de las 6 series en la campaña.")
         return
-    display = pd.DataFrame(filas, index=list(model_summary.ICAP_METRICAS))
-    display.columns = pd.MultiIndex.from_tuples(display.columns, names=["Campaña", "Tramo"])
+    display = pd.DataFrame(
+        list(filas.values()),
+        index=pd.MultiIndex.from_tuples(filas, names=["Campaña", "Tramo"]),
+        columns=list(model_summary.ICAP_METRICAS),
+    )
     st.dataframe(display, use_container_width=True)
 
 
@@ -173,8 +180,9 @@ def render() -> None:
 
     st.subheader("rmse_pond")
     st.caption(
-        "Primero el test y después valid. Valid: media de las ventanas ± desviación "
-        "muestral (ddof=1). En negrita, el mejor por columna y tramo."
+        "Campañas en las filas; primero el test y después valid en las columnas. "
+        "Valid: media de las ventanas ± desviación muestral (ddof=1). En negrita, "
+        "el mejor por columna y tramo."
     )
     _muestra(resumen_pond, "rmse_pond")
 

@@ -35,12 +35,19 @@ def test_resumen_con_el_fixture(pagina, datos_sinteticos):
     assert [item.label for item in at.metric] == list(datos_sinteticos["training"]["baseline"])
     assert {item.value for item in at.subheader} >= SUBHEADERS
     assert len(at.dataframe) == 7  # rmse_pond, 5 métricas de la grilla e ICAP_zona
-    # Iteración I3: filas (tramo, campaña), primero el test, y una columna por serie.
+    # Iteración I3: campañas en las filas; (tramo, serie) en las columnas.
     tabla = at.dataframe[0].value
-    assert list(tabla.index.names) == ["Tramo", "Campaña"]
-    assert {tramo for tramo, _ in tabla.index[:3]} == {"test"}
-    assert {tramo for tramo, _ in tabla.index[3:]} == {"valid"}
-    assert list(tabla.columns) == [*model_summary.SERIES[:-1], "promedio"]
+    assert list(tabla.index.names) == ["Campaña"]
+    assert set(tabla.index) == set(datos_sinteticos["training"]["baseline"])
+    assert list(tabla.columns.names) == ["Tramo", "Serie"]
+    assert {tramo for tramo, _ in tabla.columns} == {"test", "valid"}
+    assert [serie for tramo, serie in tabla.columns if tramo == "test"] == [
+        *model_summary.SERIES[:-1],
+        "promedio",
+    ]
+    icap = at.dataframe[6].value
+    assert list(icap.index.names) == ["Campaña", "Tramo"]
+    assert list(icap.columns) == list(model_summary.ICAP_METRICAS)
     # Iteración I4: una métrica por expander.
     assert [item.label for item in at.expander] == [
         "rmse",
