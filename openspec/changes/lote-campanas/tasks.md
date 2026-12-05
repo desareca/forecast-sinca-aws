@@ -90,11 +90,12 @@ Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y
   docker compose run --rm dev python scripts/campaign.py descartar <fallo-total> --motivo "prueba del lote (lote-campanas)"
   ```
 - [x] 6.2 Quitar `campaigns/retry-cuota.json` del repo (después del descarte). Commit.
-- [ ] 6.3 Verificar el criterio de cierre completo y anotarlo en el traspaso: (1) `lote` volvió sin esperar y dejó `lote.json`, 3 `campaign.json` y la madre `RUNNING`; (2) secuencia entre `lote-a` y `lote-b`; (3) resumen del lote; (4) error de cuota visto en 4.5 con 2 `TaskFailed` ~300 s aparte; (5) `make test` en verde, sin Lambda ni `*FullAccess`; (6) `make test` < 3 min, `test-real` existente y conteo `real` + `not real` = total (Tramo 0). Las campañas del lote no se importan a MLflow.
+- [x] 6.3 Verificar el criterio de cierre completo y anotarlo en el traspaso: (1) `lote` volvió sin esperar y dejó `lote.json`, 3 `campaign.json` y la madre `RUNNING`; (2) secuencia entre `lote-a` y `lote-b`; (3) resumen del lote; (4) error de cuota visto en 4.5 con 2 `TaskFailed` ~300 s aparte; (5) `make test` en verde, sin Lambda ni `*FullAccess`; (6) `make test` < 3 min, `test-real` existente y conteo `real` + `not real` = total (Tramo 0). Las campañas del lote no se importan a MLflow.
 - [ ] 6.4 [OPERADOR] Confirmar el cierre.
 - [ ] 6.5 `/opsx-archive` y tag `lote-campanas`. El arquitecto revisa las notas y escribe D44 en `decisions.md`, ajusta §3, §4 y D9, y actualiza `README.md`.
 
-> Traspaso:
+> Traspaso: Tramo 6 hecho salvo 6.4 y 6.5. 10 descartes con `descartes.json` en S3 (4 de la prueba + 6 de lotes fallidos); `campaigns/retry-cuota.json` quitado. Cierre: (1) `lote.json` 955 B y 3 `campaign.json` en S3, madre `RUNNING` al lanzar; (2) `lote-b` creado 00:12:33 ≥ fin de `lote-a` 00:12:29; (3) `resumen.json` = `COMPLETA`/`COMPLETA`/`FALLIDA`, `PARCIAL`; (4) 2 `TaskFailed` `SageMaker.ResourceLimitExceededException` a las 23:41:38 y 23:46:38.
+(5) sin Lambda ni `*FullAccess` en `infra/`; (6) `pytest -q` = 711 passed, 32 deselected (743 total), 126,3 s (pared 141 s); `test-real` en `Makefile`. Campañas del lote no importadas a MLflow. Falta 6.4 [OPERADOR] y 6.5 (archivo y tag).
 
 ## Notas de implementación
 
