@@ -1,4 +1,4 @@
-"""CLI de campanas de entrenamiento (`build`, `start`, `status`; design 9).
+"""CLI de campanas de entrenamiento (`build`, `start`, `status`, `lote`).
 
 `build` usa solo la libreria estandar: corre en el host, sin dependencias del
 proyecto. Construye `sinca-train:<sha>` con `GIT_SHA` y falla si el arbol de
@@ -339,6 +339,108 @@ def start(
         "state_machine": arn,
         "ejecucion": execution.get("executionArn"),
         "corridas": preparado["corridas"],
+    }
+
+
+# --- Lote --------------------------------------------------------------------
+def _concurrencia(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise CampaignError(f"campo 'concurrencia': {value!r} no es un entero")
+    if value < 1:
+        raise CampaignError("campo 'concurrencia': debe ser 1 o mas")
+    return value
+
+
+def lote(
+    specs: list[str | Path],
+    image_tag: str,
+    concurrencia: int = 1,
+    nombre: str = "lote",
+    store=None,
+    sfn_client=None,
+    sts_client=None,
+    region: str | None = None,
+    now: datetime | None = None,
+) -> dict:
+    """Prepara cada campana, sube `lote.json` e inicia `sinca-lote` sin esperar."""
+    concurrencia = _concurrencia(concurrencia)
+    if not specs:
+        raise CampaignError("falta al menos una spec")
+    store = store or default_store()
+    lote_id = campaign_id(nombre, now=now)
+    prefix = f"{LOTE_PREFIX}/{lote_id}/"
+    if store.list(prefix):
+        raise CampaignError(
+            f"el prefijo {prefix} ya existe: espera un minuto antes de reintentar"
+        )
+
+    docs = [(path, load_spec(path)) for path in specs]
+    nombres = [doc["nombre"] for _, doc in docs]
+    repetidos = sorted({n for n in nombres if nombres.count(n) > 1})
+    if repetidos:
+        raise CampaignError(f"nombres repetidos en el lote: {', '.join(repetidos)}")
+
+    # Valida ids, jobs y prefijos de todas antes de subir nada.
+    for path, doc in docs:
+        campana = campaign_id(doc["nombre"], now=now)
+        corridas = spec_corridas(doc)
+        for item in corridas:
+            job_name(campana, item["run"])
+        if store.list(f"{TRAINING_PREFIX}/{campana}/"):
+            raise CampaignError(
+                f"el prefijo {TRAINING_PREFIX}/{campana}/ ya existe:"
+                " espera un minuto antes de reintentar"
+            )
+
+    campanas = []
+    for path, _ in docs:
+        preparado = preparar(path, image_tag, store=store, now=now)
+        campanas.append(
+            {
+                "campana": preparado["campana"],
+                "spec": str(path),
+                "corridas": preparado["corridas"],
+            }
+        )
+
+    creado = (now or datetime.now(ZoneInfo(TZ))).isoformat(timespec="seconds")
+    store.write_json(
+        f"{prefix}{LOTE_FILE}",
+        {
+            "lote": lote_id,
+            "creado": creado,
+            "image_tag": image_tag,
+            "concurrencia": concurrencia,
+            "campanas": campanas,
+        },
+    )
+
+    arn = state_machine_arn(
+        sts_client or client("sts", region), region, name=LOTE_STATE_MACHINE
+    )
+    payload = {
+        "lote": lote_id,
+        "concurrencia": concurrencia,
+        "campanas": [
+            {
+                "campana": item["campana"],
+                "image_tag": image_tag,
+                "corridas": item["corridas"],
+            }
+            for item in campanas
+        ],
+    }
+    execution = (sfn_client or client("stepfunctions", region)).start_execution(
+        stateMachineArn=arn,
+        name=lote_id,
+        input=json.dumps(payload, ensure_ascii=False),
+    )
+    return {
+        "lote": lote_id,
+        "state_machine": arn,
+        "ejecucion": execution.get("executionArn"),
+        "concurrencia": concurrencia,
+        "campanas": campanas,
     }
 
 
