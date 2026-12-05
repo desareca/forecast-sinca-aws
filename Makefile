@@ -1,4 +1,4 @@
-.PHONY: build test shell up down dashboard train-smoke
+.PHONY: build test test-real shell up down dashboard train-smoke
 
 GIT_SHA := $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo desconocido)
 TRAIN_SMOKE := data/training/smoke
@@ -8,6 +8,9 @@ build:
 
 test:
 	docker compose run --rm dev pytest -q
+
+test-real:
+	docker compose run --rm dev pytest -q -m real
 
 shell:
 	docker compose run --rm dev bash
