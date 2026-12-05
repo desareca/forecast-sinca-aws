@@ -39,3 +39,5 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["real: lee datos reales de data/training o data/validated; no corre por defecto"]
+addopts = "-m 'not real'"
