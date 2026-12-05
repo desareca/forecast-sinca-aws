@@ -1,4 +1,4 @@
-Tag al cerrar: `dmd-ampliado`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test` y `docker compose run --rm dev pytest -q -m real` como `make test-real`. Detalle en `design.md` (numeración de las decisiones) y D46 en `decisions.md`. 009, LightGBM y 011 no cambian de resultado: cualquier cambio a código compartido lleva test de regresión. Durante un tramo, correr solo los tests de lo que se tocó y `make test` completo al final del tramo (D45). Los tests nuevos que leen `data/` son `real` (design 13).
+Tag al cerrar: `dmd-ampliado`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test` y `docker compose run --rm dev pytest -q -m real` como `make test-real`. Detalle en `design.md` (numeración de las decisiones) y D46 en `decisions.md`. 009, LightGBM y 011 no cambian de resultado: cualquier cambio a código compartido lleva test de regresión. Durante un tramo, correr solo los tests de lo que se tocó y `make test` completo al final del tramo (D45). Los tests nuevos que leen `data/` son `real` (design 13). Tareas `[OPERADOR]`: solo el `terraform apply` de 5.4 (AGENTS: Tareas del operador); el push, el lote, el seguimiento y el import son del implementador.
 
 ## Tramo 1 - Espacio y retardos de meteo
 
@@ -44,27 +44,40 @@ Sin código nuevo en `src/` salvo los JSON: comandos o scripts desechables que n
 
 > Traspaso:
 
-## Tramo 5 - AWS
+## Tramo 5 - Permisos y herramientas de push
 
-- [ ] 5.1 [OPERADOR] Empujar la imagen (`<sha>` = el de 4.3). Confirmar al terminar:
+Detalle en `design.md` (14 y 15) y la spec `campanas`. El build y el push corren en el host; las credenciales de AWS salen del contenedor con las llaves de `sinca-local`, nunca de `desareca_dev` (AGENTS: Tareas del operador). Terraform y la CLI del host con `--profile desareca_dev`, solo para `plan` (lectura).
+
+- [ ] 5.1 `infra/iam-local.tf` (design 14): sumar las sentencias `AuthEcr` (`ecr:GetAuthorizationToken` sobre `*`) y `PushEcrTrain` (`ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage` solo sobre `aws_ecr_repository.train.arn`). Sin pull, sin `DeleteImage`, sin `*FullAccess`, sin `sinca-scraper`. `terraform fmt -check`, `validate` y `plan` (host, `infra/`): el plan debe cambiar solo `aws_iam_user_policy.local` (1 to change). Pegar el resumen del plan en el traspaso.
+- [ ] 5.2 `scripts/campaign.py` y `scripts/push_image.ps1` (design 14): `ecr-login` (2 líneas: registro sin `https://` y contraseña; sin archivos) y `push_image.ps1 <sha>` (login, tag y push al repo `sinca-train`, código ≠ 0 si falta la imagen local o falla el login); `build` imprime ese comando en lugar de `push_commands` (que se reemplaza). Tests con cliente ECR falso: login con token y `proxyEndpoint`, el comando de `build` sin `desareca_dev` ni `terraform`, y el test `test_push_imprime_los_comandos` actualizado. El script se prueba sin Docker real: no se ejecuta aún.
+- [ ] 5.3 `scripts/campaign.py` (design 15): `status` agrega por corrida `tiempo_s` y `facturable_s` (`null` si no existe o no terminó); `lote-status` los hereda. Tests con `describe_training_job` falso: job `Completed`, `InProgress` y no iniciado.
+- [ ] 5.4 [OPERADOR] Aplicar el IAM (revisar antes el plan de 5.1; solo cambia la política de `sinca-local`) y confirmar al terminar:
   ```powershell
-  $repo = terraform -chdir=infra output -raw ecr_train_url
-  aws ecr get-login-password --region us-east-1 --profile desareca_dev | Set-Content -NoNewline -Encoding ascii $env:TEMP\ecr.txt
-  cmd /c "docker login --username AWS --password-stdin $($repo.Split('/')[0]) < $env:TEMP\ecr.txt"
-  docker tag sinca-train:<sha> "${repo}:<sha>"
-  docker push "${repo}:<sha>"
+  terraform -chdir=infra apply
   ```
-- [ ] 5.2 [OPERADOR] Lanzar el lote con las 2 campañas (concurrencia 2; si la cuota de `ml.m5.2xlarge` no alcanza, el Retry de D44 espera). El comando vuelve sin esperar; pasar el id del lote impreso:
+- [ ] 5.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 6 - AWS (implementador, con las llaves de `sinca-local`)
+
+Todo desde el contenedor `dev` y el host sin `desareca_dev`. El lote es el de `tasks.md`: las 2 campañas de 4.2, `ml.m5.2xlarge` on-demand, concurrencia 2 y el `max_runtime_s` de 4.2; otro valor lo decide el operador (D4). **Si una campaña falla (`FAILED`, `FALLIDA`, `PARCIAL`), su job pasa de la cota de 4.2 sin terminar, o una corrida queda `Stopped` por tiempo, no relanzar, no detener el lote y no subir `max_runtime_s`: anotar en el traspaso y consultar (caso 2).** Un `AccessDenied` en el push se anota y se consulta (no se cambia IAM ni perfil).
+
+- [ ] 6.1 Empujar la imagen (`<sha>` = el de 4.3) y anotar el digest que imprime `docker push`:
+  ```powershell
+  pwsh -File scripts/push_image.ps1 <sha>
+  ```
+- [ ] 6.2 Lanzar el lote con las 2 campañas (el comando vuelve sin esperar; anotar el id del lote). Si la cuota de `ml.m5.2xlarge` no alcanza para 2, el Retry de D44 espera, y eso no es falla:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/dmda-meteo-sin-pesos.json campaigns/dmda-meteo-cal-sin-pesos.json --image-tag <sha> --concurrencia 2
-  docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
-- [ ] 5.3 [OPERADOR] Al terminar, leer el tiempo real de cada job y confirmar que cabe en `max_runtime_s`. Anotar ambos tiempos en el traspaso. Un `Stopped` por timeout se lee en `TrainingJobStatus`: parar y consultar; subir `max_runtime_s` y relanzar es decisión del operador:
+- [ ] 6.3 Seguir el lote hasta que termine y leer los tiempos reales (`tiempo_s` y `facturable_s` de cada campaña); confirmar que caben en `max_runtime_s` y anotarlos en el traspaso. Verificar `COMPLETA` en cada `resumen.json`:
   ```powershell
-  aws sagemaker describe-training-job --training-job-name sinca-<campaña-meteo>-zona --profile desareca_dev --query "[TrainingJobStatus,TrainingTimeInSeconds,BillableTimeInSeconds]"
-  aws sagemaker describe-training-job --training-job-name sinca-<campaña-meteo-cal>-zona --profile desareca_dev --query "[TrainingJobStatus,TrainingTimeInSeconds,BillableTimeInSeconds]"
+  docker compose run --rm dev python scripts/campaign.py lote-status <lote>
+  docker compose run --rm dev python scripts/campaign.py status <campaña-meteo>
+  docker compose run --rm dev python scripts/campaign.py status <campaña-meteo-cal>
   ```
-- [ ] 5.4 [OPERADOR] Importar las 2 campañas (`docker compose up -d mlflow` antes si hace falta) y confirmar. Verificar 7 runs por experimento, `icap_zona` con clasificación, `modos.parquet` con las 37 ventanas, `configs.json` con 72 entradas y `control_test`, `zona/params.json` con `espacio`, `retardos_meteo`, `dim_estado` y `seleccion`, y `meteo_test.parquet`:
+- [ ] 6.4 Importar las 2 campañas (`docker compose up -d mlflow` antes si hace falta). Verificar 7 runs por experimento, `icap_zona` con clasificación, `modos.parquet` con las 37 ventanas, `configs.json` con 72 entradas y `control_test`, `zona/params.json` con `espacio`, `retardos_meteo`, `dim_estado` y `seleccion`, y `meteo_test.parquet`:
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña-meteo>
   docker compose run --rm dev python scripts/import_run.py <campaña-meteo-cal>
@@ -72,17 +85,17 @@ Sin código nuevo en `src/` salvo los JSON: comandos o scripts desechables que n
 
 > Traspaso:
 
-## Tramo 6 - Comparación y cierre
+## Tramo 7 - Comparación y cierre
 
-- [ ] 6.1 Comparar (design 12, D23, D32) y guardar en `EXPERIMENT-LOG.md` (plantilla). Comparación de las 6 por horas comunes y, aparte, cada nueva contra su homóloga de 011:
+- [ ] 7.1 Comparar (design 12, D23, D32) y guardar en `EXPERIMENT-LOG.md` (plantilla). Comparación de las 6 por horas comunes y, aparte, cada nueva contra su homóloga de 011:
   ```powershell
   docker compose run --rm dev python scripts/compare.py persistencia-20261127-2352 lightgbm-b-20261128-1128 dmd-meteo-sin-pesos-20261202-0015 dmd-meteo-cal-sin-pesos-20261202-0002 <campaña-meteo> <campaña-meteo-cal> --nombre dmd-ampliado
   docker compose run --rm dev python scripts/compare.py dmd-meteo-sin-pesos-20261202-0015 <campaña-meteo> --nombre dmd-ampliado-meteo
   docker compose run --rm dev python scripts/compare.py dmd-meteo-cal-sin-pesos-20261202-0002 <campaña-meteo-cal> --nombre dmd-ampliado-meteo-cal
   ```
-- [ ] 6.2 Escribir la entrada de `EXPERIMENT-LOG.md`: tabla por horas comunes en `rmse_pond` (valid, test, ref) y clasificación del `ICAP_zona` (matriz, `accuracy`, `recall`, `precision`, `f1`; valid y test); horas comunes que quedan; configuración elegida de cada una (¿en el borde del espacio?, ¿|λ| > 1?); tabla completa (config, `puntaje`, F1, `en_tolerancia`) y `control_test` (la elegida contra la mejor por `rmse_pond`); efecto del espacio y de la selección frente a la homóloga de 011; conclusión. Anotar que los modos con meteo, calendario o `h` distinto no se comparan como el mismo sistema, que el MLflow del baseline no trae la clasificación (fuente: `metricas.parquet`) y los tiempos reales de 5.3. `HALLAZGO:` solo con cifras que afecten features, partición, modelado o decisiones, sin recomendaciones.
-- [ ] 6.3 Correr `make test-real` (D45: el change toca el job y el dashboard). Debe incluir la suma exacta del SHAP y contra `predictions.parquet` en las 2 campañas nuevas, la meteo guardada igual a la reimputada y `control_test` igual a `metricas.parquet`.
-- [ ] 6.4 Verificar el criterio de cierre y anotarlo en el traspaso: (1) lote y campañas `COMPLETA`, tiempos dentro de `max_runtime_s`; (2) `configs.json` con 72 entradas, `f1` y elegida por la regla, `icap_zona` con clasificación, `retardos_meteo`, `dim_estado` y meteo de test; (3) SHAP de las 2 nuevas sin reimputar y 011 igual; (4) tabla comparativa con conclusión; (5) `make test` y `make test-real` en verde, 011 sin cambios. Correr `make test`.
+- [ ] 7.2 Escribir la entrada de `EXPERIMENT-LOG.md`: tabla por horas comunes en `rmse_pond` (valid, test, ref) y clasificación del `ICAP_zona` (matriz, `accuracy`, `recall`, `precision`, `f1`; valid y test); horas comunes que quedan; configuración elegida de cada una (¿en el borde del espacio?, ¿|λ| > 1?); tabla completa (config, `puntaje`, F1, `en_tolerancia`) y `control_test` (la elegida contra la mejor por `rmse_pond`); efecto del espacio y de la selección frente a la homóloga de 011; conclusión. Anotar que los modos con meteo, calendario o `h` distinto no se comparan como el mismo sistema, que el MLflow del baseline no trae la clasificación (fuente: `metricas.parquet`) y los tiempos reales de 5.3. `HALLAZGO:` solo con cifras que afecten features, partición, modelado o decisiones, sin recomendaciones.
+- [ ] 7.3 Correr `make test-real` (D45: el change toca el job y el dashboard). Debe incluir la suma exacta del SHAP y contra `predictions.parquet` en las 2 campañas nuevas, la meteo guardada igual a la reimputada y `control_test` igual a `metricas.parquet`.
+- [ ] 7.4 Verificar el criterio de cierre y anotarlo en el traspaso: (1) IAM aplicado, push con `sinca-local`, lote y campañas `COMPLETA`, tiempos dentro de `max_runtime_s`; (2) `configs.json` con 72 entradas, `f1` y elegida por la regla, `icap_zona` con clasificación, `retardos_meteo`, `dim_estado` y meteo de test; (3) SHAP de las 2 nuevas sin reimputar y 011 igual; (4) tabla comparativa con conclusión; (5) `make test` y `make test-real` en verde, 011 sin cambios. Correr `make test`.
 
 > Traspaso:
 

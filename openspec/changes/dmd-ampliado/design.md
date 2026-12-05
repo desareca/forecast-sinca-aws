@@ -1,6 +1,6 @@
 ## Context
 
-011 dejó el DMDc con 27 configs (`h` 48–96, `r` ≤ 256), 24 retardos de meteo fijos y selección por `rmse_pond`. Sus elegidas quedaron en `r` = 256 (borde superior). Los jobs tardaron 496–665 s. El SHAP del dashboard reimputa la meteo en local (D43). Decisiones de `decisions.md` que este change usa: D17, D23, D29, D32, D38, D42, D43, D44, D45 y la nueva **D46** (se escribió al proponer; este change no cambia otra decisión salvo ajustar D29 solo para `espacio = "ampliado"` y cerrar el pendiente de D43).
+011 dejó el DMDc con 27 configs (`h` 48–96, `r` ≤ 256), 24 retardos de meteo fijos y selección por `rmse_pond`. Sus elegidas quedaron en `r` = 256 (borde superior). Los jobs tardaron 496–665 s. El SHAP del dashboard reimputa la meteo en local (D43). Decisiones de `decisions.md` que este change usa: D4 (ajustada: el implementador empuja la imagen y lanza las campañas aprobadas, con las llaves de `sinca-local`), D17, D23, D29, D32, D38, D42, D43, D44, D45 y la nueva **D46** (se escribió al proponer; este change no cambia otra decisión salvo ajustar D29 solo para `espacio = "ampliado"` y cerrar el pendiente de D43). **Cambia §4 (IAM):** `sinca-local` suma `ecr:GetAuthorizationToken` y el push solo sobre el repo `sinca-train` (sin pull, sin `DeleteImage`, sin `sinca-scraper`); el arquitecto actualiza §4 al cerrar, cuando el `terraform apply` esté hecho.
 
 ## Goals / Non-Goals
 
@@ -24,6 +24,15 @@
 12. **Comparación.** `compare.py` por horas comunes (D23) con persistencia, LightGBM B, `dmd-meteo-sin-pesos` y `dmd-meteo-cal-sin-pesos` de 011 y las 2 nuevas; además cada nueva contra su homóloga. Con `h` = 144 las horas comunes bajan: se reportan las que quedan. `rmse_pond` y F1 del `ICAP_zona` (valid, test y ref) más la tabla (config, `puntaje`, F1, `en_tolerancia`) de cada campaña y `control_test`.
 13. **Tests `real` (D45).** Sintéticos (`make test`): 72 configs y deduplicación; `base` idéntica a 011; `m` = 24 idéntico y dimensión con `m` = 48; `episode_counts` y `episode_rows` sin cambio; F1 por config y suma sobre ventanas; selección (borde del 2 %, empate, sin F1, sin episodios); `control_test` con mejor = elegida y distinta; meteo de test guardada igual a la usada en la predicción; `params.json` con los campos nuevos; dashboard con meteo guardada (no llama a la imputación) y sin ella (reimputa); grupos de retardo hasta 144; la suma exacta con `m` = 48 sintética. `real` (solo `make test-real`, al cierre): Σ SHAP + media = `y_pred` y contra `predictions.parquet` del job en las 2 campañas nuevas leyendo la meteo guardada; la meteo guardada coincide con la reimputada en local; `control_test` de la elegida igual a `metricas.parquet`; las 8 de 011 siguen cargando y cumpliendo la suma; verificación de cierre sobre las 2 campañas.
 
+14. **Push con las llaves de `sinca-local` (Tramo 5).** El build y el `docker push` corren en el host (el daemon de Docker está ahí); las credenciales de AWS salen del contenedor `dev`, que usa las llaves de `.env` (`sinca-local`). Ni `terraform output` ni `--profile desareca_dev` entran al flujo (D4, AGENTS). Piezas:
+    - **IAM (`infra/iam-local.tf`):** `AuthEcr` = `ecr:GetAuthorizationToken` sobre `*` (la acción no admite recurso); `PushEcrTrain` = `ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload` y `ecr:PutImage` solo sobre `aws_ecr_repository.train.arn`. Nada más: sin pull, sin `DeleteImage`, sin `*FullAccess`, sin el repo `sinca-scraper`. El implementador deja el `plan`; el `apply` es del operador.
+    - **`campaign.py ecr-login`** (en el contenedor): con `boto3` `get_authorization_token` imprime exactamente 2 líneas: el registro (el `proxyEndpoint` sin `https://`, así no hay Account ID en archivos ni hace falta `sts` ni `terraform output`) y la contraseña (el token decodificado, sin el prefijo `AWS:`). No escribe archivos ni la deja en MLflow o logs.
+    - **`scripts/push_image.ps1 <sha>`** (host, `pwsh -File`): toma las 2 últimas líneas de `docker compose run --rm -T dev python scripts/campaign.py ecr-login`, hace `docker login --username AWS --password-stdin <registro>`, `docker tag sinca-train:<sha> <registro>/sinca-train:<sha>` y `docker push` del mismo tag; falla (con código ≠ 0) si no hay imagen local con ese tag o si `ecr-login` falla. El tag es el SHA de un árbol limpio (`campaign.py build` lo exige); un re-push del mismo SHA deja el mismo contenido.
+    - `campaign.py build` imprime ese comando en lugar de los 4 anteriores (`push_commands`, que usaban `terraform output` y `desareca_dev`); el test `test_push_imprime_los_comandos` se actualiza: sin `desareca_dev` ni `terraform`.
+    - Un fallo de permisos (`AccessDenied`) en el push: el implementador no cambia IAM ni usa otro perfil; anota y consulta (caso 2).
+15. **Seguimiento con `sinca-local`.** `campaign.py status` agrega por corrida `tiempo_s` (`TrainingTimeInSeconds`) y `facturable_s` (`BillableTimeInSeconds`) de `describe_training_job` (`sinca-local` ya puede; `lote-status` los hereda), para leer los tiempos reales sin `aws` ni `desareca_dev`. Los jobs aún sin terminar traen `null`.
+16. **Campañas dentro de lo aprobado (D4).** El implementador lanza solo el lote de `tasks.md` (6.2): las 2 campañas de 4.2, `ml.m5.2xlarge` on-demand, concurrencia 2 y el `max_runtime_s` de 4.2. Otra instancia, otra concurrencia u otro `max_runtime_s` es del operador. Si una campaña falla (`FAILED`, `FALLIDA` o `PARCIAL`), el job sigue sin terminar al pasar la cota de 4.2, o una corrida queda `Stopped` por tiempo, el implementador no relanza, no detiene el lote y no sube `max_runtime_s`: anota en el traspaso y consulta (caso 2). Dejar el lote esperando cuota no es falla (D44).
+
 ## Risks / Trade-offs
 
 - **F1 ruidoso** → con 36 meses el F1 puede diferir en 1 o 2 días entre configs, y la selección puede ser casi aleatoria dentro de la tolerancia. Mitigación: la tabla completa en `EXPERIMENT-LOG` y el control de test; no se exige ganar.
@@ -31,12 +40,14 @@
 - **Tiempo y memoria con `r` completo** → de 1 a 2,5 h por campaña (estimado a priori; lo fija el smoke), unos 0,5 USD/h. Las factorizaciones se liberan por `(h, m)`.
 - **`operadores.npz` de hasta ~0,7 GB** si gana `r` completo con `h` = 144 (aceptado en D46) → el dashboard solo lee la ventana `test`.
 - **Pocas filas con `h` = 144** → la guardia del Tramo 1. Las horas comunes de la comparación bajan.
+- **Push con permisos nuevos** → hasta el `apply` del operador el push falla con `AccessDenied`; por eso el Tramo 5 termina con `[OPERADOR]` y el 6 no empieza antes. Un token de ECR dura 12 h; `push_image.ps1` pide uno nuevo en cada corrida.
+- **Re-push de un SHA** → `PutImage` sobre un tag existente lo reemplaza (el repo es `MUTABLE`). Es el mismo SHA de árbol limpio, y `sinca-local` no puede borrar imágenes.
 - **Código compartido** → toda modificación a `dmdc.py`, `zona_frame.py` y `aggregate.py` lleva test de regresión (011 y 009 no cambian de resultado).
 - **Selección con `rango` < `dim`** → si el rango numérico cae bajo el `r` pedido, el `r` efectivo real puede ser menor al usado para deduplicar; no se vuelve a deduplicar y queda anotado en `r_efectivo`.
 
 ## Migration Plan
 
-Sin migración: las campañas de 011 se leen igual (sin `espacio` ni `retardos_meteo`, sin `meteo_test.parquet`). Rollback: revertir los commits; no hay cambios de infraestructura.
+Las campañas de 011 se leen igual (sin `espacio` ni `retardos_meteo`, sin `meteo_test.parquet`). Infraestructura: un solo cambio, el IAM de `sinca-local` (Tramo 5); el operador lo aplica con `terraform apply`. Rollback: revertir los commits y volver a aplicar; el permiso extra solo habilita push a `sinca-train`.
 
 ## Open Questions
 
