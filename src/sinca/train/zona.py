@@ -93,10 +93,10 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
         **diagnostic.get("extra", {}),
     }
     out.write_json(f"{prefix}/{config.ZONA}/{runner.PARAMS_FILE}", zona_params)
-    out.write_json(
-        f"{prefix}/{config.ZONA}/{CONFIGS_FILE}",
-        {"elegida": diagnostic["elegida"], "configs": diagnostic["configs"]},
-    )
+    configs_doc = {"elegida": diagnostic["elegida"], "configs": diagnostic["configs"]}
+    if diagnostic.get("control_test") is not None:
+        configs_doc["control_test"] = diagnostic["control_test"]
+    out.write_json(f"{prefix}/{config.ZONA}/{CONFIGS_FILE}", configs_doc)
     modos_frame = diagnostic.get("modos")
     if modos_frame is not None:
         out.write_parquet(f"{prefix}/{config.ZONA}/{MODOS_FILE}", modos_frame)

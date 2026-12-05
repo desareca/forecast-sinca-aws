@@ -517,6 +517,278 @@ def select_config(
     return dict(elegida["config"]), rows
 
 
+# --- F1 por configuracion y seleccion ampliada (design 3, 4 y 5) -------------
+def _r_efectivo_nominal(config: dict) -> int:
+    """`min(r, dim)` de la config, sin mirar el rango de cada ajuste."""
+    dim = SERIES_MP * int(config["h"]) + SERIES_METEO * _meteo_delays(config.get("m"))
+    r = _r_num_config(config)
+    return min(r, dim)
+
+
+def _r_num_config(config: dict) -> int:
+    """`r` numerico de la config: `completo` usa `dim` (sin factorizacion)."""
+    dim = SERIES_MP * int(config["h"]) + SERIES_METEO * _meteo_delays(config.get("m"))
+    return dim if config["r"] == "completo" else int(config["r"])
+
+
+def _f1_from_counts(tp: int, fp: int, fn: int) -> float | None:
+    """`2*tp / (2*tp + fp + fn)`; `None` si el denominador es 0."""
+    denom = 2 * tp + fp + fn
+    return None if denom == 0 else float(2 * tp / denom)
+
+
+def _icap_counts(
+    ventana: "Ventana",
+    pred: np.ndarray,
+    tramo: str,
+    filas: np.ndarray | None = None,
+) -> tuple[int, int, int, int, int]:
+    """`(tp, fp, fn, tn, dias)` del `ICAP_zona` de un tramo.
+
+    Arma el `per_serie` de las 6 series con las filas pedidas (las comunes de la
+    ventana en la busqueda) y usa `aggregate.zone_frame` y `episode_counts`.
+    Las importa aca adentro: `aggregate` importa `config`, que importa `dmdc`.
+    """
+    from . import aggregate
+    from .config import ALL_SERIES, SERIES
+
+    ini, fin = ventana.tramos[tramo]
+    y_true = ventana.target[ini : fin + 1]
+    stamps = ventana.index[ini : fin + 1]
+    if filas is not None:
+        y_true = y_true[filas]
+        stamps = stamps[filas]
+        pred = pred[filas]
+    per_serie: dict[str, tuple[pd.DataFrame, str]] = {}
+    for i, slug in enumerate(ALL_SERIES):
+        frame = pd.DataFrame(
+            {
+                "ventana": ventana.nombre,
+                "tramo": tramo,
+                "timestamp": stamps,
+                "y_true": y_true[:, i],
+                "y_pred": pred[:, i],
+            }
+        )
+        per_serie[slug] = (frame, SERIES[slug][1])
+    zonas = aggregate.zone_frame(per_serie)
+    tp, fp, fn, tn = aggregate.episode_counts(zonas)
+    return tp, fp, fn, tn, tp + fp + fn + tn
+
+
+def en_tolerancia(puntaje: float | None, minimo: float | None, tolerancia: float = 0.02) -> bool:
+    """`puntaje <= (1 + tolerancia) * minimo`; `False` sin puntaje."""
+    if puntaje is None or minimo is None:
+        return False
+    return bool(puntaje <= (1.0 + tolerancia) * minimo)
+
+
+def choose_elegida(rows: list[dict], tolerancia: float = 0.02) -> int:
+    """Indice de la elegida: mayor F1 dentro de la tolerancia de `puntaje`.
+
+    Marca `en_tolerancia` en todas las filas. Empate de F1: menor `puntaje` y
+    luego orden fijo; si ninguna tiene F1 definido, menor `puntaje`.
+    """
+    validos = [i for i, row in enumerate(rows) if row.get("puntaje") is not None]
+    if not validos:
+        raise ValueError("ninguna configuracion tiene filas evaluables en valid")
+    minimo = min(rows[i]["puntaje"] for i in validos)
+    for row in rows:
+        row["en_tolerancia"] = en_tolerancia(row.get("puntaje"), minimo, tolerancia)
+    dentro = [i for i in validos if rows[i]["en_tolerancia"]]
+    con_f1 = [i for i in dentro if rows[i].get("f1") is not None]
+    if con_f1:
+        return min(con_f1, key=lambda i: (-rows[i]["f1"], rows[i]["puntaje"], i))
+    return min(dentro, key=lambda i: (rows[i]["puntaje"], i))
+
+
+def selection_summary(rows: list[dict], tolerancia: float = 0.02) -> dict:
+    """Documento `seleccion` de `zona/params.json` (design 5)."""
+    validos = [row for row in rows if row.get("puntaje") is not None]
+    mejor = min(validos, key=lambda row: row["puntaje"])
+    elegida = next(row for row in rows if row["elegida"])
+    return {
+        "criterio": "f1_en_tolerancia",
+        "tolerancia": tolerancia,
+        "mejor_rmse": dict(mejor["config"]),
+        "n_en_tolerancia": sum(1 for row in rows if row.get("en_tolerancia")),
+        "dias": int(elegida.get("dias") or 0),
+    }
+
+
+def search_ampliado(
+    ventanas: list["Ventana"],
+    configs: list[dict],
+    pesos: bool = False,
+    tolerancia: float = 0.02,
+) -> tuple[dict, list[dict], dict]:
+    """Busqueda `ampliado` por ventana: F1 y `rmse_pond` de las 72 (design 3).
+
+    Factoriza una vez por `(h, m)`, ajusta y predice sus configs unicas, libera
+    la factorizacion y copia las duplicadas (`duplicada_de`). Con las filas
+    comunes de la ventana acumula el `rmse_pond` por serie y el tp/fp/fn del
+    `ICAP_zona`; el F1 sale de la suma sobre las 36 `valid`.
+    """
+    configs = list(configs)
+    total = len(configs)
+    valores: list[list[float]] = [[] for _ in range(total)]
+    conteos = [[0, 0, 0, 0] for _ in range(total)]  # tp, fp, fn, tn
+    r_efectivos: list[int | None] = [None] * total
+
+    for ventana in ventanas:
+        claves: list[tuple[int, int]] = []
+        for config in configs:
+            clave = _clave_factor(config)
+            if clave not in claves:
+                claves.append(clave)
+        preds: list[np.ndarray | None] = [None] * total
+        for clave in claves:
+            factor = fit_ventana(ventana, clave[0], pesos=pesos, m=clave[1])
+            if factor is not None:
+                ini, fin = ventana.tramos["valid"]
+                for i, config in enumerate(configs):
+                    if _clave_factor(config) != clave:
+                        continue
+                    if config.get("duplicada_de") is not None:
+                        continue
+                    A, B, V = _operadores(factor, config)
+                    preds[i] = predict_range(
+                        ventana, A, B, V, config["h"], ini, fin, m=config.get("m")
+                    )
+                    cap = min(_r_num(factor, config["r"]), factor.dim, factor.rank)
+                    r_efectivos[i] = (
+                        cap if r_efectivos[i] is None else min(r_efectivos[i], cap)
+                    )
+            del factor
+        for i, config in enumerate(configs):
+            dup = config.get("duplicada_de")
+            if dup is not None:
+                preds[i] = preds[dup]
+
+        filas = dmd.common_rows(preds)
+        if not filas.size or not filas.any():
+            continue
+        ini, fin = ventana.tramos["valid"]
+        target = ventana.target[ini : fin + 1][filas]
+        for i, pred in enumerate(preds):
+            if pred is None:
+                continue
+            for s in range(target.shape[1]):
+                valor = metrics.rmse_pond(
+                    target[:, s], pred[filas][:, s], ventana.umbrales[s]
+                )
+                if not np.isnan(valor):
+                    valores[i].append(float(valor))
+            tp, fp, fn, tn, _dias = _icap_counts(ventana, pred, "valid", filas=filas)
+            conteos[i][0] += tp
+            conteos[i][1] += fp
+            conteos[i][2] += fn
+            conteos[i][3] += tn
+
+    rows: list[dict] = []
+    for i, config in enumerate(configs):
+        dup = config.get("duplicada_de")
+        if dup is not None:
+            orig = rows[dup]
+            rows.append(
+                {
+                    "config": dict(config),
+                    "puntaje": orig["puntaje"],
+                    "celdas": orig["celdas"],
+                    "f1": orig["f1"],
+                    "tp": orig["tp"],
+                    "fp": orig["fp"],
+                    "fn": orig["fn"],
+                    "dias": orig["dias"],
+                    "r_efectivo": orig["r_efectivo"],
+                    "duplicada_de": dup,
+                    "en_tolerancia": False,
+                    "elegida": False,
+                }
+            )
+            continue
+        tp, fp, fn, tn = conteos[i]
+        vals = valores[i]
+        rows.append(
+            {
+                "config": dict(config),
+                "puntaje": float(np.mean(vals)) if vals else None,
+                "celdas": len(vals),
+                "f1": _f1_from_counts(tp, fp, fn),
+                "tp": tp,
+                "fp": fp,
+                "fn": fn,
+                "dias": tp + fp + fn + tn,
+                "r_efectivo": (
+                    r_efectivos[i]
+                    if r_efectivos[i] is not None
+                    else _r_efectivo_nominal(config)
+                ),
+                "duplicada_de": None,
+                "en_tolerancia": False,
+                "elegida": False,
+            }
+        )
+
+    indice = choose_elegida(rows, tolerancia)
+    rows[indice]["elegida"] = True
+    elegida = dict(rows[indice]["config"])
+    return elegida, rows, selection_summary(rows, tolerancia)
+
+
+# --- Control de test (design 6) ----------------------------------------------
+def _tramo_metrics(ventana: "Ventana", pred: np.ndarray, tramo: str) -> dict:
+    """`rmse_pond` medio de las 6 series y F1 del `ICAP_zona` de un tramo."""
+    ini, fin = ventana.tramos[tramo]
+    target = ventana.target[ini : fin + 1]
+    valores = [
+        metrics.rmse_pond(target[:, s], pred[:, s], ventana.umbrales[s])
+        for s in range(target.shape[1])
+    ]
+    definidos = [valor for valor in valores if not np.isnan(valor)]
+    rmse_pond = float(np.mean(definidos)) if definidos else None
+    tp, fp, fn, _tn, dias = _icap_counts(ventana, pred, tramo)
+    return {
+        "rmse_pond": rmse_pond,
+        "f1": _f1_from_counts(tp, fp, fn),
+        "dias": dias,
+    }
+
+
+def control_test(
+    ventana_test: "Ventana",
+    elegida: dict,
+    mejor: dict,
+    test_pred: np.ndarray,
+    pesos: bool = False,
+) -> dict:
+    """Metricas de test de la elegida y de la mejor por `puntaje` (design 6).
+
+    La elegida usa las predicciones de `test` ya hechas; la mejor por `puntaje`
+    se ajusta una vez mas solo si es otra configuracion. No guarda predicciones.
+    """
+    elegida_metrics = _tramo_metrics(ventana_test, test_pred, "test")
+    if dict(mejor) == dict(elegida):
+        mejor_metrics = dict(elegida_metrics)
+    else:
+        factor = fit_ventana(
+            ventana_test, mejor["h"], pesos=pesos, m=mejor.get("m")
+        )
+        if factor is None:
+            mejor_metrics = {"rmse_pond": None, "f1": None, "dias": 0}
+        else:
+            A, B, V = _operadores(factor, mejor)
+            ini, fin = ventana_test.tramos["test"]
+            pred = predict_range(
+                ventana_test, A, B, V, mejor["h"], ini, fin, m=mejor.get("m")
+            )
+            mejor_metrics = _tramo_metrics(ventana_test, pred, "test")
+    return {
+        "mejor_rmse": {"config": dict(mejor), **mejor_metrics},
+        "elegida": {"config": dict(elegida), **elegida_metrics},
+    }
+
+
 # --- Repaso y modelo (design 6) ----------------------------------------------
 def window_fits(
     ventanas: list["Ventana"], config: dict, pesos: bool = False
@@ -706,13 +978,34 @@ def model(
     espacio = str(params.get("espacio", "base"))
 
     # La busqueda elige una sola configuracion con las 36 ventanas `valid`.
-    # `base` usa `CONFIGS` (permite reducirlo en tests); `ampliado` lo genera.
-    busqueda = CONFIGS if espacio == "base" else configs(espacio)
-    elegida, rows = select_config(
-        ventanas[:-1], configs=busqueda, pesos=pesos
-    )
+    # `base` usa `CONFIGS` (permite reducirlo en tests); `ampliado` lo genera y
+    # suma F1 y el control de test.
+    seleccion: dict | None = None
+    if espacio == "base":
+        elegida, rows = select_config(
+            ventanas[:-1], configs=CONFIGS, pesos=pesos
+        )
+    else:
+        elegida, rows, seleccion = search_ampliado(
+            ventanas[:-1], configs(espacio), pesos=pesos
+        )
     fits = window_fits(ventanas, elegida, pesos=pesos)
     arrays = repass(ventanas, elegida, pesos=pesos, fits=fits)
+
+    control: dict | None = None
+    if seleccion is not None:
+        mejor = min(
+            (row for row in rows if row.get("puntaje") is not None),
+            key=lambda row: row["puntaje"],
+        )["config"]
+        test_ventana = ventanas[-1]
+        control = control_test(
+            test_ventana,
+            elegida,
+            mejor,
+            arrays[(test_ventana.nombre, "test")],
+            pesos=pesos,
+        )
     modos_rows, temporada, operadores = modes_replica(
         ventanas, fits, elegida, frame.slugs, semilla=semilla
     )
@@ -755,6 +1048,10 @@ def model(
             "causal": True,
             "fit": "train de cada ventana",
         }
+    if seleccion is not None:
+        extra["espacio"] = espacio
+        extra["retardos_meteo"] = _meteo_delays(elegida.get("m"))
+        extra["seleccion"] = seleccion
     diagnostic = {
         "configs": rows,
         "elegida": elegida,
@@ -766,4 +1063,6 @@ def model(
         "operadores": operadores,
         "extra": extra,
     }
+    if control is not None:
+        diagnostic["control_test"] = control
     return predicciones, diagnostic

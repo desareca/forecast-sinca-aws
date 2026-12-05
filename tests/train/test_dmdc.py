@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sinca.train import config, dmdc, dmd, partition, zona_frame
+from sinca.train import aggregate, config, dmdc, dmd, metrics, partition, zona_frame
 
 TZ = "America/Santiago"
 UMBRAL6 = np.array([50.0, 150.0, 50.0, 150.0, 50.0, 150.0])
@@ -379,6 +379,246 @@ def test_el_modelo_del_test_no_usa_pares_despues_del_corte(monkeypatch):
         pares = dmdc.train_pairs(ventana, h)
         assert len(pares) > 0
         assert pares.pos.max() == corte
+
+
+# --- Busqueda ampliada: F1 por config (2.2) ----------------------------------
+def _ventana_f1(n: int = 200, train_fin: int = 140) -> zona_frame.Ventana:
+    """Ventana con target alto en todas las horas: cada dia tiene episodio."""
+    ventana = _ventana(n=n, train_fin=train_fin)
+    ventana.target = np.full_like(ventana.target, 300.0)
+    return ventana
+
+
+def _mock_ampliado(monkeypatch, pred_fn):
+    """Aisla `search_ampliado` de la SVD real y cuenta factorizaciones."""
+    import types
+
+    llamadas = {"fit": []}
+
+    def fit(ventana, h, pesos=False, m=None):
+        llamadas["fit"].append((h, m))
+        return types.SimpleNamespace(dim=6 * h + 5 * (m or 24), rank=10**6)
+
+    def operadores(factor, config):
+        return (None, None, None)
+
+    def pred(ventana, A, B, V, h, ini, fin, m=None):
+        return pred_fn(ventana, ini, fin)
+
+    monkeypatch.setattr(dmdc, "fit_ventana", fit)
+    monkeypatch.setattr(dmdc, "_operadores", operadores)
+    monkeypatch.setattr(dmdc, "predict_range", pred)
+    return llamadas
+
+
+def _configs_ampliados_chicos() -> list[dict]:
+    return [
+        {"h": 3, "m": 2, "r": 2, "control": "ridge-1e-4", "duplicada_de": None},
+        {"h": 3, "m": 2, "r": "completo", "control": "ridge-1e-4", "duplicada_de": 0},
+        {"h": 4, "m": 2, "r": 2, "control": "ridge-1e-4", "duplicada_de": None},
+    ]
+
+
+def test_f1_de_una_prediccion_perfecta_es_uno(monkeypatch):
+    ventana = _ventana_f1()
+    _mock_ampliado(monkeypatch, lambda v, ini, fin: v.target[ini : fin + 1].copy())
+    configs = [
+        {"h": 3, "m": 2, "r": 2, "control": "ridge-1e-4", "duplicada_de": None}
+    ]
+
+    _, rows, _ = dmdc.search_ampliado([ventana], configs)
+
+    assert rows[0]["f1"] == pytest.approx(1.0)
+    assert rows[0]["tp"] > 0 and rows[0]["fp"] == 0 and rows[0]["fn"] == 0
+    assert rows[0]["dias"] == rows[0]["tp"] and rows[0]["elegida"]
+
+
+def test_los_dias_son_los_mismos_para_todas_las_configs(monkeypatch):
+    ventana = _ventana_f1()
+    _mock_ampliado(monkeypatch, lambda v, ini, fin: v.target[ini : fin + 1].copy())
+
+    _, rows, _ = dmdc.search_ampliado([ventana], _configs_ampliados_chicos())
+
+    assert rows[0]["dias"] > 0
+    assert {row["dias"] for row in rows} == {rows[0]["dias"]}
+
+
+def test_las_duplicadas_repiten_puntaje_y_f1(monkeypatch):
+    ventana = _ventana_f1()
+    llamadas = _mock_ampliado(
+        monkeypatch, lambda v, ini, fin: v.target[ini : fin + 1].copy()
+    )
+
+    _, rows, _ = dmdc.search_ampliado([ventana], _configs_ampliados_chicos())
+
+    assert rows[1]["duplicada_de"] == 0
+    assert rows[1]["puntaje"] == rows[0]["puntaje"]
+    assert rows[1]["f1"] == rows[0]["f1"]
+    assert rows[1]["tp"] == rows[0]["tp"]
+    assert rows[1]["r_efectivo"] == rows[0]["r_efectivo"]
+    # Una sola factorizacion por `(h, m)`.
+    assert sorted(llamadas["fit"]) == [(3, 2), (4, 2)]
+
+
+def test_base_no_calcula_f1_ni_r_efectivo():
+    _, rows = dmdc.select_config([_ventana()], configs=_configs_chicos())
+
+    for row in rows:
+        assert "f1" not in row
+        assert "r_efectivo" not in row
+        assert "en_tolerancia" not in row
+
+
+def test_configs_ampliados_traen_los_campos(monkeypatch):
+    ventana = _ventana_f1()
+    _mock_ampliado(monkeypatch, lambda v, ini, fin: v.target[ini : fin + 1].copy())
+
+    _, rows, seleccion = dmdc.search_ampliado(
+        [ventana], _configs_ampliados_chicos()
+    )
+
+    for campo in ("f1", "tp", "fp", "fn", "dias", "en_tolerancia", "r_efectivo", "duplicada_de"):
+        assert campo in rows[0]
+    assert rows[0]["duplicada_de"] is None
+    assert rows[1]["duplicada_de"] == 0
+    assert set(seleccion) == {
+        "criterio",
+        "tolerancia",
+        "mejor_rmse",
+        "n_en_tolerancia",
+        "dias",
+    }
+    assert seleccion["criterio"] == "f1_en_tolerancia"
+    assert seleccion["tolerancia"] == 0.02
+
+
+# --- Seleccion por F1 (2.3) --------------------------------------------------
+def _fila(puntaje, f1):
+    return {
+        "config": {"puntaje": puntaje},
+        "puntaje": puntaje,
+        "f1": f1,
+        "en_tolerancia": False,
+        "elegida": False,
+    }
+
+
+def test_elige_el_mayor_f1_dentro_de_la_tolerancia():
+    rows = [_fila(18.0, 0.70), _fila(18.3, 0.75), _fila(18.5, 0.90)]
+
+    assert dmdc.choose_elegida(rows) == 1
+    assert [row["en_tolerancia"] for row in rows] == [True, True, False]
+
+
+def test_empate_de_f1_gana_el_menor_puntaje():
+    rows = [_fila(18.30, 0.80), _fila(18.10, 0.80), _fila(18.00, 0.60)]
+
+    assert dmdc.choose_elegida(rows) == 1
+
+
+def test_sin_f1_gana_el_menor_puntaje():
+    rows = [_fila(18.30, None), _fila(18.00, None), _fila(18.20, None)]
+
+    assert dmdc.choose_elegida(rows) == 1
+
+
+def test_el_borde_exacto_de_la_tolerancia_entra():
+    tope = 1.02 * 18.0
+    rows = [_fila(18.0, 0.60), _fila(tope, 0.90)]
+
+    assert dmdc.choose_elegida(rows) == 1
+    assert rows[1]["en_tolerancia"] is True
+
+
+# --- Control de test (2.4) ---------------------------------------------------
+def _ventana_test(n: int = 200, train_fin: int = 100) -> zona_frame.Ventana:
+    ventana = _ventana(n=n, train_fin=train_fin)
+    ventana.tramos = {"train": (0, train_fin), "test": (train_fin + 1, n - 1)}
+    return ventana
+
+
+def _pred_test(ventana: zona_frame.Ventana, factor: float = 1.1) -> np.ndarray:
+    ini, fin = ventana.tramos["test"]
+    return ventana.target[ini : fin + 1] * factor
+
+
+def test_control_test_con_mejor_igual_repite_el_valor(monkeypatch):
+    ventana = _ventana_test()
+    elegida = {"h": 4, "m": 2, "r": 2, "control": "ridge-1e-4", "duplicada_de": None}
+    llamadas = {"fit": 0}
+
+    def fit(*args, **kwargs):
+        llamadas["fit"] += 1
+        return None
+
+    monkeypatch.setattr(dmdc, "fit_ventana", fit)
+
+    resultado = dmdc.control_test(
+        ventana, elegida, dict(elegida), _pred_test(ventana)
+    )
+
+    assert resultado["mejor_rmse"] == resultado["elegida"]
+    assert llamadas["fit"] == 0
+
+
+def test_control_test_con_mejor_distinta_ajusta_una_vez_mas(monkeypatch):
+    ventana = _ventana_test()
+    elegida = {"h": 4, "m": 2, "r": 2, "control": "ridge-1e-4", "duplicada_de": None}
+    mejor = {"h": 3, "m": 2, "r": 2, "control": "ridge-1e-4", "duplicada_de": None}
+    llamadas = {"fit": 0}
+    sentinel = object()
+
+    def fit(*args, **kwargs):
+        llamadas["fit"] += 1
+        return sentinel
+
+    monkeypatch.setattr(dmdc, "fit_ventana", fit)
+    monkeypatch.setattr(dmdc, "_operadores", lambda factor, config: (None, None, None))
+
+    ini, fin = ventana.tramos["test"]
+
+    def pred(ventana, A, B, V, h, ini_, fin_, m=None):
+        return np.zeros((fin - ini + 1, 6))
+
+    monkeypatch.setattr(dmdc, "predict_range", pred)
+
+    resultado = dmdc.control_test(ventana, elegida, mejor, _pred_test(ventana))
+
+    assert llamadas["fit"] == 1
+    assert resultado["mejor_rmse"]["config"] == mejor
+    assert resultado["elegida"]["config"] == elegida
+
+
+def test_control_test_de_la_elegida_coincide_con_las_metricas():
+    ventana = _ventana_test()
+    elegida = {"h": 4, "m": 2, "r": 2, "control": "ridge-1e-4", "duplicada_de": None}
+    pred = _pred_test(ventana)
+
+    resultado = dmdc.control_test(ventana, elegida, dict(elegida), pred)
+    ini, fin = ventana.tramos["test"]
+    target = ventana.target[ini : fin + 1]
+    esperados = [
+        metrics.rmse_pond(target[:, s], pred[:, s], ventana.umbrales[s])
+        for s in range(target.shape[1])
+    ]
+    assert resultado["elegida"]["rmse_pond"] == pytest.approx(np.mean(esperados))
+
+    per_serie = {}
+    for i, slug in enumerate(config.ALL_SERIES):
+        frame = pd.DataFrame(
+            {
+                "ventana": ventana.nombre,
+                "tramo": "test",
+                "timestamp": ventana.index[ini : fin + 1],
+                "y_true": target[:, i],
+                "y_pred": pred[:, i],
+            }
+        )
+        per_serie[slug] = (frame, config.SERIES[slug][1])
+    tp, fp, fn, tn = aggregate.episode_counts(aggregate.zone_frame(per_serie))
+    f1 = None if 2 * tp + fp + fn == 0 else 2 * tp / (2 * tp + fp + fn)
+    assert resultado["elegida"]["f1"] == f1
+    assert resultado["elegida"]["dias"] == tp + fp + fn + tn
 
 
 # --- Bootstrap con control (3.4) ---------------------------------------------
