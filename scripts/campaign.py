@@ -552,6 +552,13 @@ def main(argv: list[str] | None = None) -> int:
     start_parser.add_argument("--image-tag", required=True, help="tag del build")
     status_parser = sub.add_parser("status", help="estado de la ejecucion y sus jobs")
     status_parser.add_argument("campana", help="id de la campana")
+    lote_parser = sub.add_parser("lote", help="lanza un lote de campanas en AWS")
+    lote_parser.add_argument("specs", nargs="+", help="campaigns/<nombre>.json ...")
+    lote_parser.add_argument("--image-tag", required=True, help="tag del build")
+    lote_parser.add_argument(
+        "--concurrencia", type=int, default=1, help="campanas a la vez (defecto 1)"
+    )
+    lote_parser.add_argument("--nombre", default="lote", help="nombre del lote")
     discard_parser = sub.add_parser(
         "descartar", help="marca una campana o un run como descartado (solo S3)"
     )
@@ -571,6 +578,19 @@ def main(argv: list[str] | None = None) -> int:
             result = start(args.spec, args.image_tag)
             print(f"campana {result['campana']}")
             print(f"ejecucion {result['ejecucion']}")
+        elif args.command == "lote":
+            result = lote(
+                args.specs,
+                args.image_tag,
+                concurrencia=args.concurrencia,
+                nombre=args.nombre,
+            )
+            print(f"lote {result['lote']}")
+            print(f"concurrencia {result['concurrencia']}")
+            print(f"ejecucion {result['ejecucion']}")
+            for item in result["campanas"]:
+                runs = ", ".join(corrida["run"] for corrida in item["corridas"])
+                print(f"{item['campana']}: {runs}")
         elif args.command == "descartar":
             result = descartar(args.campana, args.motivo, run=args.run)
             que = (
