@@ -3,7 +3,7 @@ Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y
 ## Tramo 1 — Retry de cuota y salida con resumen en `sinca-campaign`
 
 - [x] 1.1 `infra/sfn/campaign.asl.json.tftpl` (design 2): en `OnDemand` y `Spot`, `Retry` nuevo **antes** del actual: `SageMaker.ResourceLimitExceededException`, `IntervalSeconds` 300, `BackoffRate` 1.5, `MaxDelaySeconds` 1800, `MaxAttempts` 20. El `Retry` actual no cambia.
-- [ ] 1.2 `EscribirResumen` con `"ResultPath": "$.s3"`: la salida de la ejecución conserva `resumen`. El `Body` y el archivo no cambian.
+- [x] 1.2 `EscribirResumen` con `"ResultPath": "$.s3"`: la salida de la ejecución conserva `resumen`. El `Body` y el archivo no cambian.
 - [ ] 1.3 Ampliar `tests/test_sfn_campaign.py`: ambos `Task` traen el Retry de cuota con esos valores y antes del genérico; `EscribirResumen` tiene `ResultPath` `$.s3`; los destinos y el resto de los tests siguen igual.
 - [ ] 1.4 `terraform fmt -check` y `validate` (host, `infra/`). `make test` en verde.
 
