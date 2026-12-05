@@ -32,13 +32,13 @@ Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y
 
 ## Tramo 3 — `campaign.py lote` y `lote-status`
 
-- [ ] 3.1 Extraer `preparar(spec_path, image_tag, store, now)` de `start` (design 4): sube `campaign.json` y `partition.parquet` y devuelve `{campana, image_tag, corridas}`. `start` la usa y no cambia; los tests actuales siguen en verde sin tocarlos.
-- [ ] 3.2 `lote(specs, image_tag, concurrencia=1, nombre="lote", …)`: valida todo antes de subir (concurrencia entero ≥ 1, specs legibles, nombres de spec no repetidos, ids y jobs válidos, `lotes/<lote>/` libre); prepara cada campaña; sube `lotes/<lote>/lote.json`; inicia `sinca-lote` con `name = <lote>` y la entrada `{lote, concurrencia, campanas}`; vuelve sin esperar.
-- [ ] 3.3 CLI: `lote <spec>... --image-tag T [--concurrencia N] [--nombre X]`. Imprime el id del lote, las campañas y la ejecución.
-- [ ] 3.4 `lote-status <lote>` (design 5): lee `lote.json`, `describe_execution` de `sinca-lote:<lote>`, `status` por campaña (`en_espera` si su ejecución aún no existe) y el `resumen.json` del lote si existe. CLI.
-- [ ] 3.5 Tests con fakes (como `tests/test_campaign.py`): lote de 3 sube todo e inicia una ejecución; entrada de la madre con `concurrencia` 1 por defecto; spec inválida o nombre repetido no sube nada; `lotes/<lote>/` repetido falla; `lote-status` con una campaña en cola. `make test` en verde.
+- [x] 3.1 Extraer `preparar(spec_path, image_tag, store, now)` de `start` (design 4): sube `campaign.json` y `partition.parquet` y devuelve `{campana, image_tag, corridas}`. `start` la usa y no cambia; los tests actuales siguen en verde sin tocarlos.
+- [x] 3.2 `lote(specs, image_tag, concurrencia=1, nombre="lote", …)`: valida todo antes de subir (concurrencia entero ≥ 1, specs legibles, nombres de spec no repetidos, ids y jobs válidos, `lotes/<lote>/` libre); prepara cada campaña; sube `lotes/<lote>/lote.json`; inicia `sinca-lote` con `name = <lote>` y la entrada `{lote, concurrencia, campanas}`; vuelve sin esperar.
+- [x] 3.3 CLI: `lote <spec>... --image-tag T [--concurrencia N] [--nombre X]`. Imprime el id del lote, las campañas y la ejecución.
+- [x] 3.4 `lote-status <lote>` (design 5): lee `lote.json`, `describe_execution` de `sinca-lote:<lote>`, `status` por campaña (`en_espera` si su ejecución aún no existe) y el `resumen.json` del lote si existe. CLI.
+- [x] 3.5 Tests con fakes (como `tests/test_campaign.py`): lote de 3 sube todo e inicia una ejecución; entrada de la madre con `concurrencia` 1 por defecto; spec inválida o nombre repetido no sube nada; `lotes/<lote>/` repetido falla; `lote-status` con una campaña en cola. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 3 hecho. `preparar` extraído de `start` (tests de `start` intactos); `lote` valida todo antes de subir, sube `lote.json` y lanza `sinca-lote` sin esperar; `lote-status` marca `en_espera` y muestra el resumen. 7 tests nuevos; `pytest -q` = 711 passed, 32 deselected, 138 s. Sigue el Tramo 4 (specs de prueba, `[OPERADOR]` de cuota y apply).
 
 ## Tramo 4 — Despliegue y prueba del Retry de cuota
 
