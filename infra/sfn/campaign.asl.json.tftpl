@@ -68,6 +68,15 @@
             "Retry": [
               {
                 "ErrorEquals": [
+                  "SageMaker.ResourceLimitExceededException"
+                ],
+                "IntervalSeconds": 300,
+                "BackoffRate": 1.5,
+                "MaxDelaySeconds": 1800,
+                "MaxAttempts": 20
+              },
+              {
+                "ErrorEquals": [
                   "SageMaker.AmazonSageMakerException",
                   "SageMaker.ThrottlingException"
                 ],
@@ -127,6 +136,15 @@
             },
             "ResultPath": "$.job",
             "Retry": [
+              {
+                "ErrorEquals": [
+                  "SageMaker.ResourceLimitExceededException"
+                ],
+                "IntervalSeconds": 300,
+                "BackoffRate": 1.5,
+                "MaxDelaySeconds": 1800,
+                "MaxAttempts": 20
+              },
               {
                 "ErrorEquals": [
                   "SageMaker.AmazonSageMakerException",
