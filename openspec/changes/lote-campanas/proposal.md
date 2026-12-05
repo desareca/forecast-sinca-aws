@@ -34,7 +34,7 @@ Hoy cada campaña se lanza a mano, una por una, y varias en paralelo chocan con 
 3. `lotes/<lote>/resumen.json` es JSON simple: `lote-a` y `lote-b` `COMPLETA`, `fallo-total` `FALLIDA`, `estado` del lote `PARCIAL`.
 4. El reintento por cuota se vio en una ejecución real, con el nombre exacto del error.
 5. `make test` en verde, sin Lambda ni `*FullAccess`.
-6. `make test` en verde y **bajo 3 min** (medido antes y después del Tramo 0); `test-real` existe y los tests `real` + los de `make test` suman los de antes.
+6. `make test` en verde y **bajo 3 min** (medido después del Tramo 0; antes, ~20 min por el traspaso de 012); `test-real` existe y `-m real` + `-m "not real"` suman el total contado con `--collect-only`.
 
 ## Fuera de alcance
 
