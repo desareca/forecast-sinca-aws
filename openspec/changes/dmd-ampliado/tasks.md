@@ -35,7 +35,7 @@ Tag al cerrar: `dmd-ampliado`. En el host no hay `make`: usar `docker compose ru
 Sin código nuevo en `src/` salvo los JSON: comandos o scripts desechables que no se commitean.
 
 - [ ] 4.1 Smoke (design 11) con `data/` en el contenedor dev: 3 casos (barato: `h` 48, `m` 24, `r` 256; medio: `h` 96, `m` 48, `r` 384; caro: `h` 144, `m` 48, `r` completo), cada uno **1 ventana (2023-01), sin bootstrap ni búsqueda**, tope de 15 min por caso (si un caso lo pasa, parar y consultar). Medir por caso SVD, ajuste ridge, `rollout_regressors` + predicción de `valid`, F1 de la config e imputación de la ventana. Anotar cada tiempo, el tamaño de `K` y `U` del caso caro y el conteo.
-- [ ] 4.2 Cota y `max_runtime_s` (design 11): extrapolar por conteo y anotar el resultado: cota × 3, hacia arriba a múltiplo de 600, no menor que 3600. Crear `campaigns/dmda-meteo-sin-pesos.json` y `campaigns/dmda-meteo-cal-sin-pesos.json` (`dmd_entradas`, `zona`, `pesos` false, `espacio` `"ampliado"`, `n_boot` 100, `ml.m5.2xlarge`, on-demand, ese `max_runtime_s`). Test que los valida con `campaign.py` (nombres y largo de D18).
+- [ ] 4.2 Cota y `max_runtime_s` (design 11): extrapolar por conteo y anotar la cota (esa es la estimación de término de 6.3) y el resultado: cota × 3, hacia arriba a múltiplo de 600, no menor que 3600. Crear `campaigns/dmda-meteo-sin-pesos.json` y `campaigns/dmda-meteo-cal-sin-pesos.json` (`dmd_entradas`, `zona`, `pesos` false, `espacio` `"ampliado"`, `n_boot` 100, `ml.m5.2xlarge`, on-demand, ese `max_runtime_s`). Test que los valida con `campaign.py` (nombres y largo de D18).
 - [ ] 4.3 Commitear todo (el árbol debe quedar limpio) y construir la imagen; anotar el tag impreso:
   ```powershell
   python scripts/campaign.py build
@@ -59,43 +59,55 @@ Detalle en `design.md` (14 y 15) y la spec `campanas`. El build y el push corren
 
 > Traspaso:
 
-## Tramo 6 - AWS (implementador, con las llaves de `sinca-local`)
+## Tramo 6 - Push y lanzamiento del lote (implementador, con las llaves de `sinca-local`)
 
-Todo desde el contenedor `dev` y el host sin `desareca_dev`. El lote es el de `tasks.md`: las 2 campañas de 4.2, `ml.m5.2xlarge` on-demand, concurrencia 2 y el `max_runtime_s` de 4.2; otro valor lo decide el operador (D4). **Si una campaña falla (`FAILED`, `FALLIDA`, `PARCIAL`), su job pasa de la cota de 4.2 sin terminar, o una corrida queda `Stopped` por tiempo, no relanzar, no detener el lote y no subir `max_runtime_s`: anotar en el traspaso y consultar (caso 2).** Un `AccessDenied` en el push, o un tag que ya existe (`ImageTagAlreadyExistsException`, el repo es `IMMUTABLE`), se anota y se consulta (no se cambia IAM, perfil ni tag, ni se borra la imagen).
+Todo desde el contenedor `dev` y el host sin `desareca_dev`. El lote es el de `tasks.md`: las 2 campañas de 4.2, `ml.m5.2xlarge` on-demand, concurrencia 2 y el `max_runtime_s` de 4.2; otro valor lo decide el operador (D4). **No hay seguimiento:** el tramo termina ~2 min después de lanzar, con una sola consulta, y no espera a que el lote termine. Un `AccessDenied` en el push, o un tag que ya existe (`ImageTagAlreadyExistsException`, el repo es `IMMUTABLE`), se anota y se consulta (no se cambia IAM, perfil ni tag, ni se borra la imagen). Si el lote falla al iniciar (madre `FAILED`, campaña en `ERROR`), no relanzar ni detener: anotar y consultar (caso 2).
 
 - [ ] 6.1 Empujar la imagen (`<sha>` = el de 4.3; la contraseña no se imprime) y anotar el digest que imprime `docker push`:
   ```powershell
   pwsh -File scripts/push_image.ps1 <sha>
   ```
-- [ ] 6.2 Lanzar el lote con las 2 campañas (el comando vuelve sin esperar; anotar el id del lote). Si la cuota de `ml.m5.2xlarge` no alcanza para 2, el Retry de D44 espera, y eso no es falla:
+- [ ] 6.2 Lanzar el lote con las 2 campañas (el comando vuelve sin esperar; anotar el id del lote y la hora de lanzamiento). Si la cuota de `ml.m5.2xlarge` no alcanza para 2, el Retry de D44 espera, y eso no es falla:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/dmda-meteo-sin-pesos.json campaigns/dmda-meteo-cal-sin-pesos.json --image-tag <sha> --concurrencia 2
   ```
-- [ ] 6.3 Seguir el lote hasta que termine y leer los tiempos reales (`tiempo_s` y `facturable_s` de cada campaña); confirmar que caben en `max_runtime_s` y anotarlos en el traspaso. Verificar `COMPLETA` en cada `resumen.json`:
+- [ ] 6.3 Unos 2 min después de lanzar, **una sola** consulta (no repetir ni esperar):
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py lote-status <lote>
+  ```
+  Verificar: madre `RUNNING`, las 2 campañas iniciadas y sus jobs creados (o `en_espera` / esperando cuota). Informar al operador el id del lote, los ids de las 2 campañas y la **hora estimada de término** = hora de lanzamiento + la cota de 4.2 (estimación; el tiempo real se lee en el Tramo 7). Dejar el traspaso y terminar el tramo.
+
+> Traspaso:
+
+## Tramo 7 - Resultados de AWS (el operador abre la sesión cuando el lote terminó)
+
+Parte leyendo el traspaso del Tramo 6. Si el lote aún corre, no esperar: anotar el estado y consultar. Si una campaña falló (`FAILED`, `FALLIDA`, `PARCIAL`), su job pasó de la cota de 4.2 sin terminar o una corrida quedó `Stopped` por tiempo: no relanzar, no subir `max_runtime_s`; anotar y consultar (caso 2).
+
+- [ ] 7.1 Verificar el lote (`lote-status` y `status` de cada campaña): lote y campañas `COMPLETA` en cada `resumen.json`; leer `tiempo_s` y `facturable_s` de cada una, confirmar que caben en `max_runtime_s` y anotarlos en el traspaso:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   docker compose run --rm dev python scripts/campaign.py status <campaña-meteo>
   docker compose run --rm dev python scripts/campaign.py status <campaña-meteo-cal>
   ```
-- [ ] 6.4 Importar las 2 campañas (`docker compose up -d mlflow` antes si hace falta). Verificar 7 runs por experimento, `icap_zona` con clasificación, `modos.parquet` con las 37 ventanas, `configs.json` con 72 entradas y `control_test`, `zona/params.json` con `espacio`, `retardos_meteo`, `dim_estado` y `seleccion`, y `meteo_test.parquet`:
+- [ ] 7.2 Importar las 2 campañas (`docker compose up -d mlflow` antes si hace falta). Verificar 7 runs por experimento, `icap_zona` con clasificación, `modos.parquet` con las 37 ventanas, `configs.json` con 72 entradas y `control_test`, `zona/params.json` con `espacio`, `retardos_meteo`, `dim_estado` y `seleccion`, y `meteo_test.parquet`:
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña-meteo>
   docker compose run --rm dev python scripts/import_run.py <campaña-meteo-cal>
   ```
-
-> Traspaso:
-
-## Tramo 7 - Comparación y cierre
-
-- [ ] 7.1 Comparar (design 12, D23, D32) y guardar en `EXPERIMENT-LOG.md` (plantilla). Comparación de las 6 por horas comunes y, aparte, cada nueva contra su homóloga de 011:
+- [ ] 7.3 Comparar (design 12, D23, D32). Comparación de las 6 por horas comunes y, aparte, cada nueva contra su homóloga de 011:
   ```powershell
   docker compose run --rm dev python scripts/compare.py persistencia-20261127-2352 lightgbm-b-20261128-1128 dmd-meteo-sin-pesos-20261202-0015 dmd-meteo-cal-sin-pesos-20261202-0002 <campaña-meteo> <campaña-meteo-cal> --nombre dmd-ampliado
   docker compose run --rm dev python scripts/compare.py dmd-meteo-sin-pesos-20261202-0015 <campaña-meteo> --nombre dmd-ampliado-meteo
   docker compose run --rm dev python scripts/compare.py dmd-meteo-cal-sin-pesos-20261202-0002 <campaña-meteo-cal> --nombre dmd-ampliado-meteo-cal
   ```
-- [ ] 7.2 Escribir la entrada de `EXPERIMENT-LOG.md`: tabla por horas comunes en `rmse_pond` (valid, test, ref) y clasificación del `ICAP_zona` (matriz, `accuracy`, `recall`, `precision`, `f1`; valid y test); horas comunes que quedan; configuración elegida de cada una (¿en el borde del espacio?, ¿|λ| > 1?); tabla completa (config, `puntaje`, F1, `en_tolerancia`) y `control_test` (la elegida contra la mejor por `rmse_pond`); efecto del espacio y de la selección frente a la homóloga de 011; conclusión. Anotar que los modos con meteo, calendario o `h` distinto no se comparan como el mismo sistema, que el MLflow del baseline no trae la clasificación (fuente: `metricas.parquet`) y los tiempos reales de 5.3. `HALLAZGO:` solo con cifras que afecten features, partición, modelado o decisiones, sin recomendaciones.
-- [ ] 7.3 Correr `make test-real` (D45: el change toca el job y el dashboard). Debe incluir la suma exacta del SHAP y contra `predictions.parquet` en las 2 campañas nuevas, la meteo guardada igual a la reimputada y `control_test` igual a `metricas.parquet`.
-- [ ] 7.4 Verificar el criterio de cierre y anotarlo en el traspaso: (1) IAM aplicado, push con `sinca-local`, lote y campañas `COMPLETA`, tiempos dentro de `max_runtime_s`; (2) `configs.json` con 72 entradas, `f1` y elegida por la regla, `icap_zona` con clasificación, `retardos_meteo`, `dim_estado` y meteo de test; (3) SHAP de las 2 nuevas sin reimputar y 011 igual; (4) tabla comparativa con conclusión; (5) `make test` y `make test-real` en verde, 011 sin cambios. Correr `make test`.
+
+> Traspaso:
+
+## Tramo 8 - Registro y cierre
+
+- [ ] 8.1 Escribir la entrada de `EXPERIMENT-LOG.md` (plantilla): tabla por horas comunes en `rmse_pond` (valid, test, ref) y clasificación del `ICAP_zona` (matriz, `accuracy`, `recall`, `precision`, `f1`; valid y test); horas comunes que quedan; configuración elegida de cada una (¿en el borde del espacio?, ¿|λ| > 1?); tabla completa (config, `puntaje`, F1, `en_tolerancia`) y `control_test` (la elegida contra la mejor por `rmse_pond`); efecto del espacio y de la selección frente a la homóloga de 011; conclusión. Anotar que los modos con meteo, calendario o `h` distinto no se comparan como el mismo sistema, que el MLflow del baseline no trae la clasificación (fuente: `metricas.parquet`) y los tiempos reales de 7.1. `HALLAZGO:` solo con cifras que afecten features, partición, modelado o decisiones, sin recomendaciones.
+- [ ] 8.2 Correr `make test-real` (D45: el change toca el job y el dashboard). Debe incluir la suma exacta del SHAP y contra `predictions.parquet` en las 2 campañas nuevas, la meteo guardada igual a la reimputada y `control_test` igual a `metricas.parquet`.
+- [ ] 8.3 Verificar el criterio de cierre y anotarlo en el traspaso: (1) IAM aplicado, push con `sinca-local`, lote y campañas `COMPLETA`, tiempos dentro de `max_runtime_s`; (2) `configs.json` con 72 entradas, `f1` y elegida por la regla, `icap_zona` con clasificación, `retardos_meteo`, `dim_estado` y meteo de test; (3) SHAP de las 2 nuevas sin reimputar y 011 igual; (4) tabla comparativa con conclusión; (5) `make test` y `make test-real` en verde, 011 sin cambios. Correr `make test`.
 
 > Traspaso:
 
