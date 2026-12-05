@@ -661,6 +661,24 @@ def test_bootstrap_solo_en_los_tres_ajustes(monkeypatch):
     assert set(operadores) == {(cfg["r"], cfg["control"])}
 
 
+def test_bootstrap_rank_completo():
+    ventana = _ventana_boot()
+    cfg = {"h": 6, "r": "completo", "control": "ridge-1e-4"}
+    filas = dmdc.bootstrap_modes(
+        [ventana], cfg, False, 2, 7, list(config.ALL_SERIES)
+    )
+    dim = dmdc.state_dim(ventana, 6)
+    ref = dmdc.bootstrap_modes(
+        [ventana], dict(cfg, r=dim), False, 2, 7, list(config.ALL_SERIES)
+    )
+
+    assert len(filas)
+    assert np.allclose(
+        filas[["lambda_re", "lambda_im"]].to_numpy(),
+        ref[["lambda_re", "lambda_im"]].to_numpy(),
+    )
+
+
 def test_bootstrap_misma_semilla_mismos_autovalores():
     ventana = _ventana_boot()
     cfg = {"h": 6, "r": 2, "control": "ridge-1e-4"}

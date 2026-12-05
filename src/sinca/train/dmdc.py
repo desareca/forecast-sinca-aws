@@ -937,7 +937,8 @@ def bootstrap_modes(
                 ),
                 pesos=pesos,
             )
-            A, _ = operator(factor, config["r"], config["control"])
+            r = _r_num(factor, config["r"])
+            A, _ = operator(factor, r, config["control"])
             if A.shape[0] == 0:
                 continue
             lambdas, vectores = np.linalg.eig(A)
@@ -945,7 +946,7 @@ def bootstrap_modes(
                 modos.mode_rows(
                     ventana.nombre,
                     lambdas,
-                    basis(factor, config["r"]) @ vectores,
+                    basis(factor, r) @ vectores,
                     slugs,
                     familia=modos.FAMILIA,
                     semilla=semilla,
