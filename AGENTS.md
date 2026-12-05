@@ -35,6 +35,14 @@ Un solo change abierto a la vez.
 - Si un tramo se alarga, el implementador termina la tarea en curso, deja el traspaso y pide una sesión nueva.
 - Si el operador escribe `> Traspaso:` en el chat, el implementador llena la línea `> Traspaso:` vigente de `tasks.md` y devuelve un prompt listo para la sesión siguiente: leer `AGENTS.md` y ese traspaso, y luego `/opsx-apply <nombre>`.
 
+## Tests
+
+- `make test` usa solo datos sintéticos y corre en pocos minutos.
+- Todo test que lea datos reales (`data/training/`, `data/validated/`) lleva la marca `real` y no corre por defecto. Las verificaciones sobre todas las campañas reales también son `real`.
+- `make test-real` (sin `make`: `docker compose run --rm dev pytest -q -m real`) se corre solo al cerrar un change que toque el dashboard o el job, o cuando `tasks.md` lo pida.
+- Durante un tramo, correr solo los tests de lo que se tocó. `make test` completo, una vez al final del tramo.
+- Si un comando largo se corta por tiempo, no relanzarlo: revisar `docker ps`, detener el contenedor que siga corriendo y consultar.
+
 ## Changes exploratorios
 
 Solo los declara el arquitecto en `proposal.md`. `tasks.md` trae tramos base y una sección `## Iteraciones`.
