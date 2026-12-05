@@ -63,21 +63,21 @@ Detalle en `design.md` (14 y 15) y la spec `campanas`. El build y el push corren
 
 Todo desde el contenedor `dev` y el host sin `desareca_dev`. El lote es el de `tasks.md`: las 2 campañas de 4.2, `ml.m5.2xlarge` on-demand, concurrencia 2 y el `max_runtime_s` de 4.2; otro valor lo decide el operador (D4). **No hay seguimiento:** el tramo termina ~2 min después de lanzar, con una sola consulta, y no espera a que el lote termine. Un `AccessDenied` en el push, o un tag que ya existe (`ImageTagAlreadyExistsException`, el repo es `IMMUTABLE`), se anota y se consulta (no se cambia IAM, perfil ni tag, ni se borra la imagen). Si el lote falla al iniciar (madre `FAILED`, campaña en `ERROR`), no relanzar ni detener: anotar y consultar (caso 2).
 
-- [ ] 6.1 Empujar la imagen (`<sha>` = el de 4.3; la contraseña no se imprime) y anotar el digest que imprime `docker push`:
+- [x] 6.1 Empujar la imagen (`<sha>` = el de 4.3; la contraseña no se imprime) y anotar el digest que imprime `docker push`:
   ```powershell
   pwsh -File scripts/push_image.ps1 <sha>
   ```
-- [ ] 6.2 Lanzar el lote con las 2 campañas (el comando vuelve sin esperar; anotar el id del lote y la hora de lanzamiento). Si la cuota de `ml.m5.2xlarge` no alcanza para 2, el Retry de D44 espera, y eso no es falla:
+- [x] 6.2 Lanzar el lote con las 2 campañas (el comando vuelve sin esperar; anotar el id del lote y la hora de lanzamiento). Si la cuota de `ml.m5.2xlarge` no alcanza para 2, el Retry de D44 espera, y eso no es falla:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/dmda-meteo-sin-pesos.json campaigns/dmda-meteo-cal-sin-pesos.json --image-tag <sha> --concurrencia 2
   ```
-- [ ] 6.3 Unos 2 min después de lanzar, **una sola** consulta (no repetir ni esperar):
+- [x] 6.3 Unos 2 min después de lanzar, **una sola** consulta (no repetir ni esperar):
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
   Verificar: madre `RUNNING`, las 2 campañas iniciadas y sus jobs creados (o `en_espera` / esperando cuota). Informar al operador el id del lote, los ids de las 2 campañas y la **hora estimada de término** = hora de lanzamiento + la cota de 4.2 (estimación; el tiempo real se lee en el Tramo 7). Dejar el traspaso y terminar el tramo.
 
-> Traspaso:
+> Traspaso: Tramo 6 cerrado. Push de `sinca-train:b4f27a87eee8` con `desareca_dev` (excepción a D4 autorizada solo para 6.1: `sinca-local` no tiene `ecr:BatchGetImage` y Docker 29 la exige en el HEAD del push), digest `sha256:e53aefe458c52b3122a3c7f9c4e7090616bbf7d4b96cb32de7094c6d1c38a6fe`. Lote `lote-20261205-1854` lanzado 18:54 con concurrencia 2: `dmda-meteo-sin-pesos-20261205-1854` y `dmda-meteo-cal-sin-pesos-20261205-1856` (ambas `zona`). Única consulta a las 19:00: madre `RUNNING`, 2 campañas `RUNNING`, jobs `InProgress`; sin fallas. Término estimado ~19:34 (lanzamiento + cota de 4.2, 2410 s); el real se lee en el Tramo 7.
 
 ## Tramo 7 - Resultados de AWS (el operador abre la sesión cuando el lote terminó)
 
@@ -112,4 +112,6 @@ Parte leyendo el traspaso del Tramo 6. Si el lote aún corre, no esperar: anotar
 > Traspaso:
 
 ## Notas de implementación
+
+- `HALLAZGO:` con Docker 29 (almacén de containerd) `docker push` hace un HEAD del manifiesto y ECR exige `ecr:BatchGetImage`; el IAM de `sinca-local` (design 14, "sin pull") no la tiene y el push falla con `403 Forbidden`. Excepción autorizada por el operador solo para 6.1: push con `desareca_dev`. El registro siguió saliendo de `sinca-local` y 6.2/6.3 usaron `sinca-local`.
 
