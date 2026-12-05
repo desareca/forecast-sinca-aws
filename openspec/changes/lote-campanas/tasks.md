@@ -72,7 +72,7 @@ Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/lote-a.json campaigns/lote-b.json campaigns/fallo-total.json --image-tag <tag> --concurrencia 1
   ```
-- [ ] 5.2 Seguir con `lote-status <lote>` hasta que la madre termine (criterios 1 y 3):
+- [x] 5.2 Seguir con `lote-status <lote>` hasta que la madre termine (criterios 1 y 3):
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
@@ -101,3 +101,4 @@ Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y
 - El smoke `test_cada_pagina_renderiza` no lleva `real`: el `conftest` autouse del dashboard apunta `SINCA_DATA_DIR` al fixture sintético.
 - Tramo 4: `ml.p3.2xlarge` no aparece con cuota de *training job usage* en la cuenta; la prueba usó `ml.p3dn.24xlarge` (cuota 0 explícita).
 - Tramo 5: la primera madre falló con `States.Runtime` ("The field AWS_STEP_FUNCTIONS_STARTED_BY_EXECUTION_ID is not supported"): `.sync:2` no lo admite. Se quitó de `Parameters` y el test fija los 3 campos. Lote `lote-20261204-2351` fallido (sin hijos); campañas `lote-a-20261204-2351`, `lote-b-20261204-2352` y `fallo-total-20261204-2352` quedaron preparadas sin ejecución (descartar al cerrar).
+- Tramo 5: `lote-20261204-2355` terminó `PARCIAL`; criterio 2 OK (`lote-b` `CreationTime` 23:58:58 ≥ `lote-a` `TrainingEndTime` 23:58:54). El `Body` con `$string(...)` quedó doble codificado (`json.loads` devuelve `str`, mismo defecto que D26): se pasa el objeto `{% $states.input %}`. Falta aplicar y repetir el lote para el criterio 3.
