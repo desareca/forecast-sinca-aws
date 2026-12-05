@@ -82,7 +82,7 @@ Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y
 
 ## Tramo 6 — Descartes y cierre
 
-- [ ] 6.1 [OPERADOR] Descartar las 4 campañas de prueba (D24: solo escribe `descartes.json` en S3, no borra nada; `retry-cuota` es el id anotado en 4.6 y los otros 3 los de 5.3). Confirmar al terminar:
+- [x] 6.1 [OPERADOR] Descartar las 4 campañas de prueba (D24: solo escribe `descartes.json` en S3, no borra nada; `retry-cuota` es el id anotado en 4.6 y los otros 3 los de 5.3). Confirmar al terminar:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py descartar <retry-cuota> --motivo "prueba de Retry de cuota (lote-campanas)"
   docker compose run --rm dev python scripts/campaign.py descartar <lote-a> --motivo "prueba del lote (lote-campanas)"
