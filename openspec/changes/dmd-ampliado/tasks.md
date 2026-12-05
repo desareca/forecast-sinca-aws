@@ -101,7 +101,7 @@ Parte leyendo el traspaso del Tramo 6. Si el lote aún corre, no esperar: anotar
   docker compose run --rm dev python scripts/compare.py dmd-meteo-cal-sin-pesos-20261202-0002 <campaña-meteo-cal> --nombre dmd-ampliado-meteo-cal
   ```
 
-> Traspaso:
+> Traspaso: Tramo 7 reabierto: el lote `lote-20261205-1854` terminó `FALLIDA` (2 jobs `zona` `Failed`, 1245 s y 1742 s) por `TypeError` en `bootstrap_modes` (pasaba `r = "completo"` a `operator`/`basis`). Con aprobación del operador: corregido con `_r_num` (commit `a600200`) + test de bootstrap con `r` completo; `make test` 753 passed. Imagen `sinca-train:a600200327ca`, digest `sha256:f9459d92e5982b289b931fe8420b43651f8312d4c6f24b8d3c65bdaa708c39ee` (push de nuevo con `desareca_dev`, mismo 403 por `ecr:BatchGetImage`). Relanzado `lote-20261205-1958` 19:58 con `dmda-meteo-sin-pesos-20261205-1958` y `dmda-meteo-cal-sin-pesos-20261205-1959`; consulta única 20:00: madre `RUNNING`, 2 jobs `InProgress`. Término estimado ~20:38. Sigue: 7.1 cuando el lote esté `COMPLETA`, luego 7.2 y 7.3.
 
 ## Tramo 8 - Registro y cierre
 
@@ -114,4 +114,5 @@ Parte leyendo el traspaso del Tramo 6. Si el lote aún corre, no esperar: anotar
 ## Notas de implementación
 
 - `HALLAZGO:` con Docker 29 (almacén de containerd) `docker push` hace un HEAD del manifiesto y ECR exige `ecr:BatchGetImage`; el IAM de `sinca-local` (design 14, "sin pull") no la tiene y el push falla con `403 Forbidden`. Excepción autorizada por el operador solo para 6.1: push con `desareca_dev`. El registro siguió saliendo de `sinca-local` y 6.2/6.3 usaron `sinca-local`.
+- `bootstrap_modes` pasaba `r = "completo"` a `operator`/`basis` (primer lote, `TypeError`); corregido con `_r_num` y test de bootstrap con `r` completo (commit `a600200`). El push de `a600200327ca` repitió la excepción de `desareca_dev` de 6.1.
 
