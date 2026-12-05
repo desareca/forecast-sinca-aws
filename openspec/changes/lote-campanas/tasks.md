@@ -42,29 +42,29 @@ Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y
 
 ## Tramo 4 — Despliegue y prueba del Retry de cuota
 
-- [ ] 4.1 Specs de la prueba: `campaigns/lote-a.json` (nombre `lote-a`, persistencia, `series: ["pm25-plc2"]`) y `campaigns/lote-b.json` (nombre `lote-b`, `series: ["pm10-plc2"]`), ambas `ml.m5.large`, on-demand, `max_runtime_s` 1800 como `persistencia-corta.json`. Spec temporal `campaigns/retry-cuota.json` (nombre `retry-cuota`, persistencia, 1 serie, `max_runtime_s` 120) con la instancia que el operador confirme sin cuota (placeholder `ml.p3.2xlarge`). Commit.
-- [ ] 4.2 [OPERADOR] Confirmar la instancia de la prueba de cuota: debe tener cuota 0 para *training job usage*. Si la cuota fuera mayor que 0, el job se crearía y costaría; en ese caso elegir otra. Pasar el tipo elegido:
+- [x] 4.1 Specs de la prueba: `campaigns/lote-a.json` (nombre `lote-a`, persistencia, `series: ["pm25-plc2"]`) y `campaigns/lote-b.json` (nombre `lote-b`, `series: ["pm10-plc2"]`), ambas `ml.m5.large`, on-demand, `max_runtime_s` 1800 como `persistencia-corta.json`. Spec temporal `campaigns/retry-cuota.json` (nombre `retry-cuota`, persistencia, 1 serie, `max_runtime_s` 120) con la instancia que el operador confirme sin cuota (placeholder `ml.p3.2xlarge`). Commit.
+- [x] 4.2 [OPERADOR] Confirmar la instancia de la prueba de cuota: debe tener cuota 0 para *training job usage*. Si la cuota fuera mayor que 0, el job se crearía y costaría; en ese caso elegir otra. Pasar el tipo elegido:
   ```powershell
   aws service-quotas list-service-quotas --service-code sagemaker --profile desareca_dev --region us-east-1 --query "Quotas[?contains(QuotaName,'training job usage')&&contains(QuotaName,'ml.p3.2xlarge')].[QuotaName,Value]" --output table
   ```
-- [ ] 4.3 [OPERADOR] Revisar el plan (altas: rol, política y state machine `sinca-lote`; cambios: `sinca-campaign` y la política de `sinca-local`) y aplicar. Confirmar al terminar:
+- [x] 4.3 [OPERADOR] Revisar el plan (altas: rol, política y state machine `sinca-lote`; cambios: `sinca-campaign` y la política de `sinca-local`) y aplicar. Confirmar al terminar:
   ```powershell
   cd infra; terraform plan; terraform apply
   ```
-- [ ] 4.4 Con la instancia confirmada, dejar `campaigns/retry-cuota.json` lista y obtener el último tag de imagen de ECR para las pruebas (el job no cambia: sin build ni push):
+- [x] 4.4 Con la instancia confirmada, dejar `campaigns/retry-cuota.json` lista y obtener el último tag de imagen de ECR para las pruebas (el job no cambia: sin build ni push):
   ```powershell
   aws ecr describe-images --repository-name sinca-train --profile desareca_dev --region us-east-1 --query "sort_by(imageDetails,&imagePushedAt)[-1].imageTags" --output text
   ```
-- [ ] 4.5 [OPERADOR] Lanzar la campaña de cuota, esperar ~6 min, pegar el timestamp y el error de cada `TaskFailed` del historial y detener la ejecución (`<tag>` = el tag anterior; `<ejecucion>` = el ARN impreso):
+- [x] 4.5 [OPERADOR] Lanzar la campaña de cuota, esperar ~6 min, pegar el timestamp y el error de cada `TaskFailed` del historial y detener la ejecución (`<tag>` = el tag anterior; `<ejecucion>` = el ARN impreso):
   ```powershell
   docker compose run --rm dev python scripts/campaign.py start campaigns/retry-cuota.json --image-tag <tag>
   aws stepfunctions get-execution-history --execution-arn <ejecucion> --profile desareca_dev --region us-east-1 --query "events[?type=='TaskFailed'].[timestamp,taskFailedEventDetails.error]" --output text
   aws stepfunctions stop-execution --execution-arn <ejecucion> --profile desareca_dev --region us-east-1
   ```
   El historial no trae eventos `Retry` ni `Wait`: cada intento aparece como un `TaskFailed`. Se confirma con **2 `TaskFailed` separados ~300 s**, ambos con `SageMaker.ResourceLimitExceededException` (el 3.º vendría ~450 s después; la ejecución sigue `RUNNING` hasta detenerla). Si el nombre del error es otro, el implementador lo corrige en la plantilla (1.1), con test, y el operador vuelve a aplicar y repetir.
-- [ ] 4.6 Anotar en el traspaso: el error, los timestamps de los `TaskFailed` y el **id de la campaña `retry-cuota`** (se descarta en el Tramo 6). `make test` en verde.
+- [x] 4.6 Anotar en el traspaso: el error, los timestamps de los `TaskFailed` y el **id de la campaña `retry-cuota`** (se descarta en el Tramo 6). `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 4 hecho. Retry de cuota confirmado con `ml.p3dn.24xlarge` (cuota 0; `ml.p3.2xlarge` no tiene cuota de *training job usage*): 2 `TaskFailed` con `SageMaker.ResourceLimitExceededException` a las 23:41:38 y 23:46:38 (~300 s). Ejecución detenida; campaña `retry-cuota-20261204-2341` (descartar en Tramo 6). Tag ECR `dbb070c46833`; `pytest -q` = 711 passed, 32 deselected, 138,6 s. Sigue el Tramo 5 (lote).
 
 ## Tramo 5 — Prueba del lote y cierre
 
@@ -99,3 +99,4 @@ Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y
 ## Notas de implementación
 
 - El smoke `test_cada_pagina_renderiza` no lleva `real`: el `conftest` autouse del dashboard apunta `SINCA_DATA_DIR` al fixture sintético.
+- Tramo 4: `ml.p3.2xlarge` no aparece con cuota de *training job usage* en la cuenta; la prueba usó `ml.p3dn.24xlarge` (cuota 0 explícita).
