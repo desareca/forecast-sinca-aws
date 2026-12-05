@@ -4,7 +4,7 @@ Leer antes de actuar: este archivo. El arquitecto lee además `decisions.md`; el
 
 ## Roles
 
-- **Operador:** decide. Corre `terraform apply`, deploys, Training Jobs y borrados. Aprueba propuestas y push.
+- **Operador:** decide. Corre lo que es solo suyo (ver "Tareas del operador"). Aprueba propuestas, cierres y push.
 - **`arquitecto`:** piensa y planifica. No implementa.
   - Explora y redacta `proposal.md`, `design.md` y `tasks.md` (`/opsx-explore`, `/opsx-propose`).
   - Copia en `design.md` las decisiones de `decisions.md` que el change necesita.
@@ -63,7 +63,24 @@ Solo en estos casos:
 3. **Fin del tramo.**
 4. **Changes exploratorios:** tras unos 4 ítems de `## Iteraciones` hechos desde la última consulta.
 
-Son `[OPERADOR]` siempre: `terraform apply/destroy`, `docker push` y cualquier deploy, lanzar un Training Job, iniciar una ejecución de Step Functions, y borrar o sobrescribir datos en S3.
+## Tareas del operador
+
+Son `[OPERADOR]` siempre (solo el operador):
+
+1. **Infraestructura y permisos:** `terraform apply/destroy` (IAM, roles, state machines, buckets).
+2. **Primer uso de algo nuevo en AWS:** la primera ejecución de una state machine o componente recién desplegado. Validado eso, su uso pasa al implementador.
+3. **Borrar o sobrescribir datos:** S3 (`validated/`, `training/`), imágenes de ECR o historial de git. Incluye la ingesta a `validated/`.
+4. **Cuenta y credenciales:** `.env`, llaves, el perfil `desareca_dev`, cuotas y presupuesto.
+5. **Gasto fuera de lo aprobado:** campañas que no están en el `tasks.md` aprobado, o con otra instancia (p. ej. GPU), otra concurrencia u otro `max_runtime_s`.
+6. **Decisiones:** aprobar propuesta y criterio de cierre, elegir entre opciones y confirmar el cierre.
+
+Con consulta previa: push a GitHub (ver "Commits y push").
+
+El implementador hace solo, sin parada:
+
+- Push de la imagen `sinca-train` a ECR y lanzar las campañas o lotes del `tasks.md` aprobado, siempre desde el contenedor con las llaves de `sinca-local` (nunca `desareca_dev`).
+- Seguirlas (`status`, `lote-status`), importarlas (`import_run.py`) y descartarlas (`descartar`, solo agrega `descartes.json`).
+- Si una campaña falla o se pasa de lo previsto, no la relanza: anota y consulta (caso 2).
 
 ## Commits y push
 
