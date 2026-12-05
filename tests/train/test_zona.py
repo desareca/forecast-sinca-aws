@@ -298,6 +298,113 @@ def test_zona_dmd_entradas_con_meteo_y_calendario(validated, monkeypatch):
         )
 
 
+def test_zona_ampliado_con_meteo_y_calendario(validated, monkeypatch):
+    """El espacio `ampliado` de punta a punta, con meteo y calendario (design 1-8).
+
+    Los valores del espacio y las ventanas se achican para el test; la forma
+    (`72` configs, `control_test`, `seleccion`) es la del job.
+    """
+    monkeypatch.setattr(dmdc, "DELAYS_AMPLIADO", (3, 4, 5, 6))
+    monkeypatch.setattr(dmdc, "METEO_DELAYS_AMPLIADO", (2, 3))
+    monkeypatch.setattr(dmdc, "RANKS_AMPLIADO", (2, 3, "completo"))
+    monkeypatch.setattr(
+        dmdc, "CONTROLS_AMPLIADO", ("ridge-1e-3", "ridge-1e-4", "ridge-1e-5")
+    )
+    monkeypatch.setattr(partition, "N_WINDOWS", 2)
+    out = validated / "out-ampliado"
+    code = runner.main(
+        [
+            "--data", str(validated / "data"),
+            "--out", str(out),
+            "--campaign", _campaign(
+                validated,
+                "dmd_entradas",
+                {
+                    "entradas": ["meteo", "calendario"],
+                    "espacio": "ampliado",
+                    "n_boot": 0,
+                },
+            ),
+            "--run", config.ZONA,
+        ]
+    )
+
+    assert code == 0
+    base = out / "training" / CAMPANA
+    for slug in config.ALL_SERIES:
+        folder = base / slug
+        for nombre in (
+            runner.PARAMS_FILE,
+            runner.METRICS_FILE,
+            runner.PREDICTIONS_FILE,
+        ):
+            assert (folder / nombre).exists(), (slug, nombre)
+
+    zona = base / config.ZONA
+    for nombre in (
+        runner.PARAMS_FILE,
+        "configs.json",
+        "modos.parquet",
+        "modos_temporada.parquet",
+        "operadores.npz",
+        "meteo_test.parquet",
+    ):
+        assert (zona / nombre).exists(), nombre
+
+    zona_params = json.loads(
+        (zona / runner.PARAMS_FILE).read_text(encoding="utf-8")
+    )
+    zona_configs = json.loads((zona / "configs.json").read_text(encoding="utf-8"))
+
+    assert zona_params["espacio"] == "ampliado"
+    assert zona_params["retardos_meteo"] in (2, 3)
+    assert zona_params["retardos_meteo"] == zona_configs["elegida"]["m"]
+    assert set(zona_params["seleccion"]) == {
+        "criterio",
+        "tolerancia",
+        "mejor_rmse",
+        "n_en_tolerancia",
+        "dias",
+    }
+    assert zona_params["seleccion"]["criterio"] == "f1_en_tolerancia"
+    assert zona_params["seleccion"]["tolerancia"] == pytest.approx(0.02)
+
+    assert len(zona_configs["configs"]) == 72
+    assert sum(row["elegida"] for row in zona_configs["configs"]) == 1
+    assert zona_configs["elegida"] == zona_params["elegida"]
+    for row in zona_configs["configs"]:
+        assert {
+            "config",
+            "puntaje",
+            "f1",
+            "tp",
+            "fp",
+            "fn",
+            "dias",
+            "en_tolerancia",
+            "r_efectivo",
+            "duplicada_de",
+            "elegida",
+        } <= set(row)
+
+    assert set(zona_configs["control_test"]) == {"mejor_rmse", "elegida"}
+    assert (
+        zona_configs["control_test"]["elegida"]["config"]
+        == zona_configs["elegida"]
+    )
+
+    # El SHAP del dashboard lee la meteo guardada y suma exacto con esos retardos.
+    from sinca.dashboard.calc import dmd_shap
+
+    shap = dmd_shap.cargar(Store(str(validated / "data")), zona, CAMPANA)
+    grupos_meteo = [grupo for grupo in shap.grupos if grupo.tipo == dmd_shap.TIPO_METEO]
+    assert len(grupos_meteo) == 5
+    assert {grupo.fin for grupo in grupos_meteo} == {
+        zona_params["retardos_meteo"] - 1
+    }
+    np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
+
+
 def test_operadores_sin_calendario_no_traen_b():
     n = 140
     index = pd.date_range("2023-01-01", periods=n, freq="h", tz=TZ)
