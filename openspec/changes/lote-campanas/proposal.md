@@ -9,6 +9,7 @@ Hoy cada campaña se lanza a mano, una por una, y varias en paralelo chocan con 
 - `campaign.py lote <spec>... --image-tag T [--concurrencia N] [--nombre X]`: valida todo, prepara cada campaña (`campaign.json`, `partition.parquet`), sube `lotes/<lote>/lote.json`, inicia la madre y vuelve sin esperar. Id del lote con el formato de D18.
 - `campaign.py lote-status <lote>`: estado de la madre, de cada campaña y el resumen si existe.
 - IAM: rol `sinca-lote`; `sinca-local` puede iniciar y consultar `sinca-lote`.
+- Tramo 0 (D45): marca `real` en los tests que leen datos reales (`addopts -m "not real"`), un test real liviano de 009 sin marca y `make test-real`. Para que `make test` baje de ~20 min a menos de 3.
 
 ## Capabilities
 
@@ -24,6 +25,7 @@ Hoy cada campaña se lanza a mano, una por una, y varias en paralelo chocan con 
 - Código: `scripts/campaign.py` (extrae `preparar` de `start`), tests nuevos.
 - Infra: `infra/sfn/campaign.asl.json.tftpl`, `infra/sfn/lote.asl.json.tftpl`, `infra/lote.tf`, `infra/iam-local.tf`. Dos `terraform apply` `[OPERADOR]`.
 - Datos: prefijo `lotes/` en `sinca-data`, fuera de `training/`.
+- Tests: `pyproject.toml`, `Makefile` y los tests con datos reales de `tests/dashboard/` y `tests/train/`.
 
 ## Criterio de cierre
 
@@ -32,6 +34,7 @@ Hoy cada campaña se lanza a mano, una por una, y varias en paralelo chocan con 
 3. `lotes/<lote>/resumen.json` es JSON simple: `lote-a` y `lote-b` `COMPLETA`, `fallo-total` `FALLIDA`, `estado` del lote `PARCIAL`.
 4. El reintento por cuota se vio en una ejecución real, con el nombre exacto del error.
 5. `make test` en verde, sin Lambda ni `*FullAccess`.
+6. `make test` en verde y **bajo 3 min** (medido antes y después del Tramo 0); `test-real` existe y los tests `real` + los de `make test` suman los de antes.
 
 ## Fuera de alcance
 

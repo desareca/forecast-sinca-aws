@@ -48,6 +48,8 @@ Decisiones vigentes que no cambian: D9 (Step Functions, Lambda solo si hace falt
    - Criterio 4: spec temporal con una instancia de cuota 0 (el operador la elige y la confirma con `aws service-quotas`; sugerida `ml.p3.2xlarge`) y `max_runtime_s` 120, por si la cuota no fuera 0. El job no se crea. El historial no trae eventos `Retry` ni `Wait`: cada intento es un `TaskFailed`, y el reintento se confirma con 2 `TaskFailed` separados ~300 s, ambos con el nombre del error (espera de ~6 min). El operador detiene la ejecución.
    - Al final, el operador descarta (D24) las 4 campañas de prueba (`retry-cuota`, `lote-a`, `lote-b`, `fallo-total`) con `campaign.py descartar`, y recién entonces se borra la spec `retry-cuota.json` del repo.
 
+8. **Suite liviana (D45, Tramo 0).** La suite tardaba ~20 min por los tests con datos reales (las 8 campañas de 012). Marca `real` en todo test que lea `data/training/` o `data/validated/` (y en las verificaciones sobre todas las campañas reales); `addopts = "-m 'not real'"` los saca de `make test`; `make test-real` (`pytest -q -m real`) los corre. Un test liviano de una campaña de 009 queda sin marca como lectura real mínima. `test-real` **no** se corre al cerrar este change: no toca el dashboard ni el job. Los tests nuevos de este change (`test_sfn_lote.py`, `test_campaign.py`) son sintéticos y no llevan la marca. Sin cambios a `decisions.md` aquí (D45 ya existe).
+
 ## Riesgos / Trade-offs
 
 - **Nombre del error de cuota distinto del esperado** → el Tramo 4 lo confirma antes de depender de él.

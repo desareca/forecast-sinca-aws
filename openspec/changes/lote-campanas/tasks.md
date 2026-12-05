@@ -1,4 +1,15 @@
-Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y `campaign.py lote`/`lote-status`. Detalle en `design.md`; criterio de cierre en `proposal.md`. Tag al cerrar: `lote-campanas`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test`. Terraform y la CLI en el host con `--profile desareca_dev`. Sin Lambda ni `*FullAccess`. Decisión D44 la escribe el arquitecto al cerrar.
+Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y `campaign.py lote`/`lote-status`. Detalle en `design.md`; criterio de cierre en `proposal.md`. Tag al cerrar: `lote-campanas`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test`. Terraform y la CLI en el host con `--profile desareca_dev`. Sin Lambda ni `*FullAccess`. Decisión D44 la escribe el arquitecto al cerrar. El Tramo 0 (D45, `AGENTS.md` → Tests) se agregó con 1.1–1.3 ya hechas: se hace primero y el `make test` de 1.4 corre ya con la suite liviana.
+
+## Tramo 0 — Suite liviana (D45)
+
+- [ ] 0.1 Medir `make test` **antes**, con `--durations=30`: `docker compose run --rm dev pytest -q --durations=30`. Anotar en el traspaso el tiempo total, el nº de tests y los 30 más lentos. Si el comando se corta por tiempo, no relanzarlo: `docker ps`, detener el contenedor y consultar (`AGENTS.md`). Borrar `_timing_tmp.py` si es un resto de una medición anterior.
+- [ ] 0.2 `pyproject.toml`, `[tool.pytest.ini_options]`: registrar el marcador `real` (`markers = ["real: lee datos reales de data/training o data/validated; no corre por defecto"]`) y `addopts = "-m 'not real'"`.
+- [ ] 0.3 Marcar `@pytest.mark.real` todo test que lea `data/training/` o `data/validated/` (hoy detrás de `skipif` por datos reales: `tests/dashboard/test_data.py`, `test_page_meteo.py`, `test_model_summary.py`, `test_model_episodes.py`, `test_page_resumen.py`, `test_page_smoke.py`, `test_dmd_shap.py`, `tests/train/test_entradas.py`; revisar con `grep` por `data/training`, `data/validated` y `RAIZ / "data"` que no quede otro). Incluye las verificaciones sobre las 8 campañas reales. Conservar el `skipif` existente. No marcar tests sintéticos.
+- [ ] 0.4 Dejar **sin marca** `real` un solo test liviano sobre una campaña de 009 (`dmd-sin-pesos-20261129-0125`, con `skipif` si falta en `data/training/`): el más rápido de los que hoy cargan esa campaña (smoke de una página o carga de la campaña; < 30 s), para que `make test` conserve una lectura real mínima. Anotar cuál y su tiempo.
+- [ ] 0.5 `Makefile`: target `test-real` (`docker compose run --rm dev pytest -q -m real`) y agregarlo a `.PHONY`. `make test` no cambia.
+- [ ] 0.6 Medir **después**: `make test` (verde y **< 3 min**) y comprobar que no se perdió ningún test: `pytest --collect-only -q -m real` + `pytest --collect-only -q` (por defecto) = el total de 0.1. No se corre `test-real` completo (este change no toca el dashboard ni el job). Anotar antes/después en el traspaso. Si pasa de 3 min, marcar `real` solo tests que lean datos reales; si no alcanza, detenerse (caso 2).
+
+> Traspaso:
 
 ## Tramo 1 — Retry de cuota y salida con resumen en `sinca-campaign`
 
@@ -79,7 +90,7 @@ Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y
   docker compose run --rm dev python scripts/campaign.py descartar <fallo-total> --motivo "prueba del lote (lote-campanas)"
   ```
 - [ ] 6.2 Quitar `campaigns/retry-cuota.json` del repo (después del descarte). Commit.
-- [ ] 6.3 Verificar el criterio de cierre completo y anotarlo en el traspaso: (1) `lote` volvió sin esperar y dejó `lote.json`, 3 `campaign.json` y la madre `RUNNING`; (2) secuencia entre `lote-a` y `lote-b`; (3) resumen del lote; (4) error de cuota visto en 4.5 con 2 `TaskFailed` ~300 s aparte; (5) `make test` en verde, sin Lambda ni `*FullAccess`. Las campañas del lote no se importan a MLflow.
+- [ ] 6.3 Verificar el criterio de cierre completo y anotarlo en el traspaso: (1) `lote` volvió sin esperar y dejó `lote.json`, 3 `campaign.json` y la madre `RUNNING`; (2) secuencia entre `lote-a` y `lote-b`; (3) resumen del lote; (4) error de cuota visto en 4.5 con 2 `TaskFailed` ~300 s aparte; (5) `make test` en verde, sin Lambda ni `*FullAccess`; (6) `make test` < 3 min y `test-real` existente (Tramo 0). Las campañas del lote no se importan a MLflow.
 - [ ] 6.4 [OPERADOR] Confirmar el cierre.
 - [ ] 6.5 `/opsx-archive` y tag `lote-campanas`. El arquitecto revisa las notas y escribe D44 en `decisions.md`, ajusta §3, §4 y D9, y actualiza `README.md`.
 
