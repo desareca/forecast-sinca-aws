@@ -2,13 +2,13 @@ Tag al cerrar: `dmd-ampliado`. En el host no hay `make`: usar `docker compose ru
 
 ## Tramo 1 - Espacio y retardos de meteo
 
-- [ ] 1.1 `dmdc.py` (design 2): `m` (retardos de meteo) como parámetro en `state_dim`, `states_in`, `pairs_in`, `train_pairs`, `predict_range`, `fit_ventana`, `window_fits`, `repass`, `bootstrap_modes` y `model`, con `METEO_DELAYS` = 24 por defecto y `lo = max(h-1, m-1, ini-1)`. Tests: dimensión `6h + 5m` (h = 144, m = 48 → 1104); con `m` = 24 los estados, pares y predicción son idénticos a los anteriores (regresión sobre un frame sintético); la fila sin meteo finita en las `m` horas no entra.
-- [ ] 1.2 `dmdc.py` (design 1): `configs(espacio)` con las 27 de siempre (sin `m`) o las 72 (`h`, `m`, `r` ∈ {256, 384, "completo"}, ridge 1e-3/1e-4/1e-5) en orden fijo; `r` completo = `min(dim, rango)`; deduplicación por `(h, m, min(r, dim), ridge)` con `duplicada_de`. Tests: 72 entradas, 66 únicas y 6 con `duplicada_de` (`h` = 24 con `m` = 24 y 48); `base` devuelve las 27 de 011 sin `m` y en el mismo orden.
-- [ ] 1.3 `config.py` (design 1): validar `params.espacio` ∈ {`base`, `ampliado`} (defecto `base`) con error que nombre `params.espacio`, antes de leer datos. Tests: ambos valores válidos, `"grande"` rechazado, campaña sin `espacio` igual que antes.
-- [ ] 1.4 Guardia de filas (design 10): medir sobre `data/` y anotar la tabla en el traspaso (script desechable, sin código nuevo en `src/`). **Guardia:** si con `h` = 144 y `m` = 48 el % de pares de 2024-2025 es menor que 60, o pares / `dim_estado` es menor que 5 en la peor ventana, parar (caso 2) y consultar.
-- [ ] 1.5 Correr `make test`.
+- [x] 1.1 `dmdc.py` (design 2): `m` (retardos de meteo) como parámetro en `state_dim`, `states_in`, `pairs_in`, `train_pairs`, `predict_range`, `fit_ventana`, `window_fits`, `repass`, `bootstrap_modes` y `model`, con `METEO_DELAYS` = 24 por defecto y `lo = max(h-1, m-1, ini-1)`. Tests: dimensión `6h + 5m` (h = 144, m = 48 → 1104); con `m` = 24 los estados, pares y predicción son idénticos a los anteriores (regresión sobre un frame sintético); la fila sin meteo finita en las `m` horas no entra.
+- [x] 1.2 `dmdc.py` (design 1): `configs(espacio)` con las 27 de siempre (sin `m`) o las 72 (`h`, `m`, `r` ∈ {256, 384, "completo"}, ridge 1e-3/1e-4/1e-5) en orden fijo; `r` completo = `min(dim, rango)`; deduplicación por `(h, m, min(r, dim), ridge)` con `duplicada_de`. Tests: 72 entradas, 66 únicas y 6 con `duplicada_de` (`h` = 24 con `m` = 24 y 48); `base` devuelve las 27 de 011 sin `m` y en el mismo orden.
+- [x] 1.3 `config.py` (design 1): validar `params.espacio` ∈ {`base`, `ampliado`} (defecto `base`) con error que nombre `params.espacio`, antes de leer datos. Tests: ambos valores válidos, `"grande"` rechazado, campaña sin `espacio` igual que antes.
+- [x] 1.4 Guardia de filas (design 10): medir sobre `data/` y anotar la tabla en el traspaso (script desechable, sin código nuevo en `src/`). **Guardia:** si con `h` = 144 y `m` = 48 el % de pares de 2024-2025 es menor que 60, o pares / `dim_estado` es menor que 5 en la peor ventana, parar (caso 2) y consultar.
+- [x] 1.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 1 cerrado: `m` (24 por defecto) en todo `dmdc` y `configs("ampliado")` (72, 66 calculadas, 6 `duplicada_de`); `params.espacio` validado y `model` usa `CONFIGS` en `base` (tests de `zona` con `CONFIGS` reducidos siguen verdes). `make test`: 719 passed. Guardia (fit = train del test, causal): | h | m | dim | %2024-25 | mín pares/dim | peor | |---|---|---|---|---|---| | 96 | 24 | 696 | 75,9 | 18,94 | 2025-12 | | 96 | 48 | 816 | 75,7 | 16,12 | 2025-12 | | 144 | 24 | 984 | 67,8 | 11,90 | 2025-12 | | 144 | 48 | 1104 | 67,6 | 10,59 | 2025-12 |. Pasa (>60 %, >5); sigue el Tramo 2 (F1 por config y selección). Desvío menor: 1.1 y 1.2 comparten un commit (viven en `dmdc.py`).
 
 ## Tramo 2 - F1 por config y selección
 
