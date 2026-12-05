@@ -1009,6 +1009,16 @@ def model(
     modos_rows, temporada, operadores = modes_replica(
         ventanas, fits, elegida, frame.slugs, semilla=semilla
     )
+    test_ventana = ventanas[-1]
+    meteo_test = None
+    if test_ventana.meteo is not None:
+        meteo_test = pd.DataFrame(
+            test_ventana.meteo,
+            index=test_ventana.index,
+            columns=list(frame.meteo_series),
+        )
+        operadores["test_meteo_media"] = np.asarray(test_ventana.meteo_media)
+        operadores["test_meteo_desv"] = np.asarray(test_ventana.meteo_desv)
     bootstrap = bootstrap_modes(
         ventanas,
         elegida,
@@ -1063,6 +1073,8 @@ def model(
         "operadores": operadores,
         "extra": extra,
     }
+    if meteo_test is not None:
+        diagnostic["meteo_test"] = meteo_test
     if control is not None:
         diagnostic["control_test"] = control
     return predicciones, diagnostic

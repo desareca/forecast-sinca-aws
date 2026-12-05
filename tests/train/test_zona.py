@@ -178,6 +178,7 @@ def test_zona_escribe_las_seis_series_y_su_configuracion(validated, monkeypatch)
     for nombre in ventanas:
         for sufijo in ("K", "U", "media", "desv"):
             assert f"{nombre}_{sufijo}" in claves, (nombre, sufijo)
+    assert not (base / config.ZONA / "meteo_test.parquet").exists()
 
 
 def test_zona_requiere_el_run_multiserie():
@@ -276,6 +277,25 @@ def test_zona_dmd_entradas_con_meteo_y_calendario(validated, monkeypatch):
     for nombre in [*partition.windows(), partition.TEST_WINDOW]:
         for sufijo in ("K", "U", "media", "desv", "B", "cmedia", "cdesv"):
             assert f"{nombre}_{sufijo}" in claves, (nombre, sufijo)
+
+    # Meteo del test guardada: es la misma con que se predijo el test (design 7).
+    frame = zona_frame.load(
+        Store(str(validated / "data")), entradas=("meteo", "calendario")
+    )
+    ventana_test = zona_frame.ventana_data(frame, partition.TEST_WINDOW)
+    meteo_test = pd.read_parquet(zona / "meteo_test.parquet")
+    assert list(meteo_test.columns) == list(frame.meteo.columns)
+    assert meteo_test.index.equals(ventana_test.index)
+    np.testing.assert_allclose(
+        meteo_test.to_numpy(dtype=float), ventana_test.meteo, equal_nan=True
+    )
+    with np.load(zona / "operadores.npz") as operadores:
+        np.testing.assert_allclose(
+            operadores["test_meteo_media"], ventana_test.meteo_media
+        )
+        np.testing.assert_allclose(
+            operadores["test_meteo_desv"], ventana_test.meteo_desv
+        )
 
 
 def test_operadores_sin_calendario_no_traen_b():

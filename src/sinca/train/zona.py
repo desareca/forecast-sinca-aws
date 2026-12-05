@@ -25,6 +25,7 @@ CONFIGS_FILE = "configs.json"
 MODOS_FILE = "modos.parquet"
 TEMPORADA_FILE = "modos_temporada.parquet"
 OPERADORES_FILE = "operadores.npz"
+METEO_TEST_FILE = "meteo_test.parquet"
 
 
 def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
@@ -106,6 +107,11 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
         buffer = io.BytesIO()
         np.savez(buffer, **diagnostic.get("operadores", {}))
         out.put(f"{prefix}/{config.ZONA}/{OPERADORES_FILE}", buffer.getvalue())
+    meteo_test = diagnostic.get("meteo_test")
+    if meteo_test is not None:
+        buffer = io.BytesIO()
+        meteo_test.to_parquet(buffer)
+        out.put(f"{prefix}/{config.ZONA}/{METEO_TEST_FILE}", buffer.getvalue())
 
     log.info(
         "zona %s: %s series y %s configuraciones en %s",
