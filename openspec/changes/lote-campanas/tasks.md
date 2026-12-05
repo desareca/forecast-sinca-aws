@@ -76,9 +76,9 @@ Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
-- [ ] 5.3 Verificar (criterio 2): con `describe_training_job` (`sinca-local` puede), `CreationTime` del job de `lote-b` ≥ `TrainingEndTime` del de `lote-a`. Verificar (criterio 3): `lotes/<lote>/resumen.json` se lee con `json.loads` como objeto; `lote-a` y `lote-b` `COMPLETA`, `fallo-total` `FALLIDA`, `estado` `PARCIAL`. Anotar los tiempos, los estados y los 3 ids de campaña en el traspaso.
+- [x] 5.3 Verificar (criterio 2): con `describe_training_job` (`sinca-local` puede), `CreationTime` del job de `lote-b` ≥ `TrainingEndTime` del de `lote-a`. Verificar (criterio 3): `lotes/<lote>/resumen.json` se lee con `json.loads` como objeto; `lote-a` y `lote-b` `COMPLETA`, `fallo-total` `FALLIDA`, `estado` `PARCIAL`. Anotar los tiempos, los estados y los 3 ids de campaña en el traspaso.
 
-> Traspaso:
+> Traspaso: Tramo 5 hecho. `lote-20261205-0009` (tag `dbb070c46833`): madre `SUCCEEDED`/`PARCIAL`; criterio 2 OK (`lote-b` creado 00:12:33,659 ≥ fin de `lote-a` 00:12:29,145); resumen `json.loads` = dict con `COMPLETA`/`COMPLETA`/`FALLIDA`. Ids: `lote-a-20261205-0009`, `lote-b-20261205-0009`, `fallo-total-20261205-0010`. `pytest -q` = 711 passed, 32 deselected, 129,8 s. Sigue el Tramo 6: además de las 4 de 6.1, hay 6 campañas de los lotes fallidos (2 fixes) a descartar: `lote-a-20261204-2351`, `lote-b-20261204-2352`, `fallo-total-20261204-2352`, `lote-a-20261204-2355`, `lote-b-20261204-2356`, `fallo-total-20261204-2356`.
 
 ## Tramo 6 — Descartes y cierre
 
