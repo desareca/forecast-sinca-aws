@@ -2,7 +2,7 @@
 
 Pronóstico a 24 h de MP2.5 y MP10 (y del `ICAP_zona`) en la zona saturada de Temuco y Padre Las Casas, a partir de los datos públicos de SINCA.
 
-**Estado:** en desarrollo. Hechos: bootstrap, infra de datos (`002`), ingesta (`003`), dashboard de datos (`004`), entrenamiento en AWS (`005`), baseline LightGBM (`006`) y descartes (`007`) y dashboard de modelos (`008`). Sigue la fase 4 (AE + DMD/Koopman) y luego producción.
+**Estado:** en desarrollo. Hechos: bootstrap, infra de datos (`002`), ingesta (`003`), dashboard de datos (`004`), entrenamiento en AWS (`005`), baseline LightGBM (`006`), descartes (`007`), dashboard de modelos (`008`), DMD (`009`), dashboard DMD (`010`), DMD con entradas (`011`), dashboard DMD con entradas (`012`) y lotes de campañas (`lote-campanas`). Sigue AE + DMD y luego producción.
 
 ## Cómo está armado
 
@@ -15,7 +15,8 @@ El detalle está en [`decisions.md`](decisions.md). La forma de trabajar con age
 
 ```bash
 cp .env.example .env   # completar las llaves
-make test
+make test              # datos sintéticos, < 3 min
+make test-real         # solo tests con datos reales (marca `real`); al cerrar un change que toque dashboard o job
 make up                # MLflow en http://localhost:5000
 make down
 ```
@@ -60,6 +61,20 @@ s3://sinca-data/
 ├── validated/    # pasó pandera (6 series MP desde 2021-01-01)
 └── quarantine/   # rechazadas, con reason.json
 ```
+
+## Lotes de campañas
+
+Un lote deja varias campañas en AWS y corren solas, sin ocupar el PC (Step Functions `sinca-lote`, D44). Si la cuota de SageMaker está llena, la corrida espera y reintenta (hasta ~8,5 h) en vez de fallar.
+
+```bash
+docker compose run --rm dev python scripts/campaign.py lote campaigns/a.json campaigns/b.json --image-tag <tag> [--concurrencia N] [--nombre X]
+docker compose run --rm dev python scripts/campaign.py lote-status <lote>
+```
+
+- **Concurrencia:** cuenta campañas, no jobs (cada campaña lanza hasta 6). Por defecto 1; el orden de la lista es el de ejecución.
+- **Vuelve sin esperar.** Cada campaña sigue como siempre en `training/<campaña>/` (se importa con `import_run.py`; el lote no importa nada a MLflow).
+- **En S3:** `lotes/<lote>/lote.json` y, al terminar, `lotes/<lote>/resumen.json` (estado de cada campaña y del lote: `COMPLETA`, `PARCIAL` o `FALLIDA`). Los lotes no se descartan: se descartan sus campañas.
+- Lanzar un lote es una acción del operador (D4).
 
 ## Descartar campañas
 
