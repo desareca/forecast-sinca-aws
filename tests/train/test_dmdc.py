@@ -76,6 +76,47 @@ def test_dimension_del_estado_aumentado():
     assert dmdc.state_dim(_ventana(meteo=0), 72) == 6 * 72
 
 
+def test_dimension_con_48_retardos_de_meteo():
+    assert dmdc.state_dim(_ventana(meteo=5), 144, 48) == 6 * 144 + 5 * 48
+    assert dmdc.state_dim(_ventana(meteo=5), 144, 48) == 1104
+
+
+def test_m_24_es_identico_al_comportamiento_anterior():
+    ventana = _ventana()
+    h = 6
+    ini = 30
+    fin = 150
+
+    estados_previos = dmdc.states_in(ventana, h, ini, fin)
+    estados_24 = dmdc.states_in(ventana, h, ini, fin, m=24)
+    assert np.array_equal(estados_previos, estados_24)
+    assert estados_24.shape[1] == 6 * h + 5 * 24
+
+    pares_previos = dmdc.train_pairs(ventana, h)
+    pares_24 = dmdc.train_pairs(ventana, h, m=24)
+    assert np.array_equal(pares_previos.pos, pares_24.pos)
+    assert np.array_equal(pares_previos.x0, pares_24.x0)
+    assert np.array_equal(pares_previos.x1, pares_24.x1)
+
+    A, B, V = _sistema_rollout(dmdc.state_dim(ventana, h), seed=3)
+    previa = dmdc.predict_range(ventana, A, B, V, h, ini, fin)
+    con_24 = dmdc.predict_range(ventana, A, B, V, h, ini, fin, m=24)
+    assert np.allclose(previa, con_24, equal_nan=True)
+
+
+def test_fila_sin_meteo_finita_en_las_m_horas_no_entra():
+    ventana = _ventana()
+    ventana.meteo = ventana.meteo.copy()
+    ventana.meteo[60:65, 0] = np.nan
+
+    pares = dmdc.train_pairs(ventana, h=6, m=48)
+
+    # El hueco 60..64 ensucia el estado de 48 h en los pares 60..112.
+    assert 59 in set(pares.pos.tolist())
+    assert 113 in set(pares.pos.tolist())
+    assert not np.isin(np.arange(60, 113), pares.pos).any()
+
+
 def test_bloque_de_mp_es_el_de_dmd():
     ventana = _ventana()
     h = 12
@@ -268,6 +309,37 @@ def test_las_27_configuraciones_en_orden_fijo():
     assert dmdc.CONFIGS == configs
 
 
+def test_las_72_configuraciones_ampliadas_y_sus_duplicadas():
+    configs = dmdc.configs("ampliado")
+
+    assert len(configs) == 72
+    unicas = [config for config in configs if config["duplicada_de"] is None]
+    duplicadas = [config for config in configs if config["duplicada_de"] is not None]
+    assert len(unicas) == 66
+    assert len(duplicadas) == 6
+    # Las duplicadas son de `h` = 24, con `m` = 24 y 48, y son las de r completo.
+    assert all(config["h"] == 24 for config in duplicadas)
+    assert {config["m"] for config in duplicadas} == {24, 48}
+    assert all(config["r"] == "completo" for config in duplicadas)
+    for config in duplicadas:
+        original = configs[config["duplicada_de"]]
+        assert (original["h"], original["m"], original["control"]) == (
+            config["h"],
+            config["m"],
+            config["control"],
+        )
+        assert original["r"] == 384
+
+
+def test_configs_base_son_las_27_de_011_sin_m():
+    configs = dmdc.configs("base")
+
+    assert configs == dmdc.configs()
+    assert len(configs) == 27
+    assert configs[0] == {"h": 48, "r": 64, "control": "ridge-1e-2"}
+    assert all("m" not in config for config in configs)
+
+
 def test_la_elegida_tiene_el_menor_puntaje_y_es_una_sola():
     configs = _configs_chicos()
     elegida, rows = dmdc.select_config([_ventana()], configs=configs)
@@ -327,9 +399,9 @@ def test_bootstrap_solo_en_los_tres_ajustes(monkeypatch):
     train_pairs = dmdc.train_pairs
     operator = dmdc.operator
 
-    def espia_pares(ventana, h, pesos=False):
+    def espia_pares(ventana, h, pesos=False, m=None):
         delays.append(h)
-        return train_pairs(ventana, h, pesos=pesos)
+        return train_pairs(ventana, h, pesos=pesos, m=m)
 
     def espia_operador(factor, r, control):
         operadores.append((r, control))

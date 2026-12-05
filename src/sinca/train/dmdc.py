@@ -1,11 +1,12 @@
 """DMDc del run `zona`: entradas en el estado y control en el rollout (D38).
 
-Estado aumentado `x_t = [MP 6*h ; meteo s*24]`: el bloque de MP es el de 009
-(instante `t` primero) y la meteo va con sus 24 retardos. El control `c_t` es el
-calendario en z-score. Los pares `(x_t, c_t, x_{t+1})` salen del `train` de la
-ventana con ambos estados finitos; el peso `w` usa solo las 6 series de MP (D29).
+Estado aumentado `x_t = [MP 6*h ; meteo s*m]`: el bloque de MP es el de 009
+(instante `t` primero) y la meteo va con sus `m` retardos (24 por defecto). El
+control `c_t` es el calendario en z-score. Los pares `(x_t, c_t, x_{t+1})`
+salen del `train` de la ventana con ambos estados finitos; el peso `w` usa solo
+las 6 series de MP (D29).
 
-Ajuste: una SVD de `X1` por `(ventana, h)` y, por `r` y `epsilon`, el ridge
+Ajuste: una SVD de `X1` por `(ventana, h, m)` y, por `r` y `epsilon`, el ridge
 conjunto `[A~ B~]` con `lambda = epsilon * sigma_1^2`. Rollout: `P` y las 24
 matrices `Q_j` por configuracion y ventana.
 """
@@ -25,21 +26,33 @@ if TYPE_CHECKING:  # sin import en runtime: evita el ciclo config -> dmd -> zona
 # Rollout: la prediccion promedia los 24 valores siguientes a `t`.
 STEPS = dmd.STEPS
 
-# Retardos de la meteo en el estado.
+# Retardos de la meteo en el estado (por defecto; `espacio` ampliado acepta 48).
 METEO_DELAYS = 24
 
 # Ajustes con bootstrap por bloques (spec `modos`, design 7).
 BOOT_WINDOWS: tuple[str, ...] = dmd.BOOT_WINDOWS
 
-# Espacio de busqueda: 3 * 3 * 3 = 27 configuraciones (design 6).
+# Espacio de busqueda `base`: 3 * 3 * 3 = 27 configuraciones (design 6 de 011).
 DELAYS: tuple[int, ...] = (48, 72, 96)
 RANKS: tuple[int, ...] = (64, 128, 256)
 RIDGE: dict[str, float] = {
     "ridge-1e-2": 1e-2,
     "ridge-1e-3": 1e-3,
     "ridge-1e-4": 1e-4,
+    "ridge-1e-5": 1e-5,
 }
-CONTROLS: tuple[str, ...] = tuple(RIDGE)
+CONTROLS: tuple[str, ...] = ("ridge-1e-2", "ridge-1e-3", "ridge-1e-4")
+
+# Espacio `ampliado` (design 1): `h` x `m` x `r` x ridge = 4 * 2 * 3 * 3 = 72.
+ESPACIOS: tuple[str, ...] = ("base", "ampliado")
+DELAYS_AMPLIADO: tuple[int, ...] = (24, 48, 96, 144)
+METEO_DELAYS_AMPLIADO: tuple[int, ...] = (24, 48)
+RANKS_AMPLIADO: tuple[int | str, ...] = (256, 384, "completo")
+CONTROLS_AMPLIADO: tuple[str, ...] = ("ridge-1e-3", "ridge-1e-4", "ridge-1e-5")
+
+# Series del estado: 6 de MP y 5 de meteo fijas (D42); definen `dim` para deduplicar.
+SERIES_MP = 6
+SERIES_METEO = 5
 
 
 # --- Estados y pares (design 4) ---------------------------------------------
@@ -57,25 +70,30 @@ class Pares:
         return int(len(self.pos))
 
 
-def state_dim(ventana: "Ventana", h: int) -> int:
-    """Dimension del estado aumentado: `6*h` mas `24` por serie de meteo."""
-    meteo = 0 if ventana.meteo is None else METEO_DELAYS * ventana.meteo.shape[1]
+def _meteo_delays(m: int | None) -> int:
+    """Retardos de meteo efectivos: `m` o `METEO_DELAYS` (leido en cada llamada)."""
+    return METEO_DELAYS if m is None else int(m)
+
+
+def state_dim(ventana: "Ventana", h: int, m: int | None = None) -> int:
+    """Dimension del estado aumentado: `6*h` mas `m` por serie de meteo."""
+    m = _meteo_delays(m)
+    meteo = 0 if ventana.meteo is None else m * ventana.meteo.shape[1]
     return int(h * len(ventana.media) + meteo)
 
 
 def states_in(
-    ventana: "Ventana", h: int, ini: int, fin: int
+    ventana: "Ventana", h: int, ini: int, fin: int, m: int | None = None
 ) -> np.ndarray:
     """Estados aumentados de las posiciones `[ini, fin]` (posiciones absolutas).
 
-    El bloque de MP es el de `dmd.states_in`; la meteo usa `METEO_DELAYS`
-    retardos. Ambos bloques quedan alineados por posicion.
+    El bloque de MP es el de `dmd.states_in`; la meteo usa `m` retardos. Ambos
+    bloques quedan alineados por posicion.
     """
+    m = _meteo_delays(m)
     states = dmd.states_in(ventana.z, h, ini, fin)
     if ventana.meteo is not None:
-        states = np.hstack(
-            [states, dmd.states_in(ventana.meteo, METEO_DELAYS, ini, fin)]
-        )
+        states = np.hstack([states, dmd.states_in(ventana.meteo, m, ini, fin)])
     return states
 
 
@@ -95,20 +113,22 @@ def pairs_in(
     ini: int,
     fin: int,
     pesos: bool = False,
+    m: int | None = None,
 ) -> Pares:
     """Pares `(x_t, c_t, x_{t+1})` con ambos estados finitos y `t+1` en `[ini, fin]`.
 
     `c_t` es el control de la posicion `t`. El peso usa solo las 6 series de MP
-    en `t+1` (D29); la meteo no pesa.
+    en `t+1` (D29); la meteo no pesa. `lo = max(h-1, m-1, ini-1)`.
     """
-    meteo_lo = METEO_DELAYS - 1 if ventana.meteo is not None else 0
+    m = _meteo_delays(m)
+    meteo_lo = m - 1 if ventana.meteo is not None else 0
     lo = max(h - 1, meteo_lo, ini - 1)
-    dim = state_dim(ventana, h)
+    dim = state_dim(ventana, h, m)
     control = 0 if ventana.c is None else ventana.c.shape[1]
     if fin - 1 < lo:
         return _empty_pairs(dim, control)
 
-    estados = states_in(ventana, h, lo, fin)
+    estados = states_in(ventana, h, lo, fin, m)
     x0, x1 = estados[:-1], estados[1:]
     t = np.arange(lo, fin)
     ok = np.isfinite(x0).all(axis=1) & np.isfinite(x1).all(axis=1)
@@ -127,10 +147,12 @@ def pairs_in(
     return Pares(x0=x0, c=c, x1=x1, w=w, pos=pos)
 
 
-def train_pairs(ventana: "Ventana", h: int, pesos: bool = False) -> Pares:
+def train_pairs(
+    ventana: "Ventana", h: int, pesos: bool = False, m: int | None = None
+) -> Pares:
     """Pares de ajuste del `train` de la ventana: `t+1` no pasa su fin (corte)."""
     ini, fin = ventana.tramos["train"]
-    return pairs_in(ventana, h, ini, fin, pesos=pesos)
+    return pairs_in(ventana, h, ini, fin, pesos=pesos, m=m)
 
 
 # --- Ajuste con control y ridge conjunto (design 4) --------------------------
@@ -287,21 +309,23 @@ def predict_range(
     h: int,
     ini: int,
     fin: int,
+    m: int | None = None,
 ) -> np.ndarray:
     """Prediccion `(horas, series)` de las posiciones `[ini, fin]` de la grilla.
 
     Las posiciones sin estado aumentado completo o con la fila `t` de MP
-    interpolada quedan en NaN.
+    interpolada quedan en NaN. `lo = max(ini, h-1, m-1)` con meteo.
     """
+    m = _meteo_delays(m)
     n = fin - ini + 1
     out = np.full((max(n, 0), len(ventana.media)), np.nan)
     if n <= 0:
         return out
-    meteo_lo = METEO_DELAYS - 1 if ventana.meteo is not None else 0
+    meteo_lo = m - 1 if ventana.meteo is not None else 0
     lo = max(ini, h - 1, meteo_lo)
     if lo > fin:
         return out
-    states = states_in(ventana, h, lo, fin)
+    states = states_in(ventana, h, lo, fin, m)
     control = (
         None if ventana.c is None else ventana.c[lo : fin + 1 + STEPS - 1]
     )
@@ -319,52 +343,96 @@ def predict_range(
 
 
 # --- Busqueda y seleccion (design 6) -----------------------------------------
-def configs() -> list[dict]:
-    """Las 27 configuraciones en orden fijo: `h`, `r`, control."""
-    return [
-        {"h": h, "r": r, "control": control}
-        for h in DELAYS
-        for r in RANKS
-        for control in CONTROLS
-    ]
+def _r_efectivo(r: int | str, dim: int) -> int:
+    """`r` efectivo para deduplicar: `min(r, dim)`; `completo` = `dim`."""
+    return dim if r == "completo" else min(int(r), dim)
+
+
+def configs(espacio: str = "base") -> list[dict]:
+    """Las 27 de 011 (`base`) o las 72 ampliadas, en orden fijo.
+
+    En `ampliado` el orden es `h`, `m`, `r`, ridge; la clave
+    `(h, m, min(r, dim), ridge)` repetida se calcula una vez y la copia lleva
+    `duplicada_de` (indice de la original). `dim = 6*h + 5*m`.
+    """
+    if espacio == "base":
+        return [
+            {"h": h, "r": r, "control": control}
+            for h in DELAYS
+            for r in RANKS
+            for control in CONTROLS
+        ]
+    if espacio != "ampliado":
+        raise ValueError(f"espacio desconocido: {espacio!r}")
+
+    vistos: dict[tuple[int, int, int, str], int] = {}
+    out: list[dict] = []
+    for h in DELAYS_AMPLIADO:
+        for m in METEO_DELAYS_AMPLIADO:
+            dim = SERIES_MP * h + SERIES_METEO * m
+            for r in RANKS_AMPLIADO:
+                r_ef = _r_efectivo(r, dim)
+                for control in CONTROLS_AMPLIADO:
+                    clave = (h, m, r_ef, control)
+                    config = {"h": h, "m": m, "r": r, "control": control}
+                    config["duplicada_de"] = vistos.get(clave)
+                    if clave not in vistos:
+                        vistos[clave] = len(out)
+                    out.append(config)
+    return out
 
 
 CONFIGS: list[dict] = configs()
 
 
 def fit_ventana(
-    ventana: "Ventana", h: int, pesos: bool = False
+    ventana: "Ventana", h: int, pesos: bool = False, m: int | None = None
 ) -> Factorizacion | None:
-    """SVD y matrices guardadas de una ventana y `h`; `None` sin pares."""
-    pares = train_pairs(ventana, h, pesos=pesos)
+    """SVD y matrices guardadas de una ventana, `h` y `m`; `None` sin pares."""
+    pares = train_pairs(ventana, h, pesos=pesos, m=m)
     if not len(pares):
         return None
     return factorize(pares, pesos=pesos)
+
+
+def _r_num(factor: Factorizacion, r: int | str) -> int:
+    """`r` numerico de la config: `completo` usa la dimension del estado."""
+    return factor.dim if r == "completo" else int(r)
 
 
 def _operadores(
     factor: Factorizacion, config: dict
 ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray]:
     """`A~`, `B~` y la base `V_r` de una configuracion."""
-    A, B = operator(factor, config["r"], config["control"])
-    return A, B, basis(factor, config["r"])
+    r = _r_num(factor, config["r"])
+    A, B = operator(factor, r, config["control"])
+    return A, B, basis(factor, r)
+
+
+def _clave_factor(config: dict) -> tuple[int, int]:
+    """Clave de factorizacion de una config: `(h, m)`."""
+    return int(config["h"]), _meteo_delays(config.get("m"))
 
 
 def valid_predictions(
     ventana: "Ventana",
     configs: list[dict],
-    factores: dict[int, Factorizacion | None],
+    factores: dict[tuple[int, int], Factorizacion | None],
 ) -> list[np.ndarray | None]:
     """Prediccion de cada configuracion en `valid`; `None` si no hay ajuste."""
     ini, fin = ventana.tramos["valid"]
     out: list[np.ndarray | None] = []
     for config in configs:
-        factor = factores[config["h"]]
+        factor = factores[_clave_factor(config)]
         if factor is None:
             out.append(None)
             continue
         A, B, V = _operadores(factor, config)
-        out.append(predict_range(ventana, A, B, V, config["h"], ini, fin))
+        out.append(
+            predict_range(
+                ventana, A, B, V, config["h"], ini, fin, m=config.get("m")
+            )
+        )
     return out
 
 
@@ -380,7 +448,9 @@ def score_valid(
     """
     ini, fin = ventana.tramos["valid"]
     A, B, V = _operadores(factor, config)
-    pred = predict_range(ventana, A, B, V, config["h"], ini, fin)
+    pred = predict_range(
+        ventana, A, B, V, config["h"], ini, fin, m=config.get("m")
+    )
     target = ventana.target[ini : fin + 1]
     if filas is not None:
         pred = pred[filas]
@@ -405,8 +475,10 @@ def select_config(
     configs = list(CONFIGS if configs is None else configs)
     valores: list[list[float]] = [[] for _ in configs]
     for ventana in ventanas:
+        claves = {_clave_factor(c) for c in configs}
         factores = {
-            h: fit_ventana(ventana, h, pesos=pesos) for h in {c["h"] for c in configs}
+            clave: fit_ventana(ventana, clave[0], pesos=pesos, m=clave[1])
+            for clave in claves
         }
         preds = valid_predictions(ventana, configs, factores)
         filas = dmd.common_rows(preds)
@@ -452,7 +524,9 @@ def window_fits(
     """`A~`, `B~` y la base de cada ventana; `None` si el train no tiene pares."""
     out: dict[str, tuple[np.ndarray, np.ndarray | None, np.ndarray] | None] = {}
     for ventana in ventanas:
-        factor = fit_ventana(ventana, config["h"], pesos=pesos)
+        factor = fit_ventana(
+            ventana, config["h"], pesos=pesos, m=config.get("m")
+        )
         out[ventana.nombre] = None if factor is None else _operadores(factor, config)
     return out
 
@@ -486,7 +560,7 @@ def repass(
                 continue
             A, B, V = fit
             out[(ventana.nombre, tramo)] = predict_range(
-                ventana, A, B, V, config["h"], ini, fin
+                ventana, A, B, V, config["h"], ini, fin, m=config.get("m")
             )
     return out
 
@@ -520,7 +594,7 @@ def modes_replica(
                 replica=0,
             )
         )
-        pares = train_pairs(ventana, config["h"])
+        pares = train_pairs(ventana, config["h"], m=config.get("m"))
         horario = ventana.index[pares.pos - 1]
         amplitud = modos.amplitudes(vectores, pares.x0 @ V)
         filas_temporada.append(
@@ -575,7 +649,7 @@ def bootstrap_modes(
     for ventana in ventanas:
         if ventana.nombre not in BOOT_WINDOWS:
             continue
-        pares = train_pairs(ventana, config["h"], pesos=pesos)
+        pares = train_pairs(ventana, config["h"], pesos=pesos, m=config.get("m"))
         if not len(pares):
             continue
         for replica, indices in enumerate(
@@ -629,9 +703,14 @@ def model(
     semilla = int(params.get("seed", 0))
     n_boot = int(params.get("n_boot", 0))
     entradas = list(params.get("entradas", []))
+    espacio = str(params.get("espacio", "base"))
 
     # La busqueda elige una sola configuracion con las 36 ventanas `valid`.
-    elegida, rows = select_config(ventanas[:-1], pesos=pesos)
+    # `base` usa `CONFIGS` (permite reducirlo en tests); `ampliado` lo genera.
+    busqueda = CONFIGS if espacio == "base" else configs(espacio)
+    elegida, rows = select_config(
+        ventanas[:-1], configs=busqueda, pesos=pesos
+    )
     fits = window_fits(ventanas, elegida, pesos=pesos)
     arrays = repass(ventanas, elegida, pesos=pesos, fits=fits)
     modos_rows, temporada, operadores = modes_replica(
@@ -664,7 +743,9 @@ def model(
 
     extra = {
         "entradas": entradas,
-        "dim_estado": state_dim(ventanas[0], elegida["h"]),
+        "dim_estado": state_dim(
+            ventanas[0], elegida["h"], elegida.get("m")
+        ),
         "meteo": list(frame.meteo_series),
         "control": [] if frame.calendario is None else list(frame.calendario.columns),
     }
