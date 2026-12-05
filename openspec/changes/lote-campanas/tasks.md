@@ -68,7 +68,7 @@ Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y
 
 ## Tramo 5 — Prueba del lote y cierre
 
-- [ ] 5.1 [OPERADOR] Lanzar el lote con concurrencia 1 (el orden de la lista es el de ejecución; `<tag>` = el de 4.4). Confirmar y pasar el id del lote impreso. El comando debe volver sin esperar:
+- [x] 5.1 [OPERADOR] Lanzar el lote con concurrencia 1 (el orden de la lista es el de ejecución; `<tag>` = el de 4.4). Confirmar y pasar el id del lote impreso. El comando debe volver sin esperar:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/lote-a.json campaigns/lote-b.json campaigns/fallo-total.json --image-tag <tag> --concurrencia 1
   ```
