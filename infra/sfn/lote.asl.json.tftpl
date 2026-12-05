@@ -1,0 +1,96 @@
+{
+  "Comment": "Lote de campanas: lanza sinca-campaign por campana y escribe el resumen del lote (design 1).",
+  "StartAt": "Campanas",
+  "States": {
+    "Campanas": {
+      "Type": "Map",
+      "ItemsPath": "$.campanas",
+      "MaxConcurrencyPath": "$.concurrencia",
+      "ItemSelector": {
+        "campana.$": "$$.Map.Item.Value.campana",
+        "image_tag.$": "$$.Map.Item.Value.image_tag",
+        "corridas.$": "$$.Map.Item.Value.corridas"
+      },
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "INLINE"
+        },
+        "StartAt": "LanzarCampana",
+        "States": {
+          "LanzarCampana": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::states:startExecution.sync:2",
+            "Parameters": {
+              "StateMachineArn": "${campaign_state_machine_arn}",
+              "Name.$": "$.campana",
+              "Input.$": "$",
+              "AWS_STEP_FUNCTIONS_STARTED_BY_EXECUTION_ID.$": "$$.Execution.Id"
+            },
+            "ResultPath": "$.hija",
+            "Catch": [
+              {
+                "ErrorEquals": [
+                  "States.ALL"
+                ],
+                "ResultPath": "$.error",
+                "Next": "CampanaError"
+              }
+            ],
+            "Next": "CampanaOk"
+          },
+          "CampanaOk": {
+            "Type": "Pass",
+            "QueryLanguage": "JSONata",
+            "Output": {
+              "campana": "{% $states.input.campana %}",
+              "estado": "{% $states.input.hija.Output.resumen.estado ? $states.input.hija.Output.resumen.estado : 'ERROR' %}",
+              "ejecucion": "{% $states.input.hija.ExecutionArn %}",
+              "error": null,
+              "causa": null
+            },
+            "End": true
+          },
+          "CampanaError": {
+            "Type": "Pass",
+            "QueryLanguage": "JSONata",
+            "Output": {
+              "campana": "{% $states.input.campana %}",
+              "estado": "ERROR",
+              "ejecucion": null,
+              "error": "{% $states.input.error.Error %}",
+              "causa": "{% $states.input.error.Cause %}"
+            },
+            "End": true
+          }
+        }
+      },
+      "ResultPath": "$.resultados",
+      "Next": "Resumen"
+    },
+    "Resumen": {
+      "Type": "Pass",
+      "QueryLanguage": "JSONata",
+      "Output": {
+        "lote": "{% $states.input.lote %}",
+        "estado": "{% ($r := $states.input.resultados; $completas := $count($r[estado = 'COMPLETA']); $parciales := $count($r[estado = 'PARCIAL']); $completas = $count($r) ? 'COMPLETA' : ($completas = 0 and $parciales = 0) ? 'FALLIDA' : 'PARCIAL') %}",
+        "campanas": "{% $states.input.resultados %}"
+      },
+      "Next": "EscribirResumen"
+    },
+    "EscribirResumen": {
+      "Type": "Task",
+      "QueryLanguage": "JSONata",
+      "Resource": "arn:aws:states:::aws-sdk:s3:putObject",
+      "Arguments": {
+        "Bucket": "${bucket}",
+        "Key": "{% 'lotes/' & $states.input.lote & '/resumen.json' %}",
+        "Body": "{% $string($states.input) %}",
+        "ContentType": "application/json"
+      },
+      "Next": "SUCCEEDED"
+    },
+    "SUCCEEDED": {
+      "Type": "Succeed"
+    }
+  }
+}
