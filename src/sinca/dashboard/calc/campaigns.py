@@ -29,6 +29,7 @@ MODOS_FILE = "modos.parquet"
 TEMPORADA_FILE = "modos_temporada.parquet"
 CONFIGS_FILE = "configs.json"
 OPERADORES_FILE = "operadores.npz"
+METEO_TEST_FILE = "meteo_test.parquet"
 
 # Ventana del modelo final; su `U` da la dimensión del estado.
 VENTANA_TEST = "test"
@@ -87,7 +88,8 @@ class ZonaInfo:
     """Entradas, `h` y dimensión del estado de una campaña DMD.
 
     Lo que `zona/params.json` dejó de 011; las campañas de 009 no traen
-    `entradas` y equivalen a `entradas = ()`.
+    `entradas` y equivalen a `entradas = ()`. Las de 011 no traen `espacio` ni
+    `retardos_meteo` (`base` y 24).
     """
 
     entradas: tuple[str, ...] = ()
@@ -95,6 +97,8 @@ class ZonaInfo:
     dim_estado: int = 0
     meteo: tuple[str, ...] = ()
     control: tuple[str, ...] = ()
+    espacio: str = "base"
+    retardos_meteo: int = METEO_RETARDOS
 
 
 def resumen_doc(folder: str | Path) -> dict | None:
@@ -182,13 +186,16 @@ def zona_info(folder: str | Path) -> ZonaInfo:
     entradas = _lista(doc, "entradas")
     meteo = _lista(doc, "meteo")
     control = _lista(doc, "control")
+    espacio = str(doc.get("espacio") or "base")
+    retardos = doc.get("retardos_meteo")
+    retardos = int(retardos) if isinstance(retardos, (int, float)) else METEO_RETARDOS
     elegida = doc.get("elegida") if isinstance(doc.get("elegida"), dict) else {}
     h = elegida.get("h") if isinstance(elegida, dict) else None
     if h is None:
         dimension = _dimension_u(folder)
         if dimension:
-            retardos = METEO_RETARDOS * len(meteo) if "meteo" in entradas else 0
-            h = (dimension - retardos) // 6
+            retardos_h = retardos * len(meteo) if "meteo" in entradas else 0
+            h = (dimension - retardos_h) // 6
     h = int(h) if h is not None else 0
     dim_estado = doc.get("dim_estado")
     dim_estado = int(dim_estado) if isinstance(dim_estado, (int, float)) else 6 * h
@@ -198,6 +205,8 @@ def zona_info(folder: str | Path) -> ZonaInfo:
         dim_estado=dim_estado,
         meteo=meteo,
         control=control,
+        espacio=espacio,
+        retardos_meteo=retardos,
     )
 
 

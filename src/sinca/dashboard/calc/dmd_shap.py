@@ -29,7 +29,7 @@ import pandas as pd
 
 from ...ingest.store import Store
 from ...train import dmd, dmdc, partition, zona_frame
-from .campaigns import OPERADORES_FILE, zona_info
+from .campaigns import METEO_TEST_FILE, OPERADORES_FILE, zona_info
 
 # Grupos de retardo (horas), del estado más reciente al más viejo (design 2).
 RETARDOS: tuple[tuple[int, int], ...] = (
@@ -421,20 +421,32 @@ def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
             f"U de operadores.npz ({U.shape[0]})"
         )
 
-    frame = zona_frame.load(store, entradas=info.entradas)
-    ventana = zona_frame.ventana_data(frame, nombre)
+    meteo_test = None
+    camino_meteo = zona_dir / METEO_TEST_FILE
+    if "meteo" in info.entradas and camino_meteo.is_file():
+        meteo_test = pd.read_parquet(camino_meteo)
+        entradas_frame = [e for e in info.entradas if e != "meteo"]
+    else:
+        entradas_frame = list(info.entradas)
+    frame = zona_frame.load(store, entradas=entradas_frame)
+    ventana = zona_frame.ventana_data(frame, nombre, meteo=meteo_test)
     series = len(media)
     if frame.values.shape[1] != series:
         raise ValueError("operadores.npz no calza con las series de validated/")
     _validar_calce(media, desv, cmedia, cdesv, ventana)
 
     salidas = frame.slugs
+    meteo_series = (
+        tuple(meteo_test.columns)
+        if meteo_test is not None
+        else (() if frame.meteo is None else tuple(frame.meteo.columns))
+    )
     meteo = 0 if ventana.meteo is None else dmdc.METEO_DELAYS * ventana.meteo.shape[1]
     h = int(info.h) if info.h > 0 else max(int(U.shape[0] - meteo) // series, 0)
 
     grupos_totales = list(grupos(salidas, h))
     if ventana.meteo is not None:
-        grupos_totales += list(grupos_meteo(tuple(frame.meteo.columns)))
+        grupos_totales += list(grupos_meteo(meteo_series))
     if ventana.c is not None:
         grupos_totales += list(
             grupos_calendario(tuple(frame.calendario.columns))

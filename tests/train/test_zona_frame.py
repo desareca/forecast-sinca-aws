@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from sinca.train import config, data, entradas, partition, zona_frame
 
@@ -471,3 +472,26 @@ def test_ventana_cache_una_imputacion_por_ventana(monkeypatch):
 
     assert llamados == [1]
     assert np.allclose(a.meteo, b.meteo, equal_nan=True)
+
+
+def test_ventana_con_meteo_dada_no_imputa(monkeypatch):
+    frame, _, _ = _frame_imputacion(5000, 10)
+    previa = zona_frame.ventana_data(frame, "2023-01")
+    meteo = pd.DataFrame(
+        previa.meteo, index=previa.index, columns=list(frame.meteo.columns)
+    )
+
+    def espia(*args, **kwargs):
+        raise AssertionError("no debe imputar con la meteo dada")
+
+    monkeypatch.setattr(zona_frame, "imputar_meteo", espia)
+    dada = zona_frame.ventana_data(frame, "2023-01", meteo=meteo)
+
+    assert np.allclose(dada.meteo, previa.meteo, equal_nan=True)
+
+    # Como en el dashboard: el frame se lee sin `meteo` y la matriz viene del job.
+    sin_meteo = zona_frame.ZonaFrame(
+        values=frame.values, observado=frame.observado, targets=frame.targets
+    )
+    otra = zona_frame.ventana_data(sin_meteo, "2023-01", meteo=meteo)
+    assert np.allclose(otra.meteo, previa.meteo, equal_nan=True)

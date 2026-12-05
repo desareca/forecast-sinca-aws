@@ -1,6 +1,7 @@
 """Tests de `dashboard/calc/empuje.py` (design 8, iteración I1)."""
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -103,3 +104,17 @@ def test_calcular_sin_calendario_queda_vacio(datos_sinteticos):
 
     assert tabla.empty
     assert list(tabla.columns) == list(empuje.COLUMNS)
+
+
+def test_calcular_con_meteo_guardada_da_lo_mismo(datos_sinteticos, tmp_path):
+    campana = datos_sinteticos["training"]["dmd_meteo_cal"]
+    origen = _zona(campana)
+    con = empuje.calcular(Store(str(datos_sinteticos["root"])), origen)
+
+    destino = tmp_path / campana / "zona"
+    destino.mkdir(parents=True)
+    for nombre in ("params.json", "operadores.npz"):
+        shutil.copy(origen / nombre, destino / nombre)
+    sin = empuje.calcular(Store(str(datos_sinteticos["root"])), destino)
+
+    pd.testing.assert_frame_equal(con, sin)

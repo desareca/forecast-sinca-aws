@@ -377,12 +377,18 @@ def _meteo_imputada(
 _METEO_CACHE: dict = {"frame": None, "ventanas": {}}
 
 
-def ventana_data(frame: ZonaFrame, ventana: str) -> Ventana:
+def ventana_data(
+    frame: ZonaFrame,
+    ventana: str,
+    meteo: pd.DataFrame | None = None,
+) -> Ventana:
     """Ventana normalizada con su `train` y las posiciones de cada tramo.
 
     Un rango se recorta a la grilla: `build_features` quita las filas sin
     target (las ultimas 24 h) y el primer dato puede empezar despues del borde
     de la ventana. Con `meteo_ancho`, la meteo se imputa una vez por ventana.
+    Con `meteo`, esa matriz ya en z-score se usa tal cual y no se imputa (la
+    guardo el job en `zona/meteo_test.parquet`).
     """
     media, desv = window_stats(frame, ventana)
     umbrales = np.array(
@@ -397,8 +403,10 @@ def ventana_data(frame: ZonaFrame, ventana: str) -> Ventana:
 
     train_ini, train_fin = partition.window_ranges(ventana)["train"]
 
-    meteo = meteo_observado = meteo_media = meteo_desv = None
-    if frame.meteo is not None:
+    meteo_arr = meteo_observado = meteo_media = meteo_desv = None
+    if meteo is not None:
+        meteo_arr = meteo.reindex(frame.index).to_numpy(dtype=float)
+    elif frame.meteo is not None:
         meteo_media_s, meteo_desv_s = _stats(
             frame.meteo, frame.meteo_observado, train_ini, train_fin
         )
@@ -407,7 +415,7 @@ def ventana_data(frame: ZonaFrame, ventana: str) -> Ventana:
             if frame.meteo_ancho is None
             else _meteo_imputada(frame, ventana, train_ini, train_fin)
         )
-        meteo = standardize(meteo_raw, meteo_media_s, meteo_desv_s).to_numpy(
+        meteo_arr = standardize(meteo_raw, meteo_media_s, meteo_desv_s).to_numpy(
             dtype=float
         )
         meteo_observado = frame.meteo_observado.to_numpy(dtype=bool)
@@ -437,7 +445,7 @@ def ventana_data(frame: ZonaFrame, ventana: str) -> Ventana:
         desv=desv.to_numpy(dtype=float),
         umbrales=umbrales,
         tramos=tramos,
-        meteo=meteo,
+        meteo=meteo_arr,
         meteo_observado=meteo_observado,
         meteo_media=meteo_media,
         meteo_desv=meteo_desv,

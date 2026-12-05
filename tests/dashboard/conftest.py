@@ -399,6 +399,9 @@ def _fit_entradas(root: Path, entradas: tuple[str, ...], h: int):
         arrays["_B"] = B
         arrays["_cmedia"] = np.asarray(ventana.c_media)
         arrays["_cdesv"] = np.asarray(ventana.c_desv)
+    if ventana.meteo is not None:
+        arrays["_meteo_media"] = np.asarray(ventana.meteo_media)
+        arrays["_meteo_desv"] = np.asarray(ventana.meteo_desv)
     return frame, ventana, arrays
 
 
@@ -518,6 +521,12 @@ def _write_entradas_campaign(
     )
     _write_modos_reales(zona, arrays)
     _write_operadores_reales(zona, arrays)
+    if ventana.meteo is not None:
+        pd.DataFrame(
+            ventana.meteo,
+            index=ventana.index,
+            columns=list(frame.meteo_series),
+        ).to_parquet(zona / "meteo_test.parquet")
     (zona / "configs.json").write_text(
         json.dumps(
             {

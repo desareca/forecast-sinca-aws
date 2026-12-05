@@ -12,6 +12,7 @@ import streamlit as st
 from sinca.dashboard import models
 from sinca.dashboard.calc import campaigns, dmd_shap
 from sinca.ingest.store import Store
+from sinca.train import zona_frame
 
 from conftest import comparar_con_job
 
@@ -281,6 +282,48 @@ def test_suma_del_fixture_con_meteo_y_calendario_iguala_el_job(datos_sinteticos)
     assert tipos[11:] == [dmd_shap.TIPO_CALENDARIO] * 4
     np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
     comparar_con_job(shap, carpeta, atol=1e-6)
+
+
+def test_cargar_usa_la_meteo_guardada_sin_imputar(datos_sinteticos, monkeypatch):
+    campana = datos_sinteticos["training"]["dmd_meteo_cal"]
+    carpeta = datos_sinteticos["root"] / "training" / campana
+
+    def espia(*args, **kwargs):
+        raise AssertionError("no debe imputar con meteo_test.parquet")
+
+    monkeypatch.setattr(zona_frame, "imputar_meteo", espia)
+    shap = models.load_shap(campana)
+
+    np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
+    comparar_con_job(shap, carpeta, atol=1e-6)
+
+
+def test_cargar_sin_meteo_guardada_reimputa_igual(datos_sinteticos, tmp_path, monkeypatch):
+    campana = datos_sinteticos["training"]["dmd_meteo_cal"]
+    origen = datos_sinteticos["root"] / "training" / campana / "zona"
+    destino = tmp_path / campana / "zona"
+    destino.mkdir(parents=True)
+    for nombre in ("params.json", "operadores.npz"):
+        shutil.copy(origen / nombre, destino / nombre)
+
+    con = dmd_shap.cargar(Store(str(datos_sinteticos["root"])), origen, campana)
+
+    llamados: list[int] = []
+    original = zona_frame.imputar_meteo
+
+    def espia(*args, **kwargs):
+        llamados.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(zona_frame, "imputar_meteo", espia)
+    sin = dmd_shap.cargar(Store(str(datos_sinteticos["root"])), destino, campana)
+
+    assert llamados
+    np.testing.assert_allclose(sin.suma(), con.suma(), rtol=0, atol=1e-12)
+    np.testing.assert_allclose(sin.predicho, con.predicho, rtol=0, atol=1e-12)
+    assert [grupo.nombre for grupo in sin.grupos] == [
+        grupo.nombre for grupo in con.grupos
+    ]
 
 
 def test_aportes_con_meteo_suman_100_y_las_tablas_son_solo_mp(datos_sinteticos):
