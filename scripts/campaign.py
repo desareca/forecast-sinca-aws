@@ -27,11 +27,16 @@ TAG_LENGTH = 12
 ROOT = Path(__file__).resolve().parents[1]
 
 STATE_MACHINE = "sinca-campaign"
+LOTE_STATE_MACHINE = "sinca-lote"
 DEFAULT_BUCKET = "sinca-data"
 DEFAULT_INSTANCE = "ml.m5.large"
 DEFAULT_RUNTIME_S = 1800
 CAMPAIGN_FILE = "campaign.json"
 PARTITION_FILE = "partition.parquet"
+LOTE_FILE = "lote.json"
+SUMMARY_FILE = "resumen.json"
+LOTE_PREFIX = "lotes"
+TRAINING_PREFIX = "training"
 ID_MAX = 40
 JOB_MAX = 63
 TZ = "America/Santiago"
@@ -193,13 +198,12 @@ def default_store():
     return Store(f"s3://{bucket}")
 
 
-def state_machine_arn(sts_client, region: str | None = None) -> str:
-    """ARN de `sinca-campaign`; el Account ID sale de `sts`, no de un archivo."""
+def state_machine_arn(
+    sts_client, region: str | None = None, name: str = STATE_MACHINE
+) -> str:
+    """ARN de una state machine; el Account ID sale de `sts`, no de un archivo."""
     account = sts_client.get_caller_identity()["Account"]
-    return (
-        f"arn:aws:states:{region_name(region)}:{account}"
-        f":stateMachine:{STATE_MACHINE}"
-    )
+    return f"arn:aws:states:{region_name(region)}:{account}:stateMachine:{name}"
 
 
 def execution_arn(state_arn: str, name: str) -> str:
@@ -275,16 +279,17 @@ def campaign_doc(spec: dict, campana: str, image_tag: str, snapshot: dict) -> di
     return doc
 
 
-def start(
+def preparar(
     spec_path: str | Path,
     image_tag: str,
     store=None,
-    sfn_client=None,
-    sts_client=None,
-    region: str | None = None,
     now: datetime | None = None,
 ) -> dict:
-    """Sube `campaign.json` y `partition.parquet` e inicia la ejecucion."""
+    """Sube `campaign.json` y `partition.parquet` para una campana.
+
+    Valida la spec, el id y los nombres de job, y rechaza un prefijo existente.
+    Devuelve la entrada que recibe la state machine.
+    """
     from sinca.train import config as train_config
 
     spec = load_spec(spec_path)
@@ -294,7 +299,7 @@ def start(
         job_name(campana, item["run"])
 
     store = store or default_store()
-    prefix = f"training/{campana}/"
+    prefix = f"{TRAINING_PREFIX}/{campana}/"
     if store.list(prefix):
         raise CampaignError(
             f"el prefijo {prefix} ya existe: espera un minuto antes de reintentar"
@@ -307,19 +312,33 @@ def start(
         f"{prefix}{CAMPAIGN_FILE}", campaign_doc(spec, campana, image_tag, snapshot)
     )
     write_partition(store, f"{prefix}{PARTITION_FILE}")
+    return {"campana": campana, "image_tag": image_tag, "corridas": corridas}
+
+
+def start(
+    spec_path: str | Path,
+    image_tag: str,
+    store=None,
+    sfn_client=None,
+    sts_client=None,
+    region: str | None = None,
+    now: datetime | None = None,
+) -> dict:
+    """Prepara una campana e inicia la ejecucion."""
+    store = store or default_store()
+    preparado = preparar(spec_path, image_tag, store=store, now=now)
 
     arn = state_machine_arn(sts_client or client("sts", region), region)
-    payload = {"campana": campana, "image_tag": image_tag, "corridas": corridas}
     execution = (sfn_client or client("stepfunctions", region)).start_execution(
         stateMachineArn=arn,
-        name=campana,
-        input=json.dumps(payload, ensure_ascii=False),
+        name=preparado["campana"],
+        input=json.dumps(preparado, ensure_ascii=False),
     )
     return {
-        "campana": campana,
+        "campana": preparado["campana"],
         "state_machine": arn,
         "ejecucion": execution.get("executionArn"),
-        "corridas": corridas,
+        "corridas": preparado["corridas"],
     }
 
 
