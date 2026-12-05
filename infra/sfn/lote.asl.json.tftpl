@@ -83,7 +83,7 @@
       "Arguments": {
         "Bucket": "${bucket}",
         "Key": "{% 'lotes/' & $states.input.lote & '/resumen.json' %}",
-        "Body": "{% $string($states.input) %}",
+        "Body": "{% $states.input %}",
         "ContentType": "application/json"
       },
       "Next": "SUCCEEDED"

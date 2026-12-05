@@ -120,6 +120,6 @@ def test_resumen_del_lote():
     assert escribir["Resource"] == "arn:aws:states:::aws-sdk:s3:putObject"
     assert "lotes/" in escribir["Arguments"]["Key"]
     assert "/resumen.json" in escribir["Arguments"]["Key"]
-    assert escribir["Arguments"]["Body"] == "{% $string($states.input) %}"
+    assert escribir["Arguments"]["Body"] == "{% $states.input %}"
     assert escribir["Next"] == "SUCCEEDED"
     assert estados["SUCCEEDED"]["Type"] == "Succeed"
