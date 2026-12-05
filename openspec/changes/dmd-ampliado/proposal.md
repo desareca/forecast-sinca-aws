@@ -8,7 +8,7 @@
 - Selección: mayor F1 entre las configs con `rmse_pond` ≤ 1,02 × el mejor.
 - `configs.json` con F1 por config y control de test de la mejor por `rmse_pond`.
 - El job guarda la meteo de test imputada (pendiente de D43); el dashboard la lee. 011 sigue reimputando.
-- IAM de `sinca-local`: push a ECR solo a `sinca-train`. Build y push en el host con esas llaves (no `desareca_dev`).
+- IAM de `sinca-local`: push a ECR solo a `sinca-train`, que pasa a `IMMUTABLE`. Build y push en el host con esas llaves (no `desareca_dev`).
 - 2 campañas sin pesos, lanzadas con `sinca-lote` por el implementador.
 - Comparación por horas comunes con persistencia, LightGBM B y las homólogas de 011.
 
@@ -23,7 +23,7 @@
 
 ## Impact
 
-`src/sinca/train/`, `dashboard/calc/`, `scripts/`, `infra/iam-local.tf` (un `terraform apply` del operador, solo IAM), `campaigns/`, `EXPERIMENT-LOG.md`. Sin dependencias nuevas. 2 jobs `ml.m5.2xlarge`.
+`src/sinca/train/`, `dashboard/calc/`, `scripts/`, `infra/iam-local.tf` y `infra/ecr.tf` (un `terraform apply` del operador), `campaigns/`, `EXPERIMENT-LOG.md`. Sin dependencias nuevas. 2 jobs `ml.m5.2xlarge`.
 
 ## Criterio de cierre
 
