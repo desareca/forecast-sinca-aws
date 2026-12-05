@@ -3,9 +3,7 @@
 ## Purpose
 
 Infraestructura base en AWS para el pipeline de forecast SINCA: estado remoto de Terraform, bucket de datos, repos de imágenes, identidad local de mínimo privilegio y rol de Training Job.
-
 ## Requirements
-
 ### Requirement: Estado remoto de Terraform
 El estado de `infra/` SHALL vivir en `desareca-tfstate` bajo `forecast-sinca-aws/`, con bloqueo nativo de S3 y sin tabla DynamoDB.
 
@@ -28,7 +26,7 @@ Los repos `sinca-scraper` y `sinca-train` SHALL existir con escaneo al subir y c
 - **THEN** aparecen `sinca-scraper` y `sinca-train`
 
 ### Requirement: Usuario `sinca-local` de mínimo privilegio
-El usuario `sinca-local` SHALL tener solo acceso de lectura, escritura y listado en `sinca-data`; `Describe`, `Stop` y listado de Training Jobs `sinca-*`; `StartExecution` y `DescribeExecution` únicamente de la state machine `sinca-campaign`; y lectura de logs de Training Jobs. No SHALL crear Training Jobs, ni tener `iam:PassRole`, `DeleteObject`, políticas `*FullAccess` ni `AdministratorAccess`. Sus llaves SHALL crearse fuera de Terraform.
+El usuario `sinca-local` SHALL tener solo acceso de lectura, escritura y listado en `sinca-data`; `Describe`, `Stop` y listado de Training Jobs `sinca-*`; `StartExecution` y `DescribeExecution` únicamente de las state machines `sinca-campaign` y `sinca-lote`; y lectura de logs de Training Jobs. No SHALL crear Training Jobs, ni tener `iam:PassRole`, `StopExecution`, `DeleteObject`, políticas `*FullAccess` ni `AdministratorAccess`. Sus llaves SHALL crearse fuera de Terraform.
 
 #### Scenario: Identidad correcta
 - **WHEN** el contenedor dev corre `aws sts get-caller-identity` con las llaves de `.env`
@@ -40,7 +38,7 @@ El usuario `sinca-local` SHALL tener solo acceso de lectura, escritura y listado
 
 #### Scenario: Sin crear jobs
 - **WHEN** se revisa el plan de Terraform del usuario
-- **THEN** no hay `sagemaker:CreateTrainingJob` ni `iam:PassRole`, y `states:*` apunta solo a `sinca-campaign`
+- **THEN** no hay `sagemaker:CreateTrainingJob` ni `iam:PassRole`, y `states:*` apunta solo a `sinca-campaign` y `sinca-lote`
 
 ### Requirement: Rol de Training Job acotado
 El rol `sinca-training` SHALL ser asumible solo por SageMaker, leer únicamente `validated/*`, leer y escribir únicamente `training/*` en `sinca-data`, bajar imágenes solo de `sinca-train`, escribir logs en `/aws/sagemaker/*` y publicar métricas en CloudWatch.
@@ -80,3 +78,15 @@ El extra `dev` de `pyproject.toml` SHALL incluir `mlflow==3.1.0`, la misma versi
 #### Scenario: Cliente disponible
 - **WHEN** se reconstruye la imagen y se corre `python -c "import mlflow; print(mlflow.__version__)"` en el contenedor dev
 - **THEN** imprime `3.1.0`
+
+### Requirement: State machine de lotes y su rol
+Terraform SHALL crear la state machine `sinca-lote` y su rol. El rol SHALL poder iniciar la state machine `sinca-campaign`, consultar y detener sus ejecuciones, usar la regla gestionada de eventos de Step Functions que requiere `.sync` y escribir solo `lotes/*/resumen.json` en `sinca-data`. No SHALL crear Training Jobs, ni tener `*FullAccess` ni `AdministratorAccess`.
+
+#### Scenario: Plan revisado
+- **WHEN** se revisa el plan de Terraform del rol
+- **THEN** `states:StartExecution` apunta solo a `sinca-campaign`, las acciones de S3 apuntan solo a `lotes/*/resumen.json` y no hay permisos de SageMaker
+
+#### Scenario: Definición válida
+- **WHEN** se valida la definición con `aws stepfunctions validate-state-machine-definition`
+- **THEN** el resultado es `OK`
+
