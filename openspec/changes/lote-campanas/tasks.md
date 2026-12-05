@@ -22,13 +22,13 @@ Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y
 
 ## Tramo 2 — Madre `sinca-lote` e IAM (solo escritura, sin aplicar)
 
-- [ ] 2.1 `infra/sfn/lote.asl.json.tftpl` (design 1): `Map` sobre `$.campanas` con `MaxConcurrencyPath` `$.concurrencia`; `startExecution.sync:2` con `StateMachineArn`, `Name.$` = `$.campana`, `Input.$` y `AWS_STEP_FUNCTIONS_STARTED_BY_EXECUTION_ID.$`; `ResultPath` `$.hija`; `Catch` `States.ALL` → registro `ERROR`; éxito → registro con `estado` = `hija.Output.resumen.estado` (JSONata; si falta, `"ERROR"`). `Pass` JSONata con el `estado` del lote (`COMPLETA` / `PARCIAL` / `FALLIDA`) y `putObject` de `lotes/<lote>/resumen.json` con una sola codificación (`$string`).
-- [ ] 2.2 `infra/lote.tf` (design 6): rol `sinca-lote` con los permisos del design (sin SageMaker, sin `*FullAccess`) y `aws_sfn_state_machine` `sinca-lote` (Standard) que recibe el ARN de `sinca-campaign` y el bucket.
-- [ ] 2.3 `infra/iam-local.tf`: `StartExecution` de `sinca-lote` y `DescribeExecution` de `execution:sinca-lote:*`. El resto no cambia; sin `StopExecution`.
-- [ ] 2.4 `tests/test_sfn_lote.py` (como `test_sfn_campaign.py`): la plantilla carga; destinos existentes; `MaxConcurrencyPath`; recurso `startExecution.sync:2`; `Catch` a un registro con `estado` `ERROR`; la clave de `resumen.json` es `lotes/…`.
-- [ ] 2.5 `terraform fmt`, `validate` y `plan` (host). Revisar: `StartExecution` solo sobre `sinca-campaign` en el rol de la madre, S3 solo `lotes/*/resumen.json`, sin `*FullAccess`. Validar ambas definiciones renderizadas con `aws stepfunctions validate-state-machine-definition --profile desareca_dev` (solo lectura). Pegar el resumen del plan en el traspaso. `make test` en verde.
+- [x] 2.1 `infra/sfn/lote.asl.json.tftpl` (design 1): `Map` sobre `$.campanas` con `MaxConcurrencyPath` `$.concurrencia`; `startExecution.sync:2` con `StateMachineArn`, `Name.$` = `$.campana`, `Input.$` y `AWS_STEP_FUNCTIONS_STARTED_BY_EXECUTION_ID.$`; `ResultPath` `$.hija`; `Catch` `States.ALL` → registro `ERROR`; éxito → registro con `estado` = `hija.Output.resumen.estado` (JSONata; si falta, `"ERROR"`). `Pass` JSONata con el `estado` del lote (`COMPLETA` / `PARCIAL` / `FALLIDA`) y `putObject` de `lotes/<lote>/resumen.json` con una sola codificación (`$string`).
+- [x] 2.2 `infra/lote.tf` (design 6): rol `sinca-lote` con los permisos del design (sin SageMaker, sin `*FullAccess`) y `aws_sfn_state_machine` `sinca-lote` (Standard) que recibe el ARN de `sinca-campaign` y el bucket.
+- [x] 2.3 `infra/iam-local.tf`: `StartExecution` de `sinca-lote` y `DescribeExecution` de `execution:sinca-lote:*`. El resto no cambia; sin `StopExecution`.
+- [x] 2.4 `tests/test_sfn_lote.py` (como `test_sfn_campaign.py`): la plantilla carga; destinos existentes; `MaxConcurrencyPath`; recurso `startExecution.sync:2`; `Catch` a un registro con `estado` `ERROR`; la clave de `resumen.json` es `lotes/…`.
+- [x] 2.5 `terraform fmt`, `validate` y `plan` (host). Revisar: `StartExecution` solo sobre `sinca-campaign` en el rol de la madre, S3 solo `lotes/*/resumen.json`, sin `*FullAccess`. Validar ambas definiciones renderizadas con `aws stepfunctions validate-state-machine-definition --profile desareca_dev` (solo lectura). Pegar el resumen del plan en el traspaso. `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 2 hecho (sin aplicar). Plan: 3 altas (rol, política y state machine `sinca-lote`), 2 cambios (`sinca-campaign` y política de `sinca-local`), 0 bajas. `validate` y `validate-state-machine-definition` OK en ambas; `pytest -q` = 704 passed, 32 deselected, 136 s. Sigue el Tramo 3 (`campaign.py lote` y `lote-status`).
 
 ## Tramo 3 — `campaign.py lote` y `lote-status`
 
