@@ -22,13 +22,13 @@ Tag al cerrar: `dmd-ampliado`. En el host no hay `make`: usar `docker compose ru
 
 ## Tramo 3 - Meteo guardada y dashboard
 
-- [ ] 3.1 `zona.py` y `dmdc.py` (design 7): con meteo, escribir `zona/meteo_test.parquet` (z-score de la ventana `test`) y `test_meteo_media`/`test_meteo_desv` en `operadores.npz`. Tests: el parquet es igual a la meteo con que se predijo el test; sin meteo no se escribe; `operadores.npz` trae las dos claves.
-- [ ] 3.2 `zona_frame.ventana_data` y `dashboard/calc/dmd_shap.py`, `empuje.py` (design 8): `ventana_data(..., meteo=...)` omite la imputación; `cargar` y `empuje` usan `meteo_test.parquet` si existe y, si no, reimputan como en 011. Tests: con meteo guardada no se llama a `imputar_meteo` (espía); sin ella, el resultado es el de antes.
-- [ ] 3.3 `dashboard/calc/dmd_shap.py` (design 8): `retardos_meteo` desde `zona/params.json` (24 si falta) en `state_dim`, estados y `shap_meteo`; grupos de retardo de MP hasta 120–143 h. Tests: grupos para `h` = 24, 48, 72, 96 y 144; suma exacta sintética con `m` = 48.
-- [ ] 3.4 Test de integración sintético del job `ampliado` (espacio reducido por parámetro de test, 6 series, meteo y calendario): 6 carpetas, `zona/` con 6 archivos, `configs.json` con 72 entradas y `control_test`, `params.json` con `espacio`, `retardos_meteo` y `seleccion`, y un solo campo `elegida`.
-- [ ] 3.5 Correr `make test`.
+- [x] 3.1 `zona.py` y `dmdc.py` (design 7): con meteo, escribir `zona/meteo_test.parquet` (z-score de la ventana `test`) y `test_meteo_media`/`test_meteo_desv` en `operadores.npz`. Tests: el parquet es igual a la meteo con que se predijo el test; sin meteo no se escribe; `operadores.npz` trae las dos claves. (d32020d)
+- [x] 3.2 `zona_frame.ventana_data` y `dashboard/calc/dmd_shap.py`, `empuje.py` (design 8): `ventana_data(..., meteo=...)` omite la imputación; `cargar` y `empuje` usan `meteo_test.parquet` si existe y, si no, reimputan como en 011. Tests: con meteo guardada no se llama a `imputar_meteo` (espía); sin ella, el resultado es el de antes. (726eb6f)
+- [x] 3.3 `dashboard/calc/dmd_shap.py` (design 8): `retardos_meteo` desde `zona/params.json` (24 si falta) en `state_dim`, estados y `shap_meteo`; grupos de retardo de MP hasta 120–143 h. Tests: grupos para `h` = 24, 48, 72, 96 y 144; suma exacta sintética con `m` = 48. (6172f67)
+- [x] 3.4 Test de integración sintético del job `ampliado` (espacio reducido por parámetro de test, 6 series, meteo y calendario): 6 carpetas, `zona/` con 6 archivos, `configs.json` con 72 entradas y `control_test`, `params.json` con `espacio`, `retardos_meteo` y `seleccion`, y un solo campo `elegida`. (71f05a1)
+- [x] 3.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 3 cerrado: `zona/meteo_test.parquet` (z-score del test) y `test_meteo_media`/`test_meteo_desv` en `operadores.npz`; `ventana_data(meteo=...)` no imputa y `dmd_shap.cargar`/`empuje` leen lo guardado (011 reimputa igual); el SHAP usa `retardos_meteo` de `params.json` (24 si falta) y agrupa MP hasta 120–143 h. Test de integración del job `ampliado` (espacio y ventanas reducidos, 72 configs, `control_test`, SHAP exacto). `make test`: 745 passed, 32 deselected. Sigue el Tramo 4 (smoke, JSON de campañas y build). Desvíos: `empuje` también usa `retardos_meteo` (lo exige `m` = 48) y el parquet se escribió con índice propio (el `Store.write_parquet` lo descarta).
 
 ## Tramo 4 - Smoke y campañas
 
