@@ -1,6 +1,7 @@
 """Tests de `scripts/campaign.py` (sin docker, git ni AWS reales)."""
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 from datetime import datetime
@@ -69,16 +70,43 @@ class _AwsError(Exception):
 
 
 class _FakeSagemaker:
-    def __init__(self, estados=None, faltantes=()):
+    def __init__(self, estados=None, faltantes=(), detalles=None):
         self.estados = dict(estados or {})
         self.faltantes = set(faltantes)
+        self.detalles = dict(detalles or {})
         self.calls = []
 
     def describe_training_job(self, TrainingJobName):
         self.calls.append(TrainingJobName)
         if TrainingJobName in self.faltantes:
             raise _AwsError()
-        return {"TrainingJobStatus": self.estados.get(TrainingJobName, "InProgress")}
+        info = {"TrainingJobStatus": self.estados.get(TrainingJobName, "InProgress")}
+        info.update(self.detalles.get(TrainingJobName, {}))
+        return info
+
+
+class _FakeEcr:
+    def __init__(
+        self,
+        clave="s3cr3t",
+        registro="https://123456789012.dkr.ecr.us-east-1.amazonaws.com",
+        error=None,
+    ):
+        self.clave = clave
+        self.registro = registro
+        self.error = error
+        self.calls = 0
+
+    def get_authorization_token(self):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        token = base64.b64encode(f"AWS:{self.clave}".encode()).decode()
+        return {
+            "authorizationData": [
+                {"authorizationToken": token, "proxyEndpoint": self.registro}
+            ]
+        }
 
 
 def _spec(tmp_path: Path, name: str = "persistencia", **extra) -> Path:
@@ -164,13 +192,90 @@ def test_build_usa_sha_y_git_sha(capsys):
     ]
 
 
-def test_push_imprime_los_comandos(capsys):
+def test_push_imprime_el_script_y_el_sha(capsys):
     script = _load_script()
 
-    lines = script.push_commands("abc123def456")
+    comando = script.push_command("abc123def456")
 
-    assert any("ecr_train_url" in line for line in lines)
-    assert any("docker push" in line and "abc123def456" in line for line in lines)
+    assert comando == "pwsh -File scripts/push_image.ps1 abc123def456"
+
+
+def test_build_imprime_el_push_nuevo(monkeypatch, capsys):
+    script = _load_script()
+    monkeypatch.setattr(script, "build", lambda: "abc123def456")
+
+    code = script.main(["build"])
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "push_image.ps1 abc123def456" in out
+    for prohibido in ("desareca_dev", "terraform", "password"):
+        assert prohibido not in out
+
+
+# --- ecr-login (design 14) ---------------------------------------------------
+def test_push_image_no_expone_la_contrasena():
+    texto = (ROOT / "scripts" / "push_image.ps1").read_text(encoding="utf-8")
+    lineas = texto.splitlines()
+
+    pipe = [linea for linea in lineas if "ecr-login --password" in linea]
+    assert len(pipe) == 1
+    assert "ecr-login --password |" in pipe[0]
+    assert "docker login" in pipe[0] and "--password-stdin" in pipe[0]
+    assert not pipe[0].lstrip().startswith("$")
+    for prohibido in (
+        "Write-Host",
+        "Write-Output",
+        "Tee-Object",
+        "Out-File",
+        "Start-Transcript",
+        "Set-PSDebug",
+    ):
+        assert prohibido not in texto
+    assert " -p " not in texto
+    for linea in lineas:
+        if "docker login" in linea:
+            hacia_docker = linea.split("docker login", 1)[1]
+            assert "--password " not in hacia_docker.replace("--password-stdin", "")
+
+
+def test_ecr_login_imprime_registro_y_contrasena(monkeypatch, capsys, tmp_path):
+    script = _load_script()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(script, "client", lambda *args, **kwargs: _FakeEcr())
+
+    code = script.main(["ecr-login", "--password"])
+    out, err = capsys.readouterr()
+    assert code == 0 and out == "s3cr3t\n" and err == ""
+
+    code = script.main(["ecr-login", "--registro"])
+    out, err = capsys.readouterr()
+    assert code == 0
+    assert out == "123456789012.dkr.ecr.us-east-1.amazonaws.com\n" and err == ""
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_ecr_login_sin_flag_falla_sin_token(monkeypatch, capsys):
+    script = _load_script()
+    monkeypatch.setattr(script, "client", lambda *args, **kwargs: _FakeEcr())
+
+    with pytest.raises(SystemExit):
+        script.main(["ecr-login"])
+
+    out = capsys.readouterr()
+    assert "s3cr3t" not in out.out + out.err
+
+
+def test_ecr_login_error_no_filtra_el_token(monkeypatch, capsys):
+    script = _load_script()
+    raro = _FakeEcr(error=RuntimeError("s3cr3t"))
+    monkeypatch.setattr(script, "client", lambda *args, **kwargs: raro)
+
+    code = script.main(["ecr-login", "--password"])
+
+    out = capsys.readouterr()
+    assert code == 1
+    assert "s3cr3t" not in out.out + out.err
 
 
 # --- nombres -----------------------------------------------------------------
@@ -588,6 +693,8 @@ def test_lote_status_marca_en_espera_la_campana_en_cola(tmp_path):
     assert result["campanas"][0]["corridas"][0]["estado"] == "InProgress"
     assert result["campanas"][1]["estado"] == "en_espera"
     assert result["campanas"][1]["corridas"][0]["estado"] == "no_iniciado"
+    assert result["campanas"][1]["corridas"][0]["tiempo_s"] is None
+    assert result["campanas"][1]["corridas"][0]["facturable_s"] is None
     assert result["resumen"] is None
 
 
@@ -685,6 +792,41 @@ def test_status_marca_no_iniciado_si_el_job_no_existe(tmp_path):
     )
 
     assert result["corridas"][1]["estado"] == "no_iniciado"
+    assert result["corridas"][1]["tiempo_s"] is None
+    assert result["corridas"][1]["facturable_s"] is None
+
+
+def test_status_incluye_tiempos_del_job_terminado(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    campana = "meteo-20261202-0015"
+    store.write_json(
+        f"training/{campana}/campaign.json",
+        _campaign_doc(campana, ["pm25-plc2", "pm10-plc2"]),
+    )
+    terminado = f"sinca-{campana}-pm25-plc2"
+    en_curso = f"sinca-{campana}-pm10-plc2"
+    sagemaker = _FakeSagemaker(
+        {terminado: "Completed", en_curso: "InProgress"},
+        detalles={
+            terminado: {"TrainingTimeInSeconds": 3600, "BillableTimeInSeconds": 3600},
+            en_curso: {"TrainingTimeInSeconds": 120, "BillableTimeInSeconds": 120},
+        },
+    )
+
+    result = script.status(
+        campana,
+        store=store,
+        sfn_client=_FakeSfn(),
+        sagemaker_client=sagemaker,
+        sts_client=_FakeSts(),
+        region="us-east-1",
+    )
+
+    assert result["corridas"][0]["tiempo_s"] == 3600
+    assert result["corridas"][0]["facturable_s"] == 3600
+    assert result["corridas"][1]["tiempo_s"] is None
+    assert result["corridas"][1]["facturable_s"] is None
 
 
 def test_status_sin_campaign_json_falla(tmp_path):

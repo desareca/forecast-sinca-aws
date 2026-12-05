@@ -1,4 +1,6 @@
 """CLI de campanas de entrenamiento (`build`, `start`, `status`, `lote`).
+`ecr-login` entrega el registro o la contrasena de ECR con las llaves de
+`sinca-local` (las usa `scripts/push_image.ps1` en el host).
 
 `build` usa solo la libreria estandar: corre en el host, sin dependencias del
 proyecto. Construye `sinca-train:<sha>` con `GIT_SHA` y falla si el arbol de
@@ -12,6 +14,7 @@ archivo.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -86,15 +89,9 @@ def build_command(sha: str) -> list[str]:
     ]
 
 
-def push_commands(sha: str) -> list[str]:
-    """Comandos de push (los corre el operador; sin Account ID en archivos)."""
-    return [
-        "$repo = terraform -chdir=infra output -raw ecr_train_url",
-        "aws ecr get-login-password --region us-east-1 --profile desareca_dev"
-        " | docker login --username AWS --password-stdin $repo.Split('/')[0]",
-        f"docker tag {IMAGE}:{sha} \"${{repo}}:{sha}\"",
-        f"docker push \"${{repo}}:{sha}\"",
-    ]
+def push_command(sha: str) -> str:
+    """Comando de push (host, contenedor dev, llaves de `sinca-local`)."""
+    return f"pwsh -File scripts/push_image.ps1 {sha}"
 
 
 def build(sha: str | None = None, dirty: bool | None = None, run=subprocess.run) -> str:
@@ -106,6 +103,23 @@ def build(sha: str | None = None, dirty: bool | None = None, run=subprocess.run)
         raise CampaignError("arbol git sucio: commitea o descarta antes de construir")
     run(build_command(sha), cwd=ROOT, check=True)
     return sha
+
+
+# --- ECR (design 14) ---------------------------------------------------------
+def ecr_login(que: str, ecr_client=None) -> str:
+    """Registro o contrasena del token de ECR (una linea; sin archivos)."""
+    if que not in ("registro", "password"):
+        raise CampaignError("ecr-login: usa --registro o --password")
+    try:
+        data = (ecr_client or client("ecr")).get_authorization_token()[
+            "authorizationData"
+        ][0]
+        token = base64.b64decode(data["authorizationToken"]).decode("utf-8")
+        if que == "registro":
+            return str(data["proxyEndpoint"]).replace("https://", "").rstrip("/")
+        return token.split(":", 1)[1] if ":" in token else token
+    except Exception as exc:  # noqa: BLE001 - el mensaje no lleva el token
+        raise CampaignError(f"ecr-login: fallo {type(exc).__name__}") from None
 
 
 # --- Nombres (D18) -----------------------------------------------------------
@@ -489,6 +503,8 @@ def lote_status(
                     "run": corrida["run"],
                     "job": job_name(campana, corrida["run"]),
                     "estado": "no_iniciado",
+                    "tiempo_s": None,
+                    "facturable_s": None,
                 }
                 for corrida in item.get("corridas", [])
             ]
@@ -503,16 +519,22 @@ def lote_status(
 
 
 # --- Status ------------------------------------------------------------------
-def job_status(sagemaker_client, name: str) -> str:
-    """Estado del Training Job; `no_iniciado` si aun no existe."""
+def job_status(sagemaker_client, name: str) -> dict:
+    """Estado y tiempos del job (`null` si no existe o no ha terminado)."""
     try:
         info = sagemaker_client.describe_training_job(TrainingJobName=name)
     except Exception as exc:
         code = getattr(exc, "response", {}).get("Error", {}).get("Code")
         if code in MISSING_JOB:
-            return "no_iniciado"
+            return {"estado": "no_iniciado", "tiempo_s": None, "facturable_s": None}
         raise
-    return str(info.get("TrainingJobStatus", "desconocido"))
+    estado = str(info.get("TrainingJobStatus", "desconocido"))
+    terminado = estado == "Completed"
+    return {
+        "estado": estado,
+        "tiempo_s": info.get("TrainingTimeInSeconds") if terminado else None,
+        "facturable_s": info.get("BillableTimeInSeconds") if terminado else None,
+    }
 
 
 def status(
@@ -540,9 +562,7 @@ def status(
     corridas = []
     for run in runs:
         name = job_name(campana, run)
-        corridas.append(
-            {"run": run, "job": name, "estado": job_status(sagemaker, name)}
-        )
+        corridas.append({"run": run, "job": name, **job_status(sagemaker, name)})
     return {
         "campana": campana,
         "estado": execution.get("status"),
@@ -610,6 +630,12 @@ def main(argv: list[str] | None = None) -> int:
     start_parser.add_argument("--image-tag", required=True, help="tag del build")
     status_parser = sub.add_parser("status", help="estado de la ejecucion y sus jobs")
     status_parser.add_argument("campana", help="id de la campana")
+    ecr_parser = sub.add_parser(
+        "ecr-login", help="registro o contrasena de ECR (sinca-local)"
+    )
+    flags = ecr_parser.add_mutually_exclusive_group(required=True)
+    flags.add_argument("--registro", action="store_true", help="imprime el registro")
+    flags.add_argument("--password", action="store_true", help="imprime la contrasena")
     lote_parser = sub.add_parser("lote", help="lanza un lote de campanas en AWS")
     lote_parser.add_argument("specs", nargs="+", help="campaigns/<nombre>.json ...")
     lote_parser.add_argument("--image-tag", required=True, help="tag del build")
@@ -631,9 +657,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "build":
             sha = build()
             print(f"imagen {IMAGE}:{sha}")
-            print("push (operador):")
-            for line in push_commands(sha):
-                print(f"  {line}")
+            print("push:")
+            print(f"  {push_command(sha)}")
+        elif args.command == "ecr-login":
+            print(ecr_login("registro" if args.registro else "password"))
         elif args.command == "start":
             result = start(args.spec, args.image_tag)
             print(f"campana {result['campana']}")
@@ -659,6 +686,8 @@ def main(argv: list[str] | None = None) -> int:
                 for corrida in item["corridas"]:
                     print(
                         f"  {corrida['run']} {corrida['estado']} {corrida['job']}"
+                        f" tiempo_s={corrida['tiempo_s']}"
+                        f" facturable_s={corrida['facturable_s']}"
                     )
             if result["resumen"]:
                 print("resumen:")
@@ -679,7 +708,11 @@ def main(argv: list[str] | None = None) -> int:
             result = status(args.campana)
             print(f"campana {result['campana']}: {result['estado']}")
             for item in result["corridas"]:
-                print(f"{item['run']} {item['estado']} {item['job']}")
+                print(
+                    f"{item['run']} {item['estado']} {item['job']}"
+                    f" tiempo_s={item['tiempo_s']}"
+                    f" facturable_s={item['facturable_s']}"
+                )
     except Exception as exc:  # noqa: BLE001 - build/start/status reportan y salen 1
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
