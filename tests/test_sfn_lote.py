@@ -89,6 +89,7 @@ def test_lanza_campana():
     assert lanzar["Resource"] == "arn:aws:states:::states:startExecution.sync:2"
     assert lanzar["Parameters"]["Name.$"] == "$.campana"
     assert lanzar["Parameters"]["Input.$"] == "$"
+    assert set(lanzar["Parameters"]) == {"StateMachineArn", "Name.$", "Input.$"}
     assert lanzar["ResultPath"] == "$.hija"
 
     catch = lanzar["Catch"][0]

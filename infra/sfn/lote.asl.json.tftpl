@@ -23,8 +23,7 @@
             "Parameters": {
               "StateMachineArn": "${campaign_state_machine_arn}",
               "Name.$": "$.campana",
-              "Input.$": "$",
-              "AWS_STEP_FUNCTIONS_STARTED_BY_EXECUTION_ID.$": "$$.Execution.Id"
+              "Input.$": "$"
             },
             "ResultPath": "$.hija",
             "Catch": [
