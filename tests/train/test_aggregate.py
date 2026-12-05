@@ -300,6 +300,45 @@ def test_icap_matriz_de_confusion_de_10_dias():
     assert _icap(rows, "test", "test", "accuracy")["valor"] == pytest.approx(0.7)
 
 
+def test_episode_counts_conoce_la_matriz_y_la_hora_de_corte():
+    """3 tp, 1 fn, 2 fp, 4 tn; solo la fila de las 23:00 locales es dia."""
+    dias = pd.date_range("2026-02-10 23:00", periods=10, freq="D").tz_localize(TZ)
+    real = [200.0] * 4 + [10.0] * 6
+    pred = [200.0] * 3 + [10.0, 200.0, 200.0] + [10.0] * 4
+    block = pd.DataFrame({"timestamp": dias, "y_true": real, "y_pred": pred})
+
+    assert aggregate.episode_counts(block) == (3, 2, 1, 4)
+
+    # Una fila a las 22:00 no cuenta como dia; la de las 23:00 si.
+    horas = pd.to_datetime(["2026-02-10 22:00", "2026-02-10 23:00"]).tz_localize(TZ)
+    solo_horas = pd.DataFrame(
+        {"timestamp": horas, "y_true": [200.0, 200.0], "y_pred": [200.0, 10.0]}
+    )
+    assert aggregate.episode_counts(solo_horas) == (0, 0, 1, 0)
+
+
+def test_episode_counts_sin_dias_es_cero():
+    assert aggregate.episode_counts(pd.DataFrame()) == (0, 0, 0, 0)
+    vacio = pd.DataFrame(
+        {"timestamp": pd.to_datetime([]).tz_localize(TZ), "y_true": [], "y_pred": []}
+    )
+    assert aggregate.episode_counts(vacio) == (0, 0, 0, 0)
+
+
+def test_episode_rows_usa_episode_counts_y_no_cambia_su_salida():
+    dias = pd.date_range("2026-02-10 23:00", periods=3, freq="D").tz_localize(TZ)
+    block = pd.DataFrame(
+        {"timestamp": dias, "y_true": [200.0, 200.0, 10.0], "y_pred": [200.0, 10.0, 10.0]}
+    )
+
+    rows = aggregate.episode_rows(CAMPANA, block, "test", "test")
+    por_metrica = {row["metrica"]: row for row in rows}
+
+    assert (por_metrica["tp"]["valor"], por_metrica["fn"]["valor"]) == (1, 1)
+    assert (por_metrica["fp"]["valor"], por_metrica["tn"]["valor"]) == (0, 1)
+    assert all(row["n"] == 3 for row in rows if row["metrica"] in ("tp", "fp", "fn", "tn"))
+
+
 def test_icap_f1_sin_denominador_no_se_escribe():
     stamps = pd.to_datetime(["2026-02-10 23:00"]).tz_localize(TZ)
     rows = aggregate.icap_rows(CAMPANA, _predictions(10.0, 10.0, stamps))

@@ -280,6 +280,27 @@ def _at_hour(timestamps, hour: int = EPISODE_HOUR) -> np.ndarray:
     return np.asarray(index.tz_convert(TIMEZONE).hour == hour)
 
 
+def episode_counts(block: pd.DataFrame) -> tuple[int, int, int, int]:
+    """`(tp, fp, fn, tn)` por dia del `ICAP_zona`; (0, 0, 0, 0) sin dias.
+
+    Un dia es la fila de las `EPISODE_HOUR` locales (23:00 cubre el dia D) y el
+    episodio, `y > EPISODE_THRESHOLD` sobre el ICAP. Funcion pura: la usan
+    `episode_rows` y la busqueda del DMDc para puntuar el F1 por configuracion.
+    """
+    if block is None or block.empty:
+        return 0, 0, 0, 0
+    days = block.loc[_at_hour(block["timestamp"])]
+    if days.empty:
+        return 0, 0, 0, 0
+    real = days["y_true"].to_numpy(dtype=float) > EPISODE_THRESHOLD
+    pred = days["y_pred"].to_numpy(dtype=float) > EPISODE_THRESHOLD
+    tp = int(np.sum(real & pred))
+    fn = int(np.sum(real & ~pred))
+    fp = int(np.sum(~real & pred))
+    tn = int(np.sum(~real & ~pred))
+    return tp, fp, fn, tn
+
+
 def episode_rows(campana: str, block: pd.DataFrame, ventana: str, tramo: str) -> list[dict]:
     """Matriz de confusion y metricas de episodios por dia.
 
@@ -287,18 +308,10 @@ def episode_rows(campana: str, block: pd.DataFrame, ventana: str, tramo: str) ->
     `recall` y `precision`, su denominador; `f1`, `2*tp + fp + fn`. Una metrica
     sin denominador no se escribe.
     """
-    if block.empty:
+    tp, fp, fn, tn = episode_counts(block)
+    total = tp + fp + fn + tn
+    if total == 0:
         return []
-    days = block.loc[_at_hour(block["timestamp"])]
-    if days.empty:
-        return []
-    real = days["y_true"].to_numpy(dtype=float) > EPISODE_THRESHOLD
-    pred = days["y_pred"].to_numpy(dtype=float) > EPISODE_THRESHOLD
-    tp = int(np.sum(real & pred))
-    fn = int(np.sum(real & ~pred))
-    fp = int(np.sum(~real & pred))
-    tn = int(np.sum(~real & ~pred))
-    total = int(real.size)
 
     rows: list[dict] = [
         _row(campana, ICAP_SERIES, ventana, tramo, metrica, valor, total)
