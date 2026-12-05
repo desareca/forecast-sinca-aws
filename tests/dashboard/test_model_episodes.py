@@ -66,6 +66,7 @@ def test_recall_y_precision_coinciden_con_metricas(datos_sinteticos):
     )
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not REAL.is_dir(), reason="sin data/training/ real")
 def test_recall_y_precision_reales_coinciden(monkeypatch):
     monkeypatch.setenv("SINCA_DATA_DIR", "data")

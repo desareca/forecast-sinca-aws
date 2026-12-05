@@ -75,6 +75,7 @@ def test_resumen_filtra_por_grupo(pagina, datos_sinteticos):
     ]
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not REAL.is_dir(), reason="sin data/training/ real")
 def test_resumen_con_datos_reales(pagina, monkeypatch):
     monkeypatch.setenv("SINCA_DATA_DIR", "data")

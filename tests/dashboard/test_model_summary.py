@@ -160,6 +160,7 @@ def test_promedio_coincide_con_metricas_parquet(datos_sinteticos):
         assert fila["test"] == pytest.approx(float(stored.loc["test", "valor"]))
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not REAL.is_dir(), reason="sin data/training/ real")
 def test_resumen_real_coincide_con_baseline(monkeypatch):
     from sinca.dashboard import models

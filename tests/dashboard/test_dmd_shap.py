@@ -183,8 +183,12 @@ def test_clave_de_cache_usa_el_mtime_de_operadores(datos_sinteticos):
 
 
 @pytest.mark.skipif(not HAY_REALES, reason="sin campañas DMD reales en data/")
-@pytest.mark.parametrize("campana", REALES)
+@pytest.mark.parametrize(
+    "campana",
+    [REALES[0], pytest.param(REALES[1], marks=pytest.mark.real)],
+)
 def test_suma_con_datos_reales(monkeypatch, campana):
+    """La campaña 009 (0125) no lleva `real`: es la lectura real mínima de `make test`."""
     monkeypatch.setenv("SINCA_DATA_DIR", str(RAIZ / "data"))
 
     shap = models.load_shap(campana)
@@ -204,6 +208,7 @@ BASE = "dmd-base-sin-pesos-20261202-0014"
 HAY_BASE = (RAIZ / "data" / "training" / BASE / "zona" / "operadores.npz").is_file()
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not HAY_BASE, reason="sin campaña DMD base real en data/")
 def test_suma_con_la_base_real(monkeypatch):
     monkeypatch.setenv("SINCA_DATA_DIR", str(RAIZ / "data"))
@@ -248,6 +253,7 @@ HAY_CALENDARIO = all(
 )
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not HAY_CALENDARIO, reason="sin campañas con calendario en data/")
 @pytest.mark.parametrize("campana", CALENDARIO)
 def test_suma_con_calendario_real(monkeypatch, campana):
@@ -304,6 +310,7 @@ HAY_METEO = all(
     (RAIZ / "data" / "training" / nombre / "zona" / "operadores.npz").is_file()
     for nombre in METEO
 )
+@pytest.mark.real
 @pytest.mark.skipif(not HAY_METEO, reason="sin campañas con meteo en data/")
 @pytest.mark.parametrize("campana", METEO)
 def test_suma_con_meteo_real(monkeypatch, campana):
@@ -440,6 +447,7 @@ HAY_OCHO = all(
 )
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not HAY_OCHO, reason="sin las 8 campañas DMD en data/")
 @pytest.mark.parametrize("campana", OCHO)
 def test_suma_exacta_con_las_ocho(monkeypatch, campana):

@@ -124,6 +124,7 @@ def test_load_imputacion_con_fixture():
     assert isinstance(ajustes, pd.DataFrame)
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not HAY_VALIDATED, reason="sin data/validated real")
 def test_load_imputacion_con_datos_reales(monkeypatch):
     st.cache_data.clear()
@@ -137,6 +138,7 @@ def test_load_imputacion_con_datos_reales(monkeypatch):
     assert not tabla.empty
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not HAY_VALIDATED, reason="sin data/validated real")
 def test_load_meteo_zona_columnas_reales(monkeypatch):
     from sinca.ingest.store import Store

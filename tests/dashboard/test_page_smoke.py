@@ -33,6 +33,7 @@ def test_cada_pagina_renderiza(page, monkeypatch):
     assert not at.exception, f"{page.title} falló: {at.exception}"
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not HAY_REALES, reason="sin campañas DMD reales en data/training")
 def test_energia_con_datos_reales(monkeypatch):
     st.cache_data.clear()
@@ -45,6 +46,7 @@ def test_energia_con_datos_reales(monkeypatch):
     assert not at.exception, f"Energía falló con datos reales: {at.exception}"
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not HAY_REALES, reason="sin campañas DMD reales en data/training")
 def test_familias_con_datos_reales(monkeypatch):
     st.cache_data.clear()
@@ -57,6 +59,7 @@ def test_familias_con_datos_reales(monkeypatch):
     assert not at.exception, f"Familias falló con datos reales: {at.exception}"
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not HAY_VALIDATED, reason="sin data/validated real")
 def test_meteo_con_datos_reales(monkeypatch):
     st.cache_data.clear()
@@ -86,6 +89,7 @@ HAY_OCHO = all(
 )
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not HAY_OCHO, reason="sin las 8 campañas DMD en data/training")
 @pytest.mark.parametrize(
     "page", ("dmd_espectro", "dmd_estabilidad", "dmd_familias", "dmd_energia")
@@ -103,6 +107,7 @@ def test_paginas_dmd_con_las_ocho(page, monkeypatch):
         assert not at.exception, f"{page} falló con {campana}: {at.exception}"
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not HAY_OCHO, reason="sin las 8 campañas DMD en data/training")
 def test_resumen_dmd_con_las_ocho(monkeypatch):
     monkeypatch.setenv("SINCA_DATA_DIR", str(DATA))
@@ -116,6 +121,7 @@ def test_resumen_dmd_con_las_ocho(monkeypatch):
     assert set(OCHO) <= set(tabla.index)
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not HAY_OCHO, reason="sin las 8 campañas DMD en data/training")
 def test_diagnostico_dmd_con_las_ocho(monkeypatch):
     monkeypatch.setenv("SINCA_DATA_DIR", str(DATA))

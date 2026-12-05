@@ -72,6 +72,7 @@ def test_orden_por_estacion_y_variable():
     ]
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not DATA.exists(), reason="sin data/validated/")
 def test_regla_b_sobre_data_deja_las_9_series_del_spec():
     store = Store("data")
@@ -105,6 +106,7 @@ def test_series_meteo_fijas_en_orden_d42():
     )
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not DATA.exists(), reason="sin data/validated/")
 def test_series_meteo_fijas_existen_en_data():
     store = Store("data")

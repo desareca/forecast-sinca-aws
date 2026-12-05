@@ -103,6 +103,7 @@ def test_calidad_de_la_imputacion_con_fixture(monkeypatch):
     assert at.selectbox(key="meteo_cal_largo").value == "todos"
 
 
+@pytest.mark.real
 @pytest.mark.skipif(not HAY_VALIDATED, reason="sin data/validated real")
 def test_meteo_imputacion_con_datos_reales(monkeypatch):
     st.cache_data.clear()
