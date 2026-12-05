@@ -444,6 +444,64 @@ def lote(
     }
 
 
+def lote_status(
+    lote_id: str,
+    store=None,
+    sfn_client=None,
+    sagemaker_client=None,
+    sts_client=None,
+    region: str | None = None,
+) -> dict:
+    """Estado de la madre, de cada campana (o `en_espera`) y el resumen."""
+    store = store or default_store()
+    doc = store.read_json(f"{LOTE_PREFIX}/{lote_id}/{LOTE_FILE}")
+    if doc is None:
+        raise CampaignError(f"no existe {LOTE_PREFIX}/{lote_id}/{LOTE_FILE}")
+
+    arn = state_machine_arn(
+        sts_client or client("sts", region), region, name=LOTE_STATE_MACHINE
+    )
+    sfn = sfn_client or client("stepfunctions", region)
+    execution = sfn.describe_execution(executionArn=execution_arn(arn, lote_id))
+    sagemaker = sagemaker_client or client("sagemaker", region)
+
+    campanas = []
+    for item in doc.get("campanas", []):
+        campana = item["campana"]
+        try:
+            info = status(
+                campana,
+                store=store,
+                sfn_client=sfn,
+                sagemaker_client=sagemaker,
+                sts_client=sts_client,
+                region=region,
+            )
+            estado = info["estado"]
+            corridas = info["corridas"]
+        except Exception as exc:  # noqa: BLE001 - solo en cola es esperado
+            code = getattr(exc, "response", {}).get("Error", {}).get("Code")
+            if code != "ExecutionDoesNotExist":
+                raise
+            estado = "en_espera"
+            corridas = [
+                {
+                    "run": corrida["run"],
+                    "job": job_name(campana, corrida["run"]),
+                    "estado": "no_iniciado",
+                }
+                for corrida in item.get("corridas", [])
+            ]
+        campanas.append({"campana": campana, "estado": estado, "corridas": corridas})
+
+    return {
+        "lote": lote_id,
+        "estado": execution.get("status"),
+        "campanas": campanas,
+        "resumen": store.read_json(f"{LOTE_PREFIX}/{lote_id}/{SUMMARY_FILE}"),
+    }
+
+
 # --- Status ------------------------------------------------------------------
 def job_status(sagemaker_client, name: str) -> str:
     """Estado del Training Job; `no_iniciado` si aun no existe."""
@@ -559,6 +617,8 @@ def main(argv: list[str] | None = None) -> int:
         "--concurrencia", type=int, default=1, help="campanas a la vez (defecto 1)"
     )
     lote_parser.add_argument("--nombre", default="lote", help="nombre del lote")
+    lote_status_parser = sub.add_parser("lote-status", help="estado de un lote")
+    lote_status_parser.add_argument("lote", help="id del lote")
     discard_parser = sub.add_parser(
         "descartar", help="marca una campana o un run como descartado (solo S3)"
     )
@@ -591,6 +651,18 @@ def main(argv: list[str] | None = None) -> int:
             for item in result["campanas"]:
                 runs = ", ".join(corrida["run"] for corrida in item["corridas"])
                 print(f"{item['campana']}: {runs}")
+        elif args.command == "lote-status":
+            result = lote_status(args.lote)
+            print(f"lote {result['lote']}: {result['estado']}")
+            for item in result["campanas"]:
+                print(f"{item['campana']}: {item['estado']}")
+                for corrida in item["corridas"]:
+                    print(
+                        f"  {corrida['run']} {corrida['estado']} {corrida['job']}"
+                    )
+            if result["resumen"]:
+                print("resumen:")
+                print(json.dumps(result["resumen"], ensure_ascii=False, indent=2))
         elif args.command == "descartar":
             result = descartar(args.campana, args.motivo, run=args.run)
             que = (
