@@ -228,6 +228,26 @@ def test_dmd_entradas_acepta_meteo_y_calendario():
     assert params["pesos"] is True
 
 
+def test_dmd_entradas_acepta_espacio_base_y_ampliado():
+    assert (
+        config.validate_params("dmd_entradas", {"espacio": "base"})["espacio"]
+        == "base"
+    )
+    assert (
+        config.validate_params("dmd_entradas", {"espacio": "ampliado"})["espacio"]
+        == "ampliado"
+    )
+
+
+def test_espacio_invalido_nombra_el_campo():
+    with pytest.raises(ConfigError, match="espacio"):
+        config.validate_params("dmd_entradas", {"espacio": "grande"})
+
+
+def test_campana_sin_espacio_no_agrega_el_campo():
+    assert "espacio" not in config.validate_params("dmd_entradas", {})
+
+
 @pytest.mark.parametrize(
     "entradas",
     ["meteo", ["blh"], ["meteo", "meteo"], [1], None],

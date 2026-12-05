@@ -100,8 +100,17 @@ def _dmd_params(params: dict) -> dict:
 
 
 def _entradas_params(params: dict) -> dict:
-    """Params de `dmd_entradas`: los del DMD mas `entradas` (lista sin repetidos)."""
+    """Params de `dmd_entradas`: los del DMD mas `entradas` (lista sin repetidos).
+
+    `espacio` es opcional (`base` por defecto) y solo se valida si viene; el
+    valor queda en los params para que el modelo lo lea.
+    """
     validated = _dmd_params(params)
+    espacio = params.get("espacio", "base")
+    if espacio not in ("base", "ampliado"):
+        raise ConfigError(
+            f"campo 'params.espacio': debe ser 'base' o 'ampliado' (vino {espacio!r})"
+        )
     entradas = params.get("entradas", [])
     if not isinstance(entradas, list):
         raise ConfigError(
