@@ -44,14 +44,14 @@ Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y
   ```powershell
   aws ecr describe-images --repository-name sinca-train --profile desareca_dev --region us-east-1 --query "sort_by(imageDetails,&imagePushedAt)[-1].imageTags" --output text
   ```
-- [ ] 4.5 [OPERADOR] Lanzar la campaña de cuota, esperar unos 2 minutos, pegar el error del historial y detener la ejecución (`<tag>` = el tag anterior; `<ejecucion>` = el ARN impreso):
+- [ ] 4.5 [OPERADOR] Lanzar la campaña de cuota, esperar ~6 min, pegar el timestamp y el error de cada `TaskFailed` del historial y detener la ejecución (`<tag>` = el tag anterior; `<ejecucion>` = el ARN impreso):
   ```powershell
   docker compose run --rm dev python scripts/campaign.py start campaigns/retry-cuota.json --image-tag <tag>
-  aws stepfunctions get-execution-history --execution-arn <ejecucion> --profile desareca_dev --region us-east-1 --query "events[?contains(type,'TaskFailed')||contains(type,'Retry')||contains(type,'Wait')].[type,taskFailedEventDetails.error]" --output text
+  aws stepfunctions get-execution-history --execution-arn <ejecucion> --profile desareca_dev --region us-east-1 --query "events[?type=='TaskFailed'].[timestamp,taskFailedEventDetails.error]" --output text
   aws stepfunctions stop-execution --execution-arn <ejecucion> --profile desareca_dev --region us-east-1
   ```
-  Debe verse `TaskFailed` con `SageMaker.ResourceLimitExceededException` y un reintento a los 300 s (la ejecución sigue `RUNNING` hasta detenerla). Si el nombre del error es otro, el implementador lo corrige en la plantilla (1.1), con test, y el operador vuelve a aplicar y repetir.
-- [ ] 4.6 Quitar `campaigns/retry-cuota.json` del repo. Anotar en el traspaso el nombre real del error. `make test` en verde.
+  El historial no trae eventos `Retry` ni `Wait`: cada intento aparece como un `TaskFailed`. Se confirma con **2 `TaskFailed` separados ~300 s**, ambos con `SageMaker.ResourceLimitExceededException` (el 3.º vendría ~450 s después; la ejecución sigue `RUNNING` hasta detenerla). Si el nombre del error es otro, el implementador lo corrige en la plantilla (1.1), con test, y el operador vuelve a aplicar y repetir.
+- [ ] 4.6 Anotar en el traspaso: el error, los timestamps de los `TaskFailed` y el **id de la campaña `retry-cuota`** (se descarta en el Tramo 6). `make test` en verde.
 
 > Traspaso:
 
@@ -65,10 +65,23 @@ Change `lote-campanas`: madre `sinca-lote`, Retry de cuota en `sinca-campaign` y
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
-- [ ] 5.3 Verificar (criterio 2): con `describe_training_job` (`sinca-local` puede), `CreationTime` del job de `lote-b` ≥ `TrainingEndTime` del de `lote-a`. Verificar (criterio 3): `lotes/<lote>/resumen.json` se lee con `json.loads` como objeto; `lote-a` y `lote-b` `COMPLETA`, `fallo-total` `FALLIDA`, `estado` `PARCIAL`. Anotar los tiempos y estados en el traspaso.
-- [ ] 5.4 Verificar el criterio de cierre completo y anotarlo en el traspaso: (1) `lote` volvió sin esperar y dejó `lote.json`, 3 `campaign.json` y la madre `RUNNING`; (2) secuencia entre `lote-a` y `lote-b`; (3) resumen del lote; (4) nombre del error de cuota visto en 4.5; (5) `make test` en verde, sin Lambda ni `*FullAccess`. Las campañas del lote no se importan a MLflow.
-- [ ] 5.5 [OPERADOR] Confirmar el cierre.
-- [ ] 5.6 `/opsx-archive` y tag `lote-campanas`. El arquitecto revisa las notas y escribe D44 en `decisions.md`, ajusta §3, §4 y D9, y actualiza `README.md`.
+- [ ] 5.3 Verificar (criterio 2): con `describe_training_job` (`sinca-local` puede), `CreationTime` del job de `lote-b` ≥ `TrainingEndTime` del de `lote-a`. Verificar (criterio 3): `lotes/<lote>/resumen.json` se lee con `json.loads` como objeto; `lote-a` y `lote-b` `COMPLETA`, `fallo-total` `FALLIDA`, `estado` `PARCIAL`. Anotar los tiempos, los estados y los 3 ids de campaña en el traspaso.
+
+> Traspaso:
+
+## Tramo 6 — Descartes y cierre
+
+- [ ] 6.1 [OPERADOR] Descartar las 4 campañas de prueba (D24: solo escribe `descartes.json` en S3, no borra nada; `retry-cuota` es el id anotado en 4.6 y los otros 3 los de 5.3). Confirmar al terminar:
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py descartar <retry-cuota> --motivo "prueba de Retry de cuota (lote-campanas)"
+  docker compose run --rm dev python scripts/campaign.py descartar <lote-a> --motivo "prueba del lote (lote-campanas)"
+  docker compose run --rm dev python scripts/campaign.py descartar <lote-b> --motivo "prueba del lote (lote-campanas)"
+  docker compose run --rm dev python scripts/campaign.py descartar <fallo-total> --motivo "prueba del lote (lote-campanas)"
+  ```
+- [ ] 6.2 Quitar `campaigns/retry-cuota.json` del repo (después del descarte). Commit.
+- [ ] 6.3 Verificar el criterio de cierre completo y anotarlo en el traspaso: (1) `lote` volvió sin esperar y dejó `lote.json`, 3 `campaign.json` y la madre `RUNNING`; (2) secuencia entre `lote-a` y `lote-b`; (3) resumen del lote; (4) error de cuota visto en 4.5 con 2 `TaskFailed` ~300 s aparte; (5) `make test` en verde, sin Lambda ni `*FullAccess`. Las campañas del lote no se importan a MLflow.
+- [ ] 6.4 [OPERADOR] Confirmar el cierre.
+- [ ] 6.5 `/opsx-archive` y tag `lote-campanas`. El arquitecto revisa las notas y escribe D44 en `decisions.md`, ajusta §3, §4 y D9, y actualiza `README.md`.
 
 > Traspaso:
 

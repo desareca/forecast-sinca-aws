@@ -45,7 +45,8 @@ Decisiones vigentes que no cambian: D9 (Step Functions, Lambda solo si hace falt
 
 7. **Prueba.** Tres specs de `campaigns/`: `lote-a` y `lote-b` (persistencia, 1 serie distinta cada una, `ml.m5.large`, `max_runtime_s` 1800) y el `fallo-total.json` existente. Concurrencia 1, con un tag de imagen que ya esté en ECR (el job no cambia: sin build ni push). Orden de la lista = orden de ejecución con concurrencia 1.
    - Criterio 2: `CreationTime` del job de `lote-b` ≥ `TrainingEndTime` del de `lote-a` (`describe_training_job`; `sinca-local` puede).
-   - Criterio 4: spec temporal con una instancia de cuota 0 (el operador la elige y la confirma con `aws service-quotas`; sugerida `ml.p3.2xlarge`) y `max_runtime_s` 120, por si la cuota no fuera 0. El job no se crea; el historial debe mostrar el reintento con el nombre del error. El operador detiene la ejecución. La spec se borra del repo después.
+   - Criterio 4: spec temporal con una instancia de cuota 0 (el operador la elige y la confirma con `aws service-quotas`; sugerida `ml.p3.2xlarge`) y `max_runtime_s` 120, por si la cuota no fuera 0. El job no se crea. El historial no trae eventos `Retry` ni `Wait`: cada intento es un `TaskFailed`, y el reintento se confirma con 2 `TaskFailed` separados ~300 s, ambos con el nombre del error (espera de ~6 min). El operador detiene la ejecución.
+   - Al final, el operador descarta (D24) las 4 campañas de prueba (`retry-cuota`, `lote-a`, `lote-b`, `fallo-total`) con `campaign.py descartar`, y recién entonces se borra la spec `retry-cuota.json` del repo.
 
 ## Riesgos / Trade-offs
 
