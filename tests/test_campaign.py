@@ -50,9 +50,10 @@ class _FakeSfn:
 
     def start_execution(self, **kwargs):
         self.calls.append(kwargs)
+        machine = kwargs["stateMachineArn"].split(":stateMachine:")[-1]
         arn = (
             "arn:aws:states:us-east-1:123456789012"
-            f":execution:sinca-campaign:{kwargs['name']}"
+            f":execution:{machine}:{kwargs['name']}"
         )
         return {"executionArn": arn}
 
@@ -370,6 +371,228 @@ def test_specs_dmd_son_multiserie():
         assert doc["instancia"] == "ml.m5.2xlarge" and doc["spot"] is False
         assert doc["max_runtime_s"] == 1200
 
+
+
+# --- lote --------------------------------------------------------------------
+def _lote(script, specs, store, now, sfn=None, sts=None, **kwargs):
+    return script.lote(
+        specs,
+        "abc123def456",
+        store=store,
+        sfn_client=sfn or _FakeSfn(),
+        sts_client=sts or _FakeSts(),
+        region="us-east-1",
+        now=now,
+        **kwargs,
+    )
+
+
+class _FakeSfnLote(_FakeSfn):
+    def __init__(self, estado="RUNNING", existentes=()):
+        super().__init__(estado=estado)
+        self.existentes = set(existentes)
+
+    def describe_execution(self, **kwargs):
+        self.calls.append(kwargs)
+        arn = kwargs["executionArn"]
+        if ":execution:sinca-campaign:" in arn:
+            campana = arn.rsplit(":execution:sinca-campaign:", 1)[-1]
+            if campana not in self.existentes:
+                raise _AwsError("ExecutionDoesNotExist")
+        return {"status": self.estado}
+
+
+def test_lote_de_tres_sube_todo_y_lanza_sin_esperar(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    write_sinca(store, "validated", _sinca("Padre Las Casas II", "2024-09-01", days=2))
+    specs = [
+        _spec(tmp_path, name="lote-a", series=["pm25-plc2"]),
+        _spec(tmp_path, name="lote-b", series=["pm10-plc2"]),
+        _spec(tmp_path, name="lote-c", series=["pm25-plc2"]),
+    ]
+    sfn = _FakeSfn()
+
+    result = _lote(script, specs, store, datetime(2026, 11, 27, 21, 30), sfn)
+
+    lote_id = "lote-20261127-2130"
+    campanas = [
+        "lote-a-20261127-2130",
+        "lote-b-20261127-2130",
+        "lote-c-20261127-2130",
+    ]
+    assert result["lote"] == lote_id
+    assert result["state_machine"].endswith(":stateMachine:sinca-lote")
+    assert result["ejecucion"].endswith(f":execution:sinca-lote:{lote_id}")
+    assert result["concurrencia"] == 1
+    assert [item["campana"] for item in result["campanas"]] == campanas
+
+    # Sin esperar: una sola llamada, la de la madre.
+    assert len(sfn.calls) == 1
+    execution = sfn.calls[0]
+    assert execution["name"] == lote_id
+    payload = json.loads(execution["input"])
+    assert payload["lote"] == lote_id
+    assert payload["concurrencia"] == 1
+    assert [item["campana"] for item in payload["campanas"]] == campanas
+    assert payload["campanas"][0]["image_tag"] == "abc123def456"
+    assert [item["run"] for item in payload["campanas"][0]["corridas"]] == ["pm25-plc2"]
+
+    for campana in campanas:
+        doc = store.read_json(f"training/{campana}/campaign.json")
+        assert doc["campana"] == campana
+        assert store.get(f"training/{campana}/partition.parquet") is not None
+    lote_doc = store.read_json(f"lotes/{lote_id}/lote.json")
+    assert lote_doc["lote"] == lote_id
+    assert lote_doc["concurrencia"] == 1
+    assert lote_doc["image_tag"] == "abc123def456"
+    assert [item["campana"] for item in lote_doc["campanas"]] == campanas
+    assert len(store.list(f"lotes/{lote_id}/")) == 1
+
+
+def test_lote_con_nombre_repetido_no_sube_nada(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    primera = _spec(tmp_path, name="repetida", series=["pm25-plc2"])
+    segunda = tmp_path / "repetida-2.json"
+    segunda.write_text(primera.read_text(encoding="utf-8"), encoding="utf-8")
+    sfn = _FakeSfn()
+
+    with pytest.raises(script.CampaignError, match="repetidos"):
+        _lote(
+            script,
+            [primera, segunda],
+            store,
+            datetime(2026, 11, 27, 21, 30),
+            sfn,
+        )
+
+    assert store.list("training/") == []
+    assert store.list("lotes/") == []
+    assert sfn.calls == []
+
+
+def test_lote_con_spec_invalida_no_sube_nada(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    valida = _spec(tmp_path, name="lote-a", series=["pm25-plc2"])
+    invalida = _spec(tmp_path, name="Lote-B", series=["pm10-plc2"])
+    sfn = _FakeSfn()
+
+    with pytest.raises(script.CampaignError, match="minusculas"):
+        _lote(
+            script,
+            [valida, invalida],
+            store,
+            datetime(2026, 11, 27, 21, 30),
+            sfn,
+        )
+
+    assert store.list("training/") == []
+    assert sfn.calls == []
+
+
+def test_lote_rechaza_concurrencia_invalida(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    spec = _spec(tmp_path, name="lote-a", series=["pm25-plc2"])
+
+    with pytest.raises(script.CampaignError, match="entero"):
+        _lote(script, [spec], store, datetime(2026, 11, 27, 21, 30), concurrencia="2")
+    with pytest.raises(script.CampaignError, match="1 o mas"):
+        _lote(script, [spec], store, datetime(2026, 11, 27, 21, 30), concurrencia=0)
+
+
+def test_lote_repetido_falla_sin_preparar(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    lote_id = "lote-20261127-2130"
+    store.write_json(f"lotes/{lote_id}/lote.json", {"lote": lote_id})
+    spec = _spec(tmp_path, name="lote-a", series=["pm25-plc2"])
+    sfn = _FakeSfn()
+
+    with pytest.raises(script.CampaignError, match="ya existe"):
+        _lote(script, [spec], store, datetime(2026, 11, 27, 21, 30), sfn)
+
+    assert store.list("training/") == []
+    assert sfn.calls == []
+
+
+def test_lote_status_marca_en_espera_la_campana_en_cola(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    lote_id = "lote-20261127-2130"
+    primera, segunda = "lote-a-20261127-2130", "lote-b-20261127-2130"
+    corridas = [
+        {"run": "pm25-plc2", "instancia": "ml.m5.large", "spot": False, "max_runtime_s": 1800},
+        {"run": "pm10-plc2", "instancia": "ml.m5.large", "spot": False, "max_runtime_s": 1800},
+    ]
+    for campana, corrida in ((primera, corridas[0]), (segunda, corridas[1])):
+        store.write_json(
+            f"training/{campana}/campaign.json",
+            _campaign_doc(campana, [corrida["run"]]),
+        )
+    store.write_json(
+        f"lotes/{lote_id}/lote.json",
+        {
+            "lote": lote_id,
+            "concurrencia": 1,
+            "campanas": [
+                {"campana": primera, "spec": "campaigns/lote-a.json", "corridas": [corridas[0]]},
+                {"campana": segunda, "spec": "campaigns/lote-b.json", "corridas": [corridas[1]]},
+            ],
+        },
+    )
+    sfn = _FakeSfnLote(estado="RUNNING", existentes={primera})
+    sagemaker = _FakeSagemaker({f"sinca-{primera}-pm25-plc2": "InProgress"})
+
+    result = script.lote_status(
+        lote_id,
+        store=store,
+        sfn_client=sfn,
+        sagemaker_client=sagemaker,
+        sts_client=_FakeSts(),
+        region="us-east-1",
+    )
+
+    assert result["estado"] == "RUNNING"
+    assert [item["campana"] for item in result["campanas"]] == [primera, segunda]
+    assert result["campanas"][0]["estado"] == "RUNNING"
+    assert result["campanas"][0]["corridas"][0]["estado"] == "InProgress"
+    assert result["campanas"][1]["estado"] == "en_espera"
+    assert result["campanas"][1]["corridas"][0]["estado"] == "no_iniciado"
+    assert result["resumen"] is None
+
+
+def test_cli_lote_imprime_lote_campanas_y_ejecucion(monkeypatch, capsys):
+    script = _load_script()
+
+    def fake(specs, image_tag, concurrencia=1, nombre="lote"):
+        return {
+            "lote": "lote-20261127-2130",
+            "concurrencia": concurrencia,
+            "ejecucion": "arn:aws:states:us-east-1:123456789012"
+            ":execution:sinca-lote:lote-20261127-2130",
+            "campanas": [
+                {
+                    "campana": "lote-a-20261127-2130",
+                    "corridas": [{"run": "pm25-plc2"}],
+                }
+            ],
+        }
+
+    monkeypatch.setattr(script, "lote", fake)
+
+    code = script.main(
+        ["lote", "campaigns/lote-a.json", "--image-tag", "abc123def456"]
+    )
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "lote lote-20261127-2130" in out
+    assert "concurrencia 1" in out
+    assert "sinca-lote:lote-20261127-2130" in out
+    assert "lote-a-20261127-2130: pm25-plc2" in out
 
 
 # --- status ------------------------------------------------------------------
