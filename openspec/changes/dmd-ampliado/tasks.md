@@ -34,15 +34,15 @@ Tag al cerrar: `dmd-ampliado`. En el host no hay `make`: usar `docker compose ru
 
 Sin código nuevo en `src/` salvo los JSON: comandos o scripts desechables que no se commitean.
 
-- [ ] 4.1 Smoke (design 11) con `data/` en el contenedor dev: 3 casos (barato: `h` 48, `m` 24, `r` 256; medio: `h` 96, `m` 48, `r` 384; caro: `h` 144, `m` 48, `r` completo), cada uno **1 ventana (2023-01), sin bootstrap ni búsqueda**, tope de 15 min por caso (si un caso lo pasa, parar y consultar). Medir por caso SVD, ajuste ridge, `rollout_regressors` + predicción de `valid`, F1 de la config e imputación de la ventana. Anotar cada tiempo, el tamaño de `K` y `U` del caso caro y el conteo.
-- [ ] 4.2 Cota y `max_runtime_s` (design 11): extrapolar por conteo y anotar la cota (esa es la estimación de término de 6.3) y el resultado: cota × 3, hacia arriba a múltiplo de 600, no menor que 3600. Crear `campaigns/dmda-meteo-sin-pesos.json` y `campaigns/dmda-meteo-cal-sin-pesos.json` (`dmd_entradas`, `zona`, `pesos` false, `espacio` `"ampliado"`, `n_boot` 100, `ml.m5.2xlarge`, on-demand, ese `max_runtime_s`). Test que los valida con `campaign.py` (nombres y largo de D18).
-- [ ] 4.3 Commitear todo (el árbol debe quedar limpio) y construir la imagen; anotar el tag impreso:
+- [x] 4.1 Smoke (design 11) con `data/` en el contenedor dev: 3 casos (barato: `h` 48, `m` 24, `r` 256; medio: `h` 96, `m` 48, `r` 384; caro: `h` 144, `m` 48, `r` completo), cada uno **1 ventana (2023-01), sin bootstrap ni búsqueda**, tope de 15 min por caso (si un caso lo pasa, parar y consultar). Medir por caso SVD, ajuste ridge, `rollout_regressors` + predicción de `valid`, F1 de la config e imputación de la ventana. Anotar cada tiempo, el tamaño de `K` y `U` del caso caro y el conteo.
+- [x] 4.2 Cota y `max_runtime_s` (design 11): extrapolar por conteo y anotar la cota (esa es la estimación de término de 6.3) y el resultado: cota × 3, hacia arriba a múltiplo de 600, no menor que 3600. Crear `campaigns/dmda-meteo-sin-pesos.json` y `campaigns/dmda-meteo-cal-sin-pesos.json` (`dmd_entradas`, `zona`, `pesos` false, `espacio` `"ampliado"`, `n_boot` 100, `ml.m5.2xlarge`, on-demand, ese `max_runtime_s`). Test que los valida con `campaign.py` (nombres y largo de D18).
+- [x] 4.3 Commitear todo (el árbol debe quedar limpio) y construir la imagen; anotar el tag impreso:
   ```powershell
   python scripts/campaign.py build
   ```
-- [ ] 4.4 Correr `make test`.
+- [x] 4.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 4 cerrado: smoke 2023-01 (8 hilos BLAS, `data/` en dev; sin bootstrap ni búsqueda). Tiempos SVD/ridge/rollout+pred/F1/imputación por caso: barato (`h` 48, `m` 24, `r` 256; dim 408, 16509 pares) 0,35/0,05/0,03/0,02/0,16 s; medio (`h` 96, `m` 48, `r` 384; dim 816, 15885) 0,95/0,12/0,05/0,02/0,17; caro (`h` 144, `m` 48, completo; dim 1104, 15261) 1,56/0,54/0,72/0,02/0,16; `K` y `U` del caro (1104, 1104) ≈9,8 MB c/u (`eig` 0,52 s). F1 nulo en los 3 (2023-01 sin episodios). Cota design 11: 9 configs barato + 27 medio + 30 caro (66 únicas); 1552 + 253 SVD + 78 refits + 468 réplicas + 53 repasos + 6 imputaciones = 2410 s (~40 min); ×3 = 7230 → `max_runtime_s` 7800 en las 2 campañas. Imagen `sinca-train:b4f27a87eee8`; `make test`: 746 passed, 32 deselected. Sigue el Tramo 5 (IAM y push). Desvíos: 4.1 no commitea (script desechable en `data/tmp`); la cota no suma F1 ni `eig` (~200 s) y el margen ×3 los cubre.
 
 ## Tramo 5 - Permisos y herramientas de push
 
