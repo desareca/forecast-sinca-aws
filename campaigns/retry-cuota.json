@@ -1,9 +1,0 @@
-{
-  "nombre": "retry-cuota",
-  "modelo": "persistencia",
-  "params": {},
-  "series": ["pm25-plc2"],
-  "instancia": "ml.p3dn.24xlarge",
-  "spot": false,
-  "max_runtime_s": 120
-}
