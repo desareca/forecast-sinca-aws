@@ -90,5 +90,29 @@ def test_resumen_desde_corridas():
     assert estados["EscribirResumen"]["Parameters"]["Body.$"] == (
         "States.JsonToString($.resumen)"
     )
+    assert estados["EscribirResumen"]["ResultPath"] == "$.s3"
     assert estados["EscribirResumen"]["Next"] == "SUCCEEDED"
     assert estados["SUCCEEDED"]["Type"] == "Succeed"
+
+
+def test_retry_de_cuota():
+    bloque = render()["States"]["Corridas"]["ItemProcessor"]
+
+    for nombre in ("OnDemand", "Spot"):
+        retry = bloque["States"][nombre]["Retry"]
+        cuota = retry[0]
+        assert cuota["ErrorEquals"] == ["SageMaker.ResourceLimitExceededException"]
+        assert cuota["IntervalSeconds"] == 300
+        assert cuota["BackoffRate"] == 1.5
+        assert cuota["MaxDelaySeconds"] == 1800
+        assert cuota["MaxAttempts"] == 20
+
+        generico = retry[1]
+        assert "SageMaker.ResourceLimitExceededException" not in generico["ErrorEquals"]
+        assert generico["ErrorEquals"] == [
+            "SageMaker.AmazonSageMakerException",
+            "SageMaker.ThrottlingException",
+        ]
+        assert generico["IntervalSeconds"] == 10
+        assert generico["MaxAttempts"] == 4
+        assert generico["BackoffRate"] == 2
