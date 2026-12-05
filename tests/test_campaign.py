@@ -356,6 +356,33 @@ def test_specs_dmd_entradas_validan_con_campaign():
         assert [item["run"] for item in script.spec_corridas(spec)] == ["zona"]
 
 
+def test_specs_dmd_ampliado_validan_con_campaign():
+    """Las 2 campanas del espacio ampliado (design 9): nombre y runtime del smoke."""
+    script = _load_script()
+    esperadas = {
+        "dmda-meteo-sin-pesos": ["meteo"],
+        "dmda-meteo-cal-sin-pesos": ["meteo", "calendario"],
+    }
+    for nombre, entradas in esperadas.items():
+        spec = script.load_spec(ROOT / "campaigns" / f"{nombre}.json")
+
+        assert spec["nombre"] == nombre and len(nombre) <= 26
+        assert spec["modelo"] == "dmd_entradas" and spec["series"] == "zona"
+        assert spec["params"] == {
+            "entradas": entradas,
+            "pesos": False,
+            "seed": 0,
+            "n_boot": 100,
+            "boot_seed": 0,
+            "espacio": "ampliado",
+        }
+        assert spec["instancia"] == "ml.m5.2xlarge" and spec["spot"] is False
+        assert spec["max_runtime_s"] == 7800
+        # El id con fecha cabe en 40 (D18) y la corrida es la de `zona`.
+        assert len(script.campaign_id(nombre, now=datetime(2026, 12, 1, 0, 0))) <= 40
+        assert [item["run"] for item in script.spec_corridas(spec)] == ["zona"]
+
+
 def test_specs_dmd_son_multiserie():
     for nombre, pesos in (("dmd-sin-pesos", False), ("dmd-con-pesos", True)):
         doc = json.loads((ROOT / "campaigns" / f"{nombre}.json").read_text("utf-8"))
