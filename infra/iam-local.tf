@@ -36,15 +36,21 @@ data "aws_iam_policy_document" "local" {
   }
 
   statement {
-    sid       = "IniciarCampana"
-    actions   = ["states:StartExecution"]
-    resources = [aws_sfn_state_machine.campaign.arn]
+    sid     = "IniciarCampana"
+    actions = ["states:StartExecution"]
+    resources = [
+      aws_sfn_state_machine.campaign.arn,
+      aws_sfn_state_machine.lote.arn,
+    ]
   }
 
   statement {
-    sid       = "ConsultarCampana"
-    actions   = ["states:DescribeExecution"]
-    resources = ["arn:aws:states:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:execution:sinca-campaign:*"]
+    sid     = "ConsultarCampana"
+    actions = ["states:DescribeExecution"]
+    resources = [
+      "arn:aws:states:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:execution:sinca-campaign:*",
+      "arn:aws:states:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:execution:sinca-lote:*",
+    ]
   }
 
   statement {
