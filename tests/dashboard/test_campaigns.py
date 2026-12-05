@@ -326,6 +326,31 @@ def test_zona_info_con_entradas(tmp_path):
     assert info.control == ("fourier_daily_sin", "is_holiday")
 
 
+def test_zona_info_lee_espacio_y_retardos_meteo(tmp_path):
+    folder = _campana(tmp_path, "dmd-ampliado", _resumen("SUCCEEDED"))
+    _params_zona(folder, ["meteo"], h=144, dim_estado=1104, meteo=["Nielol|pres"])
+    path = folder / "zona" / "params.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["espacio"] = "ampliado"
+    doc["retardos_meteo"] = 48
+    path.write_text(json.dumps(doc), encoding="utf-8")
+
+    info = campaigns.zona_info(folder)
+
+    assert info.espacio == "ampliado"
+    assert info.retardos_meteo == 48
+
+
+def test_zona_info_sin_espacio_es_base_y_24(tmp_path):
+    folder = _campana(tmp_path, "dmd-011", _resumen("SUCCEEDED"))
+    _params_zona(folder, ["meteo"], h=96, meteo=["Nielol|pres"])
+
+    info = campaigns.zona_info(folder)
+
+    assert info.espacio == "base"
+    assert info.retardos_meteo == 24
+
+
 def test_zona_info_solo_con_calendario(tmp_path):
     folder = _campana(tmp_path, "dmd-cal", _resumen("SUCCEEDED"))
     _params_zona(folder, ["calendario"], h=6, control=["is_holiday"])

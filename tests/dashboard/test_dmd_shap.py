@@ -62,10 +62,14 @@ def test_retardos_recorta_los_grupos_que_no_existen():
     assert len(dmd_shap.retardos(48)) == 3
     assert len(dmd_shap.retardos(72)) == 4
     assert len(dmd_shap.retardos(96)) == 5
-    assert dmd_shap.retardos(96) == dmd_shap.RETARDOS
+    assert len(dmd_shap.retardos(120)) == 6
+    assert len(dmd_shap.retardos(144)) == 7
+    assert dmd_shap.retardos(144) == dmd_shap.RETARDOS
 
 
-@pytest.mark.parametrize("h, grupos", [(48, 3), (72, 4), (96, 5)])
+@pytest.mark.parametrize(
+    "h, grupos", [(24, 2), (48, 3), (72, 4), (96, 5), (144, 7)]
+)
 def test_retardos_segun_h(h, grupos):
     assert len(dmd_shap.grupos(("a",), h)) == grupos * 1
 
@@ -83,6 +87,30 @@ def test_shap_grupos_reparte_los_retardos():
     np.testing.assert_allclose(salida[0, :, 2], 13.0 * desv)
     np.testing.assert_allclose(
         salida.sum(axis=2)[0], estados[0] @ aporte * desv
+    )
+
+
+def test_grupos_meteo_usan_los_retardos_dados():
+    grupos = dmd_shap.grupos_meteo(("m1", "m2"), 48)
+
+    assert [grupo.ini for grupo in grupos] == [0, 0]
+    assert [grupo.fin for grupo in grupos] == [47, 47]
+    assert {grupo.tipo for grupo in grupos} == {dmd_shap.TIPO_METEO}
+
+
+def test_shap_meteo_suma_los_48_retardos():
+    rng = np.random.default_rng(0)
+    h, series, n_meteo, filas = 6, 2, 3, 4
+    mp = h * series
+    estados = rng.normal(size=(filas, mp + 48 * n_meteo))
+    aporte = rng.normal(size=(mp + 48 * n_meteo, series))
+    desv = np.array([2.0, 3.0])
+
+    partes = dmd_shap.shap_meteo(estados, aporte, desv, h, series, 48)
+
+    assert partes.shape == (filas, series, n_meteo)
+    np.testing.assert_allclose(
+        partes.sum(axis=2), (estados[:, mp:] @ aporte[mp:]) * desv
     )
 
 
