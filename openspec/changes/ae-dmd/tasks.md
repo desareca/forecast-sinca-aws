@@ -8,18 +8,18 @@ Fin del tramo: **parada `[OPERADOR]`** en 1.3 (no hay pase). El operador confirm
 
 - [x] 1.1 `infra/iam-local.tf` (design 14 de `dmd-ampliado`, D48): sumar `ecr:BatchGetImage` a la sentencia `PushEcrTrain`, solo sobre `aws_ecr_repository.train.arn`. Sin `GetDownloadUrlForLayer`, sin `DeleteImage`, sin `*FullAccess`, sin otros repos.
 - [x] 1.2 `terraform fmt -check`, `validate` y `plan` (host, `-chdir=infra`, `--profile desareca_dev`, solo lectura): el plan debe cambiar solo `aws_iam_user_policy.local` (1 to change, en el lugar, sin replace). Pegar el resumen del plan en el traspaso. Test estático (`make test`) de que la sentencia no contiene `ecr:DeleteImage`, `ecr:GetDownloadUrlForLayer` ni `ecr:*`.
-- [ ] 1.3 [OPERADOR] Revisar el plan de 1.2 y aplicar; confirmar al terminar:
+- [x] 1.3 [OPERADOR] Revisar el plan de 1.2 y aplicar; confirmar al terminar:
   ```powershell
   terraform -chdir=infra apply
   ```
-- [ ] 1.4 Verificar con las llaves de `sinca-local` (contenedor `dev`, solo lectura; no sube nada) que `BatchGetImage` funciona sobre un tag existente de `sinca-train` (por ejemplo `b4f27a87eee8`):
+- [x] 1.4 Verificar con las llaves de `sinca-local` (contenedor `dev`, solo lectura; no sube nada) que `BatchGetImage` funciona sobre un tag existente de `sinca-train` (por ejemplo `b4f27a87eee8`):
   ```powershell
   docker compose run --rm dev python -c "import boto3; r = boto3.client('ecr', region_name='us-east-1').batch_get_image(repositoryName='sinca-train', imageIds=[{'imageTag': 'b4f27a87eee8'}]); print(len(r['images']), r['failures'])"
   ```
   Esperado: `1 []`. Si da `AccessDenied` u otro fallo, no tocar IAM ni usar `desareca_dev`: anotar y consultar (caso 2).
-- [ ] 1.5 Correr `make test`.
+- [x] 1.5 Correr `make test`.
 
-> Traspaso: 1.1–1.2 hechos (`BatchGetImage` solo en `PushEcrTrain`; test estático en `tests/test_infra_iam.py`): `fmt`/`validate` OK y plan `0 to add, 1 to change, 0 to destroy` (solo `aws_iam_user_policy.local`, en el lugar). Falta el `terraform apply` del operador (1.3); la sesión nueva sigue en 1.4.
+> Traspaso: Tramo 1 cerrado: `sinca-local` suma `ecr:BatchGetImage` solo en `PushEcrTrain` (sin `DeleteImage`, `GetDownloadUrlForLayer` ni `ecr:*`, con test estático), el operador aplicó el plan (`0 to add, 1 to change, 0 to destroy`, solo `aws_iam_user_policy.local`) y `BatchGetImage` sobre el tag `b4f27a87eee8` devolvió `1 []`. `make test`: 754 passed, 38 deselected. Sigue el Tramo 2 (`torch` y validación de params). Sin desvíos.
 
 ## Tramo 2 - `torch` y validación de params
 
