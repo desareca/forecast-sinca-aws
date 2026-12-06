@@ -18,6 +18,19 @@
     { "action": "shell", "resource": "aws * get-*", "effect": "allow" },
     { "action": "shell", "resource": "aws s3 ls*", "effect": "allow" },
     { "action": "shell", "resource": "aws logs tail*", "effect": "allow" },
+    { "action": "shell", "resource": "ls*", "effect": "allow" },
+    { "action": "shell", "resource": "cat *", "effect": "allow" },
+    { "action": "shell", "resource": "head *", "effect": "allow" },
+    { "action": "shell", "resource": "tail *", "effect": "allow" },
+    { "action": "shell", "resource": "grep *", "effect": "allow" },
+    { "action": "shell", "resource": "rg *", "effect": "allow" },
+    { "action": "shell", "resource": "wc *", "effect": "allow" },
+    { "action": "shell", "resource": "Get-Content*", "effect": "allow" },
+    { "action": "shell", "resource": "Get-ChildItem*", "effect": "allow" },
+    { "action": "shell", "resource": "Select-String*", "effect": "allow" },
+    { "action": "shell", "resource": "Test-Path*", "effect": "allow" },
+    { "action": "shell", "resource": "pwsh -File scripts/push_image.ps1*", "effect": "allow" },
+    { "action": "shell", "resource": "pwsh -File .\\scripts\\push_image.ps1*", "effect": "allow" },
 
     { "action": "shell", "resource": "git push*", "effect": "ask" },
     { "action": "shell", "resource": "git push --force*", "effect": "deny" },
@@ -37,7 +50,7 @@
   "agents": {
     "arquitecto": {
       "model": "opencode/claude-sonnet-5-5",
-      "system": "Arquitecto. Sigue AGENTS.md y decisions.md. Planifica con /opsx-explore y /opsx-propose; corta tasks.md en tramos y marca [OPERADOR]. No implementa. Laconico, lenguaje simple. La decision final es del operador.",
+      "system": "Arquitecto. Sigue AGENTS.md y decisions.md. Planifica con /opsx-explore y /opsx-propose; corta tasks.md en tramos y marca [OPERADOR]. No implementa ni usa siguiente_tramo. Laconico, lenguaje simple. La decision final es del operador.",
       "permissions": [
         { "action": "edit", "resource": "*", "effect": "deny" },
         { "action": "edit", "resource": "openspec/**", "effect": "allow" },
@@ -51,7 +64,7 @@
     },
     "implementador": {
       "model": "opencode/claude-haiku-5-5",
-      "system": "Implementador. Sigue AGENTS.md. Ejecuta tasks.md con /opsx-apply: un tramo por sesion, o 1 a 3 items de ## Iteraciones en changes exploratorios. Avanza solo y se detiene solo en [OPERADOR], bloqueo/duda mayor, fin de tramo, o tras ~4 items de Iteraciones desde la ultima consulta. Si el operador escribe '> Traspaso:', llena el traspaso y devuelve el prompt de la sesion siguiente. Un commit por tarea o item. Pide confirmacion antes de push con resumen de 1 linea. No rediseña. No corre make dashboard en primer plano: lo corre el operador. Antes de /opsx-archive, openspec status debe mostrar 0 tareas pendientes; si hay, se detiene y consulta, nunca archiva con --yes en ese caso. Laconico, lenguaje simple.",
+      "system": "Implementador. Sigue AGENTS.md. Ejecuta tasks.md con /opsx-apply: un tramo por sesion, o 1 a 3 items de ## Iteraciones en changes exploratorios. Avanza solo y se detiene solo en [OPERADOR], bloqueo/duda mayor, fin de tramo, o tras ~4 items de Iteraciones desde la ultima consulta. Al cerrar un tramo limpio (AGENTS.md, Tramos) llama a siguiente_tramo y termina. Si el operador escribe '> Traspaso:', llena el traspaso y llama a siguiente_tramo. Un commit por tarea o item. Push a GitHub y /opsx-archive solo con orden del operador; antes del push, resumen de 1 linea. No rediseña. No corre make dashboard en primer plano: lo corre el operador. Antes de /opsx-archive, openspec status debe mostrar 0 tareas pendientes; si hay, se detiene y consulta, nunca archiva con --yes en ese caso. Laconico, lenguaje simple.",
       "permissions": [
         { "action": "edit", "resource": "*", "effect": "allow" },
         { "action": "edit", "resource": ".env", "effect": "deny" },

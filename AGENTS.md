@@ -22,8 +22,8 @@ Leer antes de actuar: este archivo. El arquitecto lee además `decisions.md`; el
 
 1. Arquitecto: conversa la propuesta (texto, sin tocar disco) y, con el visto bueno del operador, corre `/opsx-propose <nombre>`.
 2. Operador: revisa los tramos, las paradas y el criterio de cierre en `tasks.md`.
-3. Implementador: `/opsx-apply <nombre>`. **Un tramo por sesión** (o 1 a 3 ítems de `## Iteraciones`).
-4. Cierre: el arquitecto revisa las notas; el implementador corre `/opsx-archive` y crea el tag `<nombre>` (ej. `001-bootstrap`).
+3. Implementador: `/opsx-apply <nombre>`. **Un tramo por sesión** (o 1 a 3 ítems de `## Iteraciones`). Entre tramos, pase automático (ver "Tramos").
+4. Cierre: el arquitecto revisa las notas; con la orden del operador, el implementador corre `/opsx-archive`, crea el tag `<nombre>` (ej. `001-bootstrap`) y pide el push.
 
 Un solo change abierto a la vez.
 
@@ -32,8 +32,15 @@ Un solo change abierto a la vez.
 - `tasks.md` agrupa las tareas en `## Tramo N — <objetivo>`, de 3 a 6 tareas cada uno.
 - Cada tramo cabe en una sesión y termina con `make test` en verde.
 - Al terminar un tramo, el implementador llena la línea `> Traspaso:` del tramo con lo que quedó hecho, lo que sigue y cualquier desvío, en 2 o 3 líneas. La sesión siguiente parte leyendo esa línea.
-- Si un tramo se alarga, el implementador termina la tarea en curso, deja el traspaso y pide una sesión nueva.
-- Si el operador escribe `> Traspaso:` en el chat, el implementador llena la línea `> Traspaso:` vigente de `tasks.md` y devuelve un prompt listo para la sesión siguiente: leer `AGENTS.md` y ese traspaso, y luego `/opsx-apply <nombre>`.
+- **Pase de tramo:** con el traspaso lleno, el implementador llama a `siguiente_tramo` con el nombre del change y termina su respuesta. Se abre sola una sesión nueva en la misma ventana con `/opsx-apply <nombre>`. Solo si se cumple todo:
+  - `make test` en verde.
+  - Quedan tareas sin marcar en algún `## Tramo`.
+  - En este tramo no se agregó nada a `## Notas de implementación` (incluye `HALLAZGO:`).
+  - El tramo no terminó en una parada (ver "Cuándo se detiene el implementador").
+- Si el tramo siguiente parte con `[OPERADOR]`, el pase igual se hace: la sesión nueva se detiene ahí.
+- Si `siguiente_tramo` responde que no se pasa, el implementador se detiene y reporta.
+- Si un tramo se alarga, el implementador termina la tarea en curso, deja el traspaso y hace el pase con las mismas condiciones.
+- Si el operador escribe `> Traspaso:` en el chat, el implementador llena la línea `> Traspaso:` vigente de `tasks.md` y hace el pase (es orden del operador: no aplican las condiciones).
 
 ## Tests
 
@@ -53,6 +60,7 @@ Solo los declara el arquitecto en `proposal.md`. `tasks.md` trae tramos base y u
 - Lo probado que no sirve se borra del código y queda una línea en `## Notas de implementación`.
 - Un hallazgo que afecte features, partición o decisiones se anota como `HALLAZGO:` en las notas, sin recomendaciones de modelado. El arquitecto lo lleva a `decisions.md` al cerrar.
 - Tras unos 4 ítems hechos desde la última consulta, el implementador pregunta si seguir o cerrar. Las iteraciones no cambian el criterio de cierre.
+- En `## Iteraciones` no hay pase de tramo: al terminar los ítems de la sesión, reporta y se detiene.
 
 ## Cuándo se detiene el implementador
 
@@ -60,8 +68,10 @@ Solo en estos casos:
 
 1. **Tarea `[OPERADOR]`:** deja el comando exacto en un bloque y espera a que el operador confirme que lo corrió.
 2. **Bloqueo o duda mayor:** no la resuelve inventando; explica en 2 o 3 líneas y ofrece opciones.
-3. **Fin del tramo.**
-4. **Changes exploratorios:** tras unos 4 ítems de `## Iteraciones` hechos desde la última consulta.
+3. **Fin del tramo sin pase:** no se cumplen las condiciones del pase, o es el último tramo.
+4. **Changes exploratorios:** al terminar los ítems de `## Iteraciones` de la sesión, y tras unos 4 ítems desde la última consulta pregunta si seguir o cerrar.
+5. **Campaña o lote lanzado:** verifica que partió, informa el tiempo estimado de término y se detiene, sin seguimiento ni pase. El operador vuelve pasado ese tiempo.
+6. **Cierre:** `/opsx-archive` y el push a GitHub solo con la orden del operador.
 
 ## Tareas del operador
 
@@ -79,7 +89,7 @@ Con consulta previa: push a GitHub (ver "Commits y push").
 El implementador hace solo, sin parada:
 
 - Push de la imagen `sinca-train` a ECR y lanzar las campañas o lotes del `tasks.md` aprobado, siempre desde el contenedor con las llaves de `sinca-local` (nunca `desareca_dev`).
-- Seguirlas (`status`, `lote-status`), importarlas (`import_run.py`) y descartarlas (`descartar`, solo agrega `descartes.json`).
+- Verificar que partieron (`status`, `lote-status`; sin seguimiento después), importarlas (`import_run.py`) y descartarlas (`descartar`, solo agrega `descartes.json`).
 - Si una campaña falla o se pasa de lo previsto, no la relanza: anota y consulta (caso 2).
 
 ## Commits y push
@@ -88,7 +98,7 @@ El implementador hace solo, sin parada:
   - Tipos: `feat`, `fix`, `test`, `docs`, `infra`, `chore`.
   - Ejemplo: `feat(ingesta): porta scraper SINCA`.
 - Se trabaja sobre `main`. El tag se crea al cerrar el change.
-- **Push:** el implementador pregunta antes, con este formato:
+- **Push:** solo al cierre del change o si el operador lo pide. El implementador pregunta antes, con este formato:
   `Push a main: <n> commits — <qué sube, en 1 línea>`
 
 ## Estilo
@@ -109,5 +119,6 @@ El implementador hace solo, sin parada:
 - **Sin sobreingeniería:**
   - Lo mínimo que cumpla el criterio de cierre.
   - Ningún servicio AWS ni herramienta que no esté en `decisions.md` o en el `design.md` del change.
+- Ningún target de `make` corre `terraform apply/destroy` ni `git push`.
 - Si algo no está en `decisions.md` (arquitecto) o en el `design.md` del change (implementador) y es ambiguo, se pregunta una sola vez.
 - Si el operador dice que algo está hecho o que cierta evidencia basta, se acepta.
