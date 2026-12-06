@@ -56,12 +56,12 @@ Fin del tramo: **pase** al Tramo 5.
 
 Fin del tramo: **pase** al Tramo 6.
 
-- [ ] 5.1 `aedmd.py` (design 7): `CONFIGS` (12: `d` × ridge, orden fijo) y `ventanas_busqueda(paso)` (`windows()[::paso]`). Tests: 12 entradas sin duplicadas; con `paso` = 3 son 12 ventanas, de `2023-01` a `2025-10`, con abril, julio y octubre de cada año.
-- [ ] 5.2 `aedmd.py` (design 7): `search_ae(ventanas, configs, params)`: por ventana de búsqueda y config, las 3 semillas, `valid` ensamblado, filas comunes de las 12, `puntaje`, F1/tp/fp/fn/días (con `dmdc._icap_counts`), `rmse_rec`, `lambda_max`, `choose_elegida` y `selection_summary` (más `ventanas`). Tests con espacio reducido: los 4 escenarios de la spec (gana el F1 dentro del 2 %, empate, sin F1, borde exacto 1,02); campos presentes; todas las configs puntúan los mismos días.
-- [ ] 5.3 `aedmd.py` (design 8): reajuste de la elegida en las 37 ventanas (3 semillas; predicciones de `train`, `valid` y `test` por `(ventana, tramo)`) y `control_test` (mejor por `puntaje` frente a la elegida, ajuste extra de `test` solo si difieren; `rmse_pond` y F1 con `dmdc._tramo_metrics`). Tests: mejor = elegida repite sin ajustar; mejor distinta ajusta una vez.
+- [x] 5.1 `aedmd.py` (design 7): `CONFIGS` (12: `d` × ridge, orden fijo) y `ventanas_busqueda(paso)` (`windows()[::paso]`). Tests: 12 entradas sin duplicadas; con `paso` = 3 son 12 ventanas, de `2023-01` a `2025-10`, con abril, julio y octubre de cada año.
+- [x] 5.2 `aedmd.py` (design 7): `search_ae(ventanas, configs, params)`: por ventana de búsqueda y config, las 3 semillas, `valid` ensamblado, filas comunes de las 12, `puntaje`, F1/tp/fp/fn/días (con `dmdc._icap_counts`), `rmse_rec`, `lambda_max`, `choose_elegida` y `selection_summary` (más `ventanas`). Tests con espacio reducido: los 4 escenarios de la spec (gana el F1 dentro del 2 %, empate, sin F1, borde exacto 1,02); campos presentes; todas las configs puntúan los mismos días.
+- [x] 5.3 `aedmd.py` (design 8): reajuste de la elegida en las 37 ventanas (3 semillas; predicciones de `train`, `valid` y `test` por `(ventana, tramo)`) y `control_test` (mejor por `puntaje` frente a la elegida, ajuste extra de `test` solo si difieren; `rmse_pond` y F1 con `dmdc._tramo_metrics`). Tests: mejor = elegida repite sin ajustar; mejor distinta ajusta una vez.
 - [ ] 5.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 5 cerrado: edmd.py con CONFIGS (12: d {16,32,64,128} x ridge {1e-2,1e-3,1e-4}), entanas_busqueda(paso) (partition.windows()[::paso]), search_ae (3 semillas por config y ventana, alid ensamblado, filas comunes, puntaje, F1 con dmdc._icap_counts, mse_rec, lambda_max; elige con dmdc.choose_elegida y seleccion + entanas), epass_ae (una vez por ventana: 	rain/alid/	est y reconstruccion+historiales del 	est) y control_test_ae (reajusta la mejor solo si difiere). Los 4 escenarios de seleccion se prueban sobre dmdc.choose_elegida, que es la funcion que usa edmd. Commit unico de 5.1 a 5.3 (como tramos 3 y 4). make test: 799 passed, 38 deselected. Sigue el Tramo 6 (model, zona y campanas). Sin desvios.
 
 ## Tramo 6 - Job, salidas y campañas
 
