@@ -43,7 +43,7 @@ def test_campana_ae_valida(campaign, nombre):
     assert spec["series"] == config.ZONA
     assert spec["instancia"] == "ml.m5.2xlarge"
     assert spec["spot"] is False
-    assert spec["max_runtime_s"] == 21600
+    assert spec["max_runtime_s"] == 36000  # 10 h (decision del operador, tramo 7)
 
     # Params validos con los defectos de la spec y el nombre con fecha dentro de D18.
     validados = config.validate_params(spec["modelo"], spec["params"])
