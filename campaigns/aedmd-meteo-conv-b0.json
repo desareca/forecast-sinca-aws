@@ -1,0 +1,9 @@
+{
+  "nombre": "aedmd-meteo-conv-b0",
+  "modelo": "ae_dmd",
+  "params": {"entradas": ["meteo"], "encoder": "conv1d", "beta": 0, "h": 144, "m": 24, "epocas": 20, "semillas": 3, "seed": 0, "paso_ventanas": 3, "pasos_entrenamiento": 6},
+  "series": "zona",
+  "instancia": "ml.m5.2xlarge",
+  "spot": false,
+  "max_runtime_s": 21600
+}
