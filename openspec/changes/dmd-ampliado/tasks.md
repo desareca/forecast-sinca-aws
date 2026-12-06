@@ -83,25 +83,25 @@ Todo desde el contenedor `dev` y el host sin `desareca_dev`. El lote es el de `t
 
 Parte leyendo el traspaso del Tramo 6. Si el lote aún corre, no esperar: anotar el estado y consultar. Si una campaña falló (`FAILED`, `FALLIDA`, `PARCIAL`), su job pasó de la cota de 4.2 sin terminar o una corrida quedó `Stopped` por tiempo: no relanzar, no subir `max_runtime_s`; anotar y consultar (caso 2).
 
-- [ ] 7.1 Verificar el lote (`lote-status` y `status` de cada campaña): lote y campañas `COMPLETA` en cada `resumen.json`; leer `tiempo_s` y `facturable_s` de cada una, confirmar que caben en `max_runtime_s` y anotarlos en el traspaso:
+- [x] 7.1 Verificar el lote (`lote-status` y `status` de cada campaña): lote y campañas `COMPLETA` en cada `resumen.json`; leer `tiempo_s` y `facturable_s` de cada una, confirmar que caben en `max_runtime_s` y anotarlos en el traspaso:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   docker compose run --rm dev python scripts/campaign.py status <campaña-meteo>
   docker compose run --rm dev python scripts/campaign.py status <campaña-meteo-cal>
   ```
-- [ ] 7.2 Importar las 2 campañas (`docker compose up -d mlflow` antes si hace falta). Verificar 7 runs por experimento, `icap_zona` con clasificación, `modos.parquet` con las 37 ventanas, `configs.json` con 72 entradas y `control_test`, `zona/params.json` con `espacio`, `retardos_meteo`, `dim_estado` y `seleccion`, y `meteo_test.parquet`:
+- [x] 7.2 Importar las 2 campañas (`docker compose up -d mlflow` antes si hace falta). Verificar 7 runs por experimento, `icap_zona` con clasificación, `modos.parquet` con las 37 ventanas, `configs.json` con 72 entradas y `control_test`, `zona/params.json` con `espacio`, `retardos_meteo`, `dim_estado` y `seleccion`, y `meteo_test.parquet`:
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña-meteo>
   docker compose run --rm dev python scripts/import_run.py <campaña-meteo-cal>
   ```
-- [ ] 7.3 Comparar (design 12, D23, D32). Comparación de las 6 por horas comunes y, aparte, cada nueva contra su homóloga de 011:
+- [x] 7.3 Comparar (design 12, D23, D32). Comparación de las 6 por horas comunes y, aparte, cada nueva contra su homóloga de 011:
   ```powershell
   docker compose run --rm dev python scripts/compare.py persistencia-20261127-2352 lightgbm-b-20261128-1128 dmd-meteo-sin-pesos-20261202-0015 dmd-meteo-cal-sin-pesos-20261202-0002 <campaña-meteo> <campaña-meteo-cal> --nombre dmd-ampliado
   docker compose run --rm dev python scripts/compare.py dmd-meteo-sin-pesos-20261202-0015 <campaña-meteo> --nombre dmd-ampliado-meteo
   docker compose run --rm dev python scripts/compare.py dmd-meteo-cal-sin-pesos-20261202-0002 <campaña-meteo-cal> --nombre dmd-ampliado-meteo-cal
   ```
 
-> Traspaso: Tramo 7 reabierto: el lote `lote-20261205-1854` terminó `FALLIDA` (2 jobs `zona` `Failed`, 1245 s y 1742 s) por `TypeError` en `bootstrap_modes` (pasaba `r = "completo"` a `operator`/`basis`). Con aprobación del operador: corregido con `_r_num` (commit `a600200`) + test de bootstrap con `r` completo; `make test` 753 passed. Imagen `sinca-train:a600200327ca`, digest `sha256:f9459d92e5982b289b931fe8420b43651f8312d4c6f24b8d3c65bdaa708c39ee` (push de nuevo con `desareca_dev`, mismo 403 por `ecr:BatchGetImage`). Relanzado `lote-20261205-1958` 19:58 con `dmda-meteo-sin-pesos-20261205-1958` y `dmda-meteo-cal-sin-pesos-20261205-1959`; consulta única 20:00: madre `RUNNING`, 2 jobs `InProgress`. Término estimado ~20:38. Sigue: 7.1 cuando el lote esté `COMPLETA`, luego 7.2 y 7.3.
+> Traspaso: Tramo 7 cerrado. `lote-20261205-1958` `COMPLETA`: `dmda-meteo-sin-pesos-20261205-1958` 2191 s y `dmda-meteo-cal-sin-pesos-20261205-1959` 2819 s (`facturable_s` iguales), dentro de 7800. Import: 7 runs por experimento; `configs.json` 72 entradas (6 `duplicada_de`) con `control_test`; `modos.parquet` 37 ventanas; `params.json` con `espacio=ampliado`, `retardos_meteo` 24/48, `dim_estado` 984/1104 y `seleccion`; `meteo_test.parquet` (51623x5) e `icap_zona` con clasificación. Elegidas: sin-pesos `h` 144, `m` 24, `r` completo, ridge-1e-3; cal `h` 144, `m` 48, `r` completo, ridge-1e-3 (ambas en el borde `h`). `control_test`: mejor por puntaje `h` 48/m 48/1e-4 con 24.08 y F1 0.62 (sin-pesos), 24.16 y 0.63 (cal); elegida 24.54 y 0.69, 24.50 y 0.68. Comparación en `data/comparacion/dmd-ampliado{,-meteo,-meteo-cal}.md` (comunes: 126252, 134070 y 133926 filas). Sigue el Tramo 8 (experiment log, `make test-real` y criterio de cierre).
 
 ## Tramo 8 - Registro y cierre
 
