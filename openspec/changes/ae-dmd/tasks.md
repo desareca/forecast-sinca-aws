@@ -25,11 +25,11 @@ Fin del tramo: **parada `[OPERADOR]`** en 1.3 (no hay pase). El operador confirm
 
 Fin del tramo: **pase** al Tramo 3.
 
-- [ ] 2.1 `pyproject.toml` (design 11): sumar `torch>=2.4,<3` al extra `train`. `docker/train.Dockerfile` y `docker/dev.Dockerfile`: instalar antes `torch` desde `https://download.pytorch.org/whl/cpu` y luego el extra (para que pip no baje la rueda con CUDA). Reconstruir `dev` (`docker compose build dev`) y verificar `torch.__version__`, `torch.cuda.is_available()` falso y que `pip list` no trae paquetes `nvidia-*`. Anotar en el traspaso la versión de `torch` y el tamaño de la imagen `dev`.
-- [ ] 2.2 `config.py` (design 1): registrar `ae_dmd` en `ZONE_MODELS` sin importar `torch` al cargar el módulo (módulo `aedmd.py` con un `model` provisorio que lanza `NotImplementedError`), y `_ae_params`: `entradas` (con `meteo` obligatoria), `encoder`, `beta` (obligatorios), `h`, `m`, `epocas`, `semillas`, `seed`, `paso_ventanas`, `pasos_entrenamiento` con sus defectos y rangos; el error nombra `params.<campo>` y se lanza antes de leer datos. Tests: config válida con los defectos de la spec; `encoder = "gru"`, `beta = 2`, `entradas = ["calendario"]`, `m = 36`, `pasos_entrenamiento = 25`, un campo obligatorio ausente; `ae_dmd` con el run `pm25-enc` rechazado mencionando `run`; importar `sinca.train.config` no importa `torch` (`sys.modules`).
-- [ ] 2.3 Correr `make test`.
+- [x] 2.1 `pyproject.toml` (design 11): sumar `torch>=2.4,<3` al extra `train`. `docker/train.Dockerfile` y `docker/dev.Dockerfile`: instalar antes `torch` desde `https://download.pytorch.org/whl/cpu` y luego el extra (para que pip no baje la rueda con CUDA). Reconstruir `dev` (`docker compose build dev`) y verificar `torch.__version__`, `torch.cuda.is_available()` falso y que `pip list` no trae paquetes `nvidia-*`. Anotar en el traspaso la versión de `torch` y el tamaño de la imagen `dev`.
+- [x] 2.2 `config.py` (design 1): registrar `ae_dmd` en `ZONE_MODELS` sin importar `torch` al cargar el módulo (módulo `aedmd.py` con un `model` provisorio que lanza `NotImplementedError`), y `_ae_params`: `entradas` (con `meteo` obligatoria), `encoder`, `beta` (obligatorios), `h`, `m`, `epocas`, `semillas`, `seed`, `paso_ventanas`, `pasos_entrenamiento` con sus defectos y rangos; el error nombra `params.<campo>` y se lanza antes de leer datos. Tests: config válida con los defectos de la spec; `encoder = "gru"`, `beta = 2`, `entradas = ["calendario"]`, `m = 36`, `pasos_entrenamiento = 25`, un campo obligatorio ausente; `ae_dmd` con el run `pm25-enc` rechazado mencionando `run`; importar `sinca.train.config` no importa `torch` (`sys.modules`).
+- [x] 2.3 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 cerrado: `torch` 2.15.0+cpu en `dev` y `train` (`cuda` falso, sin paquetes `nvidia-*`; imagen `dev` 3 GB); `ae_dmd` registrado con `_ae_params` (meteo obligatoria, encoder, beta, defaults y rangos, sin importar `torch`) y el test estático de config. `make test`: 766 passed, 38 deselected. Sigue el Tramo 3 (redes, ridge y entrenamiento). Sin desvíos.
 
 ## Tramo 3 - Redes, ridge latente y entrenamiento de una ventana
 
