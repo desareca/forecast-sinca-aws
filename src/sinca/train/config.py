@@ -22,7 +22,7 @@ from pathlib import Path
 import pandas as pd
 
 from ..ingest.store import Store, is_s3
-from . import dmd, dmdc, lgbm, persistence
+from . import aedmd, dmd, dmdc, lgbm, persistence
 
 # --- Series (D18) ------------------------------------------------------------
 SERIES: dict[str, tuple[str, str]] = {
@@ -41,7 +41,11 @@ DEFAULT_MODEL = "persistencia"
 # Run multiserie (D30): un solo job para las 6 series. Solo lo aceptan los
 # modelos multiserie, y ellos solo corren con este run.
 ZONA = "zona"
-ZONE_MODELS: dict = {"dmd": dmd.model, "dmd_entradas": dmdc.model}
+ZONE_MODELS: dict = {
+    "dmd": dmd.model,
+    "dmd_entradas": dmdc.model,
+    "ae_dmd": aedmd.model,
+}
 
 
 class ConfigError(ValueError):
@@ -74,6 +78,20 @@ DMD_DEFAULTS: dict = {"pesos": False, "seed": 0, "n_boot": 100, "boot_seed": 0}
 # control sin entradas.
 ENTRADAS_MODELS: tuple[str, ...] = ("dmd_entradas",)
 ENTRADAS: tuple[str, ...] = ("meteo", "calendario")
+
+# `ae_dmd` (D47): forma secuencial (beta 0) o conjunta (beta 1) con encoder
+# MLP o Conv1D; el resto con estos defectos.
+AE_MODELS: tuple[str, ...] = ("ae_dmd",)
+AE_DEFAULTS: dict = {
+    "h": 144,
+    "m": 24,
+    "epocas": 20,
+    "semillas": 3,
+    "seed": 0,
+    "paso_ventanas": 3,
+    "pasos_entrenamiento": 6,
+}
+AE_ENCODERS: tuple[str, ...] = ("mlp", "conv1d")
 
 
 def _int_param(params: dict, name: str, minimo: int, default: int) -> int:
@@ -127,6 +145,58 @@ def _entradas_params(params: dict) -> dict:
     return validated
 
 
+def _ae_params(params: dict) -> dict:
+    """Params de `ae_dmd` (D47): `meteo` obligatoria, encoder, beta y rangos."""
+    validated = dict(params)
+
+    entradas = params.get("entradas")
+    if not isinstance(entradas, list):
+        raise ConfigError(
+            f"campo 'params.entradas': debe ser una lista con 'meteo' (vino {entradas!r})"
+        )
+    fuera = [e for e in entradas if e not in ENTRADAS]
+    if fuera:
+        raise ConfigError(
+            f"campo 'params.entradas': {fuera!r} no esta en {', '.join(ENTRADAS)}"
+        )
+    if len(set(entradas)) != len(entradas):
+        raise ConfigError("campo 'params.entradas': no admite valores repetidos")
+    if "meteo" not in entradas:
+        raise ConfigError("campo 'params.entradas': 'meteo' es obligatoria")
+    validated["entradas"] = list(entradas)
+
+    encoder = params.get("encoder")
+    if encoder not in AE_ENCODERS:
+        raise ConfigError(
+            f"campo 'params.encoder': debe ser 'mlp' o 'conv1d' (vino {encoder!r})"
+        )
+    validated["encoder"] = encoder
+
+    beta = params.get("beta")
+    if isinstance(beta, bool) or beta not in (0, 1):
+        raise ConfigError(f"campo 'params.beta': debe ser 0 o 1 (vino {beta!r})")
+    validated["beta"] = beta
+
+    validated["h"] = _int_param(params, "h", 1, AE_DEFAULTS["h"])
+    m = _int_param(params, "m", 1, AE_DEFAULTS["m"])
+    if m not in (24, 48):
+        raise ConfigError(f"campo 'params.m': debe ser 24 o 48 (vino {m!r})")
+    validated["m"] = m
+    validated["epocas"] = _int_param(params, "epocas", 1, AE_DEFAULTS["epocas"])
+    validated["semillas"] = _int_param(params, "semillas", 1, AE_DEFAULTS["semillas"])
+    validated["seed"] = _int_param(params, "seed", 0, AE_DEFAULTS["seed"])
+    validated["paso_ventanas"] = _int_param(
+        params, "paso_ventanas", 1, AE_DEFAULTS["paso_ventanas"]
+    )
+    pasos = _int_param(params, "pasos_entrenamiento", 1, AE_DEFAULTS["pasos_entrenamiento"])
+    if pasos > 24:
+        raise ConfigError(
+            f"campo 'params.pasos_entrenamiento': debe estar entre 1 y 24 (vino {pasos!r})"
+        )
+    validated["pasos_entrenamiento"] = pasos
+    return validated
+
+
 def validate_params(modelo: str, params: dict) -> dict:
     """Params validados del modelo, con los defaults aplicados (D22, D29, D38).
 
@@ -136,6 +206,8 @@ def validate_params(modelo: str, params: dict) -> dict:
     """
     if modelo in ENTRADAS_MODELS:
         return _entradas_params(params)
+    if modelo in AE_MODELS:
+        return _ae_params(params)
     if modelo in DMD_MODELS:
         return _dmd_params(params)
 

@@ -277,3 +277,72 @@ def test_series_runs_expande_dmd_entradas_en_los_seis_slugs():
 
     assert [item["run"] for item in runs] == list(ALL_SERIES)
     assert all(item["modelo"] == "dmd_entradas" for item in runs)
+
+# --- `ae_dmd` (D47) -----------------------------------------------------------
+AE = {"entradas": ["meteo"], "encoder": "mlp", "beta": 1}
+
+
+def test_ae_dmd_registrado_y_defaults():
+    from sinca.train import aedmd
+
+    assert config.ZONE_MODELS["ae_dmd"] is aedmd.model
+    assert config.validate_params("ae_dmd", AE) == {
+        "entradas": ["meteo"],
+        "encoder": "mlp",
+        "beta": 1,
+        "h": 144,
+        "m": 24,
+        "epocas": 20,
+        "semillas": 3,
+        "seed": 0,
+        "paso_ventanas": 3,
+        "pasos_entrenamiento": 6,
+    }
+
+
+@pytest.mark.parametrize(
+    "cambio,campo",
+    [
+        ({"encoder": "gru"}, "params.encoder"),
+        ({"beta": 2}, "params.beta"),
+        ({"entradas": ["calendario"]}, "params.entradas"),
+        ({"m": 36}, "params.m"),
+        ({"pasos_entrenamiento": 25}, "params.pasos_entrenamiento"),
+    ],
+)
+def test_ae_dmd_invalidos_nombran_el_campo(cambio, campo):
+    with pytest.raises(ConfigError, match=campo):
+        config.validate_params("ae_dmd", {**AE, **cambio})
+
+
+@pytest.mark.parametrize("campo", ["entradas", "encoder", "beta"])
+def test_ae_dmd_obligatorios(campo):
+    params = {k: v for k, v in AE.items() if k != campo}
+    with pytest.raises(ConfigError, match=f"params.{campo}"):
+        config.validate_params("ae_dmd", params)
+
+
+def test_ae_dmd_no_corre_por_serie():
+    doc = _doc(modelo="ae_dmd", series=["pm25-enc"], params=AE)
+    with pytest.raises(ConfigError, match="run"):
+        run_config(doc, "pm25-enc")
+
+
+def test_ae_dmd_en_zona_valida_sin_serie():
+    doc = _doc(modelo="ae_dmd", series="zona", params={**AE, "entradas": ["meteo", "calendario"], "m": 48})
+
+    cfg = run_config(doc, config.ZONA)
+    assert cfg["params"]["m"] == 48
+    assert cfg["params"]["h"] == 144
+    assert "serie" not in cfg
+
+
+def test_config_no_importa_torch():
+    import subprocess
+    import sys
+
+    codigo = (
+        "import sys, sinca.train.config; "
+        "assert 'torch' not in sys.modules, sorted(m for m in sys.modules if 'torch' in m)"
+    )
+    subprocess.run([sys.executable, "-c", codigo], check=True)
