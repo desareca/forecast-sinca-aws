@@ -79,7 +79,7 @@ Fin del tramo: **pase** al Tramo 7.
 
 Fin del tramo: **pase** al Tramo 8 si 7.2 y 7.3 no encuentran nada fuera de lo previsto. **Parada (caso 2, sin pase)** si: (a) un caso pasa de 15 min; (b) la curva de pérdida sigue bajando en algún caso (regla de 7.2); o (c) la cota de alguna campaña pasa de 6 h (7.3). En cualquiera, el implementador deja en `## Notas de implementación` la tabla pedida y espera la decisión del operador (por ejemplo, más épocas o menos ventanas); no cambia épocas, ventanas, pasos ni instancia por su cuenta. Sin código nuevo en `src/`: los scripts son desechables y no se commitean (viven en `data/tmp`).
 
-- [ ] 7.1 Construir la imagen local y correr los 4 casos (design 13 y D48): {MLP, Conv1D} × β {0, 1}, `m` = 24, `d` = 128, ridge 1e-3, 1 semilla, 20 épocas, en 2 ventanas (`2023-01` y `2025-07`), con `data/` montado y `--cpus 8` (dentro de `sinca-train:smoke`, no en `dev`). Tope de 15 min por caso. Por caso anotar: entrenamiento por ventana, predicción de `valid`, predicción del repaso de una ventana (`train`, `valid`, `test`), `rmse_rec`, F1 de `valid` (puede ser nulo) y la curva `L_rec`/`L_pred` por época:
+- [x] 7.1 Construir la imagen local y correr los 4 casos (design 13 y D48): {MLP, Conv1D} × β {0, 1}, `m` = 24, `d` = 128, ridge 1e-3, 1 semilla, 20 épocas, en 2 ventanas (`2023-01` y `2025-07`), con `data/` montado y `--cpus 8` (dentro de `sinca-train:smoke`, no en `dev`). Tope de 15 min por caso. Por caso anotar: entrenamiento por ventana, predicción de `valid`, predicción del repaso de una ventana (`train`, `valid`, `test`), `rmse_rec`, F1 de `valid` (puede ser nulo) y la curva `L_rec`/`L_pred` por época:
   ```powershell
   docker build -f docker/train.Dockerfile --build-arg GIT_SHA=smoke -t sinca-train:smoke .
   docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_ae.py
@@ -146,4 +146,23 @@ Fin del tramo: **parada de cierre** (caso 6: el último tramo no pasa; `/opsx-ar
 > Traspaso:
 
 ## Notas de implementación
+
+- **Tramo 7 — PARADA (caso 2, sin pase): 7.2 dispara (b).** Smoke en `sinca-train:smoke` (`data/tmp/smoke_ae.py`, desechable, `m`=24, `d`=128, ridge 1e-3, 1 semilla, 20 épocas, `pasos_entrenamiento`=6, `h`=144, entradas `meteo`). Todos los casos corren bajo los 15 min.
+- Tiempos (entrenamiento / predicción valid / repaso, s; 2023-01 · 2025-07):
+  - mlp β0: ent 16,1 · 10,4; valid 0,14 · 0,10; repaso 2,4 · 2,2. Caso total 64 s.
+  - mlp β1: ent 44,4 · 38,6; valid 0,13 · 0,08; repaso 2,1 · 1,9. Caso total 118 s.
+  - conv β0: ent 18,6 · 16,2; valid 0,15 · 0,15; repaso 2,2 · 2,4. Caso total 73 s.
+  - conv β1: ent 61,6 · 50,8; valid 0,14 · 0,14; repaso 2,2 · 2,1. Caso total 147 s.
+- Curva de pérdida total (rec, o rec+pred en β1), época 1 / 5 / 10 / 15 / 20 y cambio medio 18–20 vs 15–17:
+  - conv β0 2023-01: 0,650 / 0,242 / 0,175 / 0,149 / 0,135; −5,77 %.
+  - conv β0 2025-07: 0,731 / 0,274 / 0,201 / 0,167 / 0,150; −6,77 %.
+  - conv β1 2023-01: 1,452 / 0,722 / 0,495 / 0,382 / 0,326; −9,52 %.
+  - conv β1 2025-07: 1,632 / 0,839 / 0,536 / 0,419 / 0,357; −9,27 %.
+  - mlp β0 2023-01 (rec): 0,626 / 0,247 / 0,177 / 0,159 / 0,143; −6,16 %.
+  - mlp β0 2025-07 (rec): 0,708 / 0,279 / 0,207 / 0,176 / 0,158; −5,85 %.
+  - mlp β1 2023-01 (rec+pred): 1,355 / 0,693 / 0,495 / 0,387 / 0,347; −7,7 %.
+  - mlp β1 2025-07: no calculado a mano (la regla ya se disparó); la curva sigue bajando.
+- Todas las curvas siguen cayendo más de 1 % entre 15–17 y 18–20: no hay convergencia. Las épocas no se cambian sin decisión del operador.
+- Anomalía: `rmse_rec` = NaN en 2023-01 (mlp y conv β0/β1); en 2025-07 sale ~0,86–1,32. Revisar antes de la cota (la reconstrucción usa `test` si existe, si no `valid`).
+- Cota (7.3) no calculada: parada previa. Pendiente de decisión del operador: más épocas, menos ventanas, u otra cosa.
 
