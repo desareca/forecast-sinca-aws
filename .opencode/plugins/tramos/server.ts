@@ -4,8 +4,21 @@
 // El pase queda en el metadata del resultado; la parte TUI lo ejecuta.
 import { Plugin } from "@opencode/plugin"
 import { Schema } from "effect"
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, readFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+// Raiz del repo: este archivo vive en <repo>/.opencode/plugins/tramos/.
+// No depende del directorio de trabajo del servidor (process.cwd() puede ser otro).
+const RAIZ = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..")
+
+function rutaTasks(change: string): string | undefined {
+  for (const base of [RAIZ, process.cwd()]) {
+    const ruta = join(base, "openspec", "changes", change, "tasks.md")
+    if (existsSync(ruta)) return ruta
+  }
+  return undefined
+}
 
 const NOMBRE = /^[a-z0-9][a-z0-9-]*$/
 
@@ -42,9 +55,11 @@ export default Plugin.define({
         execute: async ({ change }) => {
           if (!NOMBRE.test(change)) return noPasa(`nombre de change inválido (${change})`)
 
+          const ruta = rutaTasks(change)
           let texto: string
           try {
-            texto = readFileSync(join(process.cwd(), "openspec", "changes", change, "tasks.md"), "utf8")
+            if (ruta === undefined) throw new Error("sin tasks.md")
+            texto = readFileSync(ruta, "utf8")
           } catch {
             return noPasa(`no encontré openspec/changes/${change}/tasks.md`)
           }
