@@ -146,3 +146,221 @@ Una entrada por experimento o change de modelado. Breve: lo que no cabe aquí va
   - `HALLAZGO:` con pesos, `rmse_pond` de `valid` sube 5.3–5.8 y el `ICAP_zona` horario 17–24 en las cuatro campañas ponderadas.
   - `HALLAZGO:` meteo + calendario sin pesos mejora `rmse_pond` de `test` y `ref` frente al control pero baja el `f1` por día de `test` (0.63 a 0.62) y de `ref` (0.67 a 0.58), por más falsos negativos (11/14 y 4/6).
 - **Decisión / siguiente paso:** la meteo es lo que aporta (mejor `rmse_pond`, `ICAP_zona` y `f1`); el calendario casi no mueve el puntaje y los dos juntos dan el mejor `rmse_pond` del DMDc, a 0.35–0.71 de LightGBM B. Los pesos vuelven a empeorar `valid`, `ref` y el `ICAP_zona`. Las 6 campañas quedan `COMPLETA` e importadas (runs `_campana` `cb56b4d1ae50`, `2cb5c5a98c3a`, `5d55cb166d05`, `7ab267c7896e`, `fcfb47f360d9`, `0ea580c45c62`). Cierre del change.
+
+---
+
+## 2026-12-05 - dmd-ampliado: espacio de 72 configs, selección por F1 y meteo de test guardada
+
+- **Hipótesis:** ampliar el espacio del `DMDc` (`h` {24, 48, 96, 144} × meteo {24, 48} × `r` {256, 384, completo} × ridge 1e-3/1e-4/1e-5) y elegir por F1 entre las configs con `rmse_pond` ≤ 1.02 × el mejor mejora la clasificación del `ICAP_zona` sin perder `rmse_pond` frente a las homólogas de 011; comparativo, no exige ganar.
+- **Qué se probó:** 6 series, 36 ventanas `valid` de 2023-01 a 2025-12, `test` 2026-01-01 a 2026-11-22 y `ref` (2026-07-01 a 2026-10-04). `dmd_entradas` con `espacio = "ampliado"`: 72 configs (66 calculadas y 6 `duplicada_de`), meteo de 5 series (D42) y, en una campaña, calendario; meteo de test guardada (`meteo_test.parquet`) para el dashboard. Bootstrap de 168 h con 100 réplicas en `2023-01`, `2025-01` y `test`. Campañas `dmda-meteo-sin-pesos-20261205-1958` (job 2191 s) y `dmda-meteo-cal-sin-pesos-20261205-1959` (2819 s), `ml.m5.2xlarge`, `max_runtime_s` 7800; ambas `COMPLETA`. Runs `_campana` `d86cf3d862264275bb80316dd1603467` y `feb4fa31b41b4e12a09528f4840f2ed5`. Detalle en `data/comparacion/dmd-ampliado{,-meteo,-meteo-cal}.md`.
+- **Resultado (`rmse_pond` promedio de las 6 series, horas comunes de las 6 campañas, 126 252 filas):**
+
+| base | valid | test | ref |
+|---|---|---|---|
+| persistencia | 18.80 | 24.90 | 26.35 |
+| LightGBM B | 19.54 | 23.58 | 23.82 |
+| 011 meteo sin pesos | 18.34 | 24.97 | 24.69 |
+| 011 meteo + calendario sin pesos | 18.02 | 24.24 | 24.30 |
+| nueva meteo sin pesos | 18.41 | 24.72 | 24.20 |
+| nueva meteo + calendario sin pesos | 18.30 | 24.68 | 24.14 |
+
+  - Horas comunes: 126 252 filas (frente a 138 405 en la comparación de 011), porque las 2 nuevas eligen `h` = 144 y recortan más filas. Por pares, nueva frente a su homóloga: 134 070 filas (meteo) y 133 926 (meteo + calendario).
+  - `ICAP_zona` (comunes), `rmse` horario: nueva meteo 43.83 / 44.06 / 52.52; nueva meteo + calendario 43.25 / 43.79 / 52.28; frente a 011 meteo 44.11 / 44.39 / 53.14, 011 meteo + calendario 42.94 / 43.36 / 52.65, persistencia 50.43 / 53.48 / 60.94 y LightGBM B 62.68 / 57.47 / 58.43.
+  - Clasificación por día del `ICAP_zona` (comunes; `tp/fn/fp/tn · accuracy/recall/precision/f1`; fuente `metricas.parquet`: el MLflow del baseline no trae la clasificación):
+
+| base | tramo | tp | fn | fp | tn | accuracy | recall | precision | f1 |
+|---|---|---|---|---|---|---|---|---|---|
+| persistencia | valid | 68 | 28 | 32 | 374 | 0.88 | 0.71 | 0.68 | 0.69 |
+| persistencia | test | 18 | 11 | 12 | 143 | 0.88 | 0.62 | 0.60 | 0.61 |
+| LightGBM B | valid | 89 | 7 | 120 | 286 | 0.75 | 0.93 | 0.43 | 0.58 |
+| LightGBM B | test | 27 | 2 | 24 | 131 | 0.86 | 0.93 | 0.53 | 0.68 |
+| 011 meteo sin pesos | valid | 74 | 22 | 25 | 381 | 0.91 | 0.77 | 0.75 | 0.76 |
+| 011 meteo sin pesos | test | 20 | 9 | 10 | 145 | 0.90 | 0.69 | 0.67 | 0.68 |
+| 011 meteo + cal sin pesos | valid | 79 | 17 | 32 | 374 | 0.90 | 0.82 | 0.71 | 0.76 |
+| 011 meteo + cal sin pesos | test | 18 | 11 | 14 | 141 | 0.86 | 0.62 | 0.56 | 0.59 |
+| nueva meteo sin pesos | valid | 79 | 17 | 24 | 382 | 0.92 | 0.82 | 0.77 | 0.79 |
+| nueva meteo sin pesos | test | 20 | 9 | 12 | 143 | 0.89 | 0.69 | 0.62 | 0.66 |
+| nueva meteo + cal sin pesos | valid | 80 | 16 | 26 | 380 | 0.92 | 0.83 | 0.75 | 0.79 |
+| nueva meteo + cal sin pesos | test | 20 | 9 | 13 | 142 | 0.88 | 0.69 | 0.61 | 0.65 |
+
+  - Configuración elegida (las 2 en el borde superior del espacio: `h` = 144 es el máximo y `r` = completo el máximo; `m` en el borde: 24 es el mínimo en meteo y 48 el máximo en meteo + calendario):
+
+| campaña | h | m | r | ridge | `dim_estado` | max abs λ | `n_en_tolerancia` | días |
+|---|---|---|---|---|---|---|---|---|
+| nueva meteo sin pesos | 144 | 24 | completo | 1e-3 | 984 | 0.9993 (2025-01) | 57 | 593 |
+| nueva meteo + cal sin pesos | 144 | 48 | completo | 1e-3 | 1104 | 0.9981 (2025-01) | 51 | 593 |
+
+  - `|λ| ≤ 1` en las 37 ventanas de las 2 campañas.
+  - `control_test` (la elegida contra la mejor por `rmse_pond`; ajuste extra de `test`; `rmse_pond`/F1 y días):
+
+| campaña | mejor por `rmse_pond` (test) | rmse/F1 | elegida (test) | rmse/F1 |
+|---|---|---|---|---|
+| nueva meteo sin pesos | `h` 48, `m` 48, completo, 1e-4 | 24.08 / 0.617 (233 d) | `h` 144, `m` 24, completo, 1e-3 | 24.54 / 0.686 (217 d) |
+| nueva meteo + cal sin pesos | `h` 48, `m` 48, completo, 1e-4 | 24.16 / 0.625 (233 d) | `h` 144, `m` 48, completo, 1e-3 | 24.50 / 0.676 (217 d) |
+
+  - El `rmse_pond` de la elegida en `test` coincide con `metricas.parquet` (24.54 y 24.50). La selección por F1 cuesta +0.46 / +0.34 de `rmse_pond` en `test` frente a la mejor por `rmse_pond` y gana +0.069 / +0.051 de F1.
+  - Efecto frente a la homóloga de 011 (6 comunes): meteo valida 18.41 contra 18.34 (+0.07), `test` 24.72 contra 24.97 (−0.25) y `ref` 24.20 contra 24.69 (−0.49); meteo + calendario 18.30 contra 18.02 (+0.28), 24.68 contra 24.24 (+0.44) y 24.14 contra 24.30 (−0.16). El calendario entre las 2 nuevas casi no mueve el puntaje (valid −0.11, `test` −0.04, `ref` −0.06).
+  - Frente a LightGBM B, la nueva meteo queda −1.13 en `valid`, +1.14 en `test` y +0.38 en `ref`; la nueva meteo + calendario −1.24, +1.10 y +0.32. Frente a la persistencia: −0.39 / −0.18 / −2.15 y −0.50 / −0.22 / −2.21.
+  - Los modos con meteo, calendario o `h` distinto no se comparan como el mismo sistema: los modos de cada campaña son los del sistema ajustado con su estado aumentado y su `h`.
+- **Tabla completa de las 72 configs** (`h`, `m`, `r`, ridge, `r_efectivo`, `puntaje`, F1, `en_tolerancia`):
+
+  Nueva meteo sin pesos:
+
+| h | m | r | ridge | r_ef | puntaje | F1 | en_tol |
+|---|---|---|---|---|---|---|---|
+| 24 | 24 | 256 | 1e-3 | 256 | 18.438 | 0.753 | sí |
+| 24 | 24 | 256 | 1e-4 | 256 | 18.369 | 0.772 | sí |
+| 24 | 24 | 256 | 1e-5 | 256 | 18.465 | 0.759 | sí |
+| 24 | 24 | 384 | 1e-3 | 264 | 18.438 | 0.753 | sí |
+| 24 | 24 | 384 | 1e-4 | 264 | 18.368 | 0.772 | sí |
+| 24 | 24 | 384 | 1e-5 | 264 | 18.464 | 0.759 | sí |
+| 24 | 24 | completo | 1e-3 | 264 | 18.438 | 0.753 | sí |
+| 24 | 24 | completo | 1e-4 | 264 | 18.368 | 0.772 | sí |
+| 24 | 24 | completo | 1e-5 | 264 | 18.464 | 0.759 | sí |
+| 24 | 48 | 256 | 1e-3 | 256 | 18.435 | 0.756 | sí |
+| 24 | 48 | 256 | 1e-4 | 256 | 18.317 | 0.767 | sí |
+| 24 | 48 | 256 | 1e-5 | 256 | 18.699 | 0.728 | no |
+| 24 | 48 | 384 | 1e-3 | 384 | 18.434 | 0.751 | sí |
+| 24 | 48 | 384 | 1e-4 | 384 | 18.289 | 0.765 | sí |
+| 24 | 48 | 384 | 1e-5 | 384 | 18.390 | 0.779 | sí |
+| 24 | 48 | completo | 1e-3 | 384 | 18.434 | 0.751 | sí |
+| 24 | 48 | completo | 1e-4 | 384 | 18.289 | 0.765 | sí |
+| 24 | 48 | completo | 1e-5 | 384 | 18.390 | 0.779 | sí |
+| 48 | 24 | 256 | 1e-3 | 256 | 18.437 | 0.749 | sí |
+| 48 | 24 | 256 | 1e-4 | 256 | 18.346 | 0.759 | sí |
+| 48 | 24 | 256 | 1e-5 | 256 | 18.695 | 0.776 | no |
+| 48 | 24 | 384 | 1e-3 | 384 | 18.432 | 0.754 | sí |
+| 48 | 24 | 384 | 1e-4 | 384 | 18.287 | 0.749 | sí |
+| 48 | 24 | 384 | 1e-5 | 384 | 18.416 | 0.770 | sí |
+| 48 | 24 | completo | 1e-3 | 408 | 18.432 | 0.754 | sí |
+| 48 | 24 | completo | 1e-4 | 408 | 18.285 | 0.749 | sí |
+| 48 | 24 | completo | 1e-5 | 408 | 18.380 | 0.764 | sí |
+| 48 | 48 | 256 | 1e-3 | 256 | 18.392 | 0.746 | sí |
+| 48 | 48 | 256 | 1e-4 | 256 | 18.385 | 0.755 | sí |
+| 48 | 48 | 256 | 1e-5 | 256 | 18.742 | 0.744 | no |
+| 48 | 48 | 384 | 1e-3 | 384 | 18.377 | 0.746 | sí |
+| 48 | 48 | 384 | 1e-4 | 384 | 18.229 | 0.755 | sí |
+| 48 | 48 | 384 | 1e-5 | 384 | 18.484 | 0.763 | sí |
+| 48 | 48 | completo | 1e-3 | 528 | 18.375 | 0.746 | sí |
+| 48 | 48 | completo | 1e-4 | 528 | 18.209 | 0.763 | sí |
+| 48 | 48 | completo | 1e-5 | 528 | 18.284 | 0.758 | sí |
+| 96 | 24 | 256 | 1e-3 | 256 | 18.335 | 0.759 | sí |
+| 96 | 24 | 256 | 1e-4 | 256 | 18.422 | 0.753 | sí |
+| 96 | 24 | 256 | 1e-5 | 256 | 18.641 | 0.742 | no |
+| 96 | 24 | 384 | 1e-3 | 384 | 18.331 | 0.754 | sí |
+| 96 | 24 | 384 | 1e-4 | 384 | 18.402 | 0.760 | sí |
+| 96 | 24 | 384 | 1e-5 | 384 | 18.907 | 0.748 | no |
+| 96 | 24 | completo | 1e-3 | 696 | 18.322 | 0.754 | sí |
+| 96 | 24 | completo | 1e-4 | 696 | 18.281 | 0.747 | sí |
+| 96 | 24 | completo | 1e-5 | 696 | 18.520 | 0.744 | sí |
+| 96 | 48 | 256 | 1e-3 | 256 | 18.333 | 0.766 | sí |
+| 96 | 48 | 256 | 1e-4 | 256 | 18.452 | 0.752 | sí |
+| 96 | 48 | 256 | 1e-5 | 256 | 18.701 | 0.742 | no |
+| 96 | 48 | 384 | 1e-3 | 384 | 18.323 | 0.759 | sí |
+| 96 | 48 | 384 | 1e-4 | 384 | 18.385 | 0.739 | sí |
+| 96 | 48 | 384 | 1e-5 | 384 | 18.721 | 0.730 | no |
+| 96 | 48 | completo | 1e-3 | 816 | 18.311 | 0.759 | sí |
+| 96 | 48 | completo | 1e-4 | 816 | 18.278 | 0.755 | sí |
+| 96 | 48 | completo | 1e-5 | 816 | 18.505 | 0.753 | sí |
+| 144 | 24 | 256 | 1e-3 | 256 | 18.436 | 0.787 | sí |
+| 144 | 24 | 256 | 1e-4 | 256 | 18.597 | 0.755 | no |
+| 144 | 24 | 256 | 1e-5 | 256 | 18.859 | 0.733 | no |
+| 144 | 24 | 384 | 1e-3 | 384 | 18.421 | 0.787 | sí |
+| 144 | 24 | 384 | 1e-4 | 384 | 18.560 | 0.770 | sí |
+| 144 | 24 | 384 | 1e-5 | 384 | 18.955 | 0.763 | no |
+| 144 | 24 | completo | 1e-3 | 984 | 18.407 | 0.792 | sí |
+| 144 | 24 | completo | 1e-4 | 984 | 18.405 | 0.759 | sí |
+| 144 | 24 | completo | 1e-5 | 984 | 18.831 | 0.739 | no |
+| 144 | 48 | 256 | 1e-3 | 256 | 18.412 | 0.792 | sí |
+| 144 | 48 | 256 | 1e-4 | 256 | 18.587 | 0.760 | no |
+| 144 | 48 | 256 | 1e-5 | 256 | 18.895 | 0.754 | no |
+| 144 | 48 | 384 | 1e-3 | 384 | 18.401 | 0.778 | sí |
+| 144 | 48 | 384 | 1e-4 | 384 | 18.516 | 0.776 | sí |
+| 144 | 48 | 384 | 1e-5 | 384 | 18.870 | 0.754 | no |
+| 144 | 48 | completo | 1e-3 | 1104 | 18.385 | 0.788 | sí |
+| 144 | 48 | completo | 1e-4 | 1104 | 18.412 | 0.749 | sí |
+| 144 | 48 | completo | 1e-5 | 1104 | 18.827 | 0.744 | no |
+
+  Nueva meteo + calendario sin pesos:
+
+| h | m | r | ridge | r_ef | puntaje | F1 | en_tol |
+|---|---|---|---|---|---|---|---|
+| 24 | 24 | 256 | 1e-3 | 256 | 18.132 | 0.758 | sí |
+| 24 | 24 | 256 | 1e-4 | 256 | 18.045 | 0.750 | sí |
+| 24 | 24 | 256 | 1e-5 | 256 | 18.130 | 0.763 | sí |
+| 24 | 24 | 384 | 1e-3 | 264 | 18.132 | 0.758 | sí |
+| 24 | 24 | 384 | 1e-4 | 264 | 18.045 | 0.750 | sí |
+| 24 | 24 | 384 | 1e-5 | 264 | 18.128 | 0.763 | sí |
+| 24 | 24 | completo | 1e-3 | 264 | 18.132 | 0.758 | sí |
+| 24 | 24 | completo | 1e-4 | 264 | 18.045 | 0.750 | sí |
+| 24 | 24 | completo | 1e-5 | 264 | 18.128 | 0.763 | sí |
+| 24 | 48 | 256 | 1e-3 | 256 | 18.194 | 0.749 | sí |
+| 24 | 48 | 256 | 1e-4 | 256 | 18.099 | 0.744 | sí |
+| 24 | 48 | 256 | 1e-5 | 256 | 18.511 | 0.749 | no |
+| 24 | 48 | 384 | 1e-3 | 384 | 18.192 | 0.749 | sí |
+| 24 | 48 | 384 | 1e-4 | 384 | 18.070 | 0.740 | sí |
+| 24 | 48 | 384 | 1e-5 | 384 | 18.207 | 0.746 | sí |
+| 24 | 48 | completo | 1e-3 | 384 | 18.192 | 0.749 | sí |
+| 24 | 48 | completo | 1e-4 | 384 | 18.070 | 0.740 | sí |
+| 24 | 48 | completo | 1e-5 | 384 | 18.207 | 0.746 | sí |
+| 48 | 24 | 256 | 1e-3 | 256 | 18.186 | 0.763 | sí |
+| 48 | 24 | 256 | 1e-4 | 256 | 18.048 | 0.760 | sí |
+| 48 | 24 | 256 | 1e-5 | 256 | 18.352 | 0.763 | no |
+| 48 | 24 | 384 | 1e-3 | 384 | 18.181 | 0.763 | sí |
+| 48 | 24 | 384 | 1e-4 | 384 | 17.996 | 0.766 | sí |
+| 48 | 24 | 384 | 1e-5 | 384 | 18.104 | 0.762 | sí |
+| 48 | 24 | completo | 1e-3 | 408 | 18.181 | 0.763 | sí |
+| 48 | 24 | completo | 1e-4 | 408 | 17.994 | 0.766 | sí |
+| 48 | 24 | completo | 1e-5 | 408 | 18.076 | 0.760 | sí |
+| 48 | 48 | 256 | 1e-3 | 256 | 18.182 | 0.766 | sí |
+| 48 | 48 | 256 | 1e-4 | 256 | 18.153 | 0.760 | sí |
+| 48 | 48 | 256 | 1e-5 | 256 | 18.490 | 0.759 | no |
+| 48 | 48 | 384 | 1e-3 | 384 | 18.166 | 0.766 | sí |
+| 48 | 48 | 384 | 1e-4 | 384 | 18.004 | 0.761 | sí |
+| 48 | 48 | 384 | 1e-5 | 384 | 18.275 | 0.756 | sí |
+| 48 | 48 | completo | 1e-3 | 528 | 18.164 | 0.766 | sí |
+| 48 | 48 | completo | 1e-4 | 528 | 17.985 | 0.764 | sí |
+| 48 | 48 | completo | 1e-5 | 528 | 18.086 | 0.755 | sí |
+| 96 | 24 | 256 | 1e-3 | 256 | 18.212 | 0.756 | sí |
+| 96 | 24 | 256 | 1e-4 | 256 | 18.280 | 0.748 | sí |
+| 96 | 24 | 256 | 1e-5 | 256 | 18.490 | 0.756 | no |
+| 96 | 24 | 384 | 1e-3 | 384 | 18.202 | 0.751 | sí |
+| 96 | 24 | 384 | 1e-4 | 384 | 18.261 | 0.742 | sí |
+| 96 | 24 | 384 | 1e-5 | 384 | 18.790 | 0.745 | no |
+| 96 | 24 | completo | 1e-3 | 696 | 18.191 | 0.751 | sí |
+| 96 | 24 | completo | 1e-4 | 696 | 18.126 | 0.742 | sí |
+| 96 | 24 | completo | 1e-5 | 696 | 18.355 | 0.752 | no |
+| 96 | 48 | 256 | 1e-3 | 256 | 18.229 | 0.763 | sí |
+| 96 | 48 | 256 | 1e-4 | 256 | 18.344 | 0.761 | sí |
+| 96 | 48 | 256 | 1e-5 | 256 | 18.587 | 0.750 | no |
+| 96 | 48 | 384 | 1e-3 | 384 | 18.215 | 0.765 | sí |
+| 96 | 48 | 384 | 1e-4 | 384 | 18.278 | 0.739 | sí |
+| 96 | 48 | 384 | 1e-5 | 384 | 18.620 | 0.735 | no |
+| 96 | 48 | completo | 1e-3 | 816 | 18.201 | 0.765 | sí |
+| 96 | 48 | completo | 1e-4 | 816 | 18.163 | 0.750 | sí |
+| 96 | 48 | completo | 1e-5 | 816 | 18.412 | 0.766 | no |
+| 144 | 24 | 256 | 1e-3 | 256 | 18.361 | 0.770 | no |
+| 144 | 24 | 256 | 1e-4 | 256 | 18.532 | 0.754 | no |
+| 144 | 24 | 256 | 1e-5 | 256 | 18.799 | 0.758 | no |
+| 144 | 24 | 384 | 1e-3 | 384 | 18.340 | 0.757 | sí |
+| 144 | 24 | 384 | 1e-4 | 384 | 18.473 | 0.763 | no |
+| 144 | 24 | 384 | 1e-5 | 384 | 18.853 | 0.765 | no |
+| 144 | 24 | completo | 1e-3 | 984 | 18.320 | 0.762 | sí |
+| 144 | 24 | completo | 1e-4 | 984 | 18.306 | 0.751 | sí |
+| 144 | 24 | completo | 1e-5 | 984 | 18.719 | 0.756 | no |
+| 144 | 48 | 256 | 1e-3 | 256 | 18.347 | 0.780 | no |
+| 144 | 48 | 256 | 1e-4 | 256 | 18.544 | 0.765 | no |
+| 144 | 48 | 256 | 1e-5 | 256 | 18.875 | 0.758 | no |
+| 144 | 48 | 384 | 1e-3 | 384 | 18.335 | 0.784 | sí |
+| 144 | 48 | 384 | 1e-4 | 384 | 18.461 | 0.784 | no |
+| 144 | 48 | 384 | 1e-5 | 384 | 18.817 | 0.768 | no |
+| 144 | 48 | completo | 1e-3 | 1104 | 18.313 | 0.784 | sí |
+| 144 | 48 | completo | 1e-4 | 1104 | 18.342 | 0.762 | sí |
+| 144 | 48 | completo | 1e-5 | 1104 | 18.773 | 0.753 | no |
+
+  - `HALLAZGO:` las 2 elegidas caen en el borde superior del espacio (`h` = 144 y `r` = completo en ambas; `m` en el borde: 24 en meteo y 48 en meteo + calendario).
+  - `HALLAZGO:` `|λ| ≤ 1` en las 37 ventanas de las 2 campañas; máximo 0.9993 (meteo, 2025-01) y 0.9981 (meteo + calendario, 2025-01).
+  - `HALLAZGO:` con `h` = 144 las horas comunes de la comparación de 6 bajan de 138 405 a 126 252 filas (−8.8 %); por pares quedan 134 070 y 133 926.
+  - `HALLAZGO:` la selección por F1 dentro del 2 % elige una config con `rmse_pond` de `test` +0.46 / +0.34 peor que la mejor por `rmse_pond`, a cambio de F1 de `test` +0.069 / +0.051 (0.686 contra 0.617; 0.676 contra 0.625).
+  - `HALLAZGO:` frente a la homóloga de 011 (6 comunes), meteo mueve `test` −0.25 y `ref` −0.49 (`valid` +0.07); meteo + calendario mueve `valid` +0.28 y `test` +0.44, y `ref` −0.16.
+- **Decisión / siguiente paso:** el cambio cierra: IAM aplicado, push con `sinca-local`, lote y campañas `COMPLETA` dentro de `max_runtime_s` (2191 y 2819 s), `configs.json` con 72 entradas y elegida por la regla, `ICAP_zona` con clasificación, meteo de test guardada y SHAP sin reimputar. Comparativo: la ampliación con `h` = 144 y `r` = completo queda en el borde y `|λ|` < 1; frente a 011 meteo mejora `test`/`ref`, y meteo + calendario mejora solo `ref`. No se exige ganar. Cierre del change.
