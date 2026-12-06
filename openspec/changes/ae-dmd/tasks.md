@@ -88,7 +88,7 @@ Fin del tramo: **pase** al Tramo 8 si 7.2 y 7.3 no encuentran nada fuera de lo p
 - [x] 7.3 (decisión del operador: se acepta cota > 6 h y `max_runtime_s` = 36000 en los 6 JSON; cota 20 ép.: β1 5,9 h (mlp) y 7,7 h (conv), β0 1,7 y 2,6 h; suma 31,4 h) Cota y `max_runtime_s` (design 13): por campaña, 432·`t_ent` + 432·`t_pred_valid` + 111·`t_ent` + 111·`t_pred_repaso` + 3·`t_ent`, con los tiempos medios del caso de su encoder y β (las campañas con calendario usan el caso β = 1 de su encoder; el calendario suma una `B` chica que no cambia el orden de magnitud). Anotar la cota de cada una y la suma (la estimación del lote de 8.4, con concurrencia 2). Si alguna pasa de 6 h, **parar** (c). Si no: `max_runtime_s` = cota × 3, a múltiplo de 600, no menor que 3600, en los 6 JSON; commitear.
 - [ ] 7.4 Anotar en el traspaso: la tabla de tiempos por caso, la tabla de la curva, la cota por campaña y el `max_runtime_s` elegido. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 7 cerrado con decisiones del operador: 20 épocas (curva aceptada), cota > 6 h aceptada, `max_runtime_s` = 36000 en los 6 JSON, 2023-01 reemplazada por 2023-02 en la búsqueda (`REEMPLAZO_BUSQUEDA`). Tiempos, curvas, cota y comparación con `dmda-meteo-sin-pesos` (55,11) en `## Notas de implementación`. `make test`: 808 passed + fix de `test_zona` (sin reemplazo en datos sintéticos), en verde. Sigue el Tramo 8 (build, push y lote).
 
 ## Tramo 8 - Build, push y lanzamiento del lote (implementador, con las llaves de `sinca-local`)
 
