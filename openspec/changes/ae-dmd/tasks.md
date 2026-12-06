@@ -6,8 +6,8 @@ Tag al cerrar: `ae-dmd`. En el host no hay `make`: usar `docker compose run --rm
 
 Fin del tramo: **parada `[OPERADOR]`** en 1.3 (no hay pase). El operador confirma y abre `/opsx-apply ae-dmd`: la sesión nueva sigue en 1.4, cierra el tramo y hace el pase.
 
-- [ ] 1.1 `infra/iam-local.tf` (design 14 de `dmd-ampliado`, D48): sumar `ecr:BatchGetImage` a la sentencia `PushEcrTrain`, solo sobre `aws_ecr_repository.train.arn`. Sin `GetDownloadUrlForLayer`, sin `DeleteImage`, sin `*FullAccess`, sin otros repos.
-- [ ] 1.2 `terraform fmt -check`, `validate` y `plan` (host, `-chdir=infra`, `--profile desareca_dev`, solo lectura): el plan debe cambiar solo `aws_iam_user_policy.local` (1 to change, en el lugar, sin replace). Pegar el resumen del plan en el traspaso. Test estático (`make test`) de que la sentencia no contiene `ecr:DeleteImage`, `ecr:GetDownloadUrlForLayer` ni `ecr:*`.
+- [x] 1.1 `infra/iam-local.tf` (design 14 de `dmd-ampliado`, D48): sumar `ecr:BatchGetImage` a la sentencia `PushEcrTrain`, solo sobre `aws_ecr_repository.train.arn`. Sin `GetDownloadUrlForLayer`, sin `DeleteImage`, sin `*FullAccess`, sin otros repos.
+- [x] 1.2 `terraform fmt -check`, `validate` y `plan` (host, `-chdir=infra`, `--profile desareca_dev`, solo lectura): el plan debe cambiar solo `aws_iam_user_policy.local` (1 to change, en el lugar, sin replace). Pegar el resumen del plan en el traspaso. Test estático (`make test`) de que la sentencia no contiene `ecr:DeleteImage`, `ecr:GetDownloadUrlForLayer` ni `ecr:*`.
 - [ ] 1.3 [OPERADOR] Revisar el plan de 1.2 y aplicar; confirmar al terminar:
   ```powershell
   terraform -chdir=infra apply
@@ -19,7 +19,7 @@ Fin del tramo: **parada `[OPERADOR]`** en 1.3 (no hay pase). El operador confirm
   Esperado: `1 []`. Si da `AccessDenied` u otro fallo, no tocar IAM ni usar `desareca_dev`: anotar y consultar (caso 2).
 - [ ] 1.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: 1.1–1.2 hechos (`BatchGetImage` solo en `PushEcrTrain`; test estático en `tests/test_infra_iam.py`): `fmt`/`validate` OK y plan `0 to add, 1 to change, 0 to destroy` (solo `aws_iam_user_policy.local`, en el lugar). Falta el `terraform apply` del operador (1.3); la sesión nueva sigue en 1.4.
 
 ## Tramo 2 - `torch` y validación de params
 
