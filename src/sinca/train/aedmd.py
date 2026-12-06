@@ -573,8 +573,115 @@ def control_test_ae(ventana_test, elegida: dict, mejor: dict, test_pred, params:
     }
 
 
-def model(
-    frame: pd.DataFrame, params: dict
-) -> tuple[dict[tuple[str, str], pd.Series], dict | None]:
-    """Provisorio hasta el Tramo 6."""
-    raise NotImplementedError("ae_dmd en construccion")
+def _entrenamiento(nombre: str, params: dict, historiales: list[list[dict]]) -> dict:
+    """Curvas `rec` y `pred` por epoca de cada semilla del ajuste de test."""
+    semillas = []
+    for k, historial in enumerate(historiales):
+        semillas.append(
+            {
+                "semilla": int(params["seed"]) + k,
+                "rec": [float(e["rec"]) for e in historial],
+                "pred": [
+                    None if e["pred"] is None else float(e["pred"]) for e in historial
+                ],
+            }
+        )
+    return {"ventana": nombre, "semillas": semillas}
+
+
+def model(frame, params: dict) -> tuple[dict, dict]:
+    """Run multiserie `zona` de `ae_dmd`: busqueda, reajuste, control y salidas.
+
+    Devuelve `(predicciones, diagnostic)` como `dmdc.model`. Importa `zona_frame`
+    dentro de la funcion (mismo motivo que `dmdc.model`).
+    """
+    from .zona_frame import ventana_data
+
+    nombres = [*partition.windows(), partition.TEST_WINDOW]
+    ventanas = [ventana_data(frame, nombre) for nombre in nombres]
+    busqueda_nombres = set(ventanas_busqueda(params["paso_ventanas"]))
+    busqueda = [v for v in ventanas[:-1] if v.nombre in busqueda_nombres]
+
+    elegida, rows, seleccion = search_ae(busqueda, CONFIGS, params)
+    mejor = min(
+        (row for row in rows if row.get("puntaje") is not None),
+        key=lambda row: row["puntaje"],
+    )["config"]
+
+    cfg_elegida = _config(params, elegida)
+    arrays, reconstruccion = repass_ae(ventanas, cfg_elegida, params)
+
+    test_ventana = ventanas[-1]
+    control = control_test_ae(
+        test_ventana,
+        elegida,
+        mejor,
+        arrays[(test_ventana.nombre, "test")],
+        params,
+    )
+    meteo_test = None
+    if test_ventana.meteo is not None:
+        meteo_test = pd.DataFrame(
+            test_ventana.meteo,
+            index=test_ventana.index,
+            columns=list(frame.meteo_series),
+        )
+
+    predicciones: dict[str, dict[tuple[str, str], pd.Series]] = {
+        slug: {} for slug in frame.slugs
+    }
+    for ventana in ventanas:
+        for tramo in [t for t in ventana.tramos if t != "ref"]:
+            ini, fin = ventana.tramos[tramo]
+            index = ventana.index[ini : fin + 1]
+            valores = arrays[(ventana.nombre, tramo)]
+            for i, slug in enumerate(frame.slugs):
+                predicciones[slug][(ventana.nombre, tramo)] = pd.Series(
+                    valores[:, i], index=index, name="y_pred"
+                )
+
+    extra = {
+        "entradas": list(params["entradas"]),
+        "dim_estado": dmdc.state_dim(ventanas[0], cfg_elegida["h"], cfg_elegida["m"]),
+        "meteo": list(frame.meteo_series),
+        "control": [] if frame.calendario is None else list(frame.calendario.columns),
+        "retardos_meteo": dmdc._meteo_delays(cfg_elegida["m"]),
+        "ae": {
+            "encoder": params["encoder"],
+            "beta": params["beta"],
+            "epocas": params["epocas"],
+            "semillas": params["semillas"],
+            "paso_ventanas": params["paso_ventanas"],
+            "pasos_entrenamiento": params["pasos_entrenamiento"],
+            "d": elegida["d"],
+            "ridge": elegida["ridge"],
+        },
+        "seleccion": seleccion,
+    }
+    if "meteo" in params["entradas"]:
+        extra["imputacion"] = {
+            "metodo": "vecina",
+            "causal": True,
+            "fit": "train de cada ventana",
+        }
+
+    rec_test = reconstruccion[test_ventana.nombre]
+    ini, fin = test_ventana.tramos["test"]
+    reconstruccion_df = pd.DataFrame(
+        rec_test["rec"],
+        index=test_ventana.index[ini : fin + 1],
+        columns=list(frame.slugs),
+    )
+    diagnostic = {
+        "configs": rows,
+        "elegida": elegida,
+        "control_test": control,
+        "extra": extra,
+        "reconstruccion": reconstruccion_df,
+        "entrenamiento": _entrenamiento(
+            test_ventana.nombre, params, rec_test["historiales"]
+        ),
+    }
+    if meteo_test is not None:
+        diagnostic["meteo_test"] = meteo_test
+    return predicciones, diagnostic
