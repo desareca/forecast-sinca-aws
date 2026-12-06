@@ -288,3 +288,162 @@ def test_ajustar_semillas_ensamble_y_lambda():
     assert res["lambda_max"] == pytest.approx(np.mean(lambdas), rel=1e-6)
     assert len(res["historiales"]) == 3
     assert len(res["historiales"][0]) == 1
+
+
+# --- Busqueda, seleccion y control (5.1 a 5.3) --------------------------------
+PARAMS = {
+    "encoder": "mlp",
+    "h": H_T,
+    "m": M_T,
+    "beta": 0.0,
+    "epocas": 1,
+    "semillas": 1,
+    "seed": 0,
+    "pasos_entrenamiento": 6,
+}
+
+
+def _ventana_f1(n: int = 200, train_fin: int = 140) -> zona_frame.Ventana:
+    """Ventana con target alto en todas las horas: cada dia tiene episodio."""
+    ventana = _ventana(n=n, train_fin=train_fin)
+    ventana.target = np.full_like(ventana.target, 300.0)
+    return ventana
+
+
+def _fake_ajustar(monkeypatch, pred_fn, llamadas: list | None = None):
+    """Reemplaza `ajustar_semillas` por una prediccion de `pred_fn` (sin torch)."""
+
+    def ajustar(ventana, config, params, tramo="valid"):
+        if llamadas is not None:
+            llamadas.append((config["d"], config["ridge"], tramo))
+        ini, fin = ventana.tramos[tramo]
+        pred = pred_fn(ventana, config, ini, fin)
+        return {
+            "pred": pred,
+            "rec": pred,
+            "historiales": [],
+            "rmse_rec": 0.5,
+            "lambda_max": 0.9,
+        }
+
+    monkeypatch.setattr(aedmd, "ajustar_semillas", ajustar)
+
+
+def test_doce_configs_sin_duplicadas():
+    assert len(aedmd.CONFIGS) == 12
+    assert len({(c["d"], c["ridge"]) for c in aedmd.CONFIGS}) == 12
+
+
+def test_ventanas_de_busqueda_cada_tres_meses():
+    nombres = aedmd.ventanas_busqueda(3)
+    assert len(nombres) == 12
+    assert nombres[0] == "2023-01"
+    assert nombres[-1] == "2025-10"
+    esperadas = {f"{a}-{mes:02d}" for a in (2023, 2024, 2025) for mes in (4, 7, 10)}
+    assert esperadas <= set(nombres)
+
+
+def test_search_trae_los_campos_y_mismos_dias(monkeypatch):
+    ventana = _ventana_f1()
+    configs = [{"d": 16, "ridge": 1e-2}, {"d": 32, "ridge": 1e-3}]
+
+    def pred(v, config, ini, fin):
+        base = v.target[ini : fin + 1].copy()
+        return base if config["d"] == 16 else base * 1.5 + 3.0
+
+    _fake_ajustar(monkeypatch, pred)
+    _, rows, seleccion = aedmd.search_ae([ventana], configs, PARAMS)
+
+    for campo in ("puntaje", "celdas", "f1", "tp", "fp", "fn", "dias", "rmse_rec",
+                  "lambda_max", "en_tolerancia", "elegida"):
+        assert campo in rows[0]
+    assert rows[0]["rmse_rec"] == pytest.approx(0.5)
+    assert rows[0]["lambda_max"] == pytest.approx(0.9)
+    assert rows[0]["dias"] > 0
+    assert {row["dias"] for row in rows} == {rows[0]["dias"]}
+    assert seleccion["ventanas"] == [ventana.nombre]
+    assert seleccion["criterio"] == "f1_en_tolerancia"
+
+
+def test_search_elige_la_config_con_f1_y_puntaje_perfectos(monkeypatch):
+    ventana = _ventana_f1()
+    configs = [{"d": 32, "ridge": 1e-3}, {"d": 16, "ridge": 1e-2}]
+
+    def pred(v, config, ini, fin):
+        base = v.target[ini : fin + 1].copy()
+        return base if config["d"] == 16 else base * 1.5 + 3.0
+
+    _fake_ajustar(monkeypatch, pred)
+    elegida, rows, _ = aedmd.search_ae([ventana], configs, PARAMS)
+
+    assert elegida == {"d": 16, "ridge": 1e-2}
+    assert rows[0]["elegida"] is False and rows[1]["elegida"] is True
+
+
+def _fila(puntaje, f1):
+    return {"config": {}, "puntaje": puntaje, "f1": f1, "en_tolerancia": False,
+            "elegida": False}
+
+
+@pytest.mark.parametrize(
+    ("rows", "esperada"),
+    [
+        ([_fila(18.3, 0.70), _fila(18.0, 0.65)], 0),  # gana F1 dentro del 2 %
+        ([_fila(18.30, 0.80), _fila(18.10, 0.80)], 1),  # empate: menor puntaje
+        ([_fila(18.30, None), _fila(18.00, None)], 1),  # sin F1: menor puntaje
+        ([_fila(18.0, 0.60), _fila(1.02 * 18.0, 0.90)], 1),  # borde exacto 1,02
+    ],
+)
+def test_seleccion_d46(rows, esperada):
+    assert dmdc.choose_elegida(rows) == esperada
+
+
+def test_control_mejor_igual_a_elegida_no_reajusta(monkeypatch):
+    ventana = _ventana_f1()
+    ventana.tramos = {"test": (141, 199)}
+    llamadas: list = []
+    _fake_ajustar(monkeypatch, lambda v, c, ini, fin: v.target[ini : fin + 1],
+                  llamadas)
+    elegida = {"d": 16, "ridge": 1e-2}
+    ini, fin = ventana.tramos["test"]
+    control = aedmd.control_test_ae(
+        ventana, elegida, dict(elegida), ventana.target[ini : fin + 1], PARAMS
+    )
+    assert llamadas == []
+    assert control["mejor_rmse"]["config"] == elegida
+    assert control["mejor_rmse"]["rmse_pond"] == control["elegida"]["rmse_pond"]
+
+
+def test_control_mejor_distinta_reajusta_una_vez(monkeypatch):
+    ventana = _ventana_f1()
+    ventana.tramos = {"test": (141, 199)}
+    llamadas: list = []
+    _fake_ajustar(monkeypatch, lambda v, c, ini, fin: v.target[ini : fin + 1],
+                  llamadas)
+    ini, fin = ventana.tramos["test"]
+    control = aedmd.control_test_ae(
+        ventana,
+        {"d": 16, "ridge": 1e-2},
+        {"d": 64, "ridge": 1e-4},
+        ventana.target[ini : fin + 1],
+        PARAMS,
+    )
+    assert llamadas == [(64, 1e-4, "test")]
+    assert control["mejor_rmse"]["config"] == {"d": 64, "ridge": 1e-4}
+
+
+def test_repass_predice_cada_tramo_sin_ref(monkeypatch):
+    v = _ventana()
+    v.tramos = {"train": (0, 140), "test": (141, 199), "ref": (150, 160)}
+    monkeypatch.setattr(
+        aedmd, "fit_ae", lambda *a, **k: (None, np.eye(2), None, [{"rec": 0, "pred": None}])
+    )
+    monkeypatch.setattr(
+        aedmd, "predict_range_ae", lambda v, net, A, B, h, m, ini, fin: np.ones((fin - ini + 1, 6))
+    )
+    monkeypatch.setattr(aedmd, "_reconstruccion", lambda *a, **k: (np.zeros((60, 6)), 0.0))
+    arrays, rec = aedmd.repass_ae([v], dict(CONFIG, h=H_T, m=M_T), PARAMS)
+    assert set(arrays) == {(v.nombre, "train"), (v.nombre, "test")}
+    assert arrays[(v.nombre, "test")].shape == (59, 6)
+    assert set(rec) == {v.nombre}
+    assert len(rec[v.nombre]["historiales"]) == 1

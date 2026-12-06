@@ -12,7 +12,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from . import dmd, dmdc
+from . import dmd, dmdc, metrics, partition
 
 SERIES_MP = dmdc.SERIES_MP  # 6
 SERIES_METEO = dmdc.SERIES_METEO  # 5
@@ -391,6 +391,185 @@ def ajustar_semillas(ventana, config: dict, params: dict, tramo: str = "valid") 
         "historiales": historiales,
         "rmse_rec": float(np.mean(rmses)),
         "lambda_max": float(np.mean(lambdas)),
+    }
+
+
+# --- Busqueda, seleccion y control de test (design 7 y 8) -----------------------
+D_LATENTE = (16, 32, 64, 128)
+RIDGES = (1e-2, 1e-3, 1e-4)
+CONFIGS: list[dict] = [{"d": d, "ridge": r} for d in D_LATENTE for r in RIDGES]
+
+
+def ventanas_busqueda(paso: int) -> list[str]:
+    """Ventanas `valid` del puntaje: cada `paso`-esima de `partition.windows()`."""
+    return partition.windows()[:: int(paso)]
+
+
+def _config(params: dict, c: dict) -> dict:
+    """Config completa de `fit_ae`: arquitectura de `params` y `d`, `ridge` de `c`."""
+    return {
+        "encoder": params["encoder"],
+        "h": int(params["h"]),
+        "m": int(params["m"]),
+        "d": int(c["d"]),
+        "ridge": float(c["ridge"]),
+    }
+
+
+def _media(valores: list[float]) -> float | None:
+    """Media de los valores finitos; `None` si no hay ninguno."""
+    finitos = [v for v in valores if v is not None and np.isfinite(v)]
+    return float(np.mean(finitos)) if finitos else None
+
+
+def search_ae(
+    ventanas: list,
+    configs: list[dict],
+    params: dict,
+    tolerancia: float = 0.02,
+) -> tuple[dict, list[dict], dict]:
+    """Busqueda por ventana `valid`: `puntaje`, F1 y reconstruccion de cada config.
+
+    Cada config se ajusta con las semillas de `params` en cada ventana y se predice
+    `valid` (media de semillas). Con las filas comunes de las configs de la ventana
+    se acumula el `rmse_pond` por serie y el tp/fp/fn del `ICAP_zona`. `rmse_rec` y
+    `lambda_max` son medias de ventanas y semillas. La elegida es la de D46
+    (`dmdc.choose_elegida`). Devuelve `(elegida, rows, seleccion)`.
+    """
+    configs = list(configs)
+    total = len(configs)
+    valores: list[list[float]] = [[] for _ in range(total)]
+    conteos = [[0, 0, 0, 0] for _ in range(total)]  # tp, fp, fn, tn
+    rmses: list[list[float]] = [[] for _ in range(total)]
+    lambdas: list[list[float]] = [[] for _ in range(total)]
+
+    for ventana in ventanas:
+        resultados = [
+            ajustar_semillas(ventana, _config(params, c), params, tramo="valid")
+            for c in configs
+        ]
+        preds = [r["pred"] for r in resultados]
+        for i, r in enumerate(resultados):
+            rmses[i].append(r["rmse_rec"])
+            lambdas[i].append(r["lambda_max"])
+        filas = dmd.common_rows(preds)
+        if not filas.size or not filas.any():
+            continue
+        ini, fin = ventana.tramos["valid"]
+        target = ventana.target[ini : fin + 1][filas]
+        for i, pred in enumerate(preds):
+            for s in range(target.shape[1]):
+                valor = metrics.rmse_pond(
+                    target[:, s], pred[filas][:, s], ventana.umbrales[s]
+                )
+                if not np.isnan(valor):
+                    valores[i].append(float(valor))
+            tp, fp, fn, tn, _dias = dmdc._icap_counts(
+                ventana, pred, "valid", filas=filas
+            )
+            conteos[i][0] += tp
+            conteos[i][1] += fp
+            conteos[i][2] += fn
+            conteos[i][3] += tn
+
+    rows: list[dict] = []
+    for i, c in enumerate(configs):
+        tp, fp, fn, tn = conteos[i]
+        vals = valores[i]
+        rows.append(
+            {
+                "config": dict(c),
+                "puntaje": float(np.mean(vals)) if vals else None,
+                "celdas": len(vals),
+                "f1": dmdc._f1_from_counts(tp, fp, fn),
+                "tp": tp,
+                "fp": fp,
+                "fn": fn,
+                "dias": tp + fp + fn + tn,
+                "rmse_rec": _media(rmses[i]),
+                "lambda_max": _media(lambdas[i]),
+                "en_tolerancia": False,
+                "elegida": False,
+            }
+        )
+    indice = dmdc.choose_elegida(rows, tolerancia)
+    rows[indice]["elegida"] = True
+    elegida = dict(rows[indice]["config"])
+    seleccion = dmdc.selection_summary(rows, tolerancia)
+    seleccion["ventanas"] = [ventana.nombre for ventana in ventanas]
+    return elegida, rows, seleccion
+
+
+def repass_ae(ventanas: list, config: dict, params: dict):
+    """Reajusta la config elegida en cada ventana y predice cada tramo (sin `ref`).
+
+    Entrena las semillas una vez por ventana y predice `train`, `valid` y `test`
+    (lo que tenga la ventana). Devuelve `(arrays, reconstruccion)`: `arrays[(ventana,
+    tramo)]` es la prediccion media de semillas (µg/m³); `reconstruccion[ventana]`
+    trae la reconstruccion media del `test` y los historiales por semilla, solo para
+    las ventanas con tramo `test`.
+    """
+    h, m = int(config["h"]), int(config["m"])
+    arrays: dict[tuple[str, str], np.ndarray] = {}
+    reconstruccion: dict[str, dict] = {}
+    for ventana in ventanas:
+        tramos = [t for t in ventana.tramos if t != "ref"]
+        pares = dmdc.train_pairs(ventana, h, m=m)
+        if not len(pares):
+            for tramo in tramos:
+                ini, fin = ventana.tramos[tramo]
+                arrays[(ventana.nombre, tramo)] = np.full(
+                    (fin - ini + 1, SERIES_MP), np.nan
+                )
+            continue
+        ajustes = [
+            fit_ae(
+                pares,
+                ventana,
+                config,
+                float(params["beta"]),
+                int(params["epocas"]),
+                int(params["seed"]) + k,
+                int(params["pasos_entrenamiento"]),
+            )
+            for k in range(int(params["semillas"]))
+        ]
+        for tramo in tramos:
+            ini, fin = ventana.tramos[tramo]
+            preds = [
+                predict_range_ae(ventana, net, A, B, h, m, ini, fin)
+                for net, A, B, _ in ajustes
+            ]
+            arrays[(ventana.nombre, tramo)] = np.mean(preds, axis=0)
+            if "test" in ventana.tramos and tramo == "test":
+                recs = [
+                    _reconstruccion(ventana, net, h, m, ini, fin)[0]
+                    for net, _, _, _ in ajustes
+                ]
+                reconstruccion[ventana.nombre] = {
+                    "rec": np.mean(recs, axis=0),
+                    "historiales": [hist for _, _, _, hist in ajustes],
+                }
+    return arrays, reconstruccion
+
+
+def control_test_ae(ventana_test, elegida: dict, mejor: dict, test_pred, params: dict):
+    """Metricas de test de la elegida y de la mejor por `puntaje` (design 8).
+
+    La elegida usa la prediccion de `test` ya hecha; la mejor se reajusta una vez
+    mas solo si es otra config. `rmse_pond` y F1 con `dmdc._tramo_metrics`.
+    """
+    elegida_metrics = dmdc._tramo_metrics(ventana_test, test_pred, "test")
+    if dict(mejor) == dict(elegida):
+        mejor_metrics = dict(elegida_metrics)
+    else:
+        pred = ajustar_semillas(
+            ventana_test, _config(params, mejor), params, tramo="test"
+        )["pred"]
+        mejor_metrics = dmdc._tramo_metrics(ventana_test, pred, "test")
+    return {
+        "mejor_rmse": {"config": dict(mejor), **mejor_metrics},
+        "elegida": {"config": dict(elegida), **elegida_metrics},
     }
 
 
