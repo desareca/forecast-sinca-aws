@@ -8,13 +8,16 @@ rapido; no cambia el circuito.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from sinca.ingest.store import Store, write_open_meteo, write_sinca
-from sinca.train import config, dmd, dmdc, modos, partition, runner, zona_frame
+from sinca.train import aedmd, config, dmd, dmdc, modos, partition, runner, zona_frame
+
+ROOT = Path(__file__).resolve().parents[2]
 
 TZ = "America/Santiago"
 CAMPANA = "dmd-20260101-0000"
@@ -435,3 +438,118 @@ def test_operadores_sin_calendario_no_traen_b():
 
     sufijos = {clave.split("_", 1)[1] for clave in operadores}
     assert sufijos == {"K", "U", "media", "desv"}
+
+
+# --- `ae_dmd` de punta a punta: 6 carpetas y `zona/` sin modos (6.2) ---------
+AE_CONFIGS = [{"d": 4, "ridge": 1e-3}, {"d": 8, "ridge": 1e-2}]
+AE_PARAMS = {
+    "entradas": ["meteo", "calendario"],
+    "encoder": "mlp",
+    "beta": 1,
+    "h": 6,
+    "m": 24,
+    "epocas": 1,
+    "semillas": 1,
+    "seed": 0,
+    "paso_ventanas": 1,
+    "pasos_entrenamiento": 6,
+}
+
+
+def test_zona_ae_dmd_escribe_reconstruccion_y_entrenamiento(validated, monkeypatch):
+    monkeypatch.setattr(aedmd, "CONFIGS", AE_CONFIGS)
+    monkeypatch.setattr(partition, "N_WINDOWS", 2)
+    out = validated / "out-aedmd"
+    code = runner.main(
+        [
+            "--data", str(validated / "data"),
+            "--out", str(out),
+            "--campaign", _campaign(validated, "ae_dmd", AE_PARAMS),
+            "--run", config.ZONA,
+        ]
+    )
+
+    assert code == 0
+    base = out / "training" / CAMPANA
+    for slug in config.ALL_SERIES:
+        folder = base / slug
+        for nombre in (runner.PARAMS_FILE, runner.METRICS_FILE, runner.PREDICTIONS_FILE):
+            assert (folder / nombre).exists(), (slug, nombre)
+
+    zona = base / config.ZONA
+    for nombre in (
+        runner.PARAMS_FILE,
+        "configs.json",
+        "reconstruccion.parquet",
+        "entrenamiento.json",
+    ):
+        assert (zona / nombre).exists(), nombre
+    for nombre in ("modos.parquet", "modos_temporada.parquet", "operadores.npz"):
+        assert not (zona / nombre).exists(), nombre
+
+    zona_params = json.loads((zona / runner.PARAMS_FILE).read_text(encoding="utf-8"))
+    zona_configs = json.loads((zona / "configs.json").read_text(encoding="utf-8"))
+    assert zona_params["retardos_meteo"] == 24
+    assert zona_params["dim_estado"] == 6 * 6 + 5 * 24
+    assert zona_params["ae"] == {
+        "encoder": "mlp",
+        "beta": 1,
+        "epocas": 1,
+        "semillas": 1,
+        "paso_ventanas": 1,
+        "pasos_entrenamiento": 6,
+        "d": zona_params["elegida"]["d"],
+        "ridge": zona_params["elegida"]["ridge"],
+    }
+    assert zona_params["seleccion"]["criterio"] == "f1_en_tolerancia"
+    assert len(zona_params["seleccion"]["ventanas"]) == 2
+    assert len(zona_configs["configs"]) == len(AE_CONFIGS)
+    assert "control_test" in zona_configs
+
+    reconstruccion = pd.read_parquet(zona / "reconstruccion.parquet")
+    assert len(reconstruccion.columns) == 6
+    assert len(reconstruccion) > 0
+
+    entrenamiento = json.loads((zona / "entrenamiento.json").read_text(encoding="utf-8"))
+    assert entrenamiento["ventana"] == partition.TEST_WINDOW
+    assert len(entrenamiento["semillas"]) == 1
+    assert len(entrenamiento["semillas"][0]["rec"]) == 1
+    assert len(entrenamiento["semillas"][0]["pred"]) == 1
+
+
+def test_import_run_registra_ae_sin_modos(validated, monkeypatch):
+    """`import_run` lee la salida de `ae_dmd` sin `modos.parquet` (6.3)."""
+    import importlib.util
+    from unittest.mock import MagicMock
+
+    from sinca.train import aggregate
+
+    monkeypatch.setattr(aedmd, "CONFIGS", AE_CONFIGS)
+    monkeypatch.setattr(partition, "N_WINDOWS", 2)
+    out = validated / "out-import-aedmd"
+    campaign = _campaign(validated, "ae_dmd", AE_PARAMS)
+    assert runner.main(
+        [
+            "--data", str(validated / "data"),
+            "--out", str(out),
+            "--campaign", campaign,
+            "--run", config.ZONA,
+        ]
+    ) == 0
+    dest = out / "training" / CAMPANA
+    doc = json.loads(Path(campaign).read_text(encoding="utf-8"))
+
+    path = ROOT / "scripts" / "import_run.py"
+    spec = importlib.util.spec_from_file_location("import_run_script", path)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+
+    runs, fallos = script.load_runs(CAMPANA, dest, doc)
+    aggregation = aggregate.build(CAMPANA, runs)
+    client = MagicMock()
+    client.search_runs.return_value = []
+    registro = script.register(CAMPANA, dest, doc, aggregation, fallos, client, None)
+
+    assert registro["runs_creados"]
+    rutas = [str(call.args[1]) for call in client.log_artifact.call_args_list]
+    assert not any(ruta.endswith("modos.parquet") for ruta in rutas)
