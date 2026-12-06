@@ -458,6 +458,7 @@ AE_PARAMS = {
 
 def test_zona_ae_dmd_escribe_reconstruccion_y_entrenamiento(validated, monkeypatch):
     monkeypatch.setattr(aedmd, "CONFIGS", AE_CONFIGS)
+    monkeypatch.setattr(aedmd, "REEMPLAZO_BUSQUEDA", {})  # datos sinteticos: sin reemplazo
     monkeypatch.setattr(partition, "N_WINDOWS", 2)
     out = validated / "out-aedmd"
     code = runner.main(
