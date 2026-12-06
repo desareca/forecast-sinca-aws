@@ -418,3 +418,22 @@ def test_fixture_dmd_es_la_campana_dmd(datos_sinteticos):
         datos_sinteticos["training"]["dmd"],
         *campaigns_dmd_fixture(datos_sinteticos),
     ]
+
+
+def test_ae_dmd_carga_en_modelos_y_queda_fuera_de_dmd(tmp_path):
+    """Campana `ae_dmd`: `zona/` sin `modos.parquet` ni `operadores.npz` (6.3)."""
+    folder = _campana(tmp_path, "aedmd-meteo-mlp-b1-20261206-0100", _resumen("SUCCEEDED"))
+    zona = folder / "zona"
+    zona.mkdir()
+    (zona / "params.json").write_text(
+        json.dumps({"modelo": "ae_dmd", "entradas": ["meteo"]}), encoding="utf-8"
+    )
+    (zona / "configs.json").write_text(json.dumps({"configs": []}), encoding="utf-8")
+    _zona(folder, "reconstruccion.parquet")
+    (zona / "entrenamiento.json").write_text(json.dumps({"semillas": []}), encoding="utf-8")
+
+    nombres = [item.nombre for item in campaigns.listar(tmp_path).campanas]
+
+    assert folder.name in nombres
+    assert campaigns.listar_dmd(tmp_path, campaigns.MODOS_FILE).campanas == ()
+    assert campaigns.listar_dmd(tmp_path, campaigns.OPERADORES_FILE).campanas == ()
