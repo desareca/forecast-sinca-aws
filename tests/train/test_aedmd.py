@@ -192,3 +192,99 @@ def test_historial_tiene_una_entrada_por_epoca():
     assert all(set(e) == {"rec", "pred"} for e in hist)
     assert a.shape == (4, 4)
     assert b.shape == (4, 6)
+
+
+# --- Prediccion, reconstruccion y ensamble (4.1 y 4.2) ----------------------------
+import copy
+
+H_T, M_T, D_T = 6, 4, 5
+
+
+def _modelo(encoder: str = "mlp"):
+    pytest.importorskip("torch")
+    torch = __import__("torch")
+    torch.manual_seed(0)
+    return aedmd.build_net(encoder, H_T, M_T, D_T)
+
+
+def _operadores(v):
+    q = v.c.shape[1]
+    A = np.eye(D_T) * 0.5
+    B = np.full((D_T, q), 0.1)
+    return A, B
+
+
+@pytest.mark.parametrize("encoder", aedmd.ENCODERS)
+def test_prediccion_sin_fuga(encoder):
+    v = _ventana()
+    modelo = _modelo(encoder)
+    A, B = _operadores(v)
+    p1 = aedmd.predict_range_ae(v, modelo, A, B, H_T, M_T, 20, 100)
+    w = copy.copy(v)
+    w.z = v.z.copy()
+    w.z[61:] += 5.0  # cambia datos posteriores a t = 60
+    p2 = aedmd.predict_range_ae(w, modelo, A, B, H_T, M_T, 20, 100)
+    assert np.allclose(p1[40], p2[40], equal_nan=True)
+
+
+def test_prediccion_nan_con_fila_interpolada():
+    v = _ventana()
+    modelo = _modelo()
+    A, B = _operadores(v)
+    p1 = aedmd.predict_range_ae(v, modelo, A, B, H_T, M_T, 20, 100)
+    w = copy.copy(v)
+    w.observado = v.observado.copy()
+    w.observado[60, 0] = False  # fila t = 60 interpolada en MP
+    p2 = aedmd.predict_range_ae(w, modelo, A, B, H_T, M_T, 20, 100)
+    assert np.isnan(p2[40]).all()
+    assert np.allclose(p1[41], p2[41], equal_nan=True)
+
+
+def test_prediccion_mismas_posiciones_que_dmdc():
+    v = _ventana()
+    v.z = v.z.copy()
+    v.z[70, 2] = np.nan  # estado no finito en t = 70
+    modelo = _modelo()
+    dim = H_T * 6 + M_T * 5
+    A = np.eye(D_T) * 0.5
+    V = np.eye(dim)[:, :D_T]
+    p_ae = aedmd.predict_range_ae(v, modelo, A, None, H_T, M_T, 20, 100)
+    p_dmdc = dmdc.predict_range(v, A, None, V, H_T, 20, 100, m=M_T)
+    assert np.array_equal(np.isnan(p_ae), np.isnan(p_dmdc))
+
+
+def test_reconstruccion_caso_conocido():
+    class Identidad:
+        def __init__(self, suma: float = 0.0):
+            self.suma = suma
+
+        def encode(self, x):
+            return x[:, :6]
+
+        def decode(self, z):
+            return z + self.suma
+
+    v = _ventana()
+    rec, rmse = aedmd._reconstruccion(v, Identidad(), H_T, M_T, 20, 100)
+    lo = aedmd._lo(v, H_T, M_T, 20)
+    assert np.allclose(rec[lo - 20 :], v.raw[lo:101], atol=1e-6)
+    assert rmse == pytest.approx(0.0, abs=1e-6)
+    _, rmse1 = aedmd._reconstruccion(v, Identidad(1.0), H_T, M_T, 20, 100)
+    assert rmse1 == pytest.approx(1.0, abs=1e-6)
+
+
+def test_ajustar_semillas_ensamble_y_lambda():
+    v = _ventana()
+    config = {"encoder": "mlp", "h": H_T, "m": M_T, "d": D_T, "ridge": 1e-3}
+    params = {"beta": 0.0, "epocas": 1, "semillas": 3, "seed": 0, "pasos_entrenamiento": 6}
+    res = aedmd.ajustar_semillas(v, config, params)
+    pares = dmdc.train_pairs(v, H_T, m=M_T)
+    preds, lambdas = [], []
+    for k in range(3):
+        net, A, B, _ = aedmd.fit_ae(pares, v, config, 0.0, 1, k, 6)
+        preds.append(aedmd.predict_range_ae(v, net, A, B, H_T, M_T, 141, 199))
+        lambdas.append(float(np.max(np.abs(np.linalg.eigvals(A)))))
+    assert np.allclose(res["pred"], np.mean(preds, axis=0), atol=1e-6, equal_nan=True)
+    assert res["lambda_max"] == pytest.approx(np.mean(lambdas), rel=1e-6)
+    assert len(res["historiales"]) == 3
+    assert len(res["historiales"][0]) == 1

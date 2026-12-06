@@ -12,7 +12,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from . import dmdc
+from . import dmd, dmdc
 
 SERIES_MP = dmdc.SERIES_MP  # 6
 SERIES_METEO = dmdc.SERIES_METEO  # 5
@@ -260,6 +260,138 @@ def fit_ae(pares, ventana, config: dict, beta: float, epocas: int, seed: int, pa
     A, B = _ridge_con(net, x0, x1, c_np, epsilon)
     net.eval()
     return net, A, B, historial
+
+
+# --- Prediccion, reconstruccion y ensamble (design 6 y 7) -------------------------
+def _lo(ventana, h: int, m: int, ini: int) -> int:
+    """Primera posicion con estado completo: `max(ini, h-1, m-1 si hay meteo)`."""
+    meteo_lo = m - 1 if ventana.meteo is not None else 0
+    return max(ini, h - 1, meteo_lo)
+
+
+def _control_pasos(ventana, lo: int, fin: int) -> np.ndarray:
+    """`(n, HORIZONTE, q)` con `c[t+k]` para cada `t` en `[lo, fin]`; NaN fuera de rango."""
+    c = np.asarray(ventana.c, dtype=float)
+    cseq = np.full((fin - lo + 1, HORIZONTE, c.shape[1]), np.nan)
+    for k in range(HORIZONTE):
+        idx = np.arange(lo, fin + 1) + k
+        ok = idx < len(c)
+        cseq[ok, k] = c[idx[ok]]
+    return cseq
+
+
+def predict_range_ae(ventana, modelo, A, B, h: int, m: int, ini: int, fin: int) -> np.ndarray:
+    """Prediccion `(horas, 6)` en µg/m³ de `[ini, fin]` con el AE y la dinamica latente.
+
+    Por fila `t`: `z_t = enc(x_t)`, 24 pasos latentes con `c_t .. c_{t+23}`, se decodifica
+    el instante `t+k` de cada paso y se promedia. NaN donde `dmdc.predict` daria NaN
+    (estado no finito o fila `t` de MP interpolada). Solo usa datos hasta `t`.
+    """
+    import torch
+
+    n = fin - ini + 1
+    out = np.full((max(n, 0), SERIES_MP), np.nan)
+    if n <= 0:
+        return out
+    lo = _lo(ventana, h, m, ini)
+    if lo > fin:
+        return out
+    states = dmdc.states_in(ventana, h, lo, fin, m)
+    mask = dmd.state_mask(states, ventana.observado[lo : fin + 1])
+    x = torch.tensor(np.nan_to_num(states), dtype=torch.float32)
+    d = int(A.shape[0])
+    A_t = torch.tensor(np.asarray(A, dtype=float), dtype=torch.float32)
+    c_t = None
+    if B is not None:
+        cseq = _control_pasos(ventana, lo, fin)
+        mask &= np.isfinite(cseq).all(axis=(1, 2))
+        c_t = torch.tensor(np.nan_to_num(cseq), dtype=torch.float32)
+        B_t = torch.tensor(np.asarray(B, dtype=float), dtype=torch.float32)
+    else:
+        B_t = None
+    with torch.no_grad():
+        z = modelo.encode(x)
+        zs = rollout_latente(z, A_t, B_t, c_t, HORIZONTE)
+        dec = modelo.decode(zs.reshape(-1, d)).reshape(len(x), HORIZONTE, -1)
+        pred_z = dec[:, :, :SERIES_MP].mean(dim=1).numpy().astype(float)
+    filas = pred_z * np.asarray(ventana.desv, dtype=float)[:SERIES_MP] + np.asarray(
+        ventana.media, dtype=float
+    )[:SERIES_MP]
+    out[lo - ini :] = np.where(mask[:, None], filas, np.nan)
+    return out
+
+
+def _reconstruccion(ventana, modelo, h: int, m: int, ini: int, fin: int):
+    """Reconstruccion del instante `t` `(horas, 6)` en µg/m³ y `rmse_rec` (z-score).
+
+    `rmse_rec` usa las filas de `[ini, fin]` con la misma mascara de la prediccion y
+    `z` finito en las 6 series; NaN si no hay filas.
+    """
+    import torch
+
+    n = fin - ini + 1
+    rec = np.full((max(n, 0), SERIES_MP), np.nan)
+    if n <= 0:
+        return rec, float("nan")
+    lo = _lo(ventana, h, m, ini)
+    if lo > fin:
+        return rec, float("nan")
+    states = dmdc.states_in(ventana, h, lo, fin, m)
+    mask = dmd.state_mask(states, ventana.observado[lo : fin + 1])
+    x = torch.tensor(np.nan_to_num(states), dtype=torch.float32)
+    with torch.no_grad():
+        r_z = modelo.decode(modelo.encode(x))[:, :SERIES_MP].numpy().astype(float)
+    filas = r_z * np.asarray(ventana.desv, dtype=float)[:SERIES_MP] + np.asarray(
+        ventana.media, dtype=float
+    )[:SERIES_MP]
+    rec[lo - ini :] = np.where(mask[:, None], filas, np.nan)
+    objetivo = np.asarray(ventana.z, dtype=float)[lo : fin + 1, :SERIES_MP]
+    sel = mask[:, None] & np.isfinite(objetivo)
+    if not sel.any():
+        return rec, float("nan")
+    err = (r_z - objetivo)[sel]
+    return rec, float(np.sqrt(np.mean(err**2)))
+
+
+def ajustar_semillas(ventana, config: dict, params: dict, tramo: str = "valid") -> dict:
+    """Entrena las semillas de una ventana y promedia prediccion y reconstruccion.
+
+    `config` trae `encoder`, `h`, `m`, `d`, `ridge`; `params` trae `beta`, `epocas`,
+    `semillas`, `seed` y `pasos_entrenamiento`. Predice y reconstruye el `tramo`
+    (`valid` en la busqueda; `test` para `zona/`). Devuelve `pred` y `rec` medias
+    (µg/m³), `historiales` (una lista por semilla), `rmse_rec` y `lambda_max` medios.
+    """
+    h, m = int(config["h"]), int(config["m"])
+    pares = dmdc.train_pairs(ventana, h, m=m)
+    ini, fin = ventana.tramos[tramo]
+    preds: list[np.ndarray] = []
+    recs: list[np.ndarray] = []
+    historiales: list[list[dict]] = []
+    rmses: list[float] = []
+    lambdas: list[float] = []
+    for k in range(int(params["semillas"])):
+        net, A, B, historial = fit_ae(
+            pares,
+            ventana,
+            config,
+            float(params["beta"]),
+            int(params["epocas"]),
+            int(params["seed"]) + k,
+            int(params["pasos_entrenamiento"]),
+        )
+        preds.append(predict_range_ae(ventana, net, A, B, h, m, ini, fin))
+        rec, rmse = _reconstruccion(ventana, net, h, m, ini, fin)
+        recs.append(rec)
+        rmses.append(rmse)
+        lambdas.append(float(np.max(np.abs(np.linalg.eigvals(A)))))
+        historiales.append(historial)
+    return {
+        "pred": np.mean(preds, axis=0),
+        "rec": np.mean(recs, axis=0),
+        "historiales": historiales,
+        "rmse_rec": float(np.mean(rmses)),
+        "lambda_max": float(np.mean(lambdas)),
+    }
 
 
 def model(

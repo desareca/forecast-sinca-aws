@@ -46,11 +46,11 @@ Fin del tramo: **pase** al Tramo 4.
 
 Fin del tramo: **pase** al Tramo 5.
 
-- [ ] 4.1 `aedmd.py` (design 6): `predict_range_ae(ventana, modelo, A, B, h, m, ini, fin)` con 24 pasos latentes, decodificación del instante de cada paso y la máscara de `dmdc.predict` (NaN con estado no finito o fila `t` interpolada). Tests: sin fuga (cambiar datos posteriores a `t` no cambia la predicción en `t`); NaN con fila interpolada; mismas posiciones válidas que `dmdc.predict_range` con el mismo estado.
-- [ ] 4.2 `aedmd.py` (design 6 y 7): `ajustar_semillas(ventana, config, params)` que entrena las `semillas` y devuelve la predicción y la reconstrucción medias, los historiales, `rmse_rec` (z-score del bloque, sobre `valid`) y `lambda_max`. Tests: el ensamble es la media exacta de las 3 semillas; la reconstrucción del instante `t` y el `rmse_rec` de un caso conocido; `lambda_max` igual al mayor `|λ|` de `A`.
-- [ ] 4.3 Correr `make test`.
+- [x] 4.1 `aedmd.py` (design 6): `predict_range_ae(ventana, modelo, A, B, h, m, ini, fin)` con 24 pasos latentes, decodificación del instante de cada paso y la máscara de `dmdc.predict` (NaN con estado no finito o fila `t` interpolada). Tests: sin fuga (cambiar datos posteriores a `t` no cambia la predicción en `t`); NaN con fila interpolada; mismas posiciones válidas que `dmdc.predict_range` con el mismo estado.
+- [x] 4.2 `aedmd.py` (design 6 y 7): `ajustar_semillas(ventana, config, params)` que entrena las `semillas` y devuelve la predicción y la reconstrucción medias, los historiales, `rmse_rec` (z-score del bloque, sobre `valid`) y `lambda_max`. Tests: el ensamble es la media exacta de las 3 semillas; la reconstrucción del instante `t` y el `rmse_rec` de un caso conocido; `lambda_max` igual al mayor `|λ|` de `A`.
+- [x] 4.3 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 4 cerrado: `aedmd.py` con `predict_range_ae` (24 pasos latentes, decodifica el instante `t+k`, promedia; máscara de `dmd.state_mask`, NaN igual que `dmdc.predict_range`), `_reconstruccion` (instante `t` en µg/m³ y `rmse_rec` z-score con la misma máscara) y `ajustar_semillas(ventana, config, params, tramo="valid")` (promedio de semillas, `historiales` por semilla, `lambda_max` medio). `tramo` = parámetro extra para reusar en `test` (6.1) y en el reajuste (5.3). 6 tests nuevos (sin fuga, NaN por fila interpolada, mismas NaN que `dmdc`, reconstrucción conocida, ensamble y `lambda_max`). Commit único de 4.1 a 4.3. `make test`: 788 passed, 38 deselected. Sigue el Tramo 5 (búsqueda y control). Sin desvíos.
 
 ## Tramo 5 - Búsqueda, selección y control de test
 
