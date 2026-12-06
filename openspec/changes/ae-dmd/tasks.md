@@ -35,12 +35,12 @@ Fin del tramo: **pase** al Tramo 3.
 
 Fin del tramo: **pase** al Tramo 4.
 
-- [ ] 3.1 `aedmd.py` (design 2 y 3): `build_net(encoder, h, m, d)` con el encoder MLP y el Conv1D y el decoder común (importan `torch` dentro de la función), y el reordenamiento del estado a `(canales, tiempo)` para el Conv1D según `dmd.states_in`. Tests: formas con `h` = 144, `m` = 24 y `m` = 48 (984 y 1104 entradas → `d` → 864 salidas); el reordenamiento no pierde ni repite valores y respeta el orden MP/meteo.
-- [ ] 3.2 `aedmd.py` (design 4): `ridge_latente(Z0, C, Z1, epsilon)` con `λ = ε·σ₁²(Z0)` (devuelve `A` y, con control, `B`) y `rollout_latente(z, A, B, c, pasos)`. Tests: recupera una `A` y una `B` conocidas sin ruido (1e-6); sin calendario no hay `B`; el rollout coincide con las potencias de `A` y la suma con `B c`.
-- [ ] 3.3 `aedmd.py` (design 5): `fit_ae(pares, ventana, config, beta, epocas, seed, pasos)` con `L_rec` y `L_pred` (filas con target finito, `t + 24` dentro del train, pasos repartidos hasta 24), `A` y `B` recalculadas al inicio de cada época con β = 1, ridge final con el encoder final, y el historial `{rec, pred}` por época. Tests sintéticos chicos: β = 0 baja `L_rec` y no calcula `L_pred`; β = 1 baja `L_pred`; misma semilla da el mismo resultado (1e-6); el historial tiene `epocas` valores; con `pasos_entrenamiento` = 24 usa los 24 pasos.
-- [ ] 3.4 Correr `make test`.
+- [x] 3.1 `aedmd.py` (design 2 y 3): `build_net(encoder, h, m, d)` con el encoder MLP y el Conv1D y el decoder común (importan `torch` dentro de la función), y el reordenamiento del estado a `(canales, tiempo)` para el Conv1D según `dmd.states_in`. Tests: formas con `h` = 144, `m` = 24 y `m` = 48 (984 y 1104 entradas → `d` → 864 salidas); el reordenamiento no pierde ni repite valores y respeta el orden MP/meteo.
+- [x] 3.2 `aedmd.py` (design 4): `ridge_latente(Z0, C, Z1, epsilon)` con `λ = ε·σ₁²(Z0)` (devuelve `A` y, con control, `B`) y `rollout_latente(z, A, B, c, pasos)`. Tests: recupera una `A` y una `B` conocidas sin ruido (1e-6); sin calendario no hay `B`; el rollout coincide con las potencias de `A` y la suma con `B c`.
+- [x] 3.3 `aedmd.py` (design 5): `fit_ae(pares, ventana, config, beta, epocas, seed, pasos)` con `L_rec` y `L_pred` (filas con target finito, `t + 24` dentro del train, pasos repartidos hasta 24), `A` y `B` recalculadas al inicio de cada época con β = 1, ridge final con el encoder final, y el historial `{rec, pred}` por época. Tests sintéticos chicos: β = 0 baja `L_rec` y no calcula `L_pred`; β = 1 baja `L_pred`; misma semilla da el mismo resultado (1e-6); el historial tiene `epocas` valores; con `pasos_entrenamiento` = 24 usa los 24 pasos.
+- [x] 3.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 3 cerrado: `aedmd.py` con `build_net` (MLP y Conv1D, decoder común; `torch` dentro de la función), `_canales` (reordenamiento MP/meteo, verificado contra `dmdc.states_in`), `ridge_latente`, `rollout_latente` y `fit_ae` (`L_rec`, `L_pred` con β, ridge final); 16 tests nuevos. `config` de `fit_ae` = dict `{encoder, h, m, d, ridge}`; `fit_ae` devuelve `(net, A, B, historial)`. Commit único de 3.1 a 3.3 (`49cb1f2`), no uno por tarea. `make test`: 782 passed, 38 deselected. Sigue el Tramo 4 (predicción y ensamble). Sin desvíos.
 
 ## Tramo 4 - Predicción, reconstrucción y ensamble
 
