@@ -94,15 +94,15 @@ Fin del tramo: **pase** al Tramo 8 si 7.2 y 7.3 no encuentran nada fuera de lo p
 
 Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene, sin seguimiento. Todo desde el contenedor `dev` y el host sin `desareca_dev`. El lote es el de este `tasks.md`: las 6 campañas de 6.4 en ese orden, `ml.m5.2xlarge` on-demand, concurrencia 2 y el `max_runtime_s` de 7.3; otro valor lo decide el operador (D4). Un `AccessDenied` en el push o un tag que ya existe (`ImageTagAlreadyExistsException`, el repo es `IMMUTABLE`) se anota y se consulta (no se cambia IAM, perfil ni tag, ni se borra la imagen). Si el lote falla al iniciar (madre `FAILED`, campaña en `ERROR`), no relanzar ni detener: anotar y consultar (caso 2).
 
-- [ ] 8.1 Con el árbol limpio (commitear lo pendiente), construir la imagen y anotar el tag impreso:
+- [x] 8.1 Con el árbol limpio (commitear lo pendiente), construir la imagen y anotar el tag impreso:
   ```powershell
   python scripts/campaign.py build
   ```
-- [ ] 8.2 Empujar la imagen (`<sha>` = el de 8.1; la contraseña no se imprime) y anotar el digest que imprime `docker push`:
+- [x] 8.2 Empujar la imagen (`<sha>` = el de 8.1; la contraseña no se imprime) y anotar el digest que imprime `docker push`:
   ```powershell
   pwsh -File scripts/push_image.ps1 <sha>
   ```
-- [ ] 8.3 Lanzar el lote con las 6 campañas (el comando vuelve sin esperar; anotar el id del lote y la hora de lanzamiento). Si la cuota de `ml.m5.2xlarge` no alcanza para 2, el Retry de D44 espera, y eso no es falla:
+- [x] 8.3 Lanzar el lote con las 6 campañas (el comando vuelve sin esperar; anotar el id del lote y la hora de lanzamiento). Si la cuota de `ml.m5.2xlarge` no alcanza para 2, el Retry de D44 espera, y eso no es falla:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/aedmd-meteo-mlp-b1.json campaigns/aedmd-meteo-conv-b1.json campaigns/aedmd-cal-mlp-b1.json campaigns/aedmd-cal-conv-b1.json campaigns/aedmd-meteo-mlp-b0.json campaigns/aedmd-meteo-conv-b0.json --image-tag <sha> --concurrencia 2
   ```
@@ -147,6 +147,7 @@ Fin del tramo: **parada de cierre** (caso 6: el último tramo no pasa; `/opsx-ar
 
 ## Notas de implementación
 
+- Tramo 8: imagen sinca-train:e09b5522bca7 (sin push de git); digest ECR sha256:568dee641fa9d5b2d38e2cd18d154ca3cdaecb53c91e4678ab2cf7d31fbafd85. Lote lote-20261206-0141 lanzado 01:41:45 (hora local), concurrencia 2, 6 campañas (ids edmd-meteo-mlp-b1-20261206-0141, edmd-meteo-conv-b1-20261206-0143, edmd-cal-mlp-b1-20261206-0144, edmd-cal-conv-b1-20261206-0146, edmd-meteo-mlp-b0-20261206-0147, edmd-meteo-conv-b0-20261206-0149). Estimado de término: ~17:25 local (suma de cotas 20 ép. 31,4 h / 2 = 15,7 h; cota superior). Falta 8.4 (una consulta de lote-status, ~2 min después): pendiente, el operador lo pidió detenerse al lanzar.
 - **Tramo 7 — PARADA (caso 2, sin pase): 7.2 dispara (b).** Smoke en `sinca-train:smoke` (`data/tmp/smoke_ae.py`, desechable, `m`=24, `d`=128, ridge 1e-3, 1 semilla, 20 épocas, `pasos_entrenamiento`=6, `h`=144, entradas `meteo`). Todos los casos corren bajo los 15 min.
 - Tiempos (entrenamiento / predicción valid / repaso, s; 2023-01 · 2025-07):
   - mlp β0: ent 16,1 · 10,4; valid 0,14 · 0,10; repaso 2,4 · 2,2. Caso total 64 s.
