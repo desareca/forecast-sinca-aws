@@ -18,6 +18,8 @@ RUN apt-get update \
 
 COPY pyproject.toml ./
 COPY src ./src
+# Torch primero desde la rueda CPU (~200 MB); si pip lo resuelve desde PyPI baja CUDA (~2,5 GB).
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch>=2.4,<3"
 RUN pip install --no-cache-dir ".[train]"
 
 # SageMaker pasa el argumento `train`; el adaptador lo ignora.
