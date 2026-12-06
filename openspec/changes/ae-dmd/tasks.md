@@ -118,22 +118,22 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
 
 Fin del tramo: **pase** al Tramo 10. Parte leyendo el traspaso del Tramo 8. Si el lote aún corre, no esperar: anotar el estado y consultar. Si una campaña falló (`FAILED`, `FALLIDA`, `PARCIAL`), su job pasó de la cota de 7.3 sin terminar o una corrida quedó `Stopped` por tiempo: no relanzar, no subir `max_runtime_s`; anotar y consultar (caso 2).
 
-- [ ] 9.1 Verificar el lote (`lote-status` y `status` de cada campaña): lote y campañas `COMPLETA`; leer `tiempo_s` y `facturable_s` de cada una, confirmar que caben en `max_runtime_s` y anotarlos en el traspaso:
+- [x] 9.1 Verificar el lote (`lote-status` y `status` de cada campaña): lote y campañas `COMPLETA`; leer `tiempo_s` y `facturable_s` de cada una, confirmar que caben en `max_runtime_s` y anotarlos en el traspaso:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   docker compose run --rm dev python scripts/campaign.py status <campaña>
   ```
-- [ ] 9.2 Importar las 6 campañas (`docker compose up -d mlflow` antes si hace falta). Verificar por campaña: 7 runs por experimento, `icap_zona` con clasificación, `configs.json` con 12 entradas y `control_test`, `zona/params.json` con `ae`, `retardos_meteo`, `dim_estado` y `seleccion`, `reconstruccion.parquet` y `entrenamiento.json`, y sin `modos.parquet`:
+- [x] 9.2 Importar las 6 campañas (`docker compose up -d mlflow` antes si hace falta). Verificar por campaña: 7 runs por experimento, `icap_zona` con clasificación, `configs.json` con 12 entradas y `control_test`, `zona/params.json` con `ae`, `retardos_meteo`, `dim_estado` y `seleccion`, `reconstruccion.parquet` y `entrenamiento.json`, y sin `modos.parquet`:
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña>
   ```
-- [ ] 9.3 Comparar (design 16, D23, D32), en 3 corridas: (a) las 10 campañas por horas comunes (`persistencia-20261127-2352`, `lightgbm-b-20261128-1128`, `dmda-meteo-sin-pesos-20261205-1958`, `dmda-meteo-cal-sin-pesos-20261205-1959` y las 6 nuevas, `--nombre ae-dmd`); (b) las 4 de meteo (`--nombre ae-dmd-forma`); (c) cada AE frente a su homólogo (`--nombre ae-dmd-meteo-mlp-b1`, etc.; `aedmd-meteo-*` contra `dmda-meteo-sin-pesos`, `aedmd-cal-*` contra `dmda-meteo-cal-sin-pesos`):
+- [x] 9.3 Comparar (design 16, D23, D32), en 3 corridas: (a) las 10 campañas por horas comunes (`persistencia-20261127-2352`, `lightgbm-b-20261128-1128`, `dmda-meteo-sin-pesos-20261205-1958`, `dmda-meteo-cal-sin-pesos-20261205-1959` y las 6 nuevas, `--nombre ae-dmd`); (b) las 4 de meteo (`--nombre ae-dmd-forma`); (c) cada AE frente a su homólogo (`--nombre ae-dmd-meteo-mlp-b1`, etc.; `aedmd-meteo-*` contra `dmda-meteo-sin-pesos`, `aedmd-cal-*` contra `dmda-meteo-cal-sin-pesos`):
   ```powershell
   docker compose run --rm dev python scripts/compare.py <campañas> --nombre <nombre>
   ```
-- [ ] 9.4 Resumir en el traspaso las horas comunes que quedan y, por campaña, la elegida (`d`, ridge), `rmse_rec`, `lambda_max` y el `rmse_pond` de test; la curva de pérdida del ajuste de test (épocas 1, 10 y 20).
+- [x] 9.4 Resumir en el traspaso las horas comunes que quedan y, por campaña, la elegida (`d`, ridge), `rmse_rec`, `lambda_max` y el `rmse_pond` de test; la curva de pérdida del ajuste de test (épocas 1, 10 y 20).
 
-> Traspaso:
+> Traspaso: Tramo 9 cerrado. Lote `lote-20261206-0207` SUCCEEDED, 6 campañas COMPLETA; `tiempo_s` = meteo-mlp-b1 15773, meteo-conv-b1 26271, cal-mlp-b1 17671, cal-conv-b1 29509, meteo-mlp-b0 4762, meteo-conv-b0 9292 (todas < 36000). Import: 6 OK, 7 runs c/u y `reconstruccion`, `entrenamiento`, `configs` (12, `control_test`), `params` (`ae`, `retardos_meteo`, `dim_estado`, `seleccion`) sin `modos`; 3 imports dieron timeout de lectura S3 y pasaron al reintentar. Comparación (horas comunes: `ae-dmd` 126252, `ae-dmd-forma` 134070; `rmse_pond` valid/test/ref): dmda-meteo 18,41/24,72/24,20; dmda-cal 18,30/24,68/24,14; AE meteo-mlp-b1 18,95/27,73/26,34; meteo-conv-b1 19,35/27,68/23,60; cal-mlp-b1 19,35/27,22/24,97; cal-conv-b1 20,07/28,12/23,64; meteo-mlp-b0 19,62/26,19/25,81; meteo-conv-b0 19,04/26,41/26,28. Elegida (d, ridge), `rmse_rec`, λ máx (todas < 1): meteo-mlp-b1 16/1e-3, 0,61, 0,998; meteo-conv-b1 16/1e-2, 0,67, 0,998; cal-mlp-b1 64/1e-3, 0,59, 0,998; cal-conv-b1 128/1e-2, 0,67, 0,999; meteo-mlp-b0 64/1e-3, 0,46, 0,999; meteo-conv-b0 128/1e-3, 0,44, 1,000 (aprox.). Curva `rec` (semilla 0) épocas 1/10/20: 0,80/0,36/0,29 (meteo-mlp-b1), 0,79/0,33/0,28 (meteo-conv-b1), 0,81/0,34/0,26 (cal-mlp-b1), 0,81/0,33/0,25 (cal-conv-b1), 0,71/0,23/0,18 (meteo-mlp-b0), 0,79/0,22/0,17 (meteo-conv-b0). Lectura: el AE queda algo peor que dmda en valid (18,95–20,07 frente a 18,41) y peor en test y ref. `make test`: 809 passed, 38 deselected. Sigue el Tramo 10 (registro y cierre, parada de cierre). Sin desvíos.
 
 ## Tramo 10 - Registro y cierre
 
