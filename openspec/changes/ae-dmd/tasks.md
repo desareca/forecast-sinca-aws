@@ -84,8 +84,8 @@ Fin del tramo: **pase** al Tramo 8 si 7.2 y 7.3 no encuentran nada fuera de lo p
   docker build -f docker/train.Dockerfile --build-arg GIT_SHA=smoke -t sinca-train:smoke .
   docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_ae.py
   ```
-- [ ] 7.2 Revisar la curva de pérdida (D48): por caso y ventana, tabla con la pérdida total en las épocas 1, 5, 10, 15 y 20 y el cambio relativo entre la media de las épocas 15–17 y la de las 18–20. Si en algún caso la media de las 18–20 es más de 1 % menor, **parar** (b) y consultar antes del push; si no, seguir.
-- [ ] 7.3 Cota y `max_runtime_s` (design 13): por campaña, 432·`t_ent` + 432·`t_pred_valid` + 111·`t_ent` + 111·`t_pred_repaso` + 3·`t_ent`, con los tiempos medios del caso de su encoder y β (las campañas con calendario usan el caso β = 1 de su encoder; el calendario suma una `B` chica que no cambia el orden de magnitud). Anotar la cota de cada una y la suma (la estimación del lote de 8.4, con concurrencia 2). Si alguna pasa de 6 h, **parar** (c). Si no: `max_runtime_s` = cota × 3, a múltiplo de 600, no menor que 3600, en los 6 JSON; commitear.
+- [x] 7.2 (decisión del operador: 20 épocas; la curva sigue bajando, se acepta) Revisar la curva de pérdida (D48): por caso y ventana, tabla con la pérdida total en las épocas 1, 5, 10, 15 y 20 y el cambio relativo entre la media de las épocas 15–17 y la de las 18–20. Si en algún caso la media de las 18–20 es más de 1 % menor, **parar** (b) y consultar antes del push; si no, seguir.
+- [x] 7.3 (decisión del operador: se acepta cota > 6 h y `max_runtime_s` = 36000 en los 6 JSON; cota 20 ép.: β1 5,9 h (mlp) y 7,7 h (conv), β0 1,7 y 2,6 h; suma 31,4 h) Cota y `max_runtime_s` (design 13): por campaña, 432·`t_ent` + 432·`t_pred_valid` + 111·`t_ent` + 111·`t_pred_repaso` + 3·`t_ent`, con los tiempos medios del caso de su encoder y β (las campañas con calendario usan el caso β = 1 de su encoder; el calendario suma una `B` chica que no cambia el orden de magnitud). Anotar la cota de cada una y la suma (la estimación del lote de 8.4, con concurrencia 2). Si alguna pasa de 6 h, **parar** (c). Si no: `max_runtime_s` = cota × 3, a múltiplo de 600, no menor que 3600, en los 6 JSON; commitear.
 - [ ] 7.4 Anotar en el traspaso: la tabla de tiempos por caso, la tabla de la curva, la cota por campaña y el `max_runtime_s` elegido. Correr `make test`.
 
 > Traspaso:
@@ -165,4 +165,7 @@ Fin del tramo: **parada de cierre** (caso 6: el último tramo no pasa; `/opsx-ar
 - Todas las curvas siguen cayendo más de 1 % entre 15–17 y 18–20: no hay convergencia. Las épocas no se cambian sin decisión del operador.
 - Anomalía: `rmse_rec` = NaN en 2023-01 (mlp y conv β0/β1); en 2025-07 sale ~0,86–1,32. Revisar antes de la cota (la reconstrucción usa `test` si existe, si no `valid`).
 - Cota (7.3) no calculada: parada previa. Pendiente de decisión del operador: más épocas, menos ventanas, u otra cosa.
+- Decisión del operador: 20 épocas; `max_runtime_s` = 36000 (10 h) en los 6 JSON (no cota × 3); cota > 6 h aceptada.
+- Decisión del operador: en `ventanas_busqueda`, 2023-01 se reemplaza por 2023-02 (2023-01 tiene 0 estados en valid; 2023-02 tiene 507 filas). `rmse_rec` NaN en 2023-01 es correcto (sin filas válidas), no bug.
+- Antes del push, comparación de referencia (valid 2025-07, `_campana`, `rmse_pond`): `dmda-meteo-sin-pesos` = 55,11. Smoke 20 épocas (1 semilla, 2025-07): MLP β0 53,19; MLP β1 67,28; Conv β0 56,17; Conv β1 68,38. Smoke sin reemplazo de la búsqueda; comparar con cuidado (1 semilla, sin horas comunes).
 
