@@ -400,9 +400,15 @@ RIDGES = (1e-2, 1e-3, 1e-4)
 CONFIGS: list[dict] = [{"d": d, "ridge": r} for d in D_LATENTE for r in RIDGES]
 
 
+# Decision del operador (ae-dmd tramo 7): 2023-01 no tiene horas con las 6 series
+# observadas en valid (0 estados); se usa la ventana con datos mas cercana.
+REEMPLAZO_BUSQUEDA: dict[str, str] = {"2023-01": "2023-02"}
+
+
 def ventanas_busqueda(paso: int) -> list[str]:
-    """Ventanas `valid` del puntaje: cada `paso`-esima de `partition.windows()`."""
-    return partition.windows()[:: int(paso)]
+    """Ventanas `valid` del puntaje: cada `paso`-esima de `partition.windows()`,
+    con las ventanas sin datos reemplazadas por `REEMPLAZO_BUSQUEDA`."""
+    return [REEMPLAZO_BUSQUEDA.get(n, n) for n in partition.windows()[:: int(paso)]]
 
 
 def _config(params: dict, c: dict) -> dict:

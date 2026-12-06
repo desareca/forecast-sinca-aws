@@ -337,7 +337,8 @@ def test_doce_configs_sin_duplicadas():
 def test_ventanas_de_busqueda_cada_tres_meses():
     nombres = aedmd.ventanas_busqueda(3)
     assert len(nombres) == 12
-    assert nombres[0] == "2023-01"
+    assert nombres[0] == "2023-02"  # 2023-01 reemplazada (sin datos en valid)
+    assert "2023-01" not in nombres
     assert nombres[-1] == "2025-10"
     esperadas = {f"{a}-{mes:02d}" for a in (2023, 2024, 2025) for mes in (4, 7, 10)}
     assert esperadas <= set(nombres)
