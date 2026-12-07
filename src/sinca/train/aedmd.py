@@ -161,7 +161,17 @@ def _ridge_con(net, x0, x1, c, epsilon: float):
     return ridge_latente(z0, c, z1, epsilon)
 
 
-def fit_ae(pares, ventana, config: dict, beta: float, epocas: int, seed: int, pasos: int):
+def fit_ae(
+    pares,
+    ventana,
+    config: dict,
+    beta: float,
+    epocas: int,
+    seed: int,
+    pasos: int,
+    lr_baja_en: int | None = None,
+    lr: float = LR,
+):
     """Entrena el AE de una ventana. Devuelve `(net, A, B, historial)`.
 
     `config` trae `encoder`, `h`, `m`, `d` y `ridge`. `L = L_rec + beta * L_pred`:
@@ -169,6 +179,9 @@ def fit_ae(pares, ventana, config: dict, beta: float, epocas: int, seed: int, pa
     rollout latente de 24 pasos con `A`, `B` de la epoca y compara los `pasos`
     instantes de MP. El historial tiene por epoca `{rec, pred}` (`pred` None si
     beta = 0). `A` y `B` finales salen del encoder final.
+
+    `lr` es el lr inicial (D49, modo fijo del test); `lr_baja_en` (defecto
+    `None`) divide ese lr por 2 una sola vez desde la epoca `lr_baja_en + 1`.
     """
     import torch
 
@@ -179,7 +192,8 @@ def fit_ae(pares, ventana, config: dict, beta: float, epocas: int, seed: int, pa
 
     torch.manual_seed(int(seed))
     net = build_net(config["encoder"], h, m, d)
-    opt = torch.optim.Adam(net.parameters(), lr=LR)
+    lr_actual = float(lr)
+    opt = torch.optim.Adam(net.parameters(), lr=lr_actual)
 
     x0_np = np.asarray(pares.x0, dtype=float)
     x1_np = np.asarray(pares.x1, dtype=float)
@@ -215,7 +229,12 @@ def fit_ae(pares, ventana, config: dict, beta: float, epocas: int, seed: int, pa
 
     historial: list[dict] = []
     A = B = None
-    for _ in range(int(epocas)):
+    for epoca in range(int(epocas)):
+        if lr_baja_en is not None and epoca == int(lr_baja_en):
+            # Una sola bajada (D49): desde la epoca `lr_baja_en + 1`.
+            lr_actual = lr_actual / 2.0
+            for grupo in opt.param_groups:
+                grupo["lr"] = lr_actual
         if usa_pred:
             # A, B constantes de la epoca (beta = 1): encoder actual, sin gradiente.
             A_np, B_np = _ridge_con(net, x0, x1, c_np, epsilon)
@@ -260,6 +279,255 @@ def fit_ae(pares, ventana, config: dict, beta: float, epocas: int, seed: int, pa
     A, B = _ridge_con(net, x0, x1, c_np, epsilon)
     net.eval()
     return net, A, B, historial
+
+
+# --- Parada temprana sobre el mes de valid (design 3, D49) ---------------------
+RIDGE_PERDIDA = 1e-4  # ridge de A en la perdida con beta > 0 (D49)
+PARADA_DEFAULTS: dict = {
+    "epocas_min": 15,
+    "epocas_max": 60,
+    "mejora_min": 0.005,
+    "paciencia_lr": 3,
+    "paciencia_parada": 5,
+    "lr": 1e-3,
+}
+
+
+def _codifica(net, x: np.ndarray) -> np.ndarray:
+    """`net.encode(x)` sin gradiente, de vuelta a numpy."""
+    import torch
+
+    with torch.no_grad():
+        z = net.encode(torch.tensor(np.asarray(x, dtype=float), dtype=torch.float32))
+    return z.numpy().astype(float)
+
+
+def _operadores_ridge(z0, c, z1, ridges):
+    """`{ridge: (A, B)}` con una sola SVD de `z0` (D49).
+
+    `lambda = ridge * sigma_1(z0)^2`; las matrices normales se arman una vez y
+    solo cambia la diagonal. `B` es `None` sin control.
+    """
+    z0 = np.asarray(z0, dtype=float)
+    z1 = np.asarray(z1, dtype=float)
+    d = z0.shape[1]
+    s = np.linalg.svd(z0, compute_uv=False)
+    sigma = float(s[0]) ** 2 if s.size else 0.0
+    con_control = c is not None and np.shape(c)[1] > 0
+    x = np.hstack([z0, np.asarray(c, dtype=float)]) if con_control else z0
+    gram = x.T @ x
+    rhs = x.T @ z1
+    k = x.shape[1]
+    out: dict[float, tuple[np.ndarray, np.ndarray | None]] = {}
+    for ridge in ridges:
+        lam = float(ridge) * sigma
+        w = np.linalg.solve(gram + lam * np.eye(k), rhs)
+        out[float(ridge)] = (w[:d].T, w[d:].T if con_control else None)
+    return out
+
+
+def _rmse_valid(ventana, net, A, B, h: int, m: int, ridges, ini: int, fin: int) -> dict:
+    """`rmse_pond` de `valid` por ridge: media de las 6 series con valor finito."""
+    target = np.asarray(ventana.target, dtype=float)[ini : fin + 1]
+    out: dict[float, float] = {}
+    for ridge in ridges:
+        pred = predict_range_ae(ventana, net, A[ridge], B[ridge], h, m, ini, fin)
+        valores = [
+            metrics.rmse_pond(target[:, s], pred[:, s], ventana.umbrales[s])
+            for s in range(target.shape[1])
+        ]
+        finitos = [float(v) for v in valores if np.isfinite(v)]
+        out[float(ridge)] = float(np.mean(finitos)) if finitos else float("nan")
+    return out
+
+
+def fit_ae_es(
+    pares,
+    ventana,
+    config: dict,
+    ridges,
+    beta: float,
+    seed: int,
+    pasos: int,
+    parada: dict | None = None,
+):
+    """Entrena el AE de una ventana con parada temprana sobre el mes de `valid`.
+
+    Una red por (d, ventana, semilla); los ridges comparten pesos. Al final de
+    cada epoca se calcula `A` por ridge (una sola SVD de `z0`) y se mide el
+    `rmse_pond` de `valid` con cada una; el valor vigilado es el menor de los
+    ridges. Reglas de `parada` (D49, defectos en `PARADA_DEFAULTS`): la epoca 1
+    siempre mejora; hay mejora si `val <= mejor * (1 - mejora_min)`; a las
+    `paciencia_lr` sin mejora el lr se divide por 2 (una vez por racha y el
+    contador no se reinicia); a las `paciencia_parada` se para, nunca antes de
+    `epocas_min` ni despues de `epocas_max`. Con `beta > 0` la perdida usa
+    `A` con `RIDGE_PERDIDA`. Restaura los pesos de la mejor epoca (en CPU).
+
+    Devuelve `{"net", "mejor_epoca", "epocas", "baja_lr", "curvas", "A", "B"}`;
+    `curvas` trae por epoca `epoca`, `rec`, `pred`, `lr` y `rmse_pond` por ridge;
+    `A` y `B` son los del ridge de la mejor epoca. Sin filas evaluables en
+    `valid` (2023-01) levanta `ValueError`: el llamador usa el modo fijo.
+    """
+    import torch
+
+    h, m, d = int(config["h"]), int(config["m"]), int(config["d"])
+    ridges = tuple(float(r) for r in ridges)
+    reglas = {**PARADA_DEFAULTS, **(parada or {})}
+    epocas_min = int(reglas["epocas_min"])
+    epocas_max = int(reglas["epocas_max"])
+    mejora_min = float(reglas["mejora_min"])
+    paciencia_lr = int(reglas["paciencia_lr"])
+    paciencia_parada = int(reglas["paciencia_parada"])
+    if len(pares) == 0:
+        raise ValueError("sin pares para ajustar")
+
+    ini, fin = ventana.tramos["valid"]
+    torch.manual_seed(int(seed))
+    net = build_net(config["encoder"], h, m, d)
+    lr_actual = float(reglas["lr"])
+    opt = torch.optim.Adam(net.parameters(), lr=lr_actual)
+
+    x0_np = np.asarray(pares.x0, dtype=float)
+    x1_np = np.asarray(pares.x1, dtype=float)
+    c_np = np.asarray(pares.c, dtype=float)
+    x0 = torch.tensor(x0_np, dtype=torch.float32)
+    x1 = torch.tensor(x1_np, dtype=torch.float32)
+    n = len(x0)
+    con_control = c_np.shape[1] > 0
+
+    _, fin_train = ventana.tramos["train"]
+    t = np.asarray(pares.pos, dtype=int) - 1
+    ks = _pasos_entrenamiento(pasos)
+    usa_pred = beta > 0
+    if usa_pred:
+        fila_ok = t + HORIZONTE <= fin_train
+        tt = np.where(fila_ok, t, 0)
+        pos_obj = tt[:, None] + ks[None, :]
+        target_np = np.asarray(ventana.z, dtype=float)[pos_obj][:, :, :SERIES_MP]
+        ok_t = np.isfinite(target_np).all(axis=(1, 2))
+        if con_control:
+            pos_c = tt[:, None] + np.arange(HORIZONTE)[None, :]
+            cseq_np = np.asarray(ventana.c, dtype=float)[pos_c]
+            ok_c = np.isfinite(cseq_np).all(axis=(1, 2))
+        else:
+            cseq_np = np.zeros((n, HORIZONTE, 0))
+            ok_c = np.ones(n, dtype=bool)
+        mascara = fila_ok & ok_t & ok_c
+        target = torch.tensor(np.nan_to_num(target_np), dtype=torch.float32)
+        cseq = torch.tensor(np.nan_to_num(cseq_np), dtype=torch.float32)
+        mask = torch.tensor(mascara, dtype=torch.float32)
+        ks_t = torch.tensor(ks - 1, dtype=torch.long)
+
+    curvas: list[dict] = []
+    baja_lr: list[int] = []
+    mejor: float | None = None
+    mejor_epoca = 0
+    mejor_pesos: dict | None = None
+    contador = 0
+    epocas = 0
+    for epoca in range(1, epocas_max + 1):
+        if usa_pred:
+            # A, B de la perdida: encoder actual y ridge medio (design 3).
+            A_np, B_np = _ridge_con(net, x0, x1, c_np, RIDGE_PERDIDA)
+            A_t = torch.tensor(A_np, dtype=torch.float32)
+            B_t = None if B_np is None else torch.tensor(B_np, dtype=torch.float32)
+        suma_rec = 0.0
+        suma_pred = 0.0
+        lotes = 0
+        perm = torch.randperm(n)
+        for i in range(0, n, BATCH):
+            idx = perm[i : i + BATCH]
+            xb = x0[idx]
+            z = net.encode(xb)
+            rec = net.decode(z)
+            l_rec = torch.mean((rec - xb[:, : SERIES_MP * h]) ** 2)
+            loss = l_rec
+            suma_rec += float(l_rec.detach())
+            if usa_pred:
+                mb = mask[idx]
+                zs = rollout_latente(
+                    z, A_t, B_t, cseq[idx] if con_control else None, HORIZONTE
+                )
+                sel = zs[:, ks_t].reshape(-1, d)
+                pred = net.decode(sel).reshape(len(idx), len(ks), SERIES_MP * h)
+                pred = pred[:, :, :SERIES_MP]
+                err = ((pred - target[idx]) ** 2).mean(dim=2)
+                l_pred = (err * mb[:, None]).sum() / (mb.sum() * len(ks)).clamp(min=1.0)
+                loss = loss + beta * l_pred
+                suma_pred += float(l_pred.detach())
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            lotes += 1
+        epocas = epoca
+
+        ops = _operadores_ridge(
+            _codifica(net, x0_np),
+            c_np if con_control else None,
+            _codifica(net, x1_np),
+            ridges,
+        )
+        rmse = _rmse_valid(
+            ventana,
+            net,
+            {r: ops[r][0] for r in ridges},
+            {r: ops[r][1] for r in ridges},
+            h,
+            m,
+            ridges,
+            ini,
+            fin,
+        )
+        finitos = [v for v in rmse.values() if np.isfinite(v)]
+        if not finitos:
+            raise ValueError("sin filas evaluables en valid")
+        val = min(finitos)
+        curvas.append(
+            {
+                "epoca": epoca,
+                "rec": suma_rec / lotes,
+                "pred": (suma_pred / lotes) if usa_pred else None,
+                "lr": lr_actual,
+                "rmse_pond": rmse,
+            }
+        )
+        if mejor is None or val <= mejor * (1.0 - mejora_min):
+            mejor = val
+            mejor_epoca = epoca
+            contador = 0
+            mejor_pesos = {
+                clave: valor.detach().cpu().clone()
+                for clave, valor in net.state_dict().items()
+            }
+        else:
+            contador += 1
+            if contador == paciencia_lr:
+                lr_actual = lr_actual / 2.0
+                for grupo in opt.param_groups:
+                    grupo["lr"] = lr_actual
+                baja_lr.append(epoca)
+        if epoca >= epocas_min and contador >= paciencia_parada:
+            break
+
+    if mejor_pesos is None:  # sin ninguna epoca con evaluacion (no deberia pasar)
+        raise ValueError("sin filas evaluables en valid")
+    net.load_state_dict(mejor_pesos)
+    net.eval()
+    ops = _operadores_ridge(
+        _codifica(net, x0_np),
+        c_np if con_control else None,
+        _codifica(net, x1_np),
+        ridges,
+    )
+    return {
+        "net": net,
+        "mejor_epoca": mejor_epoca,
+        "epocas": epocas,
+        "baja_lr": baja_lr,
+        "curvas": curvas,
+        "A": {r: ops[r][0] for r in ridges},
+        "B": {r: ops[r][1] for r in ridges},
+    }
 
 
 # --- Prediccion, reconstruccion y ensamble (design 6 y 7) -------------------------

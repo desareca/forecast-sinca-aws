@@ -194,6 +194,61 @@ def test_historial_tiene_una_entrada_por_epoca():
     assert b.shape == (4, 6)
 
 
+# --- Modo fijo: lr y bajada unica (design 6, D49) ------------------------------
+def test_fit_ae_sin_bajada_igual_a_antes():
+    """Con los defectos (semilla 7, beta 1, 3 epocas) el resultado no cambia."""
+    pytest.importorskip("torch")
+    v = _ventana()
+    a, _b, hist = _ajuste(v, seed=7)
+    assert np.allclose(
+        a,
+        [
+            [1.02132331, 0.18807347, 0.08934385, 0.27882379],
+            [-0.15936421, 0.48419363, 0.16177988, -0.68787799],
+            [0.10251156, -0.07541752, 0.25603707, -0.07133041],
+            [0.01873210, 0.22051593, -0.10329062, 0.84406252],
+        ],
+        atol=1e-6,
+    )
+    assert [e["rec"] for e in hist] == pytest.approx(
+        [1.00615418, 1.00619328, 0.98470008], abs=1e-6
+    )
+    assert [e["pred"] for e in hist] == pytest.approx(
+        [1.00957525, 1.01840329, 0.95458454], abs=1e-6
+    )
+
+
+def _adam_que_registra(torch, monkeypatch):
+    """Reemplaza `torch.optim.Adam` por uno que anota el lr de cada paso."""
+    registros: list[float] = []
+
+    class Recorder(torch.optim.Adam):
+        def step(self, *args, **kwargs):
+            registros.append(self.param_groups[0]["lr"])
+            return super().step(*args, **kwargs)
+
+    monkeypatch.setattr(torch.optim, "Adam", Recorder)
+    return registros
+
+
+def test_fit_ae_baja_el_lr_una_vez_desde_la_epoca_siguiente(monkeypatch):
+    torch = pytest.importorskip("torch")
+    v = _ventana()
+    registros = _adam_que_registra(torch, monkeypatch)
+    aedmd.fit_ae(_pares(v), v, CONFIG, 0.0, 4, 1, 6, lr_baja_en=1)
+    # Un lote por epoca (129 pares): 1e-3 en la 1, 5e-4 desde la 2.
+    assert registros == pytest.approx([1e-3, 5e-4, 5e-4, 5e-4])
+
+
+def test_fit_ae_lr_es_parametro(monkeypatch):
+    torch = pytest.importorskip("torch")
+    v = _ventana()
+    registros = _adam_que_registra(torch, monkeypatch)
+    aedmd.fit_ae(_pares(v), v, CONFIG, 0.0, 3, 1, 6, lr=5e-4)
+    assert aedmd.LR == 1e-3
+    assert registros == pytest.approx([5e-4, 5e-4, 5e-4])
+
+
 # --- Prediccion, reconstruccion y ensamble (4.1 y 4.2) ----------------------------
 import copy
 
@@ -448,3 +503,152 @@ def test_repass_predice_cada_tramo_sin_ref(monkeypatch):
     assert arrays[(v.nombre, "test")].shape == (59, 6)
     assert set(rec) == {v.nombre}
     assert len(rec[v.nombre]["historiales"]) == 1
+
+
+# --- Early stopping por ventana (design 3, D49) --------------------------------
+RIDGES3 = (1e-3, 1e-4, 1e-5)
+
+
+def _v_es(n: int = 80, train_fin: int = 50) -> zona_frame.Ventana:
+    return _ventana(n=n, train_fin=train_fin)
+
+
+def _cfg_es() -> dict:
+    return {"encoder": "mlp", "h": 6, "m": 4, "d": 4, "ridge": 1e-4}
+
+
+def _parada(**extra) -> dict:
+    return {
+        "epocas_min": 15,
+        "epocas_max": 60,
+        "mejora_min": 0.005,
+        "paciencia_lr": 3,
+        "paciencia_parada": 5,
+        "lr": 1e-3,
+        **extra,
+    }
+
+
+def _eval_guion(monkeypatch, valores: list[list[float]]):
+    """Reemplaza la evaluacion por valid con una secuencia (una fila por epoca)."""
+    secuencia = iter(valores)
+
+    def fake(ventana, net, A, B, h, m, ridges, ini, fin):
+        fila = next(secuencia)
+        return {float(r): float(v) for r, v in zip(ridges, fila)}
+
+    monkeypatch.setattr(aedmd, "_rmse_valid", fake)
+
+
+def _fit_es(v, seed=0, beta=0.0, ridges=(1e-4,), parada=None):
+    return aedmd.fit_ae_es(
+        _pares(v, 6, 4), v, _cfg_es(), ridges, beta, seed, 6, parada or _parada()
+    )
+
+
+@pytest.mark.parametrize(("segundo", "esperada"), [(19.90, 2), (19.91, 1)])
+def test_parada_borde_del_medio_por_ciento(monkeypatch, segundo, esperada):
+    pytest.importorskip("torch")
+    v = _v_es()
+    _eval_guion(monkeypatch, [[20.0], [segundo]])
+    res = _fit_es(v, parada=_parada(epocas_max=2))
+    assert res["mejor_epoca"] == esperada
+    assert res["epocas"] == 2
+
+
+def test_parada_minimo_quince_y_mejor_epoca_uno(monkeypatch):
+    pytest.importorskip("torch")
+    v = _v_es()
+    _eval_guion(monkeypatch, [[20.0]] + [[20.0]] * 20)
+    res = _fit_es(v)
+    assert res["epocas"] == 15
+    assert res["mejor_epoca"] == 1
+    assert res["baja_lr"] == [4]
+
+
+def test_parada_baja_el_lr_a_las_tres_y_para_a_las_cinco(monkeypatch):
+    pytest.importorskip("torch")
+    v = _v_es()
+    mejor = 100.0 * 0.99**15
+    valores = [[100.0 * 0.99**k] for k in range(16)] + [[mejor]] * 10
+    _eval_guion(monkeypatch, valores)
+    res = _fit_es(v)
+    assert res["mejor_epoca"] == 16
+    assert res["epocas"] == 21
+    assert res["baja_lr"] == [19]
+    lrs = [c["lr"] for c in res["curvas"]]
+    assert lrs[18] == pytest.approx(1e-3)
+    assert lrs[19] == pytest.approx(5e-4)
+
+
+def test_parada_maximo_sesenta_epocas(monkeypatch):
+    pytest.importorskip("torch")
+    v = _v_es()
+    _eval_guion(monkeypatch, [[100.0 * 0.99**k] for k in range(60)])
+    res = _fit_es(v)
+    assert res["epocas"] == 60
+    assert res["mejor_epoca"] == 60
+    assert res["baja_lr"] == []
+
+
+def test_parada_vigila_el_menor_de_los_tres_ridges(monkeypatch):
+    pytest.importorskip("torch")
+    v = _v_es()
+    _eval_guion(monkeypatch, [[20.0, 19.0, 21.0], [22.0, 18.8, 23.0]])
+    res = _fit_es(v, ridges=RIDGES3, parada=_parada(epocas_max=2))
+    assert res["curvas"][0]["rmse_pond"] == {
+        1e-3: 20.0,
+        1e-4: 19.0,
+        1e-5: 21.0,
+    }
+    # El min de la 2 (18,8) mejora el de la 1 (19,0) aunque el 1e-3 empeore.
+    assert res["mejor_epoca"] == 2
+
+
+def test_parada_restaura_los_pesos_de_la_mejor_epoca(monkeypatch):
+    pytest.importorskip("torch")
+    v = _v_es()
+    _eval_guion(monkeypatch, [[20.0], [19.0]] + [[19.0]] * 20)
+    res = _fit_es(v, seed=7)
+    net2, _a, _b, _h = aedmd.fit_ae(_pares(v, 6, 4), v, _cfg_es(), 0.0, 2, 7, 6)
+    for clave, valor in net2.state_dict().items():
+        assert np.allclose(
+            res["net"].state_dict()[clave].numpy(), valor.numpy(), atol=1e-6
+        )
+
+
+def test_parada_determinista_por_semilla(monkeypatch):
+    pytest.importorskip("torch")
+    v = _v_es()
+    guion = [[20.0], [19.0]] + [[19.0]] * 20
+    _eval_guion(monkeypatch, guion)
+    r1 = _fit_es(v, seed=3)
+    _eval_guion(monkeypatch, guion)
+    r2 = _fit_es(v, seed=3)
+    assert r1["mejor_epoca"] == r2["mejor_epoca"] == 2
+    assert [c["rec"] for c in r1["curvas"]] == pytest.approx(
+        [c["rec"] for c in r2["curvas"]], abs=1e-6
+    )
+    for clave, valor in r1["net"].state_dict().items():
+        assert np.allclose(valor.numpy(), r2["net"].state_dict()[clave].numpy(), atol=1e-6)
+
+
+@pytest.mark.parametrize("beta", [0.0, 0.5])
+def test_parada_con_beta_sobre_datos_chicos(beta):
+    pytest.importorskip("torch")
+    v = _v_es()
+    res = _fit_es(v, beta=beta, ridges=RIDGES3, parada=_parada(epocas_max=3))
+    assert res["epocas"] == 3
+    assert all(c["rmse_pond"] for c in res["curvas"])
+    if beta == 0:
+        assert all(c["pred"] is None for c in res["curvas"])
+    else:
+        assert all(c["pred"] is not None for c in res["curvas"])
+
+
+def test_parada_sin_valid_levanta_value_error():
+    pytest.importorskip("torch")
+    v = _v_es()
+    v.tramos = {"train": (0, 50), "valid": (0, 4)}
+    with pytest.raises(ValueError, match="valid"):
+        _fit_es(v)
