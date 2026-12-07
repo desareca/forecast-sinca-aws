@@ -73,29 +73,31 @@ Fin del tramo: **pase** al Tramo 6 si no ocurre ninguna de las paradas. **Parada
 
 Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene, sin seguimiento. Si 6.3 encuentra un lote `RUNNING` o no puede descartarlo: **parada (caso 2)**, no lanza. Todo desde el contenedor `dev` y el host sin `desareca_dev`. El lote es el de este `tasks.md`: las 3 campañas de 4.5 en ese orden, `ml.m5.2xlarge` on-demand, concurrencia 2 y el `max_runtime_s` de 5.3; otro valor lo decide el operador (D4). Un `AccessDenied` en el push o un tag que ya existe (`ImageTagAlreadyExistsException`, el repo es `IMMUTABLE`) se anota y se consulta (no se cambia IAM, perfil ni tag, ni se borra la imagen). Si el lote falla al iniciar, no relanzar ni detener: anotar y consultar.
 
-- [ ] 6.1 Con el árbol limpio (commitear lo pendiente), construir la imagen y anotar el tag impreso:
+- [x] 6.1 Con el árbol limpio (commitear lo pendiente), construir la imagen y anotar el tag impreso:
   ```powershell
   python scripts/campaign.py build
   ```
-- [ ] 6.2 Empujar la imagen (`<sha>` = el de 6.1; la contraseña no se imprime) y anotar el digest:
+- [x] 6.2 Empujar la imagen (`<sha>` = el de 6.1; la contraseña no se imprime) y anotar el digest:
   ```powershell
   pwsh -File scripts/push_image.ps1 <sha>
   ```
-- [ ] 6.3 **Antes de lanzar:** verificar que no haya ningún lote `sinca-lote` `RUNNING` (`sinca-local` no tiene `ListExecutions`): listar los `lotes/*/lote.json` de `s3://sinca-data` y, de los que no tienen `lotes/<lote>/resumen.json`, correr `lote-status <lote>`. Si alguno está `RUNNING`, o no se puede descartar, **parada (caso 2)** con el id y la consulta al operador. Anotar los lotes revisados.
+- [x] 6.3 **Antes de lanzar:** verificar que no haya ningún lote `sinca-lote` `RUNNING` (`sinca-local` no tiene `ListExecutions`): listar los `lotes/*/lote.json` de `s3://sinca-data` y, de los que no tienen `lotes/<lote>/resumen.json`, correr `lote-status <lote>`. Si alguno está `RUNNING`, o no se puede descartar, **parada (caso 2)** con el id y la consulta al operador. Anotar los lotes revisados.
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
-- [ ] 6.4 Lanzar el lote con las 3 campañas (el comando vuelve sin esperar; anotar el id del lote y la hora de lanzamiento). Si la cuota de `ml.m5.2xlarge` no alcanza para 2, el Retry de D44 espera, y eso no es falla:
+- [x] 6.4 Lanzar el lote con las 3 campañas (el comando vuelve sin esperar; anotar el id del lote y la hora de lanzamiento). Si la cuota de `ml.m5.2xlarge` no alcanza para 2, el Retry de D44 espera, y eso no es falla:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/aedmd-meteo-conv-b0-log.json campaigns/aedmd-meteo-mlp-b0-log.json campaigns/dmda-meteo-log.json --image-tag <sha> --concurrencia 2
   ```
-- [ ] 6.5 Unos 2 min después de lanzar, **una sola** consulta (no repetir ni esperar):
+- [x] 6.5 Unos 2 min después de lanzar, **una sola** consulta (no repetir ni esperar):
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
   Verificar: madre `RUNNING`, 2 campañas iniciadas con sus jobs creados y la otra `en_espera`. Informar el id del lote, los ids de las 3 campañas y la **hora estimada de término** = lanzamiento + (suma de las cotas de 5.3) / 2. Dejar el traspaso y terminar el tramo.
 
-> Traspaso:
+> Traspaso: Tramo 6 hecho (commit `docs(openspec): cierra el tramo 6 de log-target`): imagen `sinca-train:24cdc679134e` (digest `sha256:d2edad20…`) empujada a ECR. Lotes sin `resumen.json` revisados: `lote-20261204-2351` FAILED, `lote-20261206-0141` y `-0142` ABORTED; ninguno `RUNNING`.
+> Lote `lote-20261207-1639` lanzado 2026-12-07 16:39 (hora local), concurrencia 2: `aedmd-meteo-conv-b0-log-20261207-1639`, `aedmd-meteo-mlp-b0-log-20261207-1641`, `dmda-meteo-log-20261207-1643`. Consulta única ~5 min después: madre `RUNNING`, conv y mlp `InProgress`, dmdc `en_espera`.
+> Hora estimada de término ≈ 2026-12-07 19:15 (= 16:39 + 18 658 s / 2). Parada (caso 5): el Tramo 7 lo abre el operador cuando el lote termine. Sin desvíos.
 
 ## Tramo 7 - Resultados de AWS (el operador abre la sesión cuando el lote terminó)
 
