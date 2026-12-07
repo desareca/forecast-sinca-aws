@@ -12,7 +12,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from . import dmd, dmdc, metrics, partition
+from . import dmd, dmdc, logt, metrics, partition
 
 SERIES_MP = dmdc.SERIES_MP  # 6
 SERIES_METEO = dmdc.SERIES_METEO  # 5
@@ -548,13 +548,62 @@ def _control_pasos(ventana, lo: int, fin: int) -> np.ndarray:
     return cseq
 
 
+def predict_pasos_ae(
+    ventana, modelo, A, B, h: int, m: int, ini: int, fin: int
+) -> np.ndarray:
+    """Pasos `(horas, HORIZONTE, 6)` desnormalizados, sin correccion.
+
+    `x[i, k-1, s]` es la decodificacion del instante `t+k` de la fila `t`, en la
+    escala de la ventana (log1p en modo log). La fila sin estado completo o con
+    la fila `t` de MP interpolada queda en NaN, igual que `predict_range_ae`.
+    """
+    import torch
+
+    n = fin - ini + 1
+    out = np.full((max(n, 0), HORIZONTE, SERIES_MP), np.nan)
+    if n <= 0:
+        return out
+    lo = _lo(ventana, h, m, ini)
+    if lo > fin:
+        return out
+    states = dmdc.states_in(ventana, h, lo, fin, m)
+    mask = dmd.state_mask(states, ventana.observado[lo : fin + 1])
+    x = torch.tensor(np.nan_to_num(states), dtype=torch.float32)
+    d = int(A.shape[0])
+    A_t = torch.tensor(np.asarray(A, dtype=float), dtype=torch.float32)
+    c_t = None
+    if B is not None:
+        cseq = _control_pasos(ventana, lo, fin)
+        mask &= np.isfinite(cseq).all(axis=(1, 2))
+        c_t = torch.tensor(np.nan_to_num(cseq), dtype=torch.float32)
+        B_t = torch.tensor(np.asarray(B, dtype=float), dtype=torch.float32)
+    else:
+        B_t = None
+    with torch.no_grad():
+        z = modelo.encode(x)
+        zs = rollout_latente(z, A_t, B_t, c_t, HORIZONTE)
+        dec = modelo.decode(zs.reshape(-1, d)).reshape(len(x), HORIZONTE, -1)
+        pasos = dec[:, :, :SERIES_MP].numpy().astype(float)
+    pasos = pasos * np.asarray(ventana.desv, dtype=float)[:SERIES_MP] + np.asarray(
+        ventana.media, dtype=float
+    )[:SERIES_MP]
+    out[lo - ini :] = np.where(mask[:, None, None], pasos, np.nan)
+    return out
+
+
 def predict_range_ae(ventana, modelo, A, B, h: int, m: int, ini: int, fin: int) -> np.ndarray:
     """Prediccion `(horas, 6)` en µg/m³ de `[ini, fin]` con el AE y la dinamica latente.
 
     Por fila `t`: `z_t = enc(x_t)`, 24 pasos latentes con `c_t .. c_{t+23}`, se decodifica
     el instante `t+k` de cada paso y se promedia. NaN donde `dmdc.predict` daria NaN
-    (estado no finito o fila `t` de MP interpolada). Solo usa datos hasta `t`.
+    (estado no finito o fila `t` de MP interpolada). Solo usa datos hasta `t`. Con
+    `transformacion = "log1p"` devuelve la salida **sin correccion** (design 6):
+    pasos en log y `logt.finalizar`.
     """
+    if ventana.transformacion == "log1p":
+        return logt.finalizar(
+            predict_pasos_ae(ventana, modelo, A, B, h, m, ini, fin), ventana.tope
+        )
     import torch
 
     n = fin - ini + 1
@@ -592,8 +641,10 @@ def predict_range_ae(ventana, modelo, A, B, h: int, m: int, ini: int, fin: int) 
 def _reconstruccion(ventana, modelo, h: int, m: int, ini: int, fin: int):
     """Reconstruccion del instante `t` `(horas, 6)` en µg/m³ y `rmse_rec` (z-score).
 
-    `rmse_rec` usa las filas de `[ini, fin]` con la misma mascara de la prediccion y
-    `z` finito en las 6 series; NaN si no hay filas.
+    Con `log1p` la reconstruccion es `expm1` del valor desnormalizado en log, sin
+    tope ni correccion, y `rmse_rec` queda en z-log (design 6). `rmse_rec` usa las
+    filas de `[ini, fin]` con la misma mascara de la prediccion y `z` finito en las
+    6 series; NaN si no hay filas.
     """
     import torch
 
@@ -612,6 +663,8 @@ def _reconstruccion(ventana, modelo, h: int, m: int, ini: int, fin: int):
     filas = r_z * np.asarray(ventana.desv, dtype=float)[:SERIES_MP] + np.asarray(
         ventana.media, dtype=float
     )[:SERIES_MP]
+    if ventana.transformacion == "log1p":
+        filas = np.expm1(filas)
     rec[lo - ini :] = np.where(mask[:, None], filas, np.nan)
     objetivo = np.asarray(ventana.z, dtype=float)[lo : fin + 1, :SERIES_MP]
     sel = mask[:, None] & np.isfinite(objetivo)
@@ -626,13 +679,17 @@ def ajustar_semillas(ventana, config: dict, params: dict, tramo: str = "valid") 
 
     `config` trae `encoder`, `h`, `m`, `d`, `ridge`; `params` trae `beta`, `epocas`,
     `semillas`, `seed` y `pasos_entrenamiento`. Predice y reconstruye el `tramo`
-    (`valid` en la busqueda; `test` para `zona/`). Devuelve `pred` y `rec` medias
-    (µg/m³), `historiales` (una lista por semilla), `rmse_rec` y `lambda_max` medios.
+    (`valid` en la busqueda; `test` para `zona/`). Con `log1p` el ensamble es la
+    media por paso en log y la prediccion sale de `finalizar` (design 6). Devuelve
+    `pred` y `rec` medias (µg/m³), `historiales` (una lista por semilla), `rmse_rec`
+    y `lambda_max` medios.
     """
     h, m = int(config["h"]), int(config["m"])
     pares = dmdc.train_pairs(ventana, h, m=m)
     ini, fin = ventana.tramos[tramo]
+    log = ventana.transformacion == "log1p"
     preds: list[np.ndarray] = []
+    pasos: list[np.ndarray] = []
     recs: list[np.ndarray] = []
     historiales: list[list[dict]] = []
     rmses: list[float] = []
@@ -647,14 +704,22 @@ def ajustar_semillas(ventana, config: dict, params: dict, tramo: str = "valid") 
             int(params["seed"]) + k,
             int(params["pasos_entrenamiento"]),
         )
-        preds.append(predict_range_ae(ventana, net, A, B, h, m, ini, fin))
+        if log:
+            pasos.append(predict_pasos_ae(ventana, net, A, B, h, m, ini, fin))
+        else:
+            preds.append(predict_range_ae(ventana, net, A, B, h, m, ini, fin))
         rec, rmse = _reconstruccion(ventana, net, h, m, ini, fin)
         recs.append(rec)
         rmses.append(rmse)
         lambdas.append(float(np.max(np.abs(np.linalg.eigvals(A)))))
         historiales.append(historial)
+    pred = (
+        logt.finalizar(np.mean(pasos, axis=0), ventana.tope)
+        if log
+        else np.mean(preds, axis=0)
+    )
     return {
-        "pred": np.mean(preds, axis=0),
+        "pred": pred,
         "rec": np.mean(recs, axis=0),
         "historiales": historiales,
         "rmse_rec": float(np.mean(rmses)),
@@ -1204,17 +1269,79 @@ def repass_ae_gec(
     }
 
 
-def repass_ae(ventanas: list, config: dict, params: dict):
+def _pasos_ensamble(ventana, ajustes, h: int, m: int, ini: int, fin: int):
+    """Pasos medios del ensamble sobre `[ini, fin]` desde `lo`, y `lo`."""
+    lo = _lo(ventana, h, m, ini)
+    if lo > fin:
+        return np.zeros((0, HORIZONTE, SERIES_MP)), lo
+    pasos = np.mean(
+        [
+            predict_pasos_ae(ventana, net, A, B, h, m, ini, fin)
+            for net, A, B, _ in ajustes
+        ],
+        axis=0,
+    )
+    return pasos[lo - ini :], lo
+
+
+def _log_ventana(
+    log_doc: dict,
+    ventana,
+    slugs: tuple[str, ...],
+    sigma2: np.ndarray,
+    n: np.ndarray,
+    sin: list[tuple[int, int]],
+    recortes: dict[str, tuple[np.ndarray, np.ndarray]],
+) -> None:
+    """Anota en `log_doc` una ventana del modo log (design 7)."""
+    n_series = len(slugs)
+    log_doc["sigma2"][ventana.nombre] = {
+        slugs[s]: sigma2[:, s].tolist() for s in range(n_series)
+    }
+    log_doc["n"][ventana.nombre] = {slugs[s]: n[:, s].tolist() for s in range(n_series)}
+    log_doc["sin_corregir"] += [[ventana.nombre, slugs[s], k] for k, s in sin]
+    log_doc["tope"][ventana.nombre] = {
+        slugs[s]: float(ventana.tope[s]) for s in range(n_series)
+    }
+    log_doc["recortes"][ventana.nombre] = {
+        tramo: {
+            slugs[s]: {"pasos": int(pasos[s]), "recortados": int(recortados[s])}
+            for s in range(n_series)
+        }
+        for tramo, (pasos, recortados) in recortes.items()
+    }
+
+
+def repass_ae(ventanas: list, config: dict, params: dict, slugs=None):
     """Reajusta la config elegida en cada ventana y predice cada tramo (sin `ref`).
 
     Entrena las semillas una vez por ventana y predice `train`, `valid` y `test`
-    (lo que tenga la ventana). Devuelve `(arrays, reconstruccion)`: `arrays[(ventana,
-    tramo)]` es la prediccion media de semillas (µg/m³); `reconstruccion[ventana]`
-    trae la reconstruccion media del `test` y los historiales por semilla, solo para
-    las ventanas con tramo `test`.
+    (lo que tenga la ventana). Devuelve `(arrays, reconstruccion, alternativa, log)`:
+    `arrays[(ventana, tramo)]` es la prediccion media de semillas (µg/m³) y
+    `reconstruccion[ventana]` trae la reconstruccion media del `test` y los
+    historiales por semilla, solo para las ventanas con tramo `test`. En modo log,
+    `arrays` es la salida sin correccion, `alternativa` la que suma `sigma2 / 2` y
+    `log` el documento de `zona/log.json` (design 4, 6 y 7); sin transformacion, los
+    dos ultimos son `None`.
     """
     h, m = int(config["h"]), int(config["m"])
+    log = bool(ventanas) and ventanas[0].transformacion == "log1p"
+    if log and slugs is None:
+        from .config import ALL_SERIES
+
+        slugs = ALL_SERIES
     arrays: dict[tuple[str, str], np.ndarray] = {}
+    alternativa: dict[tuple[str, str], np.ndarray] | None = {} if log else None
+    log_doc: dict | None = None
+    if log:
+        log_doc = {
+            "transformacion": "log1p",
+            "sigma2": {},
+            "n": {},
+            "sin_corregir": [],
+            "tope": {},
+            "recortes": {},
+        }
     reconstruccion: dict[str, dict] = {}
     for ventana in ventanas:
         tramos = [t for t in ventana.tramos if t != "ref"]
@@ -1224,6 +1351,26 @@ def repass_ae(ventanas: list, config: dict, params: dict):
                 ini, fin = ventana.tramos[tramo]
                 arrays[(ventana.nombre, tramo)] = np.full(
                     (fin - ini + 1, SERIES_MP), np.nan
+                )
+                if log:
+                    alternativa[(ventana.nombre, tramo)] = np.full(
+                        (fin - ini + 1, SERIES_MP), np.nan
+                    )
+            if log:
+                _log_ventana(
+                    log_doc,
+                    ventana,
+                    slugs,
+                    np.zeros((HORIZONTE, SERIES_MP)),
+                    np.zeros((HORIZONTE, SERIES_MP), dtype=int),
+                    [(k, s) for k in range(1, HORIZONTE + 1) for s in range(SERIES_MP)],
+                    {
+                        tramo: (
+                            np.zeros(SERIES_MP, dtype=int),
+                            np.zeros(SERIES_MP, dtype=int),
+                        )
+                        for tramo in tramos
+                    },
                 )
             continue
         ajustes = [
@@ -1238,23 +1385,74 @@ def repass_ae(ventanas: list, config: dict, params: dict):
             )
             for k in range(int(params["semillas"]))
         ]
+        if not log:
+            for tramo in tramos:
+                ini, fin = ventana.tramos[tramo]
+                preds = [
+                    predict_range_ae(ventana, net, A, B, h, m, ini, fin)
+                    for net, A, B, _ in ajustes
+                ]
+                arrays[(ventana.nombre, tramo)] = np.mean(preds, axis=0)
+                if "test" in ventana.tramos and tramo == "test":
+                    recs = [
+                        _reconstruccion(ventana, net, h, m, ini, fin)[0]
+                        for net, _, _, _ in ajustes
+                    ]
+                    reconstruccion[ventana.nombre] = {
+                        "rec": np.mean(recs, axis=0),
+                        "historiales": [hist for _, _, _, hist in ajustes],
+                    }
+            continue
+
+        ini_train, fin_train = ventana.tramos["train"]
+        x_train, lo_train = _pasos_ensamble(
+            ventana, ajustes, h, m, ini_train, fin_train
+        )
+        if not x_train.shape[0]:
+            sigma2 = np.zeros((HORIZONTE, SERIES_MP))
+            n = np.zeros((HORIZONTE, SERIES_MP), dtype=int)
+            sin = [(k, s) for k in range(1, HORIZONTE + 1) for s in range(SERIES_MP)]
+        else:
+            sigma2, n, sin = logt.sigma2_residuos(
+                x_train,
+                ventana.raw,
+                ventana.observado,
+                ini_train,
+                fin_train,
+                lo_train,
+            )
+        cuenta: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         for tramo in tramos:
             ini, fin = ventana.tramos[tramo]
-            preds = [
-                predict_range_ae(ventana, net, A, B, h, m, ini, fin)
-                for net, A, B, _ in ajustes
+            if tramo == "train":
+                x, lo = x_train, lo_train
+            else:
+                x, lo = _pasos_ensamble(ventana, ajustes, h, m, ini, fin)
+            principal = np.full((fin - ini + 1, SERIES_MP), np.nan)
+            corregida = np.full((fin - ini + 1, SERIES_MP), np.nan)
+            if x.shape[0]:
+                principal[lo - ini :] = logt.finalizar(x, ventana.tope)
+                corregida[lo - ini :] = logt.finalizar(x, ventana.tope, sigma2)
+                cuenta[tramo] = logt.recortes(x, ventana.tope, sigma2)
+            else:
+                cuenta[tramo] = (
+                    np.zeros(SERIES_MP, dtype=int),
+                    np.zeros(SERIES_MP, dtype=int),
+                )
+            arrays[(ventana.nombre, tramo)] = principal
+            alternativa[(ventana.nombre, tramo)] = corregida
+        _log_ventana(log_doc, ventana, slugs, sigma2, n, sin, cuenta)
+        if "test" in ventana.tramos:
+            ini, fin = ventana.tramos["test"]
+            recs = [
+                _reconstruccion(ventana, net, h, m, ini, fin)[0]
+                for net, _, _, _ in ajustes
             ]
-            arrays[(ventana.nombre, tramo)] = np.mean(preds, axis=0)
-            if "test" in ventana.tramos and tramo == "test":
-                recs = [
-                    _reconstruccion(ventana, net, h, m, ini, fin)[0]
-                    for net, _, _, _ in ajustes
-                ]
-                reconstruccion[ventana.nombre] = {
-                    "rec": np.mean(recs, axis=0),
-                    "historiales": [hist for _, _, _, hist in ajustes],
-                }
-    return arrays, reconstruccion
+            reconstruccion[ventana.nombre] = {
+                "rec": np.mean(recs, axis=0),
+                "historiales": [hist for _, _, _, hist in ajustes],
+            }
+    return arrays, reconstruccion, alternativa, log_doc
 
 
 def control_test_ae(ventana_test, elegida: dict, mejor: dict, test_pred, params: dict):
@@ -1393,7 +1591,11 @@ def _model_fijo(frame, params: dict) -> tuple[dict, dict]:
     from .zona_frame import ventana_data
 
     nombres = [*partition.windows(), partition.TEST_WINDOW]
-    ventanas = [ventana_data(frame, nombre) for nombre in nombres]
+    transformacion = str(params.get("transformacion", "ninguna"))
+    ventanas = [
+        ventana_data(frame, nombre, transformacion=transformacion)
+        for nombre in nombres
+    ]
     busqueda_nombres = set(ventanas_busqueda(params["paso_ventanas"]))
     busqueda = [v for v in ventanas[:-1] if v.nombre in busqueda_nombres]
 
@@ -1404,7 +1606,9 @@ def _model_fijo(frame, params: dict) -> tuple[dict, dict]:
     )["config"]
 
     cfg_elegida = _config(params, elegida)
-    arrays, reconstruccion = repass_ae(ventanas, cfg_elegida, params)
+    arrays, reconstruccion, alternativa, log_doc = repass_ae(
+        ventanas, cfg_elegida, params, slugs=frame.slugs
+    )
 
     test_ventana = ventanas[-1]
     control = control_test_ae(
@@ -1479,6 +1683,11 @@ def _model_fijo(frame, params: dict) -> tuple[dict, dict]:
     }
     if meteo_test is not None:
         diagnostic["meteo_test"] = meteo_test
+    if alternativa is not None:
+        diagnostic["alternativa"] = dmdc._series_predict(
+            alternativa, ventanas, frame.slugs
+        )
+        diagnostic["log"] = log_doc
     return predicciones, diagnostic
 
 

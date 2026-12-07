@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sinca.train import aedmd, dmdc, partition, zona_frame
+from sinca.train import aedmd, config, dmdc, logt, metrics, partition, zona_frame
 
 TZ = "America/Santiago"
 UMBRAL6 = np.array([50.0, 150.0, 50.0, 150.0, 50.0, 150.0])
@@ -498,7 +498,10 @@ def test_repass_predice_cada_tramo_sin_ref(monkeypatch):
         aedmd, "predict_range_ae", lambda v, net, A, B, h, m, ini, fin: np.ones((fin - ini + 1, 6))
     )
     monkeypatch.setattr(aedmd, "_reconstruccion", lambda *a, **k: (np.zeros((60, 6)), 0.0))
-    arrays, rec = aedmd.repass_ae([v], dict(CONFIG, h=H_T, m=M_T), PARAMS)
+    arrays, rec, alternativa, log_doc = aedmd.repass_ae(
+        [v], dict(CONFIG, h=H_T, m=M_T), PARAMS
+    )
+    assert alternativa is None and log_doc is None
     assert set(arrays) == {(v.nombre, "train"), (v.nombre, "test")}
     assert arrays[(v.nombre, "test")].shape == (59, 6)
     assert set(rec) == {v.nombre}
@@ -1173,3 +1176,356 @@ def test_control_gec_otra_d_entrena_con_su_mediana(monkeypatch):
     assert all(c["lr"] == 1e-3 for c in llamadas)
     assert control["mejor_rmse"]["rmse_pond"] == pytest.approx(1.5)
     assert control["elegida"]["rmse_pond"] == pytest.approx(0.5)
+
+
+# --- AE en modo log (design 6, D51) ------------------------------------------
+def _ventana_log(
+    n: int = 200, train_fin: int = 140, nombre: str = "sintetica"
+) -> zona_frame.Ventana:
+    """Ventana sintetica con `log1p` en las 6 series de MP y su tope."""
+    ventana = _ventana(n=n, train_fin=train_fin)
+    ventana.nombre = nombre
+    valores = np.log1p(ventana.raw)
+    ventana.media = valores[: train_fin + 1].mean(axis=0)
+    desv = valores[: train_fin + 1].std(axis=0)
+    ventana.desv = np.where(desv > 0, desv, 1.0)
+    ventana.z = (valores - ventana.media) / ventana.desv
+    ventana.tope = np.log1p(2.0 * ventana.raw[: train_fin + 1].max(axis=0))
+    ventana.transformacion = "log1p"
+    return ventana
+
+
+def test_predict_pasos_ae_promedio_en_z_es_predict_range_ae():
+    v = _ventana()
+    modelo = _modelo()
+    A, B = _operadores(v)
+    ini, fin = 20, 100
+
+    x = aedmd.predict_pasos_ae(v, modelo, A, B, H_T, M_T, ini, fin)
+    pred = aedmd.predict_range_ae(v, modelo, A, B, H_T, M_T, ini, fin)
+
+    assert x.shape == (fin - ini + 1, aedmd.HORIZONTE, 6)
+    z_pasos = ((x - v.media) / v.desv).mean(axis=1)
+    np.testing.assert_allclose(z_pasos, (pred - v.media) / v.desv, atol=1e-6)
+
+
+def test_predict_pasos_ae_mismas_filas_nan():
+    v = _ventana()
+    v.observado = v.observado.copy()
+    v.observado[60, 0] = False  # fila t = 60 interpolada en MP
+    modelo = _modelo()
+    A, B = _operadores(v)
+
+    x = aedmd.predict_pasos_ae(v, modelo, A, B, H_T, M_T, 20, 100)
+    pred = aedmd.predict_range_ae(v, modelo, A, B, H_T, M_T, 20, 100)
+
+    np.testing.assert_array_equal(
+        np.isnan(x).all(axis=(1, 2)), np.isnan(pred).all(axis=1)
+    )
+
+
+def test_predict_range_ae_log_es_finalizar_sin_correccion():
+    v = _ventana_log()
+    modelo = _modelo()
+    A, B = _operadores(v)
+    ini, fin = 30, 150
+
+    pred = aedmd.predict_range_ae(v, modelo, A, B, H_T, M_T, ini, fin)
+    x = aedmd.predict_pasos_ae(v, modelo, A, B, H_T, M_T, ini, fin)
+
+    np.testing.assert_allclose(
+        pred, logt.finalizar(x, v.tope), equal_nan=True
+    )
+
+
+def test_ensamble_ae_es_media_en_log_por_paso(monkeypatch):
+    pytest.importorskip("torch")
+    v = _ventana_log()
+    v.tope = np.full(6, 100.0)
+
+    class Net:
+        def __init__(self, valor: float) -> None:
+            self.valor = valor
+
+    def fit(pares, ventana, config, beta, epocas, seed, pasos):
+        return Net(float(seed)), np.eye(2), None, []
+
+    def pasos(ventana, modelo, A, B, h, m, ini, fin):
+        return np.full((fin - ini + 1, aedmd.HORIZONTE, 6), modelo.valor)
+
+    monkeypatch.setattr(aedmd, "fit_ae", fit)
+    monkeypatch.setattr(aedmd, "predict_pasos_ae", pasos)
+    monkeypatch.setattr(
+        aedmd, "_reconstruccion", lambda *a, **k: (np.zeros((59, 6)), 0.0)
+    )
+    config = {"encoder": "mlp", "h": H_T, "m": M_T, "d": 2, "ridge": 1e-3}
+    params = {
+        "beta": 0.0,
+        "epocas": 1,
+        "semillas": 3,
+        "seed": 0,
+        "pasos_entrenamiento": 6,
+    }
+
+    res = aedmd.ajustar_semillas(v, config, params)
+
+    ini, fin = v.tramos["valid"]
+    media = np.full((fin - ini + 1, aedmd.HORIZONTE, 6), 1.0)
+    np.testing.assert_allclose(
+        res["pred"], logt.finalizar(media, v.tope), atol=1e-6
+    )
+    # La media de los expm1 por semilla seria otra cosa.
+    sin_log = np.mean([np.expm1(0.0), np.expm1(1.0), np.expm1(2.0)])
+    assert res["pred"][0, 0] == pytest.approx(np.expm1(1.0))
+    assert res["pred"][0, 0] != pytest.approx(sin_log)
+
+
+def test_search_ae_en_log_puntua_la_salida_sin_correccion(monkeypatch):
+    pytest.importorskip("torch")
+    v = _ventana_log(n=200, train_fin=100)
+    net = _modelo()
+    A = np.eye(D_T) * 0.5
+
+    def fit(*a, **k):
+        return net, A, None, []
+
+    monkeypatch.setattr(aedmd, "fit_ae", fit)
+    monkeypatch.setattr(
+        aedmd, "_reconstruccion", lambda *a, **k: (np.zeros((1, 6)), 0.0)
+    )
+    params = {
+        "encoder": "mlp",
+        "h": H_T,
+        "m": M_T,
+        "beta": 0.0,
+        "epocas": 1,
+        "semillas": 1,
+        "seed": 0,
+        "pasos_entrenamiento": 6,
+    }
+    config = {"d": 2, "ridge": 1e-3}
+
+    _, rows, _ = aedmd.search_ae([v], [config], params)
+
+    ini, fin = v.tramos["valid"]
+    pred = aedmd.predict_range_ae(v, net, A, None, H_T, M_T, ini, fin)
+    filas = np.isfinite(pred).all(axis=1)
+    target = v.target[ini : fin + 1][filas]
+    valores = [
+        metrics.rmse_pond(target[:, s], pred[filas][:, s], v.umbrales[s])
+        for s in range(6)
+    ]
+    assert rows[0]["puntaje"] == pytest.approx(float(np.mean(valores)))
+
+    x = aedmd.predict_pasos_ae(v, net, A, None, H_T, M_T, ini, fin)
+    corregida = logt.finalizar(x, v.tope, np.full((24, 6), 0.5))
+    valores_c = [
+        metrics.rmse_pond(target[:, s], corregida[filas][:, s], v.umbrales[s])
+        for s in range(6)
+    ]
+    assert rows[0]["puntaje"] != pytest.approx(float(np.mean(valores_c)))
+
+
+def test_reconstruccion_en_log_es_expm1_y_rmse_en_z_log():
+    class Identidad:
+        def __init__(self, suma: float = 0.0):
+            self.suma = suma
+
+        def encode(self, x):
+            return x[:, :6]
+
+        def decode(self, z):
+            return z + self.suma
+
+    v = _ventana_log()
+    rec, rmse = aedmd._reconstruccion(v, Identidad(), H_T, M_T, 20, 100)
+    lo = aedmd._lo(v, H_T, M_T, 20)
+    np.testing.assert_allclose(rec[lo - 20 :], v.raw[lo:101], atol=1e-6)
+    assert rmse == pytest.approx(0.0, abs=1e-6)
+
+    _, rmse1 = aedmd._reconstruccion(v, Identidad(1.0), H_T, M_T, 20, 100)
+    assert rmse1 == pytest.approx(1.0, abs=1e-6)
+
+
+def _cfg_log_ae() -> dict:
+    return {"encoder": "mlp", "h": H_T, "m": M_T, "d": 2, "ridge": 1e-3}
+
+
+def _params_log_ae() -> dict:
+    return {
+        "beta": 0.0,
+        "epocas": 1,
+        "semillas": 1,
+        "seed": 0,
+        "pasos_entrenamiento": 6,
+    }
+
+
+def test_repass_ae_log_devuelve_dos_salidas_y_el_documento():
+    pytest.importorskip("torch")
+    v = _ventana_log()
+
+    principal, _rec, alternativa, log_doc = aedmd.repass_ae(
+        [v], _cfg_log_ae(), _params_log_ae()
+    )
+
+    assert set(principal) == set(alternativa) == {
+        (v.nombre, "train"),
+        (v.nombre, "valid"),
+    }
+    for clave, valores in principal.items():
+        assert alternativa[clave].shape == valores.shape
+        assert np.isfinite(alternativa[clave])[np.isfinite(valores)].all()
+    assert not np.allclose(
+        principal[(v.nombre, "valid")],
+        alternativa[(v.nombre, "valid")],
+        equal_nan=True,
+    )
+    assert log_doc["transformacion"] == "log1p"
+    assert set(log_doc["sigma2"][v.nombre]) == set(config.ALL_SERIES)
+    assert len(log_doc["sigma2"][v.nombre][config.ALL_SERIES[0]]) == 24
+    assert set(log_doc["recortes"][v.nombre]) == {"train", "valid"}
+    assert set(log_doc["tope"][v.nombre]) == set(config.ALL_SERIES)
+    assert log_doc["sin_corregir"] == []
+
+
+def test_sigma2_ae_de_una_ventana_no_depende_de_su_valid():
+    pytest.importorskip("torch")
+    a = _ventana_log()
+    b = _ventana_log()
+    b.raw[141:] += 100.0
+    b.z[141:] -= 3.0
+
+    _, _, _, log_a = aedmd.repass_ae([a], _cfg_log_ae(), _params_log_ae())
+    _, _, _, log_b = aedmd.repass_ae([b], _cfg_log_ae(), _params_log_ae())
+
+    assert log_a["sigma2"] == log_b["sigma2"]
+    assert log_a["n"] == log_b["n"]
+
+
+def test_repass_ae_log_cubre_las_37_ventanas(monkeypatch):
+    torch = pytest.importorskip("torch")
+    torch.manual_seed(0)
+    net = aedmd.build_net("mlp", H_T, M_T, 2)
+
+    def fit(*a, **k):
+        return net, np.eye(2) * 0.5, None, []
+
+    monkeypatch.setattr(aedmd, "fit_ae", fit)
+    ventanas = [
+        _ventana_log(n=200, nombre=f"w{i:02d}") for i in range(37)
+    ]
+
+    principal, _, _alternativa, log_doc = aedmd.repass_ae(
+        ventanas, _cfg_log_ae(), _params_log_ae()
+    )
+
+    assert len(principal) == 37 * 2
+    assert set(log_doc["sigma2"]) == {ventana.nombre for ventana in ventanas}
+    assert set(log_doc["tope"]) == {ventana.nombre for ventana in ventanas}
+
+
+def _modelo_ae_con_ventanas(monkeypatch, transformacion: str):
+    """Aisla `_model_fijo` de los datos: ventanas sinteticas y busqueda falsa."""
+    import types
+
+    llamadas: list[str] = []
+
+    def fake_ventana(frame, nombre, transformacion="ninguna"):
+        llamadas.append(transformacion)
+        if transformacion == "log1p":
+            ventana = _ventana_log(n=200, train_fin=100, nombre=nombre)
+        else:
+            ventana = _ventana(n=200, train_fin=100)
+            ventana.nombre = nombre
+        ventana.meteo = ventana.meteo.copy()
+        if nombre == "test":
+            ventana.tramos = {"train": (0, 100), "test": (101, 199)}
+        else:
+            ventana.tramos = {"train": (0, 100), "valid": (101, 199)}
+        return ventana
+
+    def fake_search(ventanas, configs, params, tolerancia=0.02):
+        elegida = {"d": 2, "ridge": 1e-3}
+        rows = [
+            {
+                "config": dict(elegida),
+                "puntaje": 1.0,
+                "celdas": 6,
+                "f1": 0.5,
+                "tp": 1,
+                "fp": 0,
+                "fn": 0,
+                "dias": 1,
+                "rmse_rec": 0.0,
+                "lambda_max": 1.0,
+                "en_tolerancia": True,
+                "elegida": True,
+            }
+        ]
+        seleccion = {
+            "criterio": "f1_en_tolerancia",
+            "tolerancia": tolerancia,
+            "mejor_rmse": dict(elegida),
+            "n_en_tolerancia": 1,
+            "dias": 1,
+        }
+        return elegida, rows, seleccion
+
+    monkeypatch.setattr(partition, "windows", lambda: ["v1", "v2"])
+    monkeypatch.setattr(partition, "TEST_WINDOW", "test")
+    monkeypatch.setattr(zona_frame, "ventana_data", fake_ventana)
+    monkeypatch.setattr(aedmd, "search_ae", fake_search)
+
+    params = {
+        "entradas": ["meteo"],
+        "encoder": "mlp",
+        "h": H_T,
+        "m": M_T,
+        "beta": 0.0,
+        "epocas": 1,
+        "semillas": 1,
+        "seed": 0,
+        "paso_ventanas": 3,
+        "pasos_entrenamiento": 6,
+    }
+    if transformacion == "log1p":
+        params["transformacion"] = "log1p"
+    frame = types.SimpleNamespace(
+        slugs=config.ALL_SERIES,
+        meteo_series=tuple(f"met{j}" for j in range(5)),
+        calendario=None,
+    )
+    return aedmd.model(frame, params), llamadas
+
+
+def test_model_ae_log_guarda_alternativa_y_log(monkeypatch):
+    pytest.importorskip("torch")
+    (predicciones, diagnostic), llamadas = _modelo_ae_con_ventanas(
+        monkeypatch, "log1p"
+    )
+
+    assert set(llamadas) == {"log1p"}
+    assert set(diagnostic["alternativa"]) == set(predicciones)
+    for slug in config.ALL_SERIES:
+        assert set(diagnostic["alternativa"][slug]) == set(predicciones[slug])
+        for clave, serie in diagnostic["alternativa"][slug].items():
+            assert serie.index.equals(predicciones[slug][clave].index)
+    assert set(diagnostic["log"]["sigma2"]) == {"v1", "v2", "test"}
+    for ventana in ("v1", "v2", "test"):
+        assert len(diagnostic["log"]["sigma2"][ventana][config.ALL_SERIES[0]]) == 24
+        assert set(diagnostic["log"]["recortes"][ventana]) == (
+            {"train", "test"} if ventana == "test" else {"train", "valid"}
+        )
+
+
+def test_model_ae_sin_transformacion_no_trae_alternativa_ni_log(monkeypatch):
+    pytest.importorskip("torch")
+    (_predicciones, diagnostic), llamadas = _modelo_ae_con_ventanas(
+        monkeypatch, "ninguna"
+    )
+
+    assert set(llamadas) == {"ninguna"}
+    assert "alternativa" not in diagnostic
+    assert "log" not in diagnostic
+
