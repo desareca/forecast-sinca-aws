@@ -289,6 +289,121 @@ def test_fila_t_de_mp_interpolada_no_predice():
     assert np.isfinite(pred[41 - 24]).all()
 
 
+# --- DMDc en modo log (design 5, D51) ----------------------------------------
+def _ventana_log(
+    n: int = 200,
+    meteo: int = 5,
+    train_fin: int = 140,
+    nombre: str = "sintetica-log",
+) -> zona_frame.Ventana:
+    """Ventana sintetica con `log1p` en las 6 series de MP y su tope."""
+    ventana = _ventana(
+        n=n, meteo=meteo, control=False, train_fin=train_fin, nombre=nombre
+    )
+    valores = np.log1p(ventana.raw)
+    ventana.media = valores[: train_fin + 1].mean(axis=0)
+    desv = valores[: train_fin + 1].std(axis=0)
+    ventana.desv = np.where(desv > 0, desv, 1.0)
+    ventana.z = (valores - ventana.media) / ventana.desv
+    ventana.tope = np.log1p(2.0 * ventana.raw[: train_fin + 1].max(axis=0))
+    ventana.transformacion = "log1p"
+    return ventana
+
+
+def test_predict_pasos_promedio_en_z_es_predict():
+    ventana = _ventana(meteo=0)
+    A, _, V = _sistema_rollout(6)
+    t = 40
+    estados = ventana.z[t : t + 1]
+
+    x = dmdc.predict_pasos(
+        estados,
+        ventana.observado[t : t + 1],
+        None,
+        A,
+        None,
+        V,
+        ventana.media,
+        ventana.desv,
+    )
+    pred = dmdc.predict(
+        estados,
+        ventana.observado[t : t + 1],
+        None,
+        A,
+        None,
+        V,
+        ventana.media,
+        ventana.desv,
+    )
+
+    assert x.shape == (1, dmdc.STEPS, 6)
+    z_pasos = ((x[0] - ventana.media) / ventana.desv).mean(axis=0)
+    z_pred = (pred[0] - ventana.media) / ventana.desv
+    np.testing.assert_allclose(z_pasos, z_pred, atol=1e-6)
+
+
+def test_predict_pasos_mismas_filas_nan_que_predict():
+    ventana = _ventana()
+    ventana.meteo = ventana.meteo.copy()
+    ventana.meteo[25:30, 0] = np.nan
+    A, _, V = _sistema_rollout(dmdc.state_dim(ventana, 6))
+    ini, fin = 24, 80
+
+    pred = dmdc.predict_range(ventana, A, None, V, 6, ini, fin)
+    x = dmdc.predict_pasos(
+        dmdc.states_in(ventana, 6, ini, fin),
+        ventana.observado[ini : fin + 1],
+        None,
+        A,
+        None,
+        V,
+        ventana.media,
+        ventana.desv,
+    )
+
+    np.testing.assert_array_equal(
+        np.isnan(x).all(axis=(1, 2)), np.isnan(pred).all(axis=1)
+    )
+
+
+def test_predict_pasos_rechaza_el_control():
+    A, B, V = _sistema_rollout(6)
+    with pytest.raises(ValueError, match="control"):
+        dmdc.predict_pasos(
+            np.zeros((1, 6)),
+            np.ones((1, 6), dtype=bool),
+            np.zeros((24, 1)),
+            A,
+            B,
+            V,
+            np.zeros(6),
+            np.ones(6),
+        )
+
+
+def test_predict_range_log_es_la_salida_sin_correccion():
+    from sinca.train import logt
+
+    ventana = _ventana_log(meteo=0)
+    A, _, V = _sistema_rollout(dmdc.state_dim(ventana, 6))
+    h, ini, fin = 6, 30, 150
+
+    pred = dmdc.predict_range(ventana, A, None, V, h, ini, fin)
+    x = dmdc.predict_pasos(
+        dmdc.states_in(ventana, h, ini, fin),
+        ventana.observado[ini : fin + 1],
+        None,
+        A,
+        None,
+        V,
+        ventana.media,
+        ventana.desv,
+    )
+
+    np.testing.assert_allclose(pred, logt.finalizar(x, ventana.tope), equal_nan=True)
+
+
 # --- Busqueda y seleccion (3.1) ----------------------------------------------
 def _configs_chicos() -> list[dict]:
     """27 configuraciones con `h`, `r` y control chicos para el test."""

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
-from . import dmd, metrics, modos, partition
+from . import dmd, logt, metrics, modos, partition
 
 if TYPE_CHECKING:  # sin import en runtime: evita el ciclo config -> dmd -> zona_frame
     from .zona_frame import Ventana
@@ -301,6 +301,46 @@ def predict(
     return out
 
 
+def predict_pasos(
+    states: np.ndarray,
+    observado: np.ndarray,
+    control: np.ndarray | None,
+    A: np.ndarray,
+    B: np.ndarray | None,
+    V: np.ndarray,
+    media: np.ndarray,
+    desv: np.ndarray,
+    steps: int = STEPS,
+) -> np.ndarray:
+    """Pasos `(filas, steps, series)` desnormalizados, sin correccion.
+
+    `x[i, k-1, s]` es el paso `k` del rollout reducido (`V A^k x_i`), en la
+    escala de la ventana (log1p en modo log). La fila sin estado completo o con
+    la fila `t` de MP interpolada queda en NaN, igual que `predict`. Exige
+    control `None` (design 1: `log1p` va con meteo sola).
+    """
+    if control is not None or B is not None:
+        raise ValueError("predict_pasos no admite control")
+    states = np.asarray(states, dtype=float)
+    A = np.asarray(A, dtype=float)
+    V = np.asarray(V, dtype=float)
+    media = np.asarray(media, dtype=float)
+    desv = np.asarray(desv, dtype=float)
+    n_series = len(media)
+
+    latente = states @ V
+    out = np.empty((len(states), steps, n_series), dtype=float)
+    for k in range(steps):
+        latente = latente @ A.T
+        out[:, k, :] = (latente @ V[:n_series].T) * desv + media
+
+    mask = np.isfinite(states).all(axis=1) & np.asarray(observado, dtype=bool).all(
+        axis=1
+    )
+    out[~mask] = np.nan
+    return out
+
+
 def predict_range(
     ventana: "Ventana",
     A: np.ndarray,
@@ -314,7 +354,9 @@ def predict_range(
     """Prediccion `(horas, series)` de las posiciones `[ini, fin]` de la grilla.
 
     Las posiciones sin estado aumentado completo o con la fila `t` de MP
-    interpolada quedan en NaN. `lo = max(ini, h-1, m-1)` con meteo.
+    interpolada quedan en NaN. `lo = max(ini, h-1, m-1)` con meteo. Con
+    `transformacion = "log1p"` devuelve la salida **sin correccion** (design 5):
+    pasos en log y `logt.finalizar`.
     """
     m = _meteo_delays(m)
     n = fin - ini + 1
@@ -329,6 +371,21 @@ def predict_range(
     control = (
         None if ventana.c is None else ventana.c[lo : fin + 1 + STEPS - 1]
     )
+    if ventana.transformacion == "log1p":
+        out[lo - ini :] = logt.finalizar(
+            predict_pasos(
+                states,
+                ventana.observado[lo : fin + 1],
+                control,
+                A,
+                B,
+                V,
+                ventana.media,
+                ventana.desv,
+            ),
+            ventana.tope,
+        )
+        return out
     out[lo - ini :] = predict(
         states,
         ventana.observado[lo : fin + 1],
