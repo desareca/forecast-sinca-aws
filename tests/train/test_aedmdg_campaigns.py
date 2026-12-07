@@ -23,6 +23,12 @@ ENCABEZADO = {
     "aedmdg-conv-b0": ("conv1d", 0),
     "aedmdg-mlp-b0": ("mlp", 0),
 }
+MAX_RUNTIME = {
+    "aedmdg-conv-b05": 45600,
+    "aedmdg-mlp-b05": 39600,
+    "aedmdg-conv-b0": 26400,
+    "aedmdg-mlp-b0": 15000,
+}
 
 
 def _load_campaign_script():
@@ -47,7 +53,7 @@ def test_campana_gec_valida(campaign, nombre):
     assert spec["series"] == config.ZONA
     assert spec["instancia"] == "ml.m5.2xlarge"
     assert spec["spot"] is False
-    assert spec["max_runtime_s"] == 36000  # provisorio; lo fija 5.3
+    assert spec["max_runtime_s"] == MAX_RUNTIME[nombre]  # cota medida x 3 (5.3)
 
     params = spec["params"]
     assert "epocas" not in params and "paso_ventanas" not in params
