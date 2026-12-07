@@ -103,22 +103,24 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
 
 Fin del tramo: **pase** al Tramo 8. Parte leyendo el traspaso del Tramo 6. Si el lote aún corre, no esperar: anotar el estado y consultar. Si una campaña falló (`FAILED`, `FALLIDA`, `PARCIAL`), pasó de su cota sin terminar o una corrida quedó `Stopped` por tiempo: no relanzar ni subir `max_runtime_s`; anotar y consultar (caso 2).
 
-- [ ] 7.1 Verificar el lote (`lote-status` y `status` de cada campaña): lote y campañas `COMPLETA`; anotar `tiempo_s` y `facturable_s` de cada una y confirmar que caben en `max_runtime_s`.
-- [ ] 7.2 Importar las 3 campañas (`docker compose up -d mlflow` antes si hace falta). Verificar por campaña: 7 runs por experimento, `icap_zona` con clasificación, `configs.json` (72 en el DMDc, 12 en el AE) con `control_test`, `zona/params.json` con `transformacion`, `predictions_bc.parquet` y `metrics_bc.json` en las 6 carpetas y `zona/log.json`:
+- [x] 7.1 Verificar el lote (`lote-status` y `status` de cada campaña): lote y campañas `COMPLETA`; anotar `tiempo_s` y `facturable_s` de cada una y confirmar que caben en `max_runtime_s`.
+- [x] 7.2 Importar las 3 campañas (`docker compose up -d mlflow` antes si hace falta). Verificar por campaña: 7 runs por experimento, `icap_zona` con clasificación, `configs.json` (72 en el DMDc, 12 en el AE) con `control_test`, `zona/params.json` con `transformacion`, `predictions_bc.parquet` y `metrics_bc.json` en las 6 carpetas y `zona/log.json`:
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña>
   ```
-- [ ] 7.3 Comparar (design 14, D23, D32) en 4 corridas: por pareja `{homóloga, log, log@bc}` (`--nombre log-target-dmdc`, `log-target-mlp`, `log-target-conv`) y la global con las 3 homólogas, las 3 log, las 3 `@bc`, `persistencia-20261127-2352` y `lightgbm-b-20261128-1128` (`--nombre log-target`). Homólogas: `dmda-meteo-sin-pesos-20261205-1958`, `aedmd-meteo-mlp-b0-20261206-0213`, `aedmd-meteo-conv-b0-20261206-0215`:
+- [x] 7.3 Comparar (design 14, D23, D32) en 4 corridas: por pareja `{homóloga, log, log@bc}` (`--nombre log-target-dmdc`, `log-target-mlp`, `log-target-conv`) y la global con las 3 homólogas, las 3 log, las 3 `@bc`, `persistencia-20261127-2352` y `lightgbm-b-20261128-1128` (`--nombre log-target`). Homólogas: `dmda-meteo-sin-pesos-20261205-1958`, `aedmd-meteo-mlp-b0-20261206-0213`, `aedmd-meteo-conv-b0-20261206-0215`:
   ```powershell
   docker compose run --rm dev python scripts/compare.py <campañas> --nombre <nombre>
   ```
-- [ ] 7.4 Partir en GEC y fuera de GEC (design 8 y 14) con las mismas 4 listas:
+- [x] 7.4 Partir en GEC y fuera de GEC (design 8 y 14) con las mismas 4 listas:
   ```powershell
   docker compose run --rm dev python scripts/split_gec.py <campañas> --nombre <nombre>
   ```
-- [ ] 7.5 Resumir en el traspaso: las horas comunes que quedan; por campaña la elegida, `σ²` medio por serie (pasos 1, 12 y 24), pasos recortados (%), celdas en `sin_corregir`, `rmse_rec` (z-log, no comparable) y `rmse_pond` de test (log, `@bc` y homóloga); y los tiempos reales frente a la cota. Correr `make test`.
+- [x] 7.5 Resumir en el traspaso: las horas comunes que quedan; por campaña la elegida, `σ²` medio por serie (pasos 1, 12 y 24), pasos recortados (%), celdas en `sin_corregir`, `rmse_rec` (z-log, no comparable) y `rmse_pond` de test (log, `@bc` y homóloga); y los tiempos reales frente a la cota. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 7 hecho (commit `docs(openspec): cierra el tramo 7 de log-target`). Lote `lote-20261207-1639` `COMPLETA`, tiempos dentro de `max_runtime_s`: conv 9159 s (cota 9077, max 27 600), mlp 5102 s (cota 5958, max 18 000), dmdc 1475 s (cota 3622, max 11 400). Import: 7 runs y `metricas.parquet` (3251 filas) por campaña; `icap_zona` con clasificación; `configs.json` 72/12 con `control_test`; `transformacion = log1p`; `predictions_bc.parquet` + `metrics_bc.json` en las 6 carpetas y `log.json`.
+> Horas comunes: 134 070 en cada pareja; 126 396 en la global. Elegidas: dmdc h144/m24/r completo/ridge-1e-5; mlp y conv d64/ridge-1e-4. `rmse_pond` test (homóloga / log / `@bc`): dmdc 24,54 / 31,95 / 26,43; mlp 25,97 / 33,37 / 27,40; conv 26,19 / 36,19 / 30,31. `rmse_rec` (AE, z-log, no comparable): mlp 0,462; conv 0,469; n/a en el DMDc.
+> `σ²` medio (k1/k12/k24): dmdc 0,108–0,168 / 0,366–0,507 / 0,398–0,561; mlp 0,179–0,254 / 0,405–0,558 / 0,425–0,593; conv 0,188–0,266 / 0,409–0,561 / 0,428–0,596. Recortes 0 % y 0 celdas en `sin_corregir`; `n` mínimo 11 314. Salidas: `data/comparacion/log-target{,-dmdc,-mlp,-conv}{,-gec}.{md,parquet}`. Sigue el Tramo 8 (`EXPERIMENT-LOG`, tests `real` y cierre). Sin desvíos.
 
 ## Tramo 8 - Registro y cierre
 
