@@ -495,3 +495,98 @@ def test_ventana_con_meteo_dada_no_imputa(monkeypatch):
     )
     otra = zona_frame.ventana_data(sin_meteo, "2023-01", meteo=meteo)
     assert np.allclose(otra.meteo, previa.meteo, equal_nan=True)
+
+
+# --- Ventana en z-log (D51) ---------------------------------------------------
+def _ventana_log(dias: int = 800):
+    return zona_frame.ventana_data(_long_frame(dias), "2023-01", transformacion="log1p")
+
+
+def test_z_log_coincide_con_el_calculo_a_mano():
+    frame = _long_frame()
+    ventana = _ventana_log()
+
+    train_ini, train_fin = partition.window_ranges("2023-01")["train"]
+    mask = (frame.index >= train_ini) & (frame.index <= train_fin)
+    log = np.log1p(frame.values.loc[mask, "pm25-plc2"])
+    media = log.mean()
+    desv = log.std(ddof=0)
+
+    assert np.isclose(ventana.media[0], media)
+    assert np.isclose(ventana.desv[0], desv)
+    esperado = (np.log1p(frame.values["pm25-plc2"]) - media) / desv
+    assert np.allclose(ventana.z[:, 0], esperado.to_numpy(), equal_nan=True)
+
+
+def test_log_interpola_en_ug_m3_antes_del_log():
+    index = pd.date_range(
+        pd.Timestamp("2021-01-01", tz=TZ), periods=800 * 24, freq="h"
+    )
+    horas = np.arange(len(index), dtype=float)
+    valores = 10.0 + 4.0 * np.sin(2 * np.pi * horas / 24.0)
+    original = valores.copy()
+    valores[5000:5003] = np.nan
+    serie = pd.Series(valores, index=index)
+    frame = zona_frame.build({"pm25-plc2": serie}, {"pm25-plc2": serie})
+    ventana = zona_frame.ventana_data(frame, "2023-01", transformacion="log1p")
+
+    # El hueco se interpola en ug/m3 y recien despues va a log.
+    interp = frame.values["pm25-plc2"].iloc[5001]
+    manual = (original[4999] + original[5003]) / 2.0
+    assert np.isclose(interp, manual)
+    esperado = (np.log1p(manual) - ventana.media[0]) / ventana.desv[0]
+    assert np.isclose(ventana.z[5001, 0], esperado)
+    # Interpolar en log daria otro valor.
+    en_log = np.expm1((np.log1p(original[4999]) + np.log1p(original[5003])) / 2.0)
+    assert not np.isclose(interp, en_log, atol=1e-6)
+
+
+def test_tope_es_log1p_del_doble_maximo_observado_del_train():
+    frame = _long_frame()
+    ventana = _ventana_log()
+
+    train_ini, train_fin = partition.window_ranges("2023-01")["train"]
+    mask = (frame.index >= train_ini) & (frame.index <= train_fin)
+    maximo = frame.values.loc[mask, "pm25-plc2"].where(
+        frame.observado.loc[mask, "pm25-plc2"]
+    ).max()
+
+    assert np.isclose(ventana.tope[0], np.log1p(2.0 * maximo))
+
+
+def test_ventana_sin_transformacion_es_la_de_antes():
+    frame = _long_frame()
+    ventana = zona_frame.ventana_data(frame, "2023-01")
+
+    media, desv = zona_frame.window_stats(frame, "2023-01")
+    esperado = zona_frame.standardize(frame.values, media, desv).to_numpy()
+
+    assert ventana.transformacion == "ninguna"
+    assert ventana.tope is None
+    assert np.allclose(ventana.z, esperado, equal_nan=True)
+    assert np.array_equal(ventana.raw, frame.values.to_numpy())
+    assert np.array_equal(ventana.target, frame.targets.to_numpy())
+
+
+def test_log_no_usa_valid_para_media_desv_ni_tope():
+    base = _long_frame()
+    otro = zona_frame.ZonaFrame(
+        values=base.values.copy(),
+        observado=base.observado.copy(),
+        targets=base.targets.copy(),
+    )
+    ini, fin = partition.window_ranges("2023-01")["valid"]
+    mask = (otro.index >= ini) & (otro.index <= fin)
+    otro.values.loc[mask, "pm25-plc2"] = 999.0
+
+    a = zona_frame.ventana_data(base, "2023-01", transformacion="log1p")
+    b = zona_frame.ventana_data(otro, "2023-01", transformacion="log1p")
+
+    assert np.allclose(a.media, b.media)
+    assert np.allclose(a.desv, b.desv)
+    assert np.allclose(a.tope, b.tope)
+
+
+def test_transformacion_desconocida_falla():
+    with pytest.raises(ValueError, match="transformacion"):
+        zona_frame.ventana_data(_long_frame(), "2023-01", transformacion="log10")

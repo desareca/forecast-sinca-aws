@@ -332,6 +332,8 @@ class Ventana:
     c: np.ndarray | None = None
     c_media: np.ndarray | None = None
     c_desv: np.ndarray | None = None
+    transformacion: str = "ninguna"
+    tope: np.ndarray | None = None
 
 
 def _stats(
@@ -381,6 +383,7 @@ def ventana_data(
     frame: ZonaFrame,
     ventana: str,
     meteo: pd.DataFrame | None = None,
+    transformacion: str = "ninguna",
 ) -> Ventana:
     """Ventana normalizada con su `train` y las posiciones de cada tramo.
 
@@ -389,8 +392,25 @@ def ventana_data(
     de la ventana. Con `meteo_ancho`, la meteo se imputa una vez por ventana.
     Con `meteo`, esa matriz ya en z-score se usa tal cual y no se imputa (la
     guardo el job en `zona/meteo_test.parquet`).
+
+    Con `transformacion = "log1p"` (D51), los valores interpolados en ug/m3
+    pasan por `log1p` antes del z-score; la media y la desviacion salen de los
+    observados del `train` en log y `tope` es `log1p(2 * maximo observado del
+    train)` por serie. `raw`, `target`, `umbrales` y `observado` no cambian.
     """
-    media, desv = window_stats(frame, ventana)
+    if transformacion not in ("ninguna", "log1p"):
+        raise ValueError(f"transformacion desconocida: {transformacion!r}")
+    train_ini, train_fin = partition.window_ranges(ventana)["train"]
+    log = transformacion == "log1p"
+    valores = np.log1p(frame.values) if log else frame.values
+    media, desv = _stats(valores, frame.observado, train_ini, train_fin)
+    tope = None
+    if log:
+        mask = (frame.index >= train_ini) & (frame.index <= train_fin)
+        observados = frame.values.loc[mask].where(frame.observado.loc[mask])
+        maximo = observados.max().fillna(np.inf)
+        tope = np.log1p(2.0 * maximo.to_numpy(dtype=float))
+
     umbrales = np.array(
         [metrics.icap_threshold(config.SERIES[slug][1]) for slug in frame.slugs]
     )
@@ -400,8 +420,6 @@ def ventana_data(
         ini_pos = max(int(index.searchsorted(ini, side="left")), 0)
         fin_pos = min(int(index.searchsorted(fin, side="right")), len(index)) - 1
         tramos[tramo] = (ini_pos, fin_pos)
-
-    train_ini, train_fin = partition.window_ranges(ventana)["train"]
 
     meteo_arr = meteo_observado = meteo_media = meteo_desv = None
     if meteo is not None:
@@ -437,7 +455,7 @@ def ventana_data(
     return Ventana(
         nombre=ventana,
         index=frame.index,
-        z=standardize(frame.values, media, desv).to_numpy(dtype=float),
+        z=standardize(valores, media, desv).to_numpy(dtype=float),
         raw=frame.values.to_numpy(dtype=float),
         observado=frame.observado.to_numpy(dtype=bool),
         target=frame.targets.to_numpy(dtype=float),
@@ -452,4 +470,6 @@ def ventana_data(
         c=control,
         c_media=c_media,
         c_desv=c_desv,
+        transformacion=transformacion,
+        tope=tope,
     )
