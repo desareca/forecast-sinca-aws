@@ -1,0 +1,9 @@
+{
+  "nombre": "aedmdg-mlp-b0",
+  "modelo": "ae_dmd",
+  "params": {"entradas": ["meteo"], "encoder": "mlp", "beta": 0, "h": 144, "m": 24, "semillas": 3, "seed": 0, "pasos_entrenamiento": 6, "busqueda": "gec"},
+  "series": "zona",
+  "instancia": "ml.m5.2xlarge",
+  "spot": false,
+  "max_runtime_s": 36000
+}
