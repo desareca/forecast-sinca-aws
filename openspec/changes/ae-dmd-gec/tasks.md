@@ -41,9 +41,9 @@ Fin del tramo: **pase** al Tramo 4.
 
 Fin del tramo: **pase** al Tramo 5.
 
-- [ ] 4.1 `src/sinca/train/gec.py` y `scripts/split_gec.py` (design 9): horas comunes (`compare.common_keys`), partición por `timestamp` de la fila `t` en hora local con `GEC_START`/`GEC_END`, `rmse_pond` y `rmse` por tramo y zona, F1 del `ICAP_zona` con tp/fp/fn/tn/días; salida `data/comparacion/<nombre>-gec.md` y `.parquet`. Tests sintéticos: corte 15–16 de septiembre; horas comunes; F1 nulo con denominador cero; `metricas.parquet` intacto; `valid` con ventanas juntas.
-- [ ] 4.2 Crear los 4 JSON de `campaigns/` (design 11, en este orden): `aedmdg-conv-b05`, `aedmdg-mlp-b05`, `aedmdg-conv-b0`, `aedmdg-mlp-b0` (`ae_dmd`, `zona`, `entradas` `["meteo"]`, `busqueda` `"gec"`, `h` 144, `m` 24, `ml.m5.2xlarge` on-demand, `max_runtime_s` 36000 provisorio). Test que los valida con `campaign.py` (nombres y largo de D18, params de 1.1).
-- [ ] 4.3 Correr `make test`.
+- [x] 4.1 `src/sinca/train/gec.py` y `scripts/split_gec.py` (design 9): horas comunes (`compare.common_keys`), partición por `timestamp` de la fila `t` en hora local con `GEC_START`/`GEC_END`, `rmse_pond` y `rmse` por tramo y zona, F1 del `ICAP_zona` con tp/fp/fn/tn/días; salida `data/comparacion/<nombre>-gec.md` y `.parquet`. Tests sintéticos: corte 15–16 de septiembre; horas comunes; F1 nulo con denominador cero; `metricas.parquet` intacto; `valid` con ventanas juntas.
+- [x] 4.2 Crear los 4 JSON de `campaigns/` (design 11, en este orden): `aedmdg-conv-b05`, `aedmdg-mlp-b05`, `aedmdg-conv-b0`, `aedmdg-mlp-b0` (`ae_dmd`, `zona`, `entradas` `["meteo"]`, `busqueda` `"gec"`, `h` 144, `m` 24, `ml.m5.2xlarge` on-demand, `max_runtime_s` 36000 provisorio). Test que los valida con `campaign.py` (nombres y largo de D18, params de 1.1).
+- [x] 4.3 Correr `make test`.
 
 > Traspaso:
 
