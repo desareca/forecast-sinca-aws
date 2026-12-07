@@ -52,16 +52,22 @@ Fin del tramo: **pase** al Tramo 5.
 
 Fin del tramo: **pase** al Tramo 6 si no ocurre ninguna de las paradas. **Parada (caso 2, sin pase)** si: (a) aparece `inf` o NaN fuera de la máscara en cualquier salida; (b) más de 1 % de pasos recortados en algún caso y ventana; (c) alguna celda de `σ²` con `n` < 30 en las 2 ventanas; (d) la cota de alguna campaña pasa de 6 h o de 2 × el tiempo real de su homólogo (2191 s DMDc, 4762 s MLP, 9292 s Conv1D). En cualquiera, deja la tabla en `## Notas de implementación` y espera la decisión del operador; no cambia nada por su cuenta. Sin código nuevo en `src/`: el script es desechable y no se commitea (vive en `data/tmp`).
 
-- [ ] 5.1 Construir la imagen local y correr los 3 casos (design 11): DMDc log con la elegida del homólogo, MLP β0 log y Conv1D β0 log con las `d` y ridge elegidas de los homólogos (1 semilla, 20 épocas), en 2023-02 y 2025-07, más la búsqueda de las 72 del DMDc en 2025-07 para el tiempo; `data/` montado y `--cpus 8`:
+- [x] 5.1 Construir la imagen local y correr los 3 casos (design 11): DMDc log con la elegida del homólogo, MLP β0 log y Conv1D β0 log con las `d` y ridge elegidas de los homólogos (1 semilla, 20 épocas), en 2023-02 y 2025-07, más la búsqueda de las 72 del DMDc en 2025-07 para el tiempo; `data/` montado y `--cpus 8`:
   ```powershell
   docker build -f docker/train.Dockerfile --build-arg GIT_SHA=smoke -t sinca-train:smoke .
   docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_log.py
   ```
-- [ ] 5.2 Tabla por caso y ventana: tiempos (ajuste, predicción de `valid`, predicción del `train` con `σ²`, `finalizar`), % de pasos recortados, rango de `σ²` por serie y paso, `n` mínimo, y `rmse_pond`, `sesgo`, `rmse_picos` y `sesgo_picos` de `valid` con y sin corrección frente al homólogo en las mismas ventanas (de su `predictions.parquet`; solo informativo). Aplicar las paradas (a)–(c).
-- [ ] 5.3 Cota por campaña (design 11) y `max_runtime_s` = cota × 3, a múltiplo de 600, mínimo 3600, en los 3 JSON; aplicar la parada (d); commitear.
-- [ ] 5.4 Anotar en el traspaso la tabla de tiempos, la cota y el `max_runtime_s` de cada campaña y la suma de las cotas. Correr `make test`.
+- [x] 5.2 Tabla por caso y ventana: tiempos (ajuste, predicción de `valid`, predicción del `train` con `σ²`, `finalizar`), % de pasos recortados, rango de `σ²` por serie y paso, `n` mínimo, y `rmse_pond`, `sesgo`, `rmse_picos` y `sesgo_picos` de `valid` con y sin corrección frente al homólogo en las mismas ventanas (de su `predictions.parquet`; solo informativo). Aplicar las paradas (a)–(c).
+- [x] 5.3 Cota por campaña (design 11) y `max_runtime_s` = cota × 3, a múltiplo de 600, mínimo 3600, en los 3 JSON; aplicar la parada (d); commitear.
+- [x] 5.4 Anotar en el traspaso la tabla de tiempos, la cota y el `max_runtime_s` de cada campaña y la suma de las cotas. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 5 hecho (commit eececd7; salida en `data/tmp/smoke_log.out`): imagen local `sinca-train:smoke`, 222 s, sin `inf` ni NaN fuera de máscara, 0 % de pasos recortados y sin celdas `sin_corregir` (σ² 0,12–0,64; n ≥ 11 811) en las 2 ventanas.
+> | caso | ajuste | valid | train | σ² | cota | max_runtime_s |
+> |---|---|---|---|---|---|---|
+> | dmdc | 7,4–10,8 | 0,5 | 5,4–5,8 | 0,1 | 3622 s | 11 400 |
+> | mlp | 9,1–11,6 | 0,1 | 2,1–2,4 | 0,0 | 5958 s | 18 000 |
+> | conv | 15,1–17,1 | 0,1–0,2 | 2,2 | 0,0 | 9077 s | 27 600 |
+> Suma de cotas 18 658 s (~2,6 h a concurrencia 2). Sigue el Tramo 6 (build, push y lote). Sin desvíos.
 
 ## Tramo 6 - Build, push y lanzamiento del lote (implementador, con las llaves de `sinca-local`)
 
