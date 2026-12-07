@@ -103,7 +103,7 @@ Fin del tramo: **pase** al Tramo 8. Parte leyendo el traspaso del Tramo 6. Si el
   ```powershell
   docker compose run --rm dev python scripts/compare.py <campañas> --nombre <nombre>
   ```
-- [ ] 7.4 Partir en GEC y fuera de GEC (design 9) con las mismas dos listas:
+- [x] 7.4 Partir en GEC y fuera de GEC (design 9) con las mismas dos listas:
   ```powershell
   docker compose run --rm dev python scripts/split_gec.py <campañas> --nombre <nombre>
   ```
