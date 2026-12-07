@@ -404,6 +404,56 @@ def test_predict_range_log_es_la_salida_sin_correccion():
     np.testing.assert_allclose(pred, logt.finalizar(x, ventana.tope), equal_nan=True)
 
 
+def _config_log_base(**cambio) -> dict:
+    config = {"h": 3, "m": 2, "r": 2, "control": "ridge-1e-4", "duplicada_de": None}
+    config.update(cambio)
+    return config
+
+
+def test_search_ampliado_en_log_usa_la_salida_sin_correccion():
+    from sinca.train import logt
+
+    ventana = _ventana_log()
+    cfg = _config_log_base(m=5)
+
+    _, rows, _ = dmdc.search_ampliado([ventana], [dict(cfg)])
+
+    factor = dmdc.fit_ventana(ventana, cfg["h"], m=cfg["m"])
+    A, B, V = dmdc._operadores(factor, cfg)
+    ini, fin = ventana.tramos["valid"]
+    pred = dmdc.predict_range(ventana, A, B, V, cfg["h"], ini, fin, m=cfg["m"])
+    filas = np.isfinite(pred).all(axis=1)
+    correccion = np.full((dmdc.STEPS, 6), 0.5)
+    x = dmdc.predict_pasos(
+        dmdc.states_in(ventana, cfg["h"], ini, fin, cfg["m"]),
+        ventana.observado[ini : fin + 1],
+        None,
+        A,
+        B,
+        V,
+        ventana.media,
+        ventana.desv,
+    )
+    corregida = logt.finalizar(x, ventana.tope, correccion)
+    assert not np.allclose(pred[filas], corregida[filas], equal_nan=True)
+
+    target = ventana.target[ini : fin + 1][filas]
+    valores = [
+        metrics.rmse_pond(target[:, s], pred[filas][:, s], ventana.umbrales[s])
+        for s in range(6)
+    ]
+    assert rows[0]["puntaje"] == pytest.approx(float(np.mean(valores)))
+    assert rows[0]["elegida"] is True
+
+
+def test_configs_ampliados_en_log_traen_los_mismos_campos():
+    ventana_log = _ventana_log()
+    _, rows_log, _ = dmdc.search_ampliado([ventana_log], [_config_log_base(m=5)])
+    _, rows_base, _ = dmdc.search_ampliado([_ventana()], [_config_log_base(m=5)])
+
+    assert set(rows_log[0]) == set(rows_base[0])
+
+
 # --- Busqueda y seleccion (3.1) ----------------------------------------------
 def _configs_chicos() -> list[dict]:
     """27 configuraciones con `h`, `r` y control chicos para el test."""

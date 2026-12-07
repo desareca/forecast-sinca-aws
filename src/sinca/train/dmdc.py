@@ -1028,7 +1028,11 @@ def model(
     from .zona_frame import ventana_data
 
     nombres = [*partition.windows(), partition.TEST_WINDOW]
-    ventanas = [ventana_data(frame, nombre) for nombre in nombres]
+    transformacion = str(params.get("transformacion", "ninguna"))
+    ventanas = [
+        ventana_data(frame, nombre, transformacion=transformacion)
+        for nombre in nombres
+    ]
     pesos = bool(params.get("pesos", False))
     semilla = int(params.get("seed", 0))
     n_boot = int(params.get("n_boot", 0))
