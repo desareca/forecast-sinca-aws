@@ -51,11 +51,14 @@ def _params_zona(
     dim_estado=None,
     meteo=None,
     control=None,
+    transformacion=None,
 ) -> None:
     """`zona/params.json` (design 9): sin `entradas` se omite el campo."""
     zona = folder / "zona"
     zona.mkdir(exist_ok=True)
     doc = {"campana": folder.name, "modelo": "dmd_entradas"}
+    if transformacion is not None:
+        doc["params"] = {"transformacion": transformacion}
     if entradas is not None:
         doc["entradas"] = entradas
     if h is not None:
@@ -437,3 +440,33 @@ def test_ae_dmd_carga_en_modelos_y_queda_fuera_de_dmd(tmp_path):
     assert folder.name in nombres
     assert campaigns.listar_dmd(tmp_path, campaigns.MODOS_FILE).campanas == ()
     assert campaigns.listar_dmd(tmp_path, campaigns.OPERADORES_FILE).campanas == ()
+
+# --- Campanas con `transformacion = "log1p"` (design 9, 4.4) ----------------
+def test_listar_dmd_excluye_la_campana_log(tmp_path):
+    folder = _campana(tmp_path, "dmda-meteo-log", _resumen("SUCCEEDED"))
+    _params_zona(folder, ["meteo"], transformacion="log1p")
+    _zona(folder, campaigns.MODOS_FILE)
+
+    assert campaigns.listar_dmd(tmp_path).campanas == ()
+    assert [item.nombre for item in campaigns.listar(tmp_path).campanas] == [
+        "dmda-meteo-log"
+    ]
+
+
+def test_listar_dmd_incluye_la_campana_sin_transformacion(tmp_path):
+    folder = _campana(tmp_path, "dmda-meteo", _resumen("SUCCEEDED"))
+    _params_zona(folder, ["meteo"], transformacion="ninguna")
+    _zona(folder, campaigns.MODOS_FILE)
+
+    assert [item.nombre for item in campaigns.listar_dmd(tmp_path).campanas] == [
+        "dmda-meteo"
+    ]
+
+
+def test_listar_dmd_sin_params_json_no_filtra(tmp_path):
+    folder = _campana(tmp_path, "dmda-meteo", _resumen("SUCCEEDED"))
+    _zona(folder, campaigns.MODOS_FILE)
+
+    assert [item.nombre for item in campaigns.listar_dmd(tmp_path).campanas] == [
+        "dmda-meteo"
+    ]

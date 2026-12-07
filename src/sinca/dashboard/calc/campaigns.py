@@ -242,11 +242,19 @@ def listar(directory: str | Path) -> Inventario:
     return Inventario(tuple(campanas), tuple(avisos))
 
 
+def _es_log(folder: Path) -> bool:
+    """`zona/params.json` con `params.transformacion = "log1p"` (design 9)."""
+    params = _params_doc(folder).get("params")
+    return isinstance(params, dict) and params.get("transformacion") == "log1p"
+
+
 def listar_dmd(directory: str | Path, archivo: str = MODOS_FILE) -> Inventario:
     """Campañas de `listar` que además traen `zona/<archivo>`.
 
     Las páginas DMD piden `modos.parquet`; la pestaña DMD de Diagnóstico,
-    `operadores.npz`. `listar` (Modelos) no filtra.
+    `operadores.npz`. `listar` (Modelos) no filtra. Una campaña con
+    `params.transformacion = "log1p"` queda fuera: Σ SHAP + media ya no es
+    `y_pred` con `expm1`.
     """
     inventario = listar(directory)
     root = Path(directory) / TRAINING_DIR
@@ -254,6 +262,7 @@ def listar_dmd(directory: str | Path, archivo: str = MODOS_FILE) -> Inventario:
         campana
         for campana in inventario.campanas
         if (root / campana.nombre / ZONA_DIR / archivo).is_file()
+        and not _es_log(root / campana.nombre)
     )
     return Inventario(aptas, inventario.avisos)
 
