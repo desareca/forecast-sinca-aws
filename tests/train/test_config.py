@@ -413,3 +413,105 @@ def test_config_no_importa_torch():
         "assert 'torch' not in sys.modules, sorted(m for m in sys.modules if 'torch' in m)"
     )
     subprocess.run([sys.executable, "-c", codigo], check=True)
+
+
+# --- `transformacion` (D51) ---------------------------------------------------
+LOG_DMD = {
+    "transformacion": "log1p",
+    "espacio": "ampliado",
+    "pesos": False,
+    "entradas": ["meteo"],
+}
+
+
+def test_transformacion_ausente_no_agrega_el_campo():
+    assert "transformacion" not in config.validate_params("dmd_entradas", {})
+    assert "transformacion" not in config.validate_params("ae_dmd", AE)
+
+
+def test_transformacion_ninguna_es_la_de_antes():
+    assert (
+        config.validate_params("dmd_entradas", {"transformacion": "ninguna"})[
+            "transformacion"
+        ]
+        == "ninguna"
+    )
+    assert (
+        config.validate_params("ae_dmd", {**AE, "transformacion": "ninguna"})[
+            "transformacion"
+        ]
+        == "ninguna"
+    )
+
+
+def test_dmd_entradas_acepta_log1p():
+    params = config.validate_params("dmd_entradas", LOG_DMD)
+
+    assert params["transformacion"] == "log1p"
+    assert params["espacio"] == "ampliado"
+    assert params["pesos"] is False
+    assert params["entradas"] == ["meteo"]
+
+
+@pytest.mark.parametrize(
+    "cambio,campo",
+    [
+        ({"pesos": True}, "params.pesos"),
+        ({"espacio": "base"}, "params.espacio"),
+        ({"entradas": ["meteo", "calendario"]}, "params.entradas"),
+        ({"entradas": []}, "params.entradas"),
+        ({"entradas": ["calendario"]}, "params.entradas"),
+    ],
+)
+def test_dmd_entradas_log1p_rechaza_combinaciones(cambio, campo):
+    with pytest.raises(ConfigError, match=campo):
+        config.validate_params("dmd_entradas", {**LOG_DMD, **cambio})
+
+
+def test_dmd_entradas_log1p_sin_espacio_falla():
+    params = {k: v for k, v in LOG_DMD.items() if k != "espacio"}
+    with pytest.raises(ConfigError, match="params.espacio"):
+        config.validate_params("dmd_entradas", params)
+
+
+def test_ae_dmd_acepta_log1p_con_beta_cero():
+    params = config.validate_params("ae_dmd", {**AE, "beta": 0, "transformacion": "log1p"})
+
+    assert params["transformacion"] == "log1p"
+    assert params["beta"] == 0.0
+
+
+@pytest.mark.parametrize(
+    "cambio,campo",
+    [
+        ({"beta": 1}, "params.beta"),
+        ({"entradas": ["meteo", "calendario"]}, "params.entradas"),
+    ],
+)
+def test_ae_dmd_log1p_rechaza_combinaciones(cambio, campo):
+    with pytest.raises(ConfigError, match=campo):
+        config.validate_params(
+            "ae_dmd", {**AE, "beta": 0, **cambio, "transformacion": "log1p"}
+        )
+
+
+def test_ae_dmd_log1p_rechaza_busqueda():
+    params = {**GEC, "beta": 0, "transformacion": "log1p"}
+    with pytest.raises(ConfigError, match="params.busqueda"):
+        config.validate_params("ae_dmd", params)
+
+
+@pytest.mark.parametrize("valor", ["log10", "ninguna2", None, 1])
+def test_transformacion_invalida_nombra_el_campo(valor):
+    with pytest.raises(ConfigError, match="params.transformacion"):
+        config.validate_params("dmd_entradas", {**LOG_DMD, "transformacion": valor})
+    with pytest.raises(ConfigError, match="params.transformacion"):
+        config.validate_params(
+            "ae_dmd", {**AE, "beta": 0, "transformacion": valor}
+        )
+
+
+@pytest.mark.parametrize("modelo", ["persistencia", "dmd", "lightgbm_a", "lightgbm_b"])
+def test_otros_modelos_rechazan_transformacion(modelo):
+    with pytest.raises(ConfigError, match="params.transformacion"):
+        config.validate_params(modelo, {"transformacion": "log1p"})

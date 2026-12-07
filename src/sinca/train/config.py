@@ -79,6 +79,11 @@ DMD_DEFAULTS: dict = {"pesos": False, "seed": 0, "n_boot": 100, "boot_seed": 0}
 ENTRADAS_MODELS: tuple[str, ...] = ("dmd_entradas",)
 ENTRADAS: tuple[str, ...] = ("meteo", "calendario")
 
+# Transformacion de las 6 series de MP (D51): ausente = `"ninguna"`. Solo la
+# aceptan `dmd_entradas` y `ae_dmd`; `"log1p"` exige espacio ampliado, sin pesos
+# y meteo sola (AE: beta 0 y sin busqueda).
+TRANSFORMACIONES: tuple[str, ...] = ("ninguna", "log1p")
+
 # `ae_dmd` (D47): forma secuencial (beta 0) o conjunta (beta 1) con encoder
 # MLP o Conv1D; el resto con estos defectos. `busqueda = "gec"` (D49) activa el
 # entrenamiento con parada y trae sus defectos; sin el, `ae-dmd` no cambia.
@@ -135,6 +140,19 @@ def _num_param(
     return value
 
 
+def _transformacion(params: dict) -> str:
+    """`params.transformacion` validado: ausente equivale a `"ninguna"` (D51)."""
+    if "transformacion" not in params:
+        return "ninguna"
+    valor = params["transformacion"]
+    if valor not in TRANSFORMACIONES:
+        raise ConfigError(
+            "campo 'params.transformacion': debe ser ausente, 'ninguna' o 'log1p' "
+            f"(vino {valor!r})"
+        )
+    return valor
+
+
 def _dmd_params(params: dict) -> dict:
     """Params del DMD: pesos, semilla del modelo y del remuestreo y `n_boot`."""
     validated = dict(params)
@@ -153,7 +171,8 @@ def _entradas_params(params: dict) -> dict:
     """Params de `dmd_entradas`: los del DMD mas `entradas` (lista sin repetidos).
 
     `espacio` es opcional (`base` por defecto) y solo se valida si viene; el
-    valor queda en los params para que el modelo lo lea.
+    valor queda en los params para que el modelo lo lea. Con `transformacion =
+    "log1p"` exige espacio ampliado, sin pesos y meteo sola (D51).
     """
     validated = _dmd_params(params)
     espacio = params.get("espacio", "base")
@@ -173,6 +192,21 @@ def _entradas_params(params: dict) -> dict:
         )
     if len(set(entradas)) != len(entradas):
         raise ConfigError("campo 'params.entradas': no admite valores repetidos")
+    if _transformacion(params) == "log1p":
+        if espacio != "ampliado":
+            raise ConfigError(
+                "campo 'params.espacio': con transformacion 'log1p' debe ser "
+                f"'ampliado' (vino {espacio!r})"
+            )
+        if validated["pesos"]:
+            raise ConfigError(
+                "campo 'params.pesos': con transformacion 'log1p' debe ser false"
+            )
+        if entradas != ["meteo"]:
+            raise ConfigError(
+                "campo 'params.entradas': con transformacion 'log1p' debe ser "
+                f"['meteo'] (vino {entradas!r})"
+            )
     validated["entradas"] = list(entradas)
     return validated
 
@@ -230,6 +264,22 @@ def _ae_params(params: dict) -> dict:
             f"campo 'params.beta': debe ser un numero entre 0 y 1 (vino {beta!r})"
         )
     validated["beta"] = float(beta)
+
+    if _transformacion(params) == "log1p":
+        if validated["beta"] != 0:
+            raise ConfigError(
+                "campo 'params.beta': con transformacion 'log1p' debe ser 0 "
+                f"(vino {beta!r})"
+            )
+        if entradas != ["meteo"]:
+            raise ConfigError(
+                "campo 'params.entradas': con transformacion 'log1p' debe ser "
+                f"['meteo'] (vino {entradas!r})"
+            )
+        if busqueda is not None:
+            raise ConfigError(
+                "campo 'params.busqueda': no aplica con transformacion 'log1p'"
+            )
 
     validated["h"] = _int_param(params, "h", 1, AE_DEFAULTS["h"])
     m = _int_param(params, "m", 1, AE_DEFAULTS["m"])
@@ -291,8 +341,16 @@ def validate_params(modelo: str, params: dict) -> dict:
 
     LightGBM acepta `n_configs` y `seed`; `min_cobertura` solo en B. El DMD
     acepta `pesos`, `seed`, `n_boot` y `boot_seed`; `dmd_entradas` suma
-    `entradas`. El error nombra el campo que fallo.
+    `entradas`. `transformacion` solo en `dmd_entradas` y `ae_dmd` (D51). El
+    error nombra el campo que fallo.
     """
+    if (
+        modelo not in (*ENTRADAS_MODELS, *AE_MODELS)
+        and "transformacion" in params
+    ):
+        raise ConfigError(
+            "campo 'params.transformacion': solo lo aceptan dmd_entradas y ae_dmd"
+        )
     if modelo in ENTRADAS_MODELS:
         return _entradas_params(params)
     if modelo in AE_MODELS:
