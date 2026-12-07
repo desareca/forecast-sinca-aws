@@ -576,3 +576,169 @@ Una entrada por experimento o change de modelado. Breve: lo que no cabe aquí va
   - `HALLAZGO:` los errores de β0 correlacionan 0.93 con los del DMDc; β1 0.79–0.82. El ensamble DMDc + MLP β1 mejora `valid` (17.92) pero no `test` (25.04 frente a 24.72).
   - `HALLAZGO:` límites: curva sin converger a 20 épocas; elegidas en el borde de `d` (16 y 128); en las 12 ventanas de búsqueda el DMDc también gana (17.89 frente a 18.26–19.59).
 - **Decisión / siguiente paso:** el cambio cierra como comparativo: ninguna forma ni encoder alcanza al DMDc en `valid`/`test`; el AE queda como línea probada y el DMDc sigue siendo la referencia. La forma conjunta no mejora en `test` y la secuencial (β = 0) da el mejor `test` de los 6. Todo lo del criterio de cierre verificado (IAM aplicado, push con `sinca-local`, lote de 6 `COMPLETA` dentro de `max_runtime_s`, `configs.json` de 12 con `control_test`, `reconstruccion.parquet`, `entrenamiento.json`, `icap_zona` con clasificación, las 6 en Modelos y fuera de DMD, 011 y `dmd-ampliado` iguales, `make test` y `make test-real` en verde).
+
+---
+
+## 2026-12-07 - ae-dmd-gec: early stopping, búsqueda GEC y β = 0,5 en el AE
+
+- **Hipótesis:** las 20 épocas fijas y la búsqueda repartida en todo el año limitaban al AE de `ae-dmd`; entrenar con early stopping sobre el mes de `valid`, buscar 9 configs solo en las ventanas GEC (abr–sep) y usar β = 0,5 mejora al AE y lo acerca al DMDc. Comparativo, no exige ganar (D49–D50).
+- **Qué se probó:** 6 series, 36 ventanas `valid` de 2023-01 a 2025-12, `test` 2026-01-01 a 2026-11-22 y `ref` (2026-07-01 a 2026-10-04). `h` = 144, `m` = 24, `entradas` `["meteo"]`, 3 semillas (ensamble); early stopping por ventana y semilla sobre el `rmse_pond` de `valid` (época 1 mejora, 0,5 %, lr a la mitad a las 3 sin mejorar, parada a las 5, mínimo 15 y máximo 60); espacio de 9 configs `d` {64, 128, 256} × ridge {1e-3, 1e-4, 1e-5} en 18 ventanas GEC (abr–sep de 2023–2025); selección por F1 del `ICAP_zona` entre las configs a ≤ 5 % del mejor `rmse_pond`; reajuste en las 35 `valid` con filas; `test` y 2023-01 en modo fijo con `E` = mediana de las 105 mejores épocas y una sola bajada de lr desde `E_lr + 1`. 4 campañas `ml.m5.2xlarge` on-demand: `aedmdg-conv-b05-20261207-0237` (13 459 s, `max_runtime_s` 45 600), `aedmdg-mlp-b05-20261207-0239` (8 795 s, 39 600), `aedmdg-conv-b0-20261207-0240` (7 259 s, 26 400) y `aedmdg-mlp-b0-20261207-0242` (3 649 s, 15 000); todas `COMPLETA`. Detalle en `data/comparacion/ae-dmd-gec{,-gec,-solas,-solas-gec}.md`.
+- **Regla de lectura:** contra campañas anteriores se concluye con `test` (`ref` como apoyo); el `rmse_pond` de `valid` solo se compara entre las 4 nuevas, porque la parada vio ese mes (el de las anteriores no). El `puntaje` de la búsqueda es optimista por la misma razón; el espacio latente no se compara con los modos del DMDc y el MLflow del baseline no trae la clasificación (fuente: `metricas.parquet`).
+- **Resultado (`rmse_pond` de las 6 series en horas comunes):** 126 396 filas para las 11 campañas y 134 070 para las 4 nuevas.
+
+| base | valid | test | ref |
+|---|---|---|---|
+| AE GEC Conv1D β0,5 | 15.64 | 26.93 | 23.47 |
+| AE GEC MLP β0,5 | 15.81 | 26.42 | 25.64 |
+| AE GEC Conv1D β0 | 17.40 | 26.45 | 25.64 |
+| AE GEC MLP β0 | 17.92 | 27.94 | 28.49 |
+| persistencia | — | 24.90 | 26.35 |
+| LightGBM B | — | 23.58 | 23.82 |
+| DMDc meteo sin pesos | — | 24.72 | 24.20 |
+| AE meteo MLP β1 (`ae-dmd`) | — | 27.73 | 26.34 |
+| AE meteo Conv1D β1 (`ae-dmd`) | — | 27.68 | 23.60 |
+| AE meteo MLP β0 (`ae-dmd`) | — | 26.19 | 25.81 |
+| AE meteo Conv1D β0 (`ae-dmd`) | — | 26.41 | 26.28 |
+
+  - `valid` de las 4 nuevas: 15.64–17.92; β = 0,5 queda mejor que β = 0 en los dos encoders (15.64 contra 17.40 en Conv1D; 15.81 contra 17.92 en MLP). En `test` se invierte en Conv1D (26.45 de β0 contra 26.93 de β0,5) y se mantiene en MLP (26.42 contra 27.94).
+  - Clasificación por día del `ICAP_zona` en `test` (comunes, `tp/fn/fp/tn`):
+
+| base | tp | fn | fp | tn | accuracy | recall | precision | f1 |
+|---|---|---|---|---|---|---|---|---|
+| AE GEC Conv1D β0,5 | 15 | 14 | 9 | 146 | 0.88 | 0.52 | 0.62 | 0.57 |
+| AE GEC MLP β0,5 | 16 | 13 | 9 | 146 | 0.88 | 0.55 | 0.64 | 0.59 |
+| AE GEC Conv1D β0 | 19 | 10 | 13 | 142 | 0.88 | 0.66 | 0.59 | 0.62 |
+| AE GEC MLP β0 | 17 | 12 | 7 | 148 | 0.90 | 0.59 | 0.71 | 0.64 |
+| persistencia | 18 | 11 | 12 | 143 | 0.88 | 0.62 | 0.60 | 0.61 |
+| LightGBM B | 27 | 2 | 24 | 131 | 0.86 | 0.93 | 0.53 | 0.68 |
+| DMDc meteo sin pesos | 20 | 9 | 12 | 143 | 0.89 | 0.69 | 0.62 | 0.66 |
+| AE meteo MLP β0 (`ae-dmd`) | 21 | 8 | 10 | 145 | 0.90 | 0.72 | 0.68 | 0.70 |
+| AE meteo Conv1D β0 (`ae-dmd`) | 19 | 10 | 11 | 144 | 0.89 | 0.66 | 0.63 | 0.64 |
+| AE meteo MLP β1 (`ae-dmd`) | 15 | 14 | 8 | 147 | 0.88 | 0.52 | 0.65 | 0.58 |
+| AE meteo Conv1D β1 (`ae-dmd`) | 18 | 16 | 10 | 173 | 0.88 | 0.53 | 0.64 | 0.58 |
+
+  - GEC (1 abr–15 sep por hora local del `timestamp`), comunes:
+
+| base | rmse_pond valid | rmse_pond test | rmse_pond ref | rmse valid | rmse test | rmse ref | F1 valid | F1 test | F1 ref |
+|---|---|---|---|---|---|---|---|---|---|
+| AE GEC Conv1D β0,5 | 36.36 | 31.42 | 24.86 | 24.99 | 23.15 | 19.18 | 0.76 | 0.57 | 0.63 |
+| AE GEC MLP β0,5 | 37.43 | 30.80 | 27.16 | 24.79 | 22.92 | 20.34 | 0.76 | 0.59 | 0.60 |
+| AE GEC Conv1D β0 | 42.19 | 30.91 | 27.16 | 25.02 | 21.27 | 20.79 | 0.76 | 0.62 | 0.58 |
+| AE GEC MLP β0 | 44.25 | 32.58 | 30.11 | 25.04 | 21.33 | 21.41 | 0.79 | 0.64 | 0.73 |
+| persistencia | 42.65 | 29.38 | 28.06 | 29.52 | 24.57 | 23.94 | 0.70 | 0.61 | 0.67 |
+| LightGBM B | 49.82 | 27.84 | 25.22 | 32.52 | 24.03 | 21.67 | 0.60 | 0.68 | 0.69 |
+| DMDc meteo sin pesos | 44.79 | 28.81 | 25.56 | 23.93 | 19.90 | 19.42 | 0.80 | 0.66 | 0.70 |
+| AE meteo MLP β0 (`ae-dmd`) | 49.07 | 30.55 | 27.31 | 25.75 | 21.03 | 20.56 | 0.77 | 0.70 | 0.70 |
+| AE meteo Conv1D β0 (`ae-dmd`) | 47.15 | 30.81 | 27.77 | 25.59 | 20.64 | 20.40 | 0.72 | 0.64 | 0.70 |
+| AE meteo MLP β1 (`ae-dmd`) | 48.36 | 32.29 | 27.86 | 26.42 | 23.60 | 20.47 | 0.70 | 0.58 | 0.63 |
+| AE meteo Conv1D β1 (`ae-dmd`) | 48.02 | 32.44 | 24.94 | 27.37 | 24.49 | 19.05 | 0.71 | 0.56 | 0.60 |
+
+  - Fuera de GEC, comunes; `F1` de `test` y `ref` queda nulo en todas (0 episodios reales y predichos):
+
+| base | rmse_pond valid | rmse_pond test | rmse_pond ref | rmse valid | rmse test | rmse ref | F1 valid |
+|---|---|---|---|---|---|---|---|
+| AE GEC Conv1D β0,5 | 7.60 | 5.54 | 6.66 | 6.23 | 5.54 | 6.66 | 0.80 |
+| AE GEC MLP β0,5 | 7.66 | 5.51 | 6.67 | 6.13 | 5.51 | 6.67 | 0.80 |
+| AE GEC Conv1D β0 | 11.17 | 5.93 | 6.96 | 7.06 | 5.93 | 6.96 | 0.57 |
+| AE GEC MLP β0 | 11.33 | 5.94 | 6.75 | 7.14 | 5.94 | 6.75 | 0.67 |
+| persistencia | 11.20 | 6.07 | 7.46 | 7.56 | 6.07 | 7.46 | 0.67 |
+| LightGBM B | 10.34 | 6.00 | 6.90 | 7.62 | 6.00 | 6.90 | 0.00 |
+| DMDc meteo sin pesos | 10.83 | 6.68 | 7.81 | 8.12 | 6.68 | 7.81 | 0.75 |
+| AE meteo MLP β0 (`ae-dmd`) | 11.81 | 6.06 | 6.99 | 7.58 | 6.06 | 6.99 | 0.57 |
+| AE meteo Conv1D β0 (`ae-dmd`) | 11.48 | 5.90 | 7.05 | 7.36 | 5.90 | 7.05 | 0.75 |
+| AE meteo MLP β1 (`ae-dmd`) | 7.52 | 5.73 | 7.03 | 6.61 | 5.73 | 7.03 | 0.80 |
+| AE meteo Conv1D β1 (`ae-dmd`) | 9.31 | 5.84 | 7.38 | 7.01 | 5.84 | 7.38 | 0.67 |
+
+  - Elegida, reconstrucción y épocas:
+
+| campaña | elegida (d / ridge) | `rmse_rec` | `lambda_max` | E | E_lr | mejores épocas mín / mediana / máx |
+|---|---|---|---|---|---|---|
+| Conv1D β0,5 | 128 / 1e-4 | 0.865 | 0.9993 | 7 | 6 | 1 / 7 / 25 |
+| MLP β0,5 | 256 / 1e-4 | 0.833 | 0.9992 | 9 | 6 | 1 / 9 / 24 |
+| Conv1D β0 | 128 / 1e-4 | 0.758 | 0.9996 | 8 | 6 | 1 / 8 / 22 |
+| MLP β0 | 64 / 1e-3 | 0.784 | 0.9977 | 5 | 5 | 1 / 5 / 22 |
+
+  - En MLP β0 `E_lr` = `E` = 5: el test no baja el lr. En las otras 3 baja una vez desde la época 7 (`E_lr` = 6).
+  - `control_test` de la elegida frente a la mejor por `rmse_pond` (`todas`, 217 días):
+
+| campaña | mejor por `rmse_pond` (d / ridge) | rmse / F1 | elegida (d / ridge) | rmse / F1 |
+|---|---|---|---|---|
+| Conv1D β0,5 | 64 / 1e-5 | 21.79 / 0.68 | 128 / 1e-4 | 26.87 / 0.57 |
+| MLP β0,5 | 256 / 1e-5 | 26.39 / 0.62 | 256 / 1e-4 | 26.43 / 0.61 |
+| Conv1D β0 | 256 / 1e-5 | 26.90 / 0.62 | 128 / 1e-4 | 26.24 / 0.64 |
+| MLP β0 | 256 / 1e-5 | 26.50 / 0.62 | 64 / 1e-3 | 27.65 / 0.68 |
+
+  - Las 9 configs de cada campaña (`puntaje` y F1 de las 18 `valid` GEC, `rmse_rec` z-score, `lambda_max`, `en_tolerancia` y mediana de las mejores épocas):
+
+| d | ridge | puntaje | F1 | `rmse_rec` | `lambda_max` | tol. | ep. med. |
+|---|---|---|---|---|---|---|---|
+| **Conv1D β0,5** | | | | | | | |
+| 64 | 1e-3 | 25.73 | 0.75 | 0.859 | 0.9969 | sí | 3 |
+| 64 | 1e-4 | 25.39 | 0.75 | 0.859 | 0.9989 | sí | 3 |
+| 64 | 1e-5 | 25.34 | 0.76 | 0.859 | 0.9994 | sí | 3 |
+| 128 | 1e-3 | 25.78 | 0.76 | 0.865 | 0.9973 | sí | 3 |
+| 128 | 1e-4 | 25.44 | 0.77 | 0.865 | 0.9993 | sí (elegida) | 3 |
+| 128 | 1e-5 | 25.35 | 0.77 | 0.865 | 0.9997 | sí | 3 |
+| 256 | 1e-3 | 26.39 | 0.77 | 0.863 | 0.9978 | sí | 3 |
+| 256 | 1e-4 | 26.03 | 0.77 | 0.863 | 0.9995 | sí | 3 |
+| 256 | 1e-5 | 25.92 | 0.76 | 0.863 | 0.9998 | sí | 3 |
+| **MLP β0,5** | | | | | | | |
+| 64 | 1e-3 | 25.94 | 0.79 | 0.843 | 0.9965 | sí | 3 |
+| 64 | 1e-4 | 25.75 | 0.78 | 0.843 | 0.9987 | sí | 3 |
+| 64 | 1e-5 | 25.79 | 0.78 | 0.843 | 0.9992 | sí | 3 |
+| 128 | 1e-3 | 26.13 | 0.75 | 0.847 | 0.9970 | sí | 3 |
+| 128 | 1e-4 | 25.90 | 0.75 | 0.847 | 0.9991 | sí | 3 |
+| 128 | 1e-5 | 25.89 | 0.74 | 0.847 | 0.9995 | sí | 3 |
+| 256 | 1e-3 | 26.13 | 0.79 | 0.833 | 0.9973 | sí | 4 |
+| 256 | 1e-4 | 25.73 | 0.79 | 0.833 | 0.9992 | sí (elegida) | 4 |
+| 256 | 1e-5 | 25.66 | 0.78 | 0.833 | 0.9996 | sí | 4 |
+| **Conv1D β0** | | | | | | | |
+| 64 | 1e-3 | 29.42 | 0.75 | 0.783 | 0.9976 | sí | 4 |
+| 64 | 1e-4 | 28.95 | 0.74 | 0.783 | 0.9993 | sí | 4 |
+| 64 | 1e-5 | 28.82 | 0.74 | 0.783 | 0.9997 | sí | 4 |
+| 128 | 1e-3 | 29.17 | 0.76 | 0.758 | 0.9981 | sí | 6 |
+| 128 | 1e-4 | 28.62 | 0.77 | 0.758 | 0.9996 | sí (elegida) | 6 |
+| 128 | 1e-5 | 28.37 | 0.76 | 0.758 | 0.9998 | sí | 6 |
+| 256 | 1e-3 | 29.34 | 0.75 | 0.764 | 0.9981 | sí | 5 |
+| 256 | 1e-4 | 28.61 | 0.75 | 0.764 | 0.9996 | sí | 5 |
+| 256 | 1e-5 | 28.27 | 0.75 | 0.764 | 0.9998 | sí | 5 |
+| **MLP β0** | | | | | | | |
+| 64 | 1e-3 | 29.42 | 0.79 | 0.784 | 0.9977 | sí (elegida) | 5 |
+| 64 | 1e-4 | 28.95 | 0.78 | 0.784 | 0.9992 | sí | 5 |
+| 64 | 1e-5 | 28.84 | 0.78 | 0.784 | 0.9995 | sí | 5 |
+| 128 | 1e-3 | 29.31 | 0.78 | 0.757 | 0.9980 | sí | 6 |
+| 128 | 1e-4 | 28.64 | 0.78 | 0.757 | 0.9994 | sí | 6 |
+| 128 | 1e-5 | 28.34 | 0.77 | 0.757 | 0.9996 | sí | 6 |
+| 256 | 1e-3 | 29.03 | 0.78 | 0.773 | 0.9981 | sí | 6 |
+| 256 | 1e-4 | 28.42 | 0.77 | 0.773 | 0.9994 | sí | 6 |
+| 256 | 1e-5 | 28.09 | 0.76 | 0.773 | 0.9997 | sí | 6 |
+
+  - Chequeo de la red compartida (β = 0,5, d = 128, 1 semilla; diferencia relativa del `rmse_pond` de `valid` frente a una red por ridge):
+
+| encoder | ventana | 1e-3 | 1e-4 | 1e-5 |
+|---|---|---|---|---|
+| MLP | 2023-04 | 1.38 % | 0.00 % | 0.49 % |
+| MLP | 2025-07 | 6.27 % | 0.00 % | 23.80 % |
+| Conv1D | 2023-04 | 1.35 % | 0.00 % | 3.24 % |
+| Conv1D | 2025-07 | 25.19 % | 0.00 % | 7.58 % |
+
+    5 de 12 ridges pasan de 2 % (máximo 25.19 %); el ridge 1e-4 que usa la pérdida coincide siempre (0.00 %). Lo aceptó el operador: la compartida sale igual o mejor en 4 de los 5 casos y solo Conv1D 2023-04 1e-5 queda 3.24 % peor.
+  - Tiempos reales frente a la cota de la prueba corta y `max_runtime_s`:
+
+| campaña | `tiempo_s` / `facturable_s` | cota medida | `max_runtime_s` |
+|---|---|---|---|
+| Conv1D β0,5 | 13 459 (3.74 h) | 4.17 h | 45 600 |
+| MLP β0,5 | 8 795 (2.44 h) | 3.66 h | 39 600 |
+| Conv1D β0 | 7 259 (2.02 h) | 2.39 h | 26 400 |
+| MLP β0 | 3 649 (1.01 h) | 1.37 h | 15 000 |
+| suma | 33 162 (9.21 h) | 11.6 h | — |
+
+  - Cifras de `curvas.json` por campaña: 162 entradas de búsqueda (3 `d` × 18 ventanas × 3 semillas), 111 de reajuste (37 ventanas × 3; 54 marcadas `busqueda`, 51 `reajuste`, 6 `fijo` para 2023-01 y `test`) y las 2 de `test`.
+  - `HALLAZGO:` el `test` total lo decide GEC: fuera de GEC las 4 nuevas quedan en 5.51–5.94 en `test` y las referencias en 6.00–6.68 (LightGBM 6.00, DMDc 6.68, persistencia 6.07); en GEC las nuevas quedan en 30.80–32.58 frente a 27.84 de LightGBM, 28.81 del DMDc y 29.38 de la persistencia.
+  - `HALLAZGO:` la parada corta muy temprano: `E` 5–9, medianas de las mejores épocas 5–9 y máximos 22–25, con `E_lr` 5–6; el mínimo de 15 épocas se alcanzó siempre y la mediana del mejor peso quedó muy por debajo.
+  - `HALLAZGO:` en las 4 campañas las 9 configs entraron en la tolerancia del 5 %; la mejor por `puntaje` es `d` 64 / ridge 1e-5 en Conv1D β0,5 y `d` 256 / ridge 1e-5 en las otras 3; la regla de F1 eligió 128/1e-4 (Conv1D β0,5), 256/1e-4 (MLP β0,5), 128/1e-4 (Conv1D β0) y 64/1e-3 (MLP β0).
+  - `HALLAZGO:` `rmse_rec` es menor con β = 0 (0.758 Conv1D, 0.784 MLP) que con β = 0,5 (0.865 Conv1D, 0.833 MLP); `lambda_max` va de 0.9977 a 0.9996, ninguna config supera 1.
+  - `HALLAZGO:` fuera de GEC `test` y `ref` no tienen episodios reales ni predichos, así que el F1 queda nulo en las 11 campañas; solo el `valid` fuera de GEC tiene F1 (0.00–0.80).
+  - `HALLAZGO:` en `test` de las 4 nuevas, MLP β0 da el mejor F1 (0.64) y Conv1D β0,5 el peor (0.57); las referencias quedan en 0.68 (LightGBM), 0.66 (DMDc) y 0.70 (AE meteo MLP β0 de `ae-dmd`).
+  - `HALLAZGO:` las 4 nuevas siguen por encima del DMDc y LightGBM en `test` (26.42–27.94 contra 24.72 y 23.58); en `valid` entre ellas, β = 0,5 es 1.76–2.11 mejor que β = 0.
+- **Decisión / siguiente paso:** el change cierra como comparativo: early stopping y búsqueda GEC no alcanzan al DMDc en `test` (mejor nueva MLP β0,5, 26.42 contra 24.72 del DMDc y 23.58 de LightGBM); en `ref` la mejor nueva (Conv1D β0,5, 23.47) queda entre LightGBM (23.82) y DMDc (24.20), y fuera de GEC las 4 superan a las referencias en `test`. Criterio de cierre verificado: lote de 4 `COMPLETA` dentro de `max_runtime_s`; `configs.json` de 9 con `control_test` y elegida por la regla del 5 %; `curvas.json` con 18 ventanas GEC y 35 de reajuste; `params.json` con `E`, `E_lr` y 105 mejores épocas; `reconstruccion.parquet` e `icap_zona` con clasificación; las 4 en Modelos y fuera de DMD, las anteriores iguales; `make test` y `make test-real` en verde.
