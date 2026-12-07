@@ -364,3 +364,207 @@ Una entrada por experimento o change de modelado. Breve: lo que no cabe aquí va
   - `HALLAZGO:` la selección por F1 dentro del 2 % elige una config con `rmse_pond` de `test` +0.46 / +0.34 peor que la mejor por `rmse_pond`, a cambio de F1 de `test` +0.069 / +0.051 (0.686 contra 0.617; 0.676 contra 0.625).
   - `HALLAZGO:` frente a la homóloga de 011 (6 comunes), meteo mueve `test` −0.25 y `ref` −0.49 (`valid` +0.07); meteo + calendario mueve `valid` +0.28 y `test` +0.44, y `ref` −0.16.
 - **Decisión / siguiente paso:** el cambio cierra: IAM aplicado, push con `sinca-local`, lote y campañas `COMPLETA` dentro de `max_runtime_s` (2191 y 2819 s), `configs.json` con 72 entradas y elegida por la regla, `ICAP_zona` con clasificación, meteo de test guardada y SHAP sin reimputar. Comparativo: la ampliación con `h` = 144 y `r` = completo queda en el borde y `|λ|` < 1; frente a 011 meteo mejora `test`/`ref`, y meteo + calendario mejora solo `ref`. No se exige ganar. Cierre del change.
+---
+
+## 2026-12-06 - ae-dmd: autoencoder con dinámica latente por ridge frente al DMDc
+
+- **Hipótesis:** un autoencoder sobre el mismo estado aumentado de 011, con la dinámica lineal `A` en el espacio latente, puede competir con el `DMDc`; la forma conjunta (β = 1, `L_rec + L_pred`) mejora sobre la secuencial (β = 0) y el encoder Conv1D sobre el MLP. Comparativo, no exige ganar (D47).
+- **Qué se probó:** 6 series, 36 ventanas `valid` de 2023-01 a 2025-12, `test` 2026-01-01 a 2026-11-22 y `ref` (2026-07-01 a 2026-10-04). `h` = 144, `m` = 24 (meteo) o 48 (meteo + calendario), 20 épocas, 3 semillas (ensamble), ridge de `A` en 12 configs `d` {16, 32, 64, 128} × {1e-2, 1e-3, 1e-4}, búsqueda en 12 de las 36 `valid` (2023-02 y cada 3 meses hasta 2025-10; 2023-01 se reemplazó por 2023-02 por falta de filas `valid`), elección por F1 dentro del 2 % de `rmse_pond` (D46) y reajuste de la elegida en las 37 ventanas. 6 campañas `ml.m5.2xlarge` on-demand (`max_runtime_s` 36 000): `aedmd-meteo-mlp-b1-20261206-0207` (15 773 s), `aedmd-meteo-conv-b1-20261206-0209` (26 271 s), `aedmd-cal-mlp-b1-20261206-0210` (17 671 s), `aedmd-cal-conv-b1-20261206-0212` (29 509 s), `aedmd-meteo-mlp-b0-20261206-0213` (4 762 s) y `aedmd-meteo-conv-b0-20261206-0215` (9 292 s); todas `COMPLETA`. Detalle en `data/comparacion/ae-dmd{,-forma,-meteo-mlp-b1,-meteo-conv-b1,-cal-mlp-b1,-cal-conv-b1,-meteo-mlp-b0,-meteo-conv-b0}.md`.
+- **Resultado (`rmse_pond` promedio de las 6 series, horas comunes de las 10 campañas, 126 252 filas):**
+
+| base | valid | test | ref |
+|---|---|---|---|
+| persistencia | 18.80 | 24.90 | 26.35 |
+| LightGBM B | 19.54 | 23.58 | 23.82 |
+| DMDc meteo sin pesos | 18.41 | 24.72 | 24.20 |
+| DMDc meteo + calendario sin pesos | 18.30 | 24.68 | 24.14 |
+| AE meteo MLP β1 | 18.95 | 27.73 | 26.34 |
+| AE meteo Conv1D β1 | 19.35 | 27.68 | 23.60 |
+| AE meteo + cal MLP β1 | 19.35 | 27.22 | 24.97 |
+| AE meteo + cal Conv1D β1 | 20.07 | 28.12 | 23.64 |
+| AE meteo MLP β0 | 19.62 | 26.19 | 25.81 |
+| AE meteo Conv1D β0 | 19.04 | 26.41 | 26.28 |
+
+  - Horas comunes: 126 252 filas (las mismas que la comparación de 6 de `dmd-ampliado`, por `h` = 144). Por pares AE contra su DMDc homólogo: 134 070 (meteo) y 133 926 (meteo + calendario); las 4 de meteo entre sí: 134 070.
+  - Clasificación por día del `ICAP_zona` (comunes, 10 campañas; `tp/fn/fp/tn`, `accuracy/recall/precision/f1`; fuente `metricas.parquet`: el MLflow del baseline no trae la clasificación):
+
+| base | tramo | tp | fn | fp | tn | accuracy | recall | precision | f1 |
+|---|---|---|---|---|---|---|---|---|---|
+| persistencia | valid | 68 | 28 | 32 | 374 | 0.88 | 0.71 | 0.68 | 0.69 |
+| persistencia | test | 18 | 11 | 12 | 143 | 0.88 | 0.62 | 0.60 | 0.61 |
+| LightGBM B | valid | 89 | 7 | 120 | 286 | 0.75 | 0.93 | 0.43 | 0.58 |
+| LightGBM B | test | 27 | 2 | 24 | 131 | 0.86 | 0.93 | 0.53 | 0.68 |
+| DMDc meteo sin pesos | valid | 79 | 17 | 24 | 382 | 0.92 | 0.82 | 0.77 | 0.79 |
+| DMDc meteo sin pesos | test | 20 | 9 | 12 | 143 | 0.89 | 0.69 | 0.62 | 0.66 |
+| DMDc meteo + cal sin pesos | valid | 80 | 16 | 26 | 380 | 0.92 | 0.83 | 0.75 | 0.79 |
+| DMDc meteo + cal sin pesos | test | 20 | 9 | 13 | 142 | 0.88 | 0.69 | 0.61 | 0.65 |
+| AE meteo MLP β1 | valid | 68 | 28 | 31 | 375 | 0.88 | 0.71 | 0.69 | 0.70 |
+| AE meteo MLP β1 | test | 15 | 14 | 8 | 147 | 0.88 | 0.52 | 0.65 | 0.58 |
+| AE meteo Conv1D β1 | valid | 69 | 27 | 31 | 375 | 0.88 | 0.72 | 0.69 | 0.70 |
+| AE meteo Conv1D β1 | test | 15 | 14 | 10 | 145 | 0.87 | 0.52 | 0.60 | 0.56 |
+| AE meteo + cal MLP β1 | valid | 67 | 29 | 23 | 383 | 0.90 | 0.70 | 0.74 | 0.72 |
+| AE meteo + cal MLP β1 | test | 15 | 14 | 7 | 148 | 0.89 | 0.52 | 0.68 | 0.59 |
+| AE meteo + cal Conv1D β1 | valid | 65 | 31 | 25 | 381 | 0.89 | 0.68 | 0.72 | 0.70 |
+| AE meteo + cal Conv1D β1 | test | 14 | 15 | 6 | 149 | 0.89 | 0.48 | 0.70 | 0.57 |
+| AE meteo MLP β0 | valid | 72 | 24 | 22 | 384 | 0.91 | 0.75 | 0.77 | 0.76 |
+| AE meteo MLP β0 | test | 21 | 8 | 10 | 145 | 0.90 | 0.72 | 0.68 | 0.70 |
+| AE meteo Conv1D β0 | valid | 69 | 27 | 27 | 379 | 0.89 | 0.72 | 0.72 | 0.72 |
+| AE meteo Conv1D β0 | test | 19 | 10 | 11 | 144 | 0.89 | 0.66 | 0.63 | 0.64 |
+
+  - El `puntaje` de la búsqueda se midió en 12 de las 36 `valid` (12 ventanas y 219–220 días de F1); el espacio latente no se compara con los modos del DMDc.
+  - Configuración elegida y reconstrucción (`rmse_rec` z-score del bloque MP sobre `valid`, media de ventanas y semillas; `|λ|` máximo de la elegida):
+
+| campaña | encoder | β | entradas | d | ridge | `rmse_rec` | max λ | `n_en_tolerancia` | días |
+|---|---|---|---|---|---|---|---|---|---|
+| meteo MLP β1 | MLP | 1 | meteo | 16 | 1e-3 | 0.608 | 0.992 | 2 | 220 |
+| meteo Conv1D β1 | Conv1D | 1 | meteo | 16 | 1e-2 | 0.665 | 0.978 | 4 | 220 |
+| cal MLP β1 | MLP | 1 | meteo + cal | 64 | 1e-3 | 0.589 | 0.989 | 1 | 219 |
+| cal Conv1D β1 | Conv1D | 1 | meteo + cal | 128 | 1e-2 | 0.672 | 0.981 | 7 | 219 |
+| meteo MLP β0 | MLP | 0 | meteo | 64 | 1e-3 | 0.457 | 0.998 | 4 | 220 |
+| meteo Conv1D β0 | Conv1D | 0 | meteo | 128 | 1e-3 | 0.436 | 0.998 | 3 | 220 |
+
+  - Ninguna `|λ|` > 1: el máximo de las 72 configs es 0.9995 (β = 0, Conv1D, `d` 128, ridge 1e-4).
+  - Curva de pérdida del ajuste de `test` (media de 3 semillas, épocas 1 / 10 / 20):
+
+| campaña | `rec` 1/10/20 | `pred` 1/10/20 |
+|---|---|---|
+| meteo MLP β1 | 0.806 / 0.356 / 0.291 | 0.843 / 0.247 / 0.159 |
+| meteo Conv1D β1 | 0.799 / 0.337 / 0.279 | 0.853 / 0.284 / 0.183 |
+| cal MLP β1 | 0.788 / 0.333 / 0.260 | 0.832 / 0.242 / 0.145 |
+| cal Conv1D β1 | 0.834 / 0.347 / 0.261 | 0.878 / 0.288 / 0.184 |
+| meteo MLP β0 | 0.719 / 0.233 / 0.181 | — (sin `L_pred`) |
+| meteo Conv1D β0 | 0.794 / 0.223 / 0.166 | — (sin `L_pred`) |
+
+  - Forma secuencial frente a conjunta por encoder (4 campañas de meteo, comunes 134 070; β1 frente a β0):
+
+| encoder | β | valid | test | ref | F1 valid | F1 test |
+|---|---|---|---|---|---|---|
+| MLP | 1 | 18.91 | 27.77 | 26.11 | 0.72 | 0.58 |
+| MLP | 0 | 19.55 | 25.97 | 25.65 | 0.77 | 0.72 |
+| Conv1D | 1 | 19.33 | 27.66 | 23.42 | 0.74 | 0.58 |
+| Conv1D | 0 | 18.95 | 26.19 | 26.12 | 0.72 | 0.68 |
+
+  - MLP frente a Conv1D: con β = 1 el Conv1D baja `ref` (23.42 contra 26.11 en meteo; 23.44 contra 24.97 en cal) y queda casi igual en `valid`/`test`; el `rmse_rec` de la elegida es mejor en MLP (0.608 contra 0.665 y 0.589 contra 0.672). Con β = 0 el Conv1D gana `valid` (18.95 contra 19.55) y el MLP gana `test` (25.97 contra 26.19).
+  - Cada AE frente a su DMDc homólogo (pares por horas comunes, 134 070 meteo y 133 926 cal — por eso difieren en centésimas del cuadro de 10; `rmse_pond` valid/test/ref y F1 de test):
+
+| AE | valid | test | ref | F1 test | homólogo DMDc | valid | test | ref | F1 test |
+|---|---|---|---|---|---|---|---|---|---|
+| meteo MLP β1 | 18.91 | 27.77 | 26.11 | 0.58 | meteo | 18.39 | 24.54 | 24.06 | 0.69 |
+| meteo Conv1D β1 | 19.33 | 27.66 | 23.42 | 0.58 | meteo | 18.39 | 24.54 | 24.06 | 0.69 |
+| cal MLP β1 | 19.36 | 27.29 | 24.77 | 0.59 | meteo + cal | 18.31 | 24.50 | 24.00 | 0.68 |
+| cal Conv1D β1 | 20.04 | 28.10 | 23.44 | 0.57 | meteo + cal | 18.31 | 24.50 | 24.00 | 0.68 |
+| meteo MLP β0 | 19.55 | 25.97 | 25.65 | 0.72 | meteo | 18.39 | 24.54 | 24.06 | 0.69 |
+| meteo Conv1D β0 | 18.95 | 26.19 | 26.12 | 0.68 | meteo | 18.39 | 24.54 | 24.06 | 0.69 |
+
+  - `control_test` de la elegida frente a la mejor por `rmse_pond` de `test` (ajuste extra de `test` solo si difieren; `rmse_pond`/F1, 217 días):
+
+| campaña | mejor por `rmse_pond` | rmse/F1 | elegida | rmse/F1 |
+|---|---|---|---|---|
+| meteo MLP β1 | 16 / 1e-3 | 27.77 / 0.576 | 16 / 1e-3 | 27.77 / 0.576 |
+| meteo Conv1D β1 | 16 / 1e-2 | 27.66 / 0.581 | 16 / 1e-2 | 27.66 / 0.581 |
+| cal MLP β1 | 64 / 1e-3 | 27.29 / 0.586 | 64 / 1e-3 | 27.29 / 0.586 |
+| cal Conv1D β1 | 128 / 1e-3 | 26.61 / 0.645 | 128 / 1e-2 | 28.10 / 0.571 |
+| meteo MLP β0 | 64 / 1e-4 | 25.61 / 0.712 | 64 / 1e-3 | 25.97 / 0.725 |
+| meteo Conv1D β0 | 128 / 1e-3 | 26.19 / 0.676 | 128 / 1e-3 | 26.19 / 0.676 |
+
+  - Las 12 configs de cada campaña (`puntaje` y F1 de las 12 `valid`, `rmse_rec` z-score, `lambda_max` de `A`, `en_tolerancia` dentro del 2 %):
+
+| d | ridge | puntaje | F1 | `rmse_rec` | `lambda_max` | tolerancia |
+|---|---|---|---|---|---|---|
+| **meteo MLP β1** | | | | | | |
+| 16 | 1e-2 | 20.50 | 0.716 | 0.633 | 0.961 | no |
+| 16 | 1e-3 | 19.38 | 0.747 | 0.608 | 0.992 | sí (elegida) |
+| 16 | 1e-4 | 19.47 | 0.723 | 0.597 | 0.997 | sí |
+| 32 | 1e-2 | 20.18 | 0.729 | 0.635 | 0.956 | no |
+| 32 | 1e-3 | 19.97 | 0.707 | 0.605 | 0.991 | no |
+| 32 | 1e-4 | 20.07 | 0.805 | 0.583 | 0.996 | no |
+| 64 | 1e-2 | 21.90 | 0.750 | 0.617 | 0.950 | no |
+| 64 | 1e-3 | 20.13 | 0.738 | 0.580 | 0.992 | no |
+| 64 | 1e-4 | 19.90 | 0.759 | 0.568 | 0.997 | no |
+| 128 | 1e-2 | 21.75 | 0.657 | 0.626 | 0.929 | no |
+| 128 | 1e-3 | 19.83 | 0.780 | 0.582 | 0.993 | no |
+| 128 | 1e-4 | 19.98 | 0.779 | 0.559 | 0.998 | no |
+| **meteo Conv1D β1** | | | | | | |
+| 16 | 1e-2 | 19.50 | 0.819 | 0.665 | 0.978 | sí (elegida) |
+| 16 | 1e-3 | 20.33 | 0.750 | 0.645 | 0.995 | no |
+| 16 | 1e-4 | 20.12 | 0.786 | 0.639 | 0.998 | no |
+| 32 | 1e-2 | 20.18 | 0.759 | 0.647 | 0.978 | no |
+| 32 | 1e-3 | 20.26 | 0.741 | 0.629 | 0.995 | no |
+| 32 | 1e-4 | 19.89 | 0.699 | 0.612 | 0.998 | no |
+| 64 | 1e-2 | 19.85 | 0.800 | 0.654 | 0.973 | sí |
+| 64 | 1e-3 | 19.85 | 0.727 | 0.634 | 0.995 | sí |
+| 64 | 1e-4 | 19.55 | 0.785 | 0.601 | 0.998 | sí |
+| 128 | 1e-2 | 20.54 | 0.730 | 0.653 | 0.974 | no |
+| 128 | 1e-3 | 20.12 | 0.703 | 0.620 | 0.996 | no |
+| 128 | 1e-4 | 20.09 | 0.805 | 0.603 | 0.998 | no |
+| **cal MLP β1** | | | | | | |
+| 16 | 1e-2 | 19.95 | 0.759 | 0.630 | 0.970 | no |
+| 16 | 1e-3 | 19.85 | 0.747 | 0.606 | 0.989 | no |
+| 16 | 1e-4 | 19.95 | 0.775 | 0.591 | 0.994 | no |
+| 32 | 1e-2 | 20.79 | 0.753 | 0.614 | 0.967 | no |
+| 32 | 1e-3 | 20.18 | 0.800 | 0.599 | 0.989 | no |
+| 32 | 1e-4 | 20.01 | 0.720 | 0.586 | 0.995 | no |
+| 64 | 1e-2 | 20.23 | 0.769 | 0.624 | 0.954 | no |
+| 64 | 1e-3 | 19.44 | 0.763 | 0.589 | 0.989 | sí (elegida) |
+| 64 | 1e-4 | 20.10 | 0.730 | 0.571 | 0.997 | no |
+| 128 | 1e-2 | 22.39 | 0.712 | 0.629 | 0.946 | no |
+| 128 | 1e-3 | 20.45 | 0.765 | 0.579 | 0.990 | no |
+| 128 | 1e-4 | 20.45 | 0.779 | 0.567 | 0.998 | no |
+| **cal Conv1D β1** | | | | | | |
+| 16 | 1e-2 | 21.27 | 0.785 | 0.672 | 0.975 | no |
+| 16 | 1e-3 | 20.87 | 0.757 | 0.642 | 0.992 | no |
+| 16 | 1e-4 | 20.10 | 0.769 | 0.628 | 0.996 | sí |
+| 32 | 1e-2 | 20.25 | 0.763 | 0.661 | 0.978 | no |
+| 32 | 1e-3 | 20.29 | 0.737 | 0.623 | 0.994 | no |
+| 32 | 1e-4 | 19.87 | 0.759 | 0.620 | 0.997 | sí |
+| 64 | 1e-2 | 20.65 | 0.711 | 0.657 | 0.972 | no |
+| 64 | 1e-3 | 19.94 | 0.759 | 0.625 | 0.992 | sí |
+| 64 | 1e-4 | 20.09 | 0.744 | 0.607 | 0.997 | sí |
+| 128 | 1e-2 | 20.08 | 0.800 | 0.672 | 0.981 | sí (elegida) |
+| 128 | 1e-3 | 19.76 | 0.720 | 0.632 | 0.996 | sí |
+| 128 | 1e-4 | 19.84 | 0.727 | 0.614 | 0.999 | sí |
+| **meteo MLP β0** | | | | | | |
+| 16 | 1e-2 | 23.06 | 0.676 | 0.554 | 0.986 | no |
+| 16 | 1e-3 | 22.28 | 0.632 | 0.554 | 0.996 | no |
+| 16 | 1e-4 | 22.22 | 0.632 | 0.554 | 0.997 | no |
+| 32 | 1e-2 | 21.44 | 0.757 | 0.486 | 0.986 | no |
+| 32 | 1e-3 | 20.50 | 0.769 | 0.486 | 0.996 | no |
+| 32 | 1e-4 | 20.51 | 0.750 | 0.486 | 0.997 | no |
+| 64 | 1e-2 | 20.76 | 0.815 | 0.457 | 0.988 | no |
+| 64 | 1e-3 | 18.72 | 0.828 | 0.457 | 0.998 | sí (elegida) |
+| 64 | 1e-4 | 18.70 | 0.814 | 0.457 | 0.999 | sí |
+| 128 | 1e-2 | 21.32 | 0.831 | 0.439 | 0.989 | no |
+| 128 | 1e-3 | 18.78 | 0.825 | 0.439 | 0.998 | sí |
+| 128 | 1e-4 | 18.71 | 0.795 | 0.439 | 0.999 | sí |
+| **meteo Conv1D β0** | | | | | | |
+| 16 | 1e-2 | 21.54 | 0.778 | 0.559 | 0.986 | no |
+| 16 | 1e-3 | 20.40 | 0.810 | 0.559 | 0.997 | no |
+| 16 | 1e-4 | 20.31 | 0.810 | 0.559 | 0.998 | no |
+| 32 | 1e-2 | 21.68 | 0.750 | 0.494 | 0.987 | no |
+| 32 | 1e-3 | 20.22 | 0.791 | 0.494 | 0.997 | no |
+| 32 | 1e-4 | 20.14 | 0.764 | 0.494 | 0.998 | no |
+| 64 | 1e-2 | 21.83 | 0.732 | 0.451 | 0.989 | no |
+| 64 | 1e-3 | 18.60 | 0.759 | 0.451 | 0.998 | no |
+| 64 | 1e-4 | 18.48 | 0.773 | 0.451 | 0.999 | sí |
+| 128 | 1e-2 | 21.36 | 0.825 | 0.436 | 0.989 | no |
+| 128 | 1e-3 | 18.19 | 0.791 | 0.436 | 0.998 | sí (elegida) |
+| 128 | 1e-4 | 18.23 | 0.773 | 0.436 | 1.000 | sí |
+
+  - Tiempos reales frente a la cota de la prueba corta y `max_runtime_s`:
+
+| campaña | `tiempo_s` | `facturable_s` | cota 20 ép. | `max_runtime_s` |
+|---|---|---|---|---|
+| meteo MLP β1 | 15 773 | 15 773 | 5.9 h | 36 000 |
+| meteo Conv1D β1 | 26 271 | 26 271 | 7.7 h | 36 000 |
+| cal MLP β1 | 17 671 | 17 671 | 5.9 h | 36 000 |
+| cal Conv1D β1 | 29 509 | 29 509 | 7.7 h | 36 000 |
+| meteo MLP β0 | 4 762 | 4 762 | 1.7 h | 36 000 |
+| meteo Conv1D β0 | 9 292 | 9 292 | 2.6 h | 36 000 |
+| suma | 103 278 (28.7 h) | 103 278 | 31.4 h | — |
+
+  - `HALLAZGO:` β = 1 mejora `valid` frente a β = 0 en MLP (18.91 contra 19.55) y empeora en Conv1D (19.33 contra 18.95), pero en `test` sube en los dos (27.77 contra 25.97; 27.66 contra 26.19).
+  - `HALLAZGO:` `rmse_rec` de la elegida: β = 0 0.436–0.457 y β = 1 0.589–0.672 (z-score del bloque MP en `valid`).
+  - `HALLAZGO:` ninguna config supera `|λ|` = 1; máximo 0.9995 (β = 0, Conv1D, `d` 128, ridge 1e-4) y las 6 elegidas van de 0.978 a 0.998.
+  - `HALLAZGO:` las 6 quedan peor que su DMDc homólogo en `valid` (+0.52 a +1.73) y `test` (+1.43 a +3.60); en `ref` dos quedan mejor: meteo Conv1D β1 (23.42 contra 24.06) y cal Conv1D β1 (23.44 contra 24.00).
+  - `HALLAZGO:` la regla de F1 elige `d` = 16 (borde inferior del espacio) en las 2 campañas β1 de meteo; con β = 0 elige 64 y 128. En `cal Conv1D β1` la elegida queda 1.49 peor en `test` y 0.074 peor en F1 que la mejor por `rmse_pond` (28.10/0.571 contra 26.61/0.645).
+- **Decisión / siguiente paso:** el cambio cierra como comparativo: ninguna forma ni encoder alcanza al DMDc en `valid`/`test`; el AE queda como línea probada y el DMDc sigue siendo la referencia. La forma conjunta no mejora en `test` y la secuencial (β = 0) da el mejor `test` de los 6. Todo lo del criterio de cierre verificado (IAM aplicado, push con `sinca-local`, lote de 6 `COMPLETA` dentro de `max_runtime_s`, `configs.json` de 12 con `control_test`, `reconstruccion.parquet`, `entrenamiento.json`, `icap_zona` con clasificación, las 6 en Modelos y fuera de DMD, 011 y `dmd-ampliado` iguales, `make test` y `make test-real` en verde).
