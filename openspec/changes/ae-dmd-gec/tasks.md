@@ -107,9 +107,10 @@ Fin del tramo: **pase** al Tramo 8. Parte leyendo el traspaso del Tramo 6. Si el
   ```powershell
   docker compose run --rm dev python scripts/split_gec.py <campañas> --nombre <nombre>
   ```
-- [ ] 7.5 Resumir en el traspaso: las horas comunes que quedan; por campaña la elegida (d, ridge), `rmse_rec`, `lambda_max`, `E`, `E_lr`, mínimo, mediana y máximo de las mejores épocas, y el `rmse_pond` de test; y los tiempos reales frente a la cota. Correr `make test`.
+- [x] 7.5 Resumir en el traspaso: las horas comunes que quedan; por campaña la elegida (d, ridge), `rmse_rec`, `lambda_max`, `E`, `E_lr`, mínimo, mediana y máximo de las mejores épocas, y el `rmse_pond` de test; y los tiempos reales frente a la cota. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 7 hecho: `lote-20261207-0237` `COMPLETA` y las 4 `COMPLETA` (tiempo = facturable): conv-b05 13 459 s / 45 600, mlp-b05 8 795 / 39 600, conv-b0 7 259 / 26 400, mlp-b0 3 649 / 15 000 (3,74 / 2,44 / 2,02 / 1,01 h). Importadas las 4: 7 runs, `icap_zona` con clasificación, `configs.json` de 9 con `control_test`, `ae` con `busqueda`, `E`/`E_lr` y 105 mejores épocas, `curvas.json` (162 búsqueda, 111 reajuste, 2 test), `reconstruccion.parquet` (7 800 filas), sin `modos.parquet`.
+> Elegida (d/ridge), `rmse_rec`, `lambda_max`, `E`, `E_lr`, épocas mín/mediana/máx y `rmse_pond` de test (todas; 126 396 horas comunes): conv-b05 128/1e-4, 0,865, 0,9993, 7, 6, 1/7/25, 26,87; mlp-b05 256/1e-4, 0,833, 0,9992, 9, 6, 1/9/24, 26,43; conv-b0 128/1e-4, 0,758, 0,9996, 8, 6, 1/8/22, 26,24; mlp-b0 64/1e-3, 0,784, 0,9977, 5, 5, 1/5/22, 27,65. Todas elegidas dentro del 5 %. Comparaciones y cortes GEC en `data/comparacion/ae-dmd-gec{,-gec,-solas,-solas-gec}.{md,parquet}`. `make test` en verde (861). Sigue Tramo 8: `EXPERIMENT-LOG`, tests `real` y cierre.
 
 ## Tramo 8 - Registro y cierre
 
