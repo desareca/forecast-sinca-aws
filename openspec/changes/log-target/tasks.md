@@ -28,12 +28,12 @@ Fin del tramo: **pase** al Tramo 3.
 
 Fin del tramo: **pase** al Tramo 4.
 
-- [ ] 3.1 `aedmd.py` (design 6): `predict_pasos_ae(...)` devuelve `x` `(n, 24, 6)` en escala log con la misma decodificación por paso que `predict_range_ae`; `predict_range_ae` en modo log devuelve la salida sin corrección. Ensamble de semillas = media por paso en log. Tests: el promedio en z de los pasos igual a `predict_range_ae` antes de desnormalizar (1e-6); ensamble = media en log por paso (con 3 semillas sintéticas); mismas filas NaN.
-- [ ] 3.2 `aedmd.py` (design 6): `ajustar_semillas`, `search_ae` y `control_test_ae` en modo log con la salida sin corrección (misma búsqueda de 12, mismas 12 ventanas y reemplazo, 20 épocas fijas, selección al 2 %); `_reconstruccion` devuelve `expm1` del log desnormalizado y `rmse_rec` en z-log. Tests con redes y datos chicos: 12 configs y ventanas esperadas; la elegida por la regla; reconstrucción en µg/m³; `rmse_rec` en z-log; regresión sin transformación (los tests existentes de `ae-dmd`).
-- [ ] 3.3 `aedmd.py` (design 4 y 6): `repass_ae` y `_model_fijo` en modo log: `σ²` con el `train` del ensamble de cada ventana, salida sin y con corrección para `train` y `valid`/`test`, `diagnostic["alternativa"]` y `diagnostic["log"]`; el test usa las 3 semillas como hoy. Tests: dos salidas con las mismas claves; `σ²` de las 37 ventanas; sin fuga; sin transformación `diagnostic` no trae `alternativa` ni `log`.
-- [ ] 3.4 Correr `make test`.
+- [x] 3.1 `aedmd.py` (design 6): `predict_pasos_ae(...)` devuelve `x` `(n, 24, 6)` en escala log con la misma decodificación por paso que `predict_range_ae`; `predict_range_ae` en modo log devuelve la salida sin corrección. Ensamble de semillas = media por paso en log. Tests: el promedio en z de los pasos igual a `predict_range_ae` antes de desnormalizar (1e-6); ensamble = media en log por paso (con 3 semillas sintéticas); mismas filas NaN.
+- [x] 3.2 `aedmd.py` (design 6): `ajustar_semillas`, `search_ae` y `control_test_ae` en modo log con la salida sin corrección (misma búsqueda de 12, mismas 12 ventanas y reemplazo, 20 épocas fijas, selección al 2 %); `_reconstruccion` devuelve `expm1` del log desnormalizado y `rmse_rec` en z-log. Tests con redes y datos chicos: 12 configs y ventanas esperadas; la elegida por la regla; reconstrucción en µg/m³; `rmse_rec` en z-log; regresión sin transformación (los tests existentes de `ae-dmd`).
+- [x] 3.3 `aedmd.py` (design 4 y 6): `repass_ae` y `_model_fijo` en modo log: `σ²` con el `train` del ensamble de cada ventana, salida sin y con corrección para `train` y `valid`/`test`, `diagnostic["alternativa"]` y `diagnostic["log"]`; el test usa las 3 semillas como hoy. Tests: dos salidas con las mismas claves; `σ²` de las 37 ventanas; sin fuga; sin transformación `diagnostic` no trae `alternativa` ni `log`.
+- [x] 3.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 3 hecho (commit 562b880): `predict_pasos_ae` y salida sin corrección (3.1), busqueda/control por la salida sin corrección y `_reconstruccion` con `expm1` y `rmse_rec` en z-log (3.2), `repass_ae` con `σ²` del ensamble y `diagnostic.alternativa`/`log` (3.3). `make test`: 919 passed. Sigue el Tramo 4 (`zona`, `@bc` en compare/gec, `listar_dmd` y los 3 JSON). Sin desvíos.
 
 ## Tramo 4 - Salidas, comparación, dashboard y campañas
 
