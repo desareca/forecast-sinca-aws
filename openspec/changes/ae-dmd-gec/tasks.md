@@ -66,29 +66,29 @@ Fin del tramo: **pase** al Tramo 6 si 5.2 y 5.3 no encuentran nada fuera de lo p
 
 Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene, sin seguimiento. Si 6.3 encuentra un lote `RUNNING`: **parada (caso 2)**, no lanza. Todo desde el contenedor `dev` y el host sin `desareca_dev`. El lote es el de este `tasks.md`: las 4 campañas de 4.2 en ese orden, `ml.m5.2xlarge` on-demand, concurrencia 2 y el `max_runtime_s` de 5.3; otro valor lo decide el operador (D4). Un `AccessDenied` en el push o un tag que ya existe (`ImageTagAlreadyExistsException`, el repo es `IMMUTABLE`) se anota y se consulta (no se cambia IAM, perfil ni tag, ni se borra la imagen). Si el lote falla al iniciar, no relanzar ni detener: anotar y consultar.
 
-- [ ] 6.1 Con el árbol limpio (commitear lo pendiente), construir la imagen y anotar el tag impreso:
+- [x] 6.1 Con el árbol limpio (commitear lo pendiente), construir la imagen y anotar el tag impreso:
   ```powershell
   python scripts/campaign.py build
   ```
-- [ ] 6.2 Empujar la imagen (`<sha>` = el de 6.1; la contraseña no se imprime) y anotar el digest:
+- [x] 6.2 Empujar la imagen (`<sha>` = el de 6.1; la contraseña no se imprime) y anotar el digest:
   ```powershell
   pwsh -File scripts/push_image.ps1 <sha>
   ```
-- [ ] 6.3 **Antes de lanzar:** verificar que no haya ningún lote `sinca-lote` `RUNNING` (`sinca-local` no tiene `ListExecutions`): listar los `lotes/*/lote.json` de `s3://sinca-data` y, de los que no tienen `lotes/<lote>/resumen.json`, correr `lote-status <lote>`. Si alguno está `RUNNING`, o no se puede descartar, **parada (caso 2)** con el id y la consulta al operador. Anotar los lotes revisados.
+- [x] 6.3 **Antes de lanzar:** verificar que no haya ningún lote `sinca-lote` `RUNNING` (`sinca-local` no tiene `ListExecutions`): listar los `lotes/*/lote.json` de `s3://sinca-data` y, de los que no tienen `lotes/<lote>/resumen.json`, correr `lote-status <lote>`. Si alguno está `RUNNING`, o no se puede descartar, **parada (caso 2)** con el id y la consulta al operador. Anotar los lotes revisados.
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
-- [ ] 6.4 Lanzar el lote con las 4 campañas (el comando vuelve sin esperar; anotar el id del lote y la hora de lanzamiento). Si la cuota de `ml.m5.2xlarge` no alcanza para 2, el Retry de D44 espera, y eso no es falla:
+- [x] 6.4 Lanzar el lote con las 4 campañas (el comando vuelve sin esperar; anotar el id del lote y la hora de lanzamiento). Si la cuota de `ml.m5.2xlarge` no alcanza para 2, el Retry de D44 espera, y eso no es falla:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/aedmdg-conv-b05.json campaigns/aedmdg-mlp-b05.json campaigns/aedmdg-conv-b0.json campaigns/aedmdg-mlp-b0.json --image-tag <sha> --concurrencia 2
   ```
-- [ ] 6.5 Unos 2 min después de lanzar, **una sola** consulta (no repetir ni esperar):
+- [x] 6.5 Unos 2 min después de lanzar, **una sola** consulta (no repetir ni esperar):
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
   Verificar: madre `RUNNING`, 2 campañas iniciadas con sus jobs creados y las otras 2 `en_espera`. Informar el id del lote, los ids de las 4 campañas y la **hora estimada de término** = lanzamiento + (suma de las cotas medidas de 5.3) / 2. Dejar el traspaso y terminar el tramo.
 
-> Traspaso:
+> Traspaso: Tramo 6 hecho: imagen `sinca-train:c27f0ecb9d1d` empujada a ECR (digest `sha256:1914…3260`); los 8 lotes de S3 revisados sin ninguno `RUNNING` (1 `FAILED`, 2 `ABORTED`, el resto con `resumen.json`); lote `lote-20261207-0237` lanzado a las 02:37:44 con concurrencia 2 (`conv-b05-…-0237`, `mlp-b05-…-0239`, `conv-b0-…-0240`, `mlp-b0-…-0242`) y una sola consulta a las 02:45: `RUNNING`, `conv-b05` y `mlp-b05` `InProgress`, `conv-b0` y `mlp-b0` `en_espera`. Término estimado ≈ 08:25 (lanzamiento + 11,6 h / 2). Parada por lote lanzado (caso 5): sin seguimiento; el Tramo 7 lo abre el operador cuando el lote termine.
 
 ## Tramo 7 - Resultados de AWS (el operador abre la sesión cuando el lote terminó)
 
