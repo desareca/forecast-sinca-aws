@@ -35,7 +35,7 @@ Fin del tramo: **pase** al Tramo 4.
 - [x] 3.4 Tests de que `import_run` acepta la salida sintética de 3.3 (con `curvas.json`) y de que `listar` incluye la campaña y `listar_dmd` la deja fuera.
 - [x] 3.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 3 hecho: `repass_ae_gec` (GEC reutiliza pesos, otras valid con `fit_ae_es`, 105 mejores épocas, `E`/`E_lr`, 2023-01 y test en modo fijo), `control_test_gec` (misma d solo cambia A; otra d con su mediana y `E_lr`), `model` despacha a `_model_gec` y `zona/curvas.json` con busqueda/reajuste/test y `params.ae` de GEC. Tests unitarios e integración sintética (8 ventanas) e import/listar. `make test` en verde (849). Sigue Tramo 4: registro GEC y campañas. Sin desvíos.
 
 ## Tramo 4 - Registro GEC y campañas
 
