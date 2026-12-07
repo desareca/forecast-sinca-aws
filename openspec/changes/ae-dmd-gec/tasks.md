@@ -95,7 +95,7 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
 Fin del tramo: **pase** al Tramo 8. Parte leyendo el traspaso del Tramo 6. Si el lote aún corre, no esperar: anotar el estado y consultar. Si una campaña falló (`FAILED`, `FALLIDA`, `PARCIAL`), pasó de su cota sin terminar o una corrida quedó `Stopped` por tiempo: no relanzar ni subir `max_runtime_s`; anotar y consultar (caso 2).
 
 - [x] 7.1 Verificar el lote (`lote-status` y `status` de cada campaña): lote y campañas `COMPLETA`; anotar `tiempo_s` y `facturable_s` de cada una y confirmar que caben en `max_runtime_s`.
-- [ ] 7.2 Importar las 4 campañas (`docker compose up -d mlflow` antes si hace falta). Verificar por campaña: 7 runs por experimento, `icap_zona` con clasificación, `configs.json` con 9 entradas y `control_test`, `zona/params.json` con `ae` (con `busqueda`, `epocas_test`, `epoca_baja_lr`, `mejores_epocas` con `n` = 105), `curvas.json`, `reconstruccion.parquet` y `entrenamiento.json`, sin `modos.parquet`:
+- [x] 7.2 Importar las 4 campañas (`docker compose up -d mlflow` antes si hace falta). Verificar por campaña: 7 runs por experimento, `icap_zona` con clasificación, `configs.json` con 9 entradas y `control_test`, `zona/params.json` con `ae` (con `busqueda`, `epocas_test`, `epoca_baja_lr`, `mejores_epocas` con `n` = 105), `curvas.json`, `reconstruccion.parquet` y `entrenamiento.json`, sin `modos.parquet`:
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña>
   ```
