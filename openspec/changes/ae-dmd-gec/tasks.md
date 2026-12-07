@@ -45,7 +45,7 @@ Fin del tramo: **pase** al Tramo 5.
 - [x] 4.2 Crear los 4 JSON de `campaigns/` (design 11, en este orden): `aedmdg-conv-b05`, `aedmdg-mlp-b05`, `aedmdg-conv-b0`, `aedmdg-mlp-b0` (`ae_dmd`, `zona`, `entradas` `["meteo"]`, `busqueda` `"gec"`, `h` 144, `m` 24, `ml.m5.2xlarge` on-demand, `max_runtime_s` 36000 provisorio). Test que los valida con `campaign.py` (nombres y largo de D18, params de 1.1).
 - [x] 4.3 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 4 hecho: `gec.py` (zona por hora local, horas comunes, `rmse_pond`/`rmse` media de las 6 series con valid junto, F1 del `ICAP_zona` por día y nulo sin denominador) y `split_gec.py` (1+ campañas, md/parquet, `metricas.parquet` intacto) con 7 tests; los 4 JSON `aedmdg-*` con `busqueda: "gec"` y su test de validación. `make test` en verde (861). Sigue Tramo 5: imagen smoke, 4 casos de tiempos, chequeo de la red compartida (2 %) y cota / `max_runtime_s`. Sin desvíos.
 
 ## Tramo 5 - Prueba corta, chequeo y cota (imagen en local, sin AWS)
 
