@@ -1,0 +1,125 @@
+Tag al cerrar: `ae-dmd-gec`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test` y `docker compose run --rm dev pytest -q -m real` como `make test-real`. Detalle en `design.md` (numeración de las decisiones), D49 y D50 en `decisions.md`. `ae-dmd` sin `busqueda`, 009, 011, `dmd-ampliado` y LightGBM no cambian de resultado: cualquier cambio a código compartido (`aedmd`, `zona`, `config`) lleva test de regresión. Durante un tramo, correr solo los tests de lo que se tocó y `make test` completo al final del tramo (D45). Los tests nuevos que leen `data/` son `real` (design 15). **No hay tareas `[OPERADOR]`** (sin infraestructura nueva); el build, el push, el lote, el seguimiento y el import son del implementador (D4).
+
+**Pase automático.** Cada tramo termina con `make test` en verde y su `> Traspaso:`, y se pasa al siguiente con `siguiente_tramo` si se cumplen las condiciones de AGENTS. Cada tramo dice abajo cómo termina: **pase** o **parada**. Paradas previstas: Tramo 5 (solo si el chequeo da > 2 % o una cota pasa de 10 h), Tramo 6 (lote lanzado, caso 5; o lote `RUNNING`, caso 2), Tramo 7 (lo abre el operador con el lote terminado) y Tramo 8 (cierre). Cualquier otra duda es el caso 2 (anotar en `## Notas de implementación` y consultar).
+
+## Tramo 1 - Params y entrenamiento con parada
+
+Fin del tramo: **pase** al Tramo 2.
+
+- [ ] 1.1 `config.py` (design 1): `beta` número en [0, 1]; `busqueda` (ausente o `"gec"`) con `epocas_min`, `epocas_max`, `mejora_min`, `paciencia_lr`, `paciencia_parada`, `lr`, `tolerancia` y sus defectos; con `"gec"`, rechazar `epocas`, `paso_ventanas` y `entradas` ≠ `["meteo"]`. Error con `params.<campo>` antes de leer datos. Tests: β 0,5 válido y 1,5 inválido; config GEC con defectos; `epocas` con GEC; sin `busqueda` los defectos de `ae-dmd`; importar `config` no importa `torch`.
+- [ ] 1.2 `aedmd.py` (design 6): `fit_ae` suma `lr_baja_en` (defecto `None`; con valor, el lr se divide por 2 una vez desde la época `lr_baja_en + 1`) y el `lr` pasa a parámetro (1e-3 por defecto). Sin cambiar el resultado con los defectos. Tests: regresión (misma semilla, pesos e historial iguales a los de antes, 1e-6); la bajada única en la época esperada.
+- [ ] 1.3 `aedmd.py` (design 3): `fit_ae_es(pares, ventana, config, ridges, beta, seed, pasos, parada)` con las reglas de la parada (época 1 mejora; borde 0,5 %; lr a 3; para a 5; mín. 15 y máx. 60; el contador no se reinicia con la bajada; pesos de la mejor época en CPU), `A` por ridge al final de cada época con una sola SVD, valor vigilado = el menor de los 3, ridge 1e-4 en la pérdida con β > 0. Devuelve red restaurada, `mejor_epoca`, `epocas`, `baja_lr`, curvas (`rec`, `pred`, `lr`, `rmse_pond` por ridge) y `A` por ridge de la mejor época. Sin filas evaluables en valid: `ValueError` (el llamador usa el modo fijo).
+- [ ] 1.4 Tests de 1.3 con series de valid armadas a mano (se inyecta la evaluación): borde 0,5 % (19,90 sí, 19,91 no); baja el lr a 3 y para a 5; mínimo 15 (mejor época 1); máximo 60; el menor de los 3 ridges; pesos restaurados = los de la mejor época; determinismo por semilla; β = 0 y β = 0,5 sobre datos sintéticos chicos.
+- [ ] 1.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 2 - Búsqueda GEC y selección
+
+Fin del tramo: **pase** al Tramo 3.
+
+- [ ] 2.1 `aedmd.py` (design 2): `D_GEC`, `RIDGES_GEC`, `CONFIGS_GEC` (9, orden d, ridge) y `ventanas_gec()` (las 18 de mes 04–09 de `partition.windows()`), constantes que los tests reemplazan. Tests: 9 sin duplicadas y en orden; 18 ventanas de `2023-04` a `2025-09`.
+- [ ] 2.2 `aedmd.py` (design 4): `search_ae_gec(ventanas, configs, params)`: por ventana, d y semilla un `fit_ae_es`; pesos de la mejor época y `A` por ridge en RAM; por config y ventana, valid = media de semillas (cada una con su mejor época); filas comunes de las 9, `puntaje`, F1/tp/fp/fn/días, `rmse_rec`, `lambda_max`, `mejor_epoca_mediana`; `choose_elegida` con 0,05 y `selection_summary` (con `tolerancia` y ventanas). Devuelve también los pesos y las curvas.
+- [ ] 2.3 Tests con espacio y ventanas reducidos: gana el F1 dentro del 5 % (borde 1,05 incluido); fuera del 5 %; empate; sin F1; todas las configs puntúan los mismos días; ensamble = media de las semillas con su mejor época; los 3 ridges de un d comparten pesos y mejor época; campos de `configs.json` presentes.
+- [ ] 2.4 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 3 - Reajuste, test y salidas
+
+Fin del tramo: **pase** al Tramo 4.
+
+- [ ] 3.1 `aedmd.py` (design 5 y 6): `repass_ae_gec`: las 18 GEC reutilizan los pesos de la búsqueda; las otras valid con filas corren `fit_ae_es` (3 semillas, vigila el menor de los 3 ridges); predicciones de `train` y `valid` con los pesos de la mejor época y la `A` del ridge elegido; las 105 mejores épocas, `E` (mediana, .5 hacia arriba) y `E_lr` (mediana de la primera bajada entre las corridas donde hubo); luego 2023-01 y `test` en modo fijo (`fit_ae` con `E` y `lr_baja_en = E_lr` si `E_lr < E`; ensamble de 3 semillas; reconstrucción y curvas de test). Tests: no reentrena las GEC; 35 × 3 = 105; mediana y redondeo; ventana sin valid en modo fijo y fuera de las épocas; lr de 1e-3 / 5e-4 en la época esperada; sin bajada si `E_lr ≥ E`.
+- [ ] 3.2 `aedmd.py` (design 7): `control_test` de GEC: misma d repite la red y cambia solo `A`; otra d entrena 3 semillas con la mediana de sus 54 mejores épocas GEC y su `E_lr`. Tests de los dos casos.
+- [ ] 3.3 `aedmd.model` y `zona.py` (design 8): con `busqueda = "gec"` usa 2.2, 3.1 y 3.2; escribe `curvas.json`; `params.json` `ae` con `busqueda`, `tolerancia`, `epocas_test`, `epoca_baja_lr` y `mejores_epocas`; sin `epocas` ni `paso_ventanas`. Sin `busqueda` el resultado de `ae-dmd` no cambia (test de regresión del test de integración existente). Test de integración sintético (espacio y ventanas reducidos): 6 carpetas, `zona/` con `params.json`, `configs.json` con `control_test`, `reconstruccion.parquet`, `entrenamiento.json` y `curvas.json`, sin `modos.parquet`.
+- [ ] 3.4 Tests de que `import_run` acepta la salida sintética de 3.3 (con `curvas.json`) y de que `listar` incluye la campaña y `listar_dmd` la deja fuera.
+- [ ] 3.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 4 - Registro GEC y campañas
+
+Fin del tramo: **pase** al Tramo 5.
+
+- [ ] 4.1 `src/sinca/train/gec.py` y `scripts/split_gec.py` (design 9): horas comunes (`compare.common_keys`), partición por `timestamp` de la fila `t` en hora local con `GEC_START`/`GEC_END`, `rmse_pond` y `rmse` por tramo y zona, F1 del `ICAP_zona` con tp/fp/fn/tn/días; salida `data/comparacion/<nombre>-gec.md` y `.parquet`. Tests sintéticos: corte 15–16 de septiembre; horas comunes; F1 nulo con denominador cero; `metricas.parquet` intacto; `valid` con ventanas juntas.
+- [ ] 4.2 Crear los 4 JSON de `campaigns/` (design 11, en este orden): `aedmdg-conv-b05`, `aedmdg-mlp-b05`, `aedmdg-conv-b0`, `aedmdg-mlp-b0` (`ae_dmd`, `zona`, `entradas` `["meteo"]`, `busqueda` `"gec"`, `h` 144, `m` 24, `ml.m5.2xlarge` on-demand, `max_runtime_s` 36000 provisorio). Test que los valida con `campaign.py` (nombres y largo de D18, params de 1.1).
+- [ ] 4.3 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 5 - Prueba corta, chequeo y cota (imagen en local, sin AWS)
+
+Fin del tramo: **pase** al Tramo 6 si 5.2 y 5.3 no encuentran nada fuera de lo previsto. **Parada (caso 2, sin pase)** si: (a) el chequeo de 5.2 da una diferencia > 2 % en algún ridge; o (b) la cota medida de alguna campaña pasa de 10 h. En cualquiera, el implementador deja la tabla en `## Notas de implementación` y espera la decisión del operador; no cambia nada por su cuenta. Sin código nuevo en `src/`: los scripts son desechables y no se commitean (viven en `data/tmp`).
+
+- [ ] 5.1 Construir la imagen local y correr los 4 casos de tiempos (design 10a): {MLP, Conv1D} × β {0, 0,5}, d = 256, 1 semilla, parada completa, `m` = 24, ventanas 2023-04 y 2025-07, `data/` montado y `--cpus 8`. Por caso anotar: segundos por entrenamiento (con la evaluación por ridge), épocas corridas, mejor época, `baja_lr`, predicción del repaso:
+  ```powershell
+  docker build -f docker/train.Dockerfile --build-arg GIT_SHA=smoke -t sinca-train:smoke .
+  docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_gec.py
+  ```
+- [ ] 5.2 Chequeo de la red compartida (design 10b): β = 0,5, d = 128, MLP y Conv1D, las mismas 2 ventanas, 1 semilla; red compartida frente a una red por ridge (1e-3, 1e-4, 1e-5). Tabla con el `rmse_pond` de valid de cada ridge, la diferencia relativa `|compartida − propia| / propia`, y las épocas de cada una. Si alguna pasa de 2 %: **parada (a)**.
+- [ ] 5.3 Cota y `max_runtime_s` (design 10c): por campaña, (162 + 54 + 3 + 3)·`t_ent` + 111·`t_pred_repaso` con los tiempos y épocas medidas del caso de su encoder y β (d = 256), y el peor caso con 60 épocas. Anotar ambas y la suma de las medidas (estimación del lote con concurrencia 2). Si alguna medida pasa de 10 h: **parada (b)**. Si no: `max_runtime_s` = cota medida × 3, a múltiplo de 600, mínimo 3600, en los 4 JSON; commitear.
+- [ ] 5.4 Anotar en el traspaso la tabla de tiempos, el chequeo, la cota por campaña y el `max_runtime_s`. Correr `make test`.
+
+> Traspaso:
+
+## Tramo 6 - Build, push y lanzamiento del lote (implementador, con las llaves de `sinca-local`)
+
+Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene, sin seguimiento. Si 6.3 encuentra un lote `RUNNING`: **parada (caso 2)**, no lanza. Todo desde el contenedor `dev` y el host sin `desareca_dev`. El lote es el de este `tasks.md`: las 4 campañas de 4.2 en ese orden, `ml.m5.2xlarge` on-demand, concurrencia 2 y el `max_runtime_s` de 5.3; otro valor lo decide el operador (D4). Un `AccessDenied` en el push o un tag que ya existe (`ImageTagAlreadyExistsException`, el repo es `IMMUTABLE`) se anota y se consulta (no se cambia IAM, perfil ni tag, ni se borra la imagen). Si el lote falla al iniciar, no relanzar ni detener: anotar y consultar.
+
+- [ ] 6.1 Con el árbol limpio (commitear lo pendiente), construir la imagen y anotar el tag impreso:
+  ```powershell
+  python scripts/campaign.py build
+  ```
+- [ ] 6.2 Empujar la imagen (`<sha>` = el de 6.1; la contraseña no se imprime) y anotar el digest:
+  ```powershell
+  pwsh -File scripts/push_image.ps1 <sha>
+  ```
+- [ ] 6.3 **Antes de lanzar:** verificar que no haya ningún lote `sinca-lote` `RUNNING` (`sinca-local` no tiene `ListExecutions`): listar los `lotes/*/lote.json` de `s3://sinca-data` y, de los que no tienen `lotes/<lote>/resumen.json`, correr `lote-status <lote>`. Si alguno está `RUNNING`, o no se puede descartar, **parada (caso 2)** con el id y la consulta al operador. Anotar los lotes revisados.
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py lote-status <lote>
+  ```
+- [ ] 6.4 Lanzar el lote con las 4 campañas (el comando vuelve sin esperar; anotar el id del lote y la hora de lanzamiento). Si la cuota de `ml.m5.2xlarge` no alcanza para 2, el Retry de D44 espera, y eso no es falla:
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py lote campaigns/aedmdg-conv-b05.json campaigns/aedmdg-mlp-b05.json campaigns/aedmdg-conv-b0.json campaigns/aedmdg-mlp-b0.json --image-tag <sha> --concurrencia 2
+  ```
+- [ ] 6.5 Unos 2 min después de lanzar, **una sola** consulta (no repetir ni esperar):
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py lote-status <lote>
+  ```
+  Verificar: madre `RUNNING`, 2 campañas iniciadas con sus jobs creados y las otras 2 `en_espera`. Informar el id del lote, los ids de las 4 campañas y la **hora estimada de término** = lanzamiento + (suma de las cotas medidas de 5.3) / 2. Dejar el traspaso y terminar el tramo.
+
+> Traspaso:
+
+## Tramo 7 - Resultados de AWS (el operador abre la sesión cuando el lote terminó)
+
+Fin del tramo: **pase** al Tramo 8. Parte leyendo el traspaso del Tramo 6. Si el lote aún corre, no esperar: anotar el estado y consultar. Si una campaña falló (`FAILED`, `FALLIDA`, `PARCIAL`), pasó de su cota sin terminar o una corrida quedó `Stopped` por tiempo: no relanzar ni subir `max_runtime_s`; anotar y consultar (caso 2).
+
+- [ ] 7.1 Verificar el lote (`lote-status` y `status` de cada campaña): lote y campañas `COMPLETA`; anotar `tiempo_s` y `facturable_s` de cada una y confirmar que caben en `max_runtime_s`.
+- [ ] 7.2 Importar las 4 campañas (`docker compose up -d mlflow` antes si hace falta). Verificar por campaña: 7 runs por experimento, `icap_zona` con clasificación, `configs.json` con 9 entradas y `control_test`, `zona/params.json` con `ae` (con `busqueda`, `epocas_test`, `epoca_baja_lr`, `mejores_epocas` con `n` = 105), `curvas.json`, `reconstruccion.parquet` y `entrenamiento.json`, sin `modos.parquet`:
+  ```powershell
+  docker compose run --rm dev python scripts/import_run.py <campaña>
+  ```
+- [ ] 7.3 Comparar (design 13, D23, D32) en dos corridas: (a) las 4 nuevas + `persistencia-20261127-2352`, `lightgbm-b-20261128-1128`, `dmda-meteo-sin-pesos-20261205-1958`, `aedmd-meteo-mlp-b0-20261206-0213`, `aedmd-meteo-mlp-b1-20261206-0207`, `aedmd-meteo-conv-b0-20261206-0215` y `aedmd-meteo-conv-b1-20261206-0209` (`--nombre ae-dmd-gec`); (b) solo las 4 nuevas (`--nombre ae-dmd-gec-solas`):
+  ```powershell
+  docker compose run --rm dev python scripts/compare.py <campañas> --nombre <nombre>
+  ```
+- [ ] 7.4 Partir en GEC y fuera de GEC (design 9) con las mismas dos listas:
+  ```powershell
+  docker compose run --rm dev python scripts/split_gec.py <campañas> --nombre <nombre>
+  ```
+- [ ] 7.5 Resumir en el traspaso: las horas comunes que quedan; por campaña la elegida (d, ridge), `rmse_rec`, `lambda_max`, `E`, `E_lr`, mínimo, mediana y máximo de las mejores épocas, y el `rmse_pond` de test; y los tiempos reales frente a la cota. Correr `make test`.
+
+> Traspaso:
+
+## Tramo 8 - Registro y cierre
+
+Fin del tramo: **parada de cierre** (caso 6: el último tramo no pasa; `/opsx-archive`, tag y push solo con la orden del operador).
+
+- [ ] 8.1 Escribir la entrada de `EXPERIMENT-LOG.md` (plantilla): hipótesis y qué se probó; tabla por horas comunes de `rmse_pond` en test y ref y de `rmse_pond`, `rmse` y F1 en GEC y fuera de GEC (valid, test, ref) para las 4 nuevas y las referencias; clasificación del `ICAP_zona` (matriz, `accuracy`, `recall`, `precision`, `f1`; test); la tabla de las 9 configs de cada campaña (`d`, ridge, `puntaje`, F1, `rmse_rec`, `en_tolerancia`, `mejor_epoca_mediana`) y `control_test`; mejores épocas (mín., mediana, máx.), `E` y `E_lr`; el resultado del chequeo de la red compartida; tiempos reales y la cota de 5.3. **Regla de lectura:** la comparación contra las campañas anteriores se concluye con **test** (ref como apoyo); el `rmse_pond` de **valid** solo se compara entre las 4 nuevas, porque la parada vio ese mes (anotarlo en la entrada). Anotar que el `puntaje` es optimista por la misma razón, que el espacio latente no se compara con los modos del DMDc y que el MLflow del baseline no trae la clasificación (fuente: `metricas.parquet`). `HALLAZGO:` solo con cifras que afecten features, partición, modelado o decisiones, sin recomendaciones.
+- [ ] 8.2 Tests `real` nuevos (design 15) en `tests/dashboard/test_ae_dmd_gec_real.py` y correr `make test-real` (D45: el change toca el job): las 4 cargan en Modelos y no en DMD; `configs.json` con 9; `control_test` de la elegida igual a `metricas.parquet`; `curvas.json` cubre las 18 ventanas GEC y las 35 del reajuste; `reconstruccion.parquet` cubre el test; las campañas de `ae-dmd`, `dmd-ampliado` y 011 siguen cargando como antes.
+- [ ] 8.3 Verificar el criterio de cierre y anotarlo en el traspaso: (1) lote de 4 `COMPLETA`, tiempos dentro de `max_runtime_s`; (2) `configs.json` de 9 con `control_test`, la elegida por la regla del 5 %, curvas por ventana y semilla, `params.json` con las épocas del test, `reconstruccion.parquet` e `icap_zona` con clasificación; (3) las 4 en Modelos y fuera de DMD, las anteriores iguales; (4) `EXPERIMENT-LOG` con GEC / fuera de GEC y la regla de lectura; (5) `make test` y `make test-real` en verde. Correr `make test`.
+
+> Traspaso:
+
+## Notas de implementación
+
