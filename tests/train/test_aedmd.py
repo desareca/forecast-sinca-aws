@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sinca.train import aedmd, dmdc, zona_frame
+from sinca.train import aedmd, dmdc, partition, zona_frame
 
 TZ = "America/Santiago"
 UMBRAL6 = np.array([50.0, 150.0, 50.0, 150.0, 50.0, 150.0])
@@ -846,3 +846,330 @@ def test_busqueda_gec_trae_los_campos_de_configs(monkeypatch):
     assert rows[0]["lambda_max"] == pytest.approx(20.0)
     assert set(artefactos) == {"redes", "curvas"}
     assert (v.nombre, 16, 0) in artefactos["curvas"]
+
+
+# --- Reajuste GEC, epoca mediana y control (design 5 a 7, D49) ----------------
+class _RedFalsa:
+    """Red de la busqueda: solo lo que lee el reajuste y el control."""
+
+    def __init__(self, valor, mejor_epoca=1, epocas=1, baja_lr=()):
+        self.valor = float(valor)
+        self.mejor_epoca = int(mejor_epoca)
+        self.epocas = int(epocas)
+        self.baja_lr = list(baja_lr)
+
+
+def _ventana_nombre(nombre: str) -> zona_frame.Ventana:
+    v = _ventana()
+    v.nombre = nombre
+    return v
+
+
+def _ventana_test() -> zona_frame.Ventana:
+    v = _ventana_nombre(partition.TEST_WINDOW)
+    v.tramos = {"train": (0, 140), "test": (141, 199), "ref": (150, 160)}
+    return v
+
+
+def _operadores_falsos(ridges):
+    return {float(r): (np.eye(2), None) for r in ridges}
+
+
+def _red(valor, mejor_epoca=1, epocas=1, baja_lr=(), ridges=None):
+    """Entrada de `busqueda["redes"]`: red, operadores y epocas de la busqueda."""
+    ridges = aedmd.RIDGES_GEC if ridges is None else ridges
+    return {
+        "net": _RedFalsa(valor),
+        "A": _operadores_falsos(ridges),
+        "B": {float(r): None for r in ridges},
+        "mejor_epoca": int(mejor_epoca),
+        "epocas": int(epocas),
+        "baja_lr": list(baja_lr),
+    }
+
+
+def _fake_repass(monkeypatch, es_fn=None, valor_red=7.0):
+    """Reemplaza el entrenamiento y la prediccion; anota a quien entreno."""
+    llamadas_es: list = []
+    llamadas_fija: list = []
+
+    def fit_es(pares, ventana, config, ridges, beta, seed, pasos, parada=None):
+        llamadas_es.append((ventana.nombre, int(seed)))
+        if es_fn is not None:
+            return es_fn(ventana, seed)
+        return {
+            "net": _RedFalsa(valor_red),
+            "mejor_epoca": int(seed) + 1,
+            "epocas": int(seed) + 1,
+            "baja_lr": [],
+            "A": _operadores_falsos(ridges),
+            "B": {float(r): None for r in ridges},
+        }
+
+    def fit_fija(
+        pares, ventana, config, beta, epocas, seed, pasos, lr_baja_en=None, lr=1e-3
+    ):
+        llamadas_fija.append(
+            {
+                "ventana": ventana.nombre,
+                "epocas": int(epocas),
+                "seed": int(seed),
+                "lr_baja_en": lr_baja_en,
+                "lr": float(lr),
+            }
+        )
+        return (
+            _RedFalsa(1.0),
+            np.eye(2),
+            None,
+            [{"rec": 0.0, "pred": None} for _ in range(int(epocas))],
+        )
+
+    def predict(ventana, modelo, A, B, h, m, ini, fin):
+        return np.full((fin - ini + 1, 6), float(getattr(modelo, "valor", 0.0)))
+
+    monkeypatch.setattr(aedmd, "fit_ae_es", fit_es)
+    monkeypatch.setattr(aedmd, "fit_ae", fit_fija)
+    monkeypatch.setattr(aedmd, "predict_range_ae", predict)
+    monkeypatch.setattr(aedmd, "_reconstruccion", lambda *a, **k: (np.zeros((10, 6)), 0.0))
+    return llamadas_es, llamadas_fija
+
+
+PARAMS_REPASO = {"beta": 0.0, "semillas": 1, "seed": 0, "pasos_entrenamiento": 6}
+CFG_REPASO = {"encoder": "mlp", "h": 12, "m": 4, "d": 16, "ridge": 1e-4}
+
+
+def test_repass_gec_reutiliza_los_pesos_de_la_busqueda(monkeypatch):
+    gec = _ventana_nombre("2023-04")
+    otra = _ventana_nombre("2023-02")
+    test = _ventana_test()
+    monkeypatch.setattr(aedmd, "ventanas_gec", lambda: ["2023-04"])
+    llamadas_es, llamadas_fija = _fake_repass(monkeypatch)
+    busqueda = {
+        "redes": {("2023-04", 16, 0): _red(7.0, 3, 8)},
+        "curvas": {},
+    }
+
+    repaso = aedmd.repass_ae_gec(
+        [gec, otra, test], CFG_REPASO, PARAMS_REPASO, busqueda
+    )
+
+    assert ("2023-04", 0) not in llamadas_es
+    assert llamadas_es == [("2023-02", 0)]
+    assert [c["ventana"] for c in llamadas_fija] == [partition.TEST_WINDOW]
+    assert np.allclose(repaso["arrays"][("2023-04", "valid")], 7.0)
+    curva = [c for c in repaso["curvas"]["reajuste"] if c["ventana"] == "2023-04"]
+    assert curva[0]["origen"] == "busqueda"
+    assert curva[0]["mejor_epoca"] == 3
+
+
+def test_repass_gec_mediana_de_las_cien_y_cinco(monkeypatch):
+    gec = [f"g{index}" for index in range(18)]
+    otras = [f"o{index}" for index in range(17)]
+    ventanas = [_ventana_nombre(nombre) for nombre in [*gec, *otras]]
+    test = _ventana_test()
+    ventanas.append(test)
+    monkeypatch.setattr(aedmd, "ventanas_gec", lambda: gec)
+
+    def es_fn(ventana, seed):
+        return {
+            "net": _RedFalsa(1.0 + seed),
+            "mejor_epoca": int(seed) + 2,
+            "epocas": 5,
+            "baja_lr": [],
+            "A": _operadores_falsos(aedmd.RIDGES_GEC),
+            "B": {float(r): None for r in aedmd.RIDGES_GEC},
+        }
+
+    _llamadas_es, llamadas_fija = _fake_repass(monkeypatch, es_fn)
+    redes = {
+        (nombre, 16, seed): _red(1.0, 10 + seed)
+        for nombre in gec
+        for seed in range(3)
+    }
+    repaso = aedmd.repass_ae_gec(
+        ventanas,
+        CFG_REPASO,
+        {**PARAMS_REPASO, "semillas": 3},
+        {"redes": redes, "curvas": {}},
+    )
+
+    assert repaso["mejores_epocas"]["n"] == 105
+    assert repaso["mejores_epocas"]["min"] == 2
+    assert repaso["mejores_epocas"]["max"] == 12
+    assert repaso["epocas_test"] == 10
+    assert llamadas_fija[0]["epocas"] == 10
+
+
+def test_mediana_de_epocas_redondea_medio_hacia_arriba():
+    assert aedmd._mediana_epocas([2, 3]) == 3
+    assert aedmd._mediana_epocas([2, 2, 3]) == 2
+    assert aedmd._mediana_epocas([7, 8, 9, 10]) == 9
+
+
+def test_repass_gec_sin_valid_usa_el_modo_fijo(monkeypatch):
+    gec = _ventana_nombre("2023-04")
+    sin_valid = _ventana_nombre("2023-01")
+    test = _ventana_test()
+    monkeypatch.setattr(aedmd, "ventanas_gec", lambda: ["2023-04"])
+
+    def es_fn(ventana, seed):
+        if ventana.nombre == "2023-01":
+            raise ValueError("sin filas evaluables en valid")
+        return {
+            "net": _RedFalsa(2.0),
+            "mejor_epoca": 8,
+            "epocas": 12,
+            "baja_lr": [5],
+            "A": _operadores_falsos(aedmd.RIDGES_GEC),
+            "B": {float(r): None for r in aedmd.RIDGES_GEC},
+        }
+
+    _llamadas_es, llamadas_fija = _fake_repass(monkeypatch, es_fn)
+    busqueda = {
+        "redes": {("2023-04", 16, 0): _red(2.0, 8, 12, [5])},
+        "curvas": {},
+    }
+
+    repaso = aedmd.repass_ae_gec(
+        [gec, sin_valid, test], CFG_REPASO, PARAMS_REPASO, busqueda
+    )
+
+    assert repaso["mejores_epocas"]["n"] == 1
+    assert repaso["epocas_test"] == 8
+    assert repaso["epoca_baja_lr"] == 5
+    assert [c["ventana"] for c in llamadas_fija] == ["2023-01", partition.TEST_WINDOW]
+    assert all(c["lr_baja_en"] == 5 and c["lr"] == 1e-3 for c in llamadas_fija)
+    assert repaso["curvas"]["test"] == {"epocas": 8, "baja_lr_en": 5}
+
+
+def test_repass_gec_sin_bajada_si_el_lr_baja_despues_de_e(monkeypatch):
+    gec = _ventana_nombre("2023-04")
+    test = _ventana_test()
+    monkeypatch.setattr(aedmd, "ventanas_gec", lambda: ["2023-04"])
+    _llamadas_es, llamadas_fija = _fake_repass(monkeypatch)
+    busqueda = {
+        "redes": {("2023-04", 16, 0): _red(2.0, 8, 12, [12])},
+        "curvas": {},
+    }
+
+    repaso = aedmd.repass_ae_gec(
+        [gec, test], CFG_REPASO, PARAMS_REPASO, busqueda
+    )
+
+    assert repaso["epocas_test"] == 8
+    assert repaso["epoca_baja_lr"] == 12
+    assert repaso["curvas"]["test"]["baja_lr_en"] is None
+    assert llamadas_fija[0]["lr_baja_en"] is None
+
+
+def test_control_gec_misma_d_repite_la_red_y_cambia_solo_a(monkeypatch):
+    v = _ventana()
+    v.nombre = partition.TEST_WINDOW
+    v.tramos = {"train": (0, 140), "test": (141, 199)}
+
+    def no_entrenar(*args, **kwargs):
+        raise AssertionError("no debe entrenar de nuevo")
+
+    monkeypatch.setattr(aedmd, "fit_ae", no_entrenar)
+    monkeypatch.setattr(aedmd, "_codifica", lambda net, x: np.zeros((len(x), 2)))
+    monkeypatch.setattr(
+        aedmd,
+        "_operadores_ridge",
+        lambda z0, c, z1, ridges: {
+            float(r): (np.array([[float(r) * 1000.0, 0.0], [0.0, 1.0]]), None)
+            for r in ridges
+        },
+    )
+    monkeypatch.setattr(
+        aedmd,
+        "predict_range_ae",
+        lambda ventana, modelo, A, B, h, m, ini, fin: np.full(
+            (fin - ini + 1, 6), float(A[0, 0])
+        ),
+    )
+    monkeypatch.setattr(
+        dmdc,
+        "_tramo_metrics",
+        lambda ventana, pred, tramo: {
+            "rmse_pond": float(np.nanmean(pred)),
+            "f1": None,
+            "dias": len(pred),
+        },
+    )
+    ini, fin = v.tramos["test"]
+    control = aedmd.control_test_gec(
+        v,
+        {"d": 16, "ridge": 1e-4},
+        {"d": 16, "ridge": 1e-3},
+        np.full((fin - ini + 1, 6), 0.5),
+        {"encoder": "mlp", "h": 12, "m": 4, **PARAMS_REPASO},
+        {"redes": {}},
+        [{"net": object()}, {"net": object()}],
+    )
+
+    assert control["mejor_rmse"]["config"] == {"d": 16, "ridge": 1e-3}
+    assert control["mejor_rmse"]["rmse_pond"] == pytest.approx(1.0)
+    assert control["elegida"]["rmse_pond"] == pytest.approx(0.5)
+
+
+def test_control_gec_otra_d_entrena_con_su_mediana(monkeypatch):
+    v = _ventana()
+    v.nombre = partition.TEST_WINDOW
+    v.tramos = {"train": (0, 140), "test": (141, 199)}
+    llamadas: list = []
+
+    def fit(pares, ventana, config, beta, epocas, seed, pasos, lr_baja_en=None, lr=1e-3):
+        llamadas.append(
+            {
+                "d": int(config["d"]),
+                "epocas": int(epocas),
+                "lr_baja_en": lr_baja_en,
+                "lr": float(lr),
+                "seed": int(seed),
+            }
+        )
+        return _RedFalsa(seed + 1), np.eye(2), None, []
+
+    monkeypatch.setattr(aedmd, "fit_ae", fit)
+    monkeypatch.setattr(
+        aedmd,
+        "predict_range_ae",
+        lambda ventana, modelo, A, B, h, m, ini, fin: np.full(
+            (fin - ini + 1, 6), float(modelo.valor)
+        ),
+    )
+    monkeypatch.setattr(
+        dmdc,
+        "_tramo_metrics",
+        lambda ventana, pred, tramo: {
+            "rmse_pond": float(np.nanmean(pred)),
+            "f1": None,
+            "dias": len(pred),
+        },
+    )
+    redes = {}
+    for nombre, mejor, baja in (
+        ("g1", 4, [3]),
+        ("g2", 6, [5]),
+        ("g3", 8, [7]),
+        ("g4", 10, []),
+    ):
+        for seed in (0, 1):
+            redes[(nombre, 32, seed)] = _red(9.0, mejor, mejor + 1, baja)
+    ini, fin = v.tramos["test"]
+    control = aedmd.control_test_gec(
+        v,
+        {"d": 16, "ridge": 1e-4},
+        {"d": 32, "ridge": 1e-4},
+        np.full((fin - ini + 1, 6), 0.5),
+        {"encoder": "mlp", "h": 12, "m": 4, **PARAMS_REPASO, "semillas": 2},
+        {"redes": redes},
+        [],
+    )
+
+    assert [c["epocas"] for c in llamadas] == [7, 7]
+    assert [c["lr_baja_en"] for c in llamadas] == [5, 5]
+    assert all(c["lr"] == 1e-3 for c in llamadas)
+    assert control["mejor_rmse"]["rmse_pond"] == pytest.approx(1.5)
+    assert control["elegida"]["rmse_pond"] == pytest.approx(0.5)

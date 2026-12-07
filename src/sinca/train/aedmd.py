@@ -845,10 +845,7 @@ def search_ae_gec(
                 ajuste = fit_ae_es(pares, ventana, cfg, ridges, beta, semilla, pasos, parada)
                 clave = (ventana.nombre, d, semilla)
                 redes[clave] = {
-                    "pesos": {
-                        nombre: valor.detach().cpu().clone()
-                        for nombre, valor in ajuste["net"].state_dict().items()
-                    },
+                    "net": ajuste["net"],
                     "A": dict(ajuste["A"]),
                     "B": dict(ajuste["B"]),
                     "mejor_epoca": int(ajuste["mejor_epoca"]),
@@ -933,6 +930,280 @@ def search_ae_gec(
     return elegida, rows, seleccion, {"redes": redes, "curvas": curvas}
 
 
+# --- Reajuste y test con la epoca mediana (design 5 y 6, D49) ------------------
+def _primera_baja(baja_lr) -> int | None:
+    """Primera epoca en que bajo el lr de una corrida (`None` si no bajo)."""
+    return int(baja_lr[0]) if baja_lr else None
+
+
+def _predice_ajustes(ventana, ajustes, ridge: float, h: int, m: int) -> dict:
+    """Prediccion media de `ajustes` (redes con su mejor epoca) por tramo."""
+    out: dict[str, np.ndarray] = {}
+    for tramo in [t for t in ventana.tramos if t != "ref"]:
+        ini, fin = ventana.tramos[tramo]
+        out[tramo] = np.mean(
+            [
+                predict_range_ae(
+                    ventana,
+                    ajuste["net"],
+                    ajuste["A"][ridge],
+                    ajuste["B"][ridge],
+                    h,
+                    m,
+                    ini,
+                    fin,
+                )
+                for ajuste in ajustes
+            ],
+            axis=0,
+        )
+    return out
+
+
+def _curvas_de_busqueda(busqueda: dict) -> list[dict]:
+    """Curvas por (d, ventana, semilla) de la busqueda, listas para `curvas.json`."""
+    curvas = busqueda.get("curvas", {})
+    salida: list[dict] = []
+    for (ventana, d, semilla), red in busqueda.get("redes", {}).items():
+        salida.append(
+            {
+                "d": int(d),
+                "ventana": str(ventana),
+                "semilla": int(semilla),
+                "mejor_epoca": int(red["mejor_epoca"]),
+                "epocas": int(red["epocas"]),
+                "baja_lr": [int(e) for e in red["baja_lr"]],
+                "curvas": [
+                    {
+                        "epoca": int(c["epoca"]),
+                        "rec": float(c["rec"]),
+                        "pred": None if c["pred"] is None else float(c["pred"]),
+                        "rmse_pond": {
+                            f"{float(r):g}": float(v)
+                            for r, v in (c.get("rmse_pond") or {}).items()
+                        },
+                    }
+                    for c in curvas.get((ventana, d, semilla), [])
+                ],
+            }
+        )
+    return salida
+
+
+def _resumen_mejores(valores: list[int], mediana: int) -> dict:
+    """`n`, `min`, `mediana` y `max` de las mejores epocas (design 8)."""
+    numeros = [int(v) for v in valores]
+    return {
+        "n": len(numeros),
+        "min": min(numeros) if numeros else 0,
+        "mediana": int(mediana),
+        "max": max(numeros) if numeros else 0,
+    }
+
+
+def repass_ae_gec(
+    ventanas: list,
+    config: dict,
+    params: dict,
+    busqueda: dict,
+) -> dict:
+    """Reajusta la elegida y entrena el test en modo fijo (design 5 y 6).
+
+    Las ventanas GEC reutilizan los pesos de la busqueda (sin reentrenar); las
+    otras `valid` con filas corren `fit_ae_es` (3 semillas y el menor de los 3
+    ridges); una sin filas evaluables cae al modo fijo. `E` es la mediana de las
+    mejores epocas de las ventanas con `valid` (105 en el job) y `E_lr` la de la
+    primera bajada del lr entre las corridas donde hubo. La ventana `test` (y la
+    que cayo al modo fijo) se entrena con `fit_ae`, `E` epocas y
+    `lr_baja_en = E_lr` si `E_lr < E`; el resto de `test` sale de esas semillas.
+
+    Devuelve `arrays[(ventana, tramo)]`, `reconstruccion` del test, `curvas`
+    (`busqueda`, `reajuste`, `test`), `epocas_test`, `epoca_baja_lr`,
+    `mejores_epocas` y las redes del test (`test_fits`) para el control.
+    """
+    h, m = int(config["h"]), int(config["m"])
+    beta = float(params["beta"])
+    semillas = int(params["semillas"])
+    seed = int(params["seed"])
+    pasos = int(params["pasos_entrenamiento"])
+    parada = _parada_de(params)
+    lr = float(params.get("lr", LR))
+    d_elegida = int(config["d"])
+    ridge = float(config["ridge"])
+    gec = set(ventanas_gec())
+    redes = busqueda.get("redes", {})
+
+    arrays: dict[tuple[str, str], np.ndarray] = {}
+    curvas_reajuste: list[dict] = []
+    mejores: list[int] = []
+    bajas: list[int] = []
+    fijos: list = []
+    test_ventana = None
+
+    for ventana in ventanas:
+        if ventana.nombre == partition.TEST_WINDOW:
+            test_ventana = ventana
+            continue
+        tramos = [t for t in ventana.tramos if t != "ref"]
+        if ventana.nombre in gec:
+            ajustes = [
+                redes[(ventana.nombre, d_elegida, seed + k)]
+                for k in range(semillas)
+            ]
+            for k, ajuste in enumerate(ajustes):
+                mejor_epoca = int(ajuste["mejor_epoca"])
+                mejores.append(mejor_epoca)
+                baja = _primera_baja(ajuste["baja_lr"])
+                if baja is not None:
+                    bajas.append(baja)
+                curvas_reajuste.append(
+                    {
+                        "ventana": ventana.nombre,
+                        "semilla": seed + k,
+                        "mejor_epoca": mejor_epoca,
+                        "epocas": int(ajuste["epocas"]),
+                        "baja_lr": [int(e) for e in ajuste["baja_lr"]],
+                        "origen": "busqueda",
+                    }
+                )
+            arrays.update(
+                {
+                    (ventana.nombre, tramo): pred
+                    for tramo, pred in _predice_ajustes(
+                        ventana, ajustes, ridge, h, m
+                    ).items()
+                }
+            )
+            continue
+
+        pares = dmdc.train_pairs(ventana, h, m=m)
+        if not len(pares):
+            for tramo in tramos:
+                ini, fin = ventana.tramos[tramo]
+                arrays[(ventana.nombre, tramo)] = np.full(
+                    (fin - ini + 1, SERIES_MP), np.nan
+                )
+            continue
+        cfg = {**config, "d": d_elegida, "ridge": ridge}
+        try:
+            ajustes = [
+                fit_ae_es(pares, ventana, cfg, RIDGES_GEC, beta, seed + k, pasos, parada)
+                for k in range(semillas)
+            ]
+        except ValueError:
+            # Sin filas evaluables en valid (2023-01): el resto va en modo fijo.
+            fijos.append(ventana)
+            continue
+        for k, ajuste in enumerate(ajustes):
+            mejor_epoca = int(ajuste["mejor_epoca"])
+            mejores.append(mejor_epoca)
+            baja = _primera_baja(ajuste["baja_lr"])
+            if baja is not None:
+                bajas.append(baja)
+            curvas_reajuste.append(
+                {
+                    "ventana": ventana.nombre,
+                    "semilla": seed + k,
+                    "mejor_epoca": mejor_epoca,
+                    "epocas": int(ajuste["epocas"]),
+                    "baja_lr": [int(e) for e in ajuste["baja_lr"]],
+                    "origen": "reajuste",
+                }
+            )
+        arrays.update(
+            {
+                (ventana.nombre, tramo): pred
+                for tramo, pred in _predice_ajustes(ventana, ajustes, ridge, h, m).items()
+            }
+        )
+
+    epocas_test = _mediana_epocas(mejores) if mejores else int(parada["epocas_min"])
+    epoca_baja_lr = _mediana_epocas(bajas) if bajas else None
+    lr_baja_en = (
+        epoca_baja_lr
+        if epoca_baja_lr is not None and epoca_baja_lr < epocas_test
+        else None
+    )
+
+    fijos = fijos + ([test_ventana] if test_ventana is not None else [])
+    test_fits: list[dict] = []
+    reconstruccion: dict[str, dict] = {}
+    cfg_fija = {**config, "ridge": ridge}
+    for ventana in fijos:
+        pares = dmdc.train_pairs(ventana, h, m=m)
+        tramos = [t for t in ventana.tramos if t != "ref"]
+        if not len(pares):
+            for tramo in tramos:
+                ini, fin = ventana.tramos[tramo]
+                arrays[(ventana.nombre, tramo)] = np.full(
+                    (fin - ini + 1, SERIES_MP), np.nan
+                )
+            continue
+        ajustes = []
+        for k in range(semillas):
+            net, A, B, historial = fit_ae(
+                pares,
+                ventana,
+                cfg_fija,
+                beta,
+                epocas_test,
+                seed + k,
+                pasos,
+                lr_baja_en=lr_baja_en,
+                lr=lr,
+            )
+            ajustes.append(
+                {
+                    "net": net,
+                    "A": {ridge: A},
+                    "B": {ridge: B},
+                    "historial": historial,
+                }
+            )
+        arrays.update(
+            {
+                (ventana.nombre, tramo): pred
+                for tramo, pred in _predice_ajustes(ventana, ajustes, ridge, h, m).items()
+            }
+        )
+        for k in range(semillas):
+            curvas_reajuste.append(
+                {
+                    "ventana": ventana.nombre,
+                    "semilla": seed + k,
+                    "mejor_epoca": epocas_test,
+                    "epocas": epocas_test,
+                    "baja_lr": [] if lr_baja_en is None else [int(lr_baja_en)],
+                    "origen": "fijo",
+                }
+            )
+        if ventana.nombre == partition.TEST_WINDOW:
+            test_fits = ajustes
+            ini, fin = ventana.tramos["test"]
+            recs = [
+                _reconstruccion(ventana, ajuste["net"], h, m, ini, fin)[0]
+                for ajuste in ajustes
+            ]
+            reconstruccion[ventana.nombre] = {
+                "rec": np.mean(recs, axis=0),
+                "historiales": [ajuste["historial"] for ajuste in ajustes],
+            }
+
+    return {
+        "arrays": arrays,
+        "reconstruccion": reconstruccion,
+        "curvas": {
+            "busqueda": _curvas_de_busqueda(busqueda),
+            "reajuste": curvas_reajuste,
+            "test": {"epocas": int(epocas_test), "baja_lr_en": lr_baja_en},
+        },
+        "epocas_test": int(epocas_test),
+        "epoca_baja_lr": None if epoca_baja_lr is None else int(epoca_baja_lr),
+        "mejores_epocas": _resumen_mejores(mejores, epocas_test),
+        "test_fits": test_fits,
+    }
+
+
 def repass_ae(ventanas: list, config: dict, params: dict):
     """Reajusta la config elegida en cada ventana y predice cada tramo (sin `ref`).
 
@@ -1006,6 +1277,97 @@ def control_test_ae(ventana_test, elegida: dict, mejor: dict, test_pred, params:
     }
 
 
+def _epocas_de_d(busqueda: dict, d: int) -> tuple[int, int | None]:
+    """Mediana de las mejores epocas GEC de `d` y de su primera bajada de lr."""
+    redes = busqueda.get("redes", {})
+    propias = [
+        red for (_, dd, _), red in redes.items() if int(dd) == int(d)
+    ]
+    mejores = [int(red["mejor_epoca"]) for red in propias]
+    if not mejores:
+        raise ValueError(f"sin corridas GEC para d = {d}")
+    bajas = [
+        baja
+        for red in propias
+        if (baja := _primera_baja(red["baja_lr"])) is not None
+    ]
+    epocas = _mediana_epocas(mejores)
+    lr_en = _mediana_epocas(bajas) if bajas else None
+    if lr_en is not None and lr_en >= epocas:
+        lr_en = None
+    return epocas, lr_en
+
+
+def _pred_otro_ridge(ventana_test, fits: list[dict], ridge: float, params: dict):
+    """Prediccion de `test` con las redes de `fits` y la `A` de otro ridge."""
+    h, m = int(params["h"]), int(params["m"])
+    pares = dmdc.train_pairs(ventana_test, h, m=m)
+    x0 = np.asarray(pares.x0, dtype=float)
+    x1 = np.asarray(pares.x1, dtype=float)
+    c = np.asarray(pares.c, dtype=float)
+    ini, fin = ventana_test.tramos["test"]
+    preds = []
+    for ajuste in fits:
+        ops = _operadores_ridge(
+            _codifica(ajuste["net"], x0), c, _codifica(ajuste["net"], x1), (ridge,)
+        )
+        A, B = ops[float(ridge)]
+        preds.append(predict_range_ae(ventana_test, ajuste["net"], A, B, h, m, ini, fin))
+    return np.mean(preds, axis=0)
+
+
+def control_test_gec(
+    ventana_test,
+    elegida: dict,
+    mejor: dict,
+    test_pred,
+    params: dict,
+    busqueda: dict,
+    test_fits: list[dict],
+):
+    """Control de test de GEC (design 7): la mejor por `puntaje` frente a la elegida.
+
+    Misma `d`: no se entrena de nuevo (misma red del test, solo cambia la `A`
+    del otro ridge). Otra `d`: se entrena 3 semillas con la mediana de sus
+    mejores epocas GEC y su `E_lr`. `rmse_pond` y F1 con `dmdc._tramo_metrics`.
+    """
+    elegida_metrics = dmdc._tramo_metrics(ventana_test, test_pred, "test")
+    if dict(mejor) == dict(elegida):
+        mejor_metrics = dict(elegida_metrics)
+    elif int(mejor["d"]) == int(elegida["d"]):
+        pred = _pred_otro_ridge(
+            ventana_test, test_fits, float(mejor["ridge"]), params
+        )
+        mejor_metrics = dmdc._tramo_metrics(ventana_test, pred, "test")
+    else:
+        h, m = int(params["h"]), int(params["m"])
+        pares = dmdc.train_pairs(ventana_test, h, m=m)
+        ini, fin = ventana_test.tramos["test"]
+        cfg = _config(params, mejor)
+        epocas, lr_en = _epocas_de_d(busqueda, int(mejor["d"]))
+        preds = []
+        for k in range(int(params["semillas"])):
+            net, A, B, _ = fit_ae(
+                pares,
+                ventana_test,
+                cfg,
+                float(params["beta"]),
+                epocas,
+                int(params["seed"]) + k,
+                int(params["pasos_entrenamiento"]),
+                lr_baja_en=lr_en,
+                lr=float(params.get("lr", LR)),
+            )
+            preds.append(predict_range_ae(ventana_test, net, A, B, h, m, ini, fin))
+        mejor_metrics = dmdc._tramo_metrics(
+            ventana_test, np.mean(preds, axis=0), "test"
+        )
+    return {
+        "mejor_rmse": {"config": dict(mejor), **mejor_metrics},
+        "elegida": {"config": dict(elegida), **elegida_metrics},
+    }
+
+
 def _entrenamiento(nombre: str, params: dict, historiales: list[list[dict]]) -> dict:
     """Curvas `rec` y `pred` por epoca de cada semilla del ajuste de test."""
     semillas = []
@@ -1022,8 +1384,8 @@ def _entrenamiento(nombre: str, params: dict, historiales: list[list[dict]]) -> 
     return {"ventana": nombre, "semillas": semillas}
 
 
-def model(frame, params: dict) -> tuple[dict, dict]:
-    """Run multiserie `zona` de `ae_dmd`: busqueda, reajuste, control y salidas.
+def _model_fijo(frame, params: dict) -> tuple[dict, dict]:
+    """Run `ae_dmd` sin `busqueda` (D47): busqueda, reajuste fijo y salidas.
 
     Devuelve `(predicciones, diagnostic)` como `dmdc.model`. Importa `zona_frame`
     dentro de la funcion (mismo motivo que `dmdc.model`).
@@ -1118,3 +1480,120 @@ def model(frame, params: dict) -> tuple[dict, dict]:
     if meteo_test is not None:
         diagnostic["meteo_test"] = meteo_test
     return predicciones, diagnostic
+
+
+def _model_gec(frame, params: dict) -> tuple[dict, dict]:
+    """Run `ae_dmd` con `busqueda = "gec"` (design 4, 5, 6, 7 y 8, D49).
+
+    Busqueda con parada en las 18 ventanas GEC, reajuste con la elegida, test en
+    modo fijo con la mediana de las mejores epocas, control de test y curvas por
+    ventana y semilla. Escribe `params.json` `ae` de GEC (sin `epocas` ni
+    `paso_ventanas`).
+    """
+    from .zona_frame import ventana_data
+
+    nombres = [*partition.windows(), partition.TEST_WINDOW]
+    ventanas = [ventana_data(frame, nombre) for nombre in nombres]
+    gec = set(ventanas_gec())
+    busqueda_ventanas = [v for v in ventanas if v.nombre in gec]
+
+    elegida, rows, seleccion, artefactos = search_ae_gec(
+        busqueda_ventanas, CONFIGS_GEC, params
+    )
+    mejor = min(
+        (row for row in rows if row.get("puntaje") is not None),
+        key=lambda row: row["puntaje"],
+    )["config"]
+
+    cfg_elegida = _config(params, elegida)
+    repaso = repass_ae_gec(ventanas, cfg_elegida, params, artefactos)
+    arrays = repaso["arrays"]
+
+    test_ventana = ventanas[-1]
+    control = control_test_gec(
+        test_ventana,
+        elegida,
+        mejor,
+        arrays[(test_ventana.nombre, "test")],
+        params,
+        artefactos,
+        repaso["test_fits"],
+    )
+    meteo_test = None
+    if test_ventana.meteo is not None:
+        meteo_test = pd.DataFrame(
+            test_ventana.meteo,
+            index=test_ventana.index,
+            columns=list(frame.meteo_series),
+        )
+
+    predicciones: dict[str, dict[tuple[str, str], pd.Series]] = {
+        slug: {} for slug in frame.slugs
+    }
+    for ventana in ventanas:
+        for tramo in [t for t in ventana.tramos if t != "ref"]:
+            ini, fin = ventana.tramos[tramo]
+            index = ventana.index[ini : fin + 1]
+            valores = arrays[(ventana.nombre, tramo)]
+            for i, slug in enumerate(frame.slugs):
+                predicciones[slug][(ventana.nombre, tramo)] = pd.Series(
+                    valores[:, i], index=index, name="y_pred"
+                )
+
+    extra = {
+        "entradas": list(params["entradas"]),
+        "dim_estado": dmdc.state_dim(ventanas[0], cfg_elegida["h"], cfg_elegida["m"]),
+        "meteo": list(frame.meteo_series),
+        "control": [] if frame.calendario is None else list(frame.calendario.columns),
+        "retardos_meteo": dmdc._meteo_delays(cfg_elegida["m"]),
+        "ae": {
+            "encoder": params["encoder"],
+            "beta": params["beta"],
+            "busqueda": params["busqueda"],
+            "tolerancia": params["tolerancia"],
+            "semillas": params["semillas"],
+            "pasos_entrenamiento": params["pasos_entrenamiento"],
+            "d": elegida["d"],
+            "ridge": elegida["ridge"],
+            "epocas_test": repaso["epocas_test"],
+            "epoca_baja_lr": repaso["epoca_baja_lr"],
+            "mejores_epocas": repaso["mejores_epocas"],
+        },
+        "seleccion": seleccion,
+    }
+    if "meteo" in params["entradas"]:
+        extra["imputacion"] = {
+            "metodo": "vecina",
+            "causal": True,
+            "fit": "train de cada ventana",
+        }
+
+    rec_test = repaso["reconstruccion"][test_ventana.nombre]
+    ini, fin = test_ventana.tramos["test"]
+    reconstruccion_df = pd.DataFrame(
+        rec_test["rec"],
+        index=test_ventana.index[ini : fin + 1],
+        columns=list(frame.slugs),
+    )
+    diagnostic = {
+        "configs": rows,
+        "elegida": elegida,
+        "control_test": control,
+        "extra": extra,
+        "reconstruccion": reconstruccion_df,
+        "entrenamiento": _entrenamiento(
+            test_ventana.nombre, params, rec_test["historiales"]
+        ),
+        "curvas": repaso["curvas"],
+    }
+    if meteo_test is not None:
+        diagnostic["meteo_test"] = meteo_test
+    artefactos.get("redes", {}).clear()
+    return predicciones, diagnostic
+
+
+def model(frame, params: dict) -> tuple[dict, dict]:
+    """Run multiserie `zona` de `ae_dmd`; con `busqueda` GEC usa su circuito."""
+    if params.get("busqueda") == "gec":
+        return _model_gec(frame, params)
+    return _model_fijo(frame, params)
