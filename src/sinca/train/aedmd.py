@@ -667,6 +667,21 @@ D_LATENTE = (16, 32, 64, 128)
 RIDGES = (1e-2, 1e-3, 1e-4)
 CONFIGS: list[dict] = [{"d": d, "ridge": r} for d in D_LATENTE for r in RIDGES]
 
+# --- Busqueda GEC (design 2 y 4, D49) ------------------------------------------
+D_GEC = (64, 128, 256)
+RIDGES_GEC = (1e-3, 1e-4, 1e-5)
+CONFIGS_GEC: list[dict] = [{"d": d, "ridge": r} for d in D_GEC for r in RIDGES_GEC]
+MESES_GEC = (4, 5, 6, 7, 8, 9)
+
+
+def ventanas_gec() -> list[str]:
+    """Nombres de las 18 ventanas GEC: las de mes 04-09 de `partition.windows()`."""
+    return [
+        nombre
+        for nombre in partition.windows()
+        if int(nombre.split("-")[1]) in MESES_GEC
+    ]
+
 
 # Decision del operador (ae-dmd tramo 7): 2023-01 no tiene horas con las 6 series
 # observadas en valid (0 estados); se usa la ventana con datos mas cercana.
@@ -772,6 +787,150 @@ def search_ae(
     seleccion = dmdc.selection_summary(rows, tolerancia)
     seleccion["ventanas"] = [ventana.nombre for ventana in ventanas]
     return elegida, rows, seleccion
+
+
+def _parada_de(params: dict) -> dict:
+    """Reglas de parada presentes en `params` (las valida `config.py`)."""
+    return {clave: params[clave] for clave in PARADA_DEFAULTS if clave in params}
+
+
+def _mediana_epocas(valores) -> int:
+    """Mediana entera de las mejores epocas, con .5 hacia arriba (design 5)."""
+    return int(np.floor(float(np.median(list(valores))) + 0.5))
+
+
+def search_ae_gec(
+    ventanas: list,
+    configs: list[dict],
+    params: dict,
+) -> tuple[dict, list[dict], dict, dict]:
+    """Busqueda GEC (design 4): una red por (ventana, d, semilla) con parada.
+
+    Los 3 ridges de un `d` comparten pesos y mejor epoca; la prediccion de
+    `valid` de cada config es la media de las semillas, cada una con su mejor
+    epoca y su `A` del ridge. Con las filas comunes de las 9 configs acumula
+    `rmse_pond` por serie y tp/fp/fn del `ICAP_zona`. La elegida es la de
+    `choose_elegida` con la `tolerancia` de `params` (0,05 por defecto).
+    Devuelve `(elegida, rows, seleccion, artefactos)`; `artefactos` trae los
+    pesos (`redes`) y las curvas (`curvas`) por (ventana, d, semilla).
+    """
+    configs = list(configs)
+    ridges = tuple(float(r) for r in RIDGES_GEC)
+    h, m = int(params["h"]), int(params["m"])
+    beta = float(params["beta"])
+    semillas = int(params["semillas"])
+    seed = int(params["seed"])
+    pasos = int(params["pasos_entrenamiento"])
+    parada = _parada_de(params)
+    tolerancia = float(params.get("tolerancia", 0.05))
+    dims = sorted({int(c["d"]) for c in configs})
+    indices = {(int(c["d"]), float(c["ridge"])): i for i, c in enumerate(configs)}
+    total = len(configs)
+    valores: list[list[float]] = [[] for _ in range(total)]
+    conteos = [[0, 0, 0, 0] for _ in range(total)]  # tp, fp, fn, tn
+    rmses: list[list[float]] = [[] for _ in range(total)]
+    lambdas: list[list[float]] = [[] for _ in range(total)]
+    epocas_por_d: dict[int, list[int]] = {d: [] for d in dims}
+    redes: dict = {}
+    curvas: dict = {}
+
+    for ventana in ventanas:
+        ini, fin = ventana.tramos["valid"]
+        pares = dmdc.train_pairs(ventana, h, m=m)
+        preds: dict[tuple[int, float, int], np.ndarray] = {}
+        for d in dims:
+            cfg = _config(params, {"d": d, "ridge": RIDGE_PERDIDA})
+            for k in range(semillas):
+                semilla = seed + k
+                ajuste = fit_ae_es(pares, ventana, cfg, ridges, beta, semilla, pasos, parada)
+                clave = (ventana.nombre, d, semilla)
+                redes[clave] = {
+                    "pesos": {
+                        nombre: valor.detach().cpu().clone()
+                        for nombre, valor in ajuste["net"].state_dict().items()
+                    },
+                    "A": dict(ajuste["A"]),
+                    "B": dict(ajuste["B"]),
+                    "mejor_epoca": int(ajuste["mejor_epoca"]),
+                    "epocas": int(ajuste["epocas"]),
+                    "baja_lr": list(ajuste["baja_lr"]),
+                }
+                curvas[clave] = ajuste["curvas"]
+                epocas_por_d[d].append(int(ajuste["mejor_epoca"]))
+                _rec, rmse_rec = _reconstruccion(
+                    ventana, ajuste["net"], h, m, ini, fin
+                )
+                for ridge in ridges:
+                    idx = indices.get((d, ridge))
+                    if idx is None:
+                        continue
+                    preds[(d, ridge, semilla)] = predict_range_ae(
+                        ventana,
+                        ajuste["net"],
+                        ajuste["A"][ridge],
+                        ajuste["B"][ridge],
+                        h,
+                        m,
+                        ini,
+                        fin,
+                    )
+                    rmses[idx].append(float(rmse_rec))
+                    lambdas[idx].append(
+                        float(np.max(np.abs(np.linalg.eigvals(ajuste["A"][ridge]))))
+                    )
+        medias = [
+            np.mean(
+                [preds[(int(c["d"]), float(c["ridge"]), seed + k)] for k in range(semillas)],
+                axis=0,
+            )
+            for c in configs
+        ]
+        filas = dmd.common_rows(medias)
+        if not filas.size or not filas.any():
+            continue
+        target = ventana.target[ini : fin + 1][filas]
+        for i, pred in enumerate(medias):
+            for s in range(target.shape[1]):
+                valor = metrics.rmse_pond(
+                    target[:, s], pred[filas][:, s], ventana.umbrales[s]
+                )
+                if not np.isnan(valor):
+                    valores[i].append(float(valor))
+            tp, fp, fn, tn, _dias = dmdc._icap_counts(
+                ventana, pred, "valid", filas=filas
+            )
+            conteos[i][0] += tp
+            conteos[i][1] += fp
+            conteos[i][2] += fn
+            conteos[i][3] += tn
+
+    rows: list[dict] = []
+    for i, c in enumerate(configs):
+        tp, fp, fn, tn = conteos[i]
+        vals = valores[i]
+        rows.append(
+            {
+                "config": dict(c),
+                "puntaje": float(np.mean(vals)) if vals else None,
+                "celdas": len(vals),
+                "f1": dmdc._f1_from_counts(tp, fp, fn),
+                "tp": tp,
+                "fp": fp,
+                "fn": fn,
+                "dias": tp + fp + fn + tn,
+                "rmse_rec": _media(rmses[i]),
+                "lambda_max": _media(lambdas[i]),
+                "mejor_epoca_mediana": _mediana_epocas(epocas_por_d[int(c["d"])]),
+                "en_tolerancia": False,
+                "elegida": False,
+            }
+        )
+    indice = dmdc.choose_elegida(rows, tolerancia)
+    rows[indice]["elegida"] = True
+    elegida = dict(rows[indice]["config"])
+    seleccion = dmdc.selection_summary(rows, tolerancia)
+    seleccion["ventanas"] = [ventana.nombre for ventana in ventanas]
+    return elegida, rows, seleccion, {"redes": redes, "curvas": curvas}
 
 
 def repass_ae(ventanas: list, config: dict, params: dict):
