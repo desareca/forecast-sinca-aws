@@ -51,12 +51,12 @@ Fin del tramo: **pase** al Tramo 5.
 
 Fin del tramo: **pase** al Tramo 6 si 5.2 y 5.3 no encuentran nada fuera de lo previsto. **Parada (caso 2, sin pase)** si: (a) el chequeo de 5.2 da una diferencia > 2 % en algún ridge; o (b) la cota medida de alguna campaña pasa de 10 h. En cualquiera, el implementador deja la tabla en `## Notas de implementación` y espera la decisión del operador; no cambia nada por su cuenta. Sin código nuevo en `src/`: los scripts son desechables y no se commitean (viven en `data/tmp`).
 
-- [ ] 5.1 Construir la imagen local y correr los 4 casos de tiempos (design 10a): {MLP, Conv1D} × β {0, 0,5}, d = 256, 1 semilla, parada completa, `m` = 24, ventanas 2023-04 y 2025-07, `data/` montado y `--cpus 8`. Por caso anotar: segundos por entrenamiento (con la evaluación por ridge), épocas corridas, mejor época, `baja_lr`, predicción del repaso:
+- [x] 5.1 Construir la imagen local y correr los 4 casos de tiempos (design 10a): {MLP, Conv1D} × β {0, 0,5}, d = 256, 1 semilla, parada completa, `m` = 24, ventanas 2023-04 y 2025-07, `data/` montado y `--cpus 8`. Por caso anotar: segundos por entrenamiento (con la evaluación por ridge), épocas corridas, mejor época, `baja_lr`, predicción del repaso:
   ```powershell
   docker build -f docker/train.Dockerfile --build-arg GIT_SHA=smoke -t sinca-train:smoke .
   docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_gec.py
   ```
-- [ ] 5.2 Chequeo de la red compartida (design 10b): β = 0,5, d = 128, MLP y Conv1D, las mismas 2 ventanas, 1 semilla; red compartida frente a una red por ridge (1e-3, 1e-4, 1e-5). Tabla con el `rmse_pond` de valid de cada ridge, la diferencia relativa `|compartida − propia| / propia`, y las épocas de cada una. Si alguna pasa de 2 %: **parada (a)**.
+- [x] 5.2 Chequeo de la red compartida (design 10b): β = 0,5, d = 128, MLP y Conv1D, las mismas 2 ventanas, 1 semilla; red compartida frente a una red por ridge (1e-3, 1e-4, 1e-5). Tabla con el `rmse_pond` de valid de cada ridge, la diferencia relativa `|compartida − propia| / propia`, y las épocas de cada una. Si alguna pasa de 2 %: **parada (a)**.
 - [ ] 5.3 Cota y `max_runtime_s` (design 10c): por campaña, (162 + 54 + 3 + 3)·`t_ent` + 111·`t_pred_repaso` con los tiempos y épocas medidas del caso de su encoder y β (d = 256), y el peor caso con 60 épocas. Anotar ambas y la suma de las medidas (estimación del lote con concurrencia 2). Si alguna medida pasa de 10 h: **parada (b)**. Si no: `max_runtime_s` = cota medida × 3, a múltiplo de 600, mínimo 3600, en los 4 JSON; commitear.
 - [ ] 5.4 Anotar en el traspaso la tabla de tiempos, el chequeo, la cota por campaña y el `max_runtime_s`. Correr `make test`.
 
@@ -122,4 +122,45 @@ Fin del tramo: **parada de cierre** (caso 6: el último tramo no pasa; `/opsx-ar
 > Traspaso:
 
 ## Notas de implementación
+
+**Tramo 5, 5.1 (tiempos, d = 256, 1 semilla, `--cpus 8`, ventanas 2023-04 y 2025-07).** Imagen `sinca-train:smoke` reconstruida con el código del tramo 4. Segundos por ajuste (con la evaluación por ridge), épocas y mejor época:
+
+| caso | 2023-04 | 2025-07 | t_pred repaso |
+|---|---|---|---|
+| mlp β 0 | 19,70 s · 15 ép · mejor 8 · baja_lr 6, 11 | 22,53 s · 15 ép · mejor 2 · baja_lr 5 | 2,09 / 2,25 s |
+| mlp β 0,5 | 67,78 s · 19 ép · mejor 14 · baja_lr 5, 17 | 48,58 s · 15 ép · mejor 1 · baja_lr 4 | 2,21 / 2,18 s |
+| conv1d β 0 | 42,12 s · 21 ép · mejor 16 · baja_lr 6, 19 | 32,99 s · 17 ép · mejor 12 · baja_lr 5, 15 | 2,34 / 2,43 s |
+| conv1d β 0,5 | 72,62 s · 15 ép · mejor 4 · baja_lr 7 | 60,17 s · 15 ép · mejor 2 · baja_lr 5 | 2,43 / 2,45 s |
+
+**5.2 (chequeo de la red compartida, β = 0,5, d = 128, 1 semilla).** `rmse_pond` de valid en la mejor época; compartida frente a una red propia por ridge:
+
+| encoder | ventana | ridge | compartida | propia | dif. rel. | épocas | mejor ép. (comp/propia) |
+|---|---|---|---|---|---|---|---|
+| mlp | 2023-04 | 1e-3 | 10,437 | 10,584 | 1,38 % | 15/15 | 1/2 |
+| mlp | 2023-04 | 1e-4 | 10,291 | 10,291 | 0,00 % | 15/15 | 1/1 |
+| mlp | 2023-04 | 1e-5 | 10,313 | 10,263 | 0,49 % | 15/15 | 1/1 |
+| mlp | 2025-07 | 1e-3 | 35,872 | 38,269 | **6,27 %** | 15/15 | 3/3 |
+| mlp | 2025-07 | 1e-4 | 34,150 | 34,150 | 0,00 % | 15/15 | 3/3 |
+| mlp | 2025-07 | 1e-5 | 34,345 | 45,074 | **23,80 %** | 15/15 | 3/3 |
+| conv1d | 2023-04 | 1e-3 | 10,866 | 10,721 | 1,35 % | 15/15 | 4/1 |
+| conv1d | 2023-04 | 1e-4 | 10,651 | 10,651 | 0,00 % | 15/15 | 4/4 |
+| conv1d | 2023-04 | 1e-5 | 10,712 | 10,376 | **3,24 %** | 15/15 | 4/4 |
+| conv1d | 2025-07 | 1e-3 | 38,498 | 51,458 | **25,19 %** | 15/15 | 1/3 |
+| conv1d | 2025-07 | 1e-4 | 36,938 | 36,938 | 0,00 % | 15/15 | 1/1 |
+| conv1d | 2025-07 | 1e-5 | 36,966 | 39,997 | **7,58 %** | 15/15 | 1/1 |
+
+En 2025-07 las diferencias pasan de 2 % en 1e-3 y 1e-5 de los dos encoders; en 2023-04 solo conv1d 1e-5 (3,24 %). El ridge 1e-4 que usa la pérdida coincide siempre con su red propia (0,00 %). **Es la parada (a) del tramo 5.** No se tocó nada (ni los JSON ni `src/`). Sin `make test`: no hubo cambios de código.
+
+**5.3 (cota informativa, sin escribir `max_runtime_s`).** Cota medida = 222·`t_ent` + 111·`t_pred` con la media de las 2 ventanas de su caso; peor caso con 60 épocas:
+
+| campaña | t_ent medio (ép.) | cota medida | peor caso 60 ép. | cota × 3 |
+|---|---|---|---|---|
+| `mlp-b0` | 21,12 s (15) | 1,37 h | 5,28 h | 15 000 s |
+| `conv-b0` | 37,55 s (19) | 2,39 h | 7,39 h | 26 400 s |
+| `mlp-b05` | 58,18 s (17) | 3,66 h | 12,73 h | 39 600 s |
+| `conv-b05` | 66,40 s (15) | 4,17 h | 16,45 h | 45 600 s |
+
+Ninguna cota medida pasa de 10 h. Suma de las 4 medidas ≈ 11,6 h; con concurrencia 2, ≈ 5,8 h de lote. El peor caso sí pasa de 10 h en `mlp-b05` (12,73 h) y `conv-b05` (16,45 h).
+
+**Consulta al operador:** el chequeo de 5.2 dio diferencias > 2 % en 5 de 12 ridges (hasta 25 %), así que el tramo 5 para en la parada (a) y no se sigue al Tramo 6 ni se escribe `max_runtime_s`. Opciones: (1) aceptar el riesgo y seguir con la red compartida y `max_runtime_s` = cota medida × 3 (45 600 s el mayor); (2) rediseñar el chequeo (p. ej. más semillas o la media de las 2 ventanas) antes de decidir; (3) volver al arquitecto.
 
