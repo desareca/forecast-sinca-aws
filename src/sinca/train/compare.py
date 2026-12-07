@@ -75,11 +75,28 @@ class CompareError(RuntimeError):
     """Campana incompleta, menos de dos campanas o `y_true`/metricas distintas."""
 
 
+ALTERNA_SUFFIX = "bc"
+ALTERNA_FILE = "predictions_bc.parquet"
+
+
+def split_alterna(name: str) -> tuple[str, bool]:
+    """`<campana>@bc` -> (base, True); un sufijo distinto falla (design 8)."""
+    base, sep, suffix = str(name).partition("@")
+    if not sep:
+        return str(name), False
+    if suffix != ALTERNA_SUFFIX:
+        raise CompareError(
+            f"campana {name}: sufijo '@{suffix}' no valido; se admite '@{ALTERNA_SUFFIX}'"
+        )
+    return base, True
+
+
 class Campaign(NamedTuple):
     campana: str
     predictions: pd.DataFrame
     pollutants: dict[str, str]
     metricas: pd.DataFrame | None
+    alterna: bool = False
 
 
 class Comparison(NamedTuple):
@@ -104,12 +121,17 @@ def load_campaign(
     campana: str,
     doc_descartes: dict | None = None,
     incluir_descartes: bool = False,
+    alterna: bool = False,
+    nombre: str | None = None,
 ) -> Campaign:
     """Predicciones y `metricas.parquet` de una campana importada.
 
-    Sin el flag, los runs descartados no entran en las predicciones.
+    Sin el flag, los runs descartados no entran en las predicciones. Con
+    `alterna` lee `predictions_bc.parquet`, no trae `metricas` y la campana se
+    llama `nombre` (`<campana>@bc`) en las tablas.
     """
     folder = Path(data_dir) / campana
+    nombre = str(nombre or campana)
     campaign_path = folder / "campaign.json"
     if not campaign_path.is_file():
         raise CompareError(f"falta {campaign_path}: importa la campana primero")
@@ -120,14 +142,17 @@ def load_campaign(
         else descartes.runs_descartados(doc_descartes)
     )
 
+    filename = ALTERNA_FILE if alterna else "predictions.parquet"
     frames: list[pd.DataFrame] = []
     pollutants: dict[str, str] = {}
     for item in config.series_runs(doc):
         run = str(item.get("run"))
         if run in descartados:
             continue
-        path = folder / run / "predictions.parquet"
+        path = folder / run / filename
         if not path.is_file():
+            if alterna:
+                raise CompareError(f"{nombre}: falta {filename} en {path}")
             continue
         frame = pd.read_parquet(path)
         frame["serie"] = run
@@ -143,17 +168,20 @@ def load_campaign(
             pollutants[run] = str(pollutant)
 
     if not frames:
-        raise CompareError(f"sin predictions.parquet en {folder}")
+        raise CompareError(f"sin {filename} en {folder}")
     predictions = pd.concat(frames, ignore_index=True)
     predictions["timestamp"] = pd.to_datetime(predictions["timestamp"])
 
-    metricas_path = folder / "metricas.parquet"
-    metricas = pd.read_parquet(metricas_path) if metricas_path.is_file() else None
+    metricas = None
+    if not alterna:
+        metricas_path = folder / "metricas.parquet"
+        metricas = pd.read_parquet(metricas_path) if metricas_path.is_file() else None
     return Campaign(
-        campana=str(campana),
+        campana=nombre,
         predictions=predictions[list(KEYS) + list(VALUE_COLUMNS)].reset_index(drop=True),
         pollutants=pollutants,
         metricas=metricas,
+        alterna=alterna,
     )
 
 
@@ -353,18 +381,19 @@ def build(
         raise CompareError("se necesitan 2 o mas campanas distintas")
 
     avisos: list[str] = []
-    seleccion: list[tuple[str, dict]] = []
+    seleccion: list[tuple[str, str, bool, dict]] = []
     for name in campanas:
-        doc_descartes, existe = load_descartes(data_dir, name)
+        base, alterna = split_alterna(name)
+        doc_descartes, existe = load_descartes(data_dir, base)
         if not existe and not incluir_descartes:
             avisos.append(
-                f"{name}: falta {descartes.FILE} en la copia local; "
-                f"corre scripts/import_run.py {name}"
+                f"{base}: falta {descartes.FILE} en la copia local; "
+                f"corre scripts/import_run.py {base}"
             )
         if not incluir_descartes and descartes.campana_descartada(doc_descartes):
             avisos.append(f"{name} descartada: queda fuera de la comparacion")
             continue
-        seleccion.append((name, doc_descartes))
+        seleccion.append((name, base, alterna, doc_descartes))
 
     if len(seleccion) < 2:
         raise CompareError(
@@ -372,8 +401,11 @@ def build(
         )
 
     campaigns = [
-        load_campaign(data_dir, name, doc_descartes, incluir_descartes)
-        for name, doc_descartes in seleccion
+        load_campaign(
+            data_dir, base, doc_descartes, incluir_descartes, alterna=alterna,
+            nombre=name,
+        )
+        for name, base, alterna, doc_descartes in seleccion
     ]
     keys = common_keys(campaigns)
     check_target(campaigns, keys)
@@ -381,7 +413,8 @@ def build(
     rows: list[dict] = []
     for campaign in campaigns:
         todas = campaign_rows(campaign.campana, TODAS, campaign.predictions, campaign.pollutants)
-        check_metricas(campaign, todas)
+        if not campaign.alterna:
+            check_metricas(campaign, todas)
         rows.extend(todas)
         rows.extend(
             campaign_rows(
@@ -399,7 +432,7 @@ def build(
         nombre=str(nombre),
         tabla=table,
         comunes=int(len(keys)),
-        campanas=tuple(name for name, _ in seleccion),
+        campanas=tuple(name for name, _, _, _ in seleccion),
         avisos=tuple(avisos),
     )
 

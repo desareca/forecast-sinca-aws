@@ -55,9 +55,17 @@ def _metrics_doc(nombre: str, serie: str, frame: pd.DataFrame, pollutant: str) -
 
 
 def _write_campaign(
-    root: Path, nombre: str, frames: dict[str, pd.DataFrame], series=None
+    root: Path,
+    nombre: str,
+    frames: dict[str, pd.DataFrame],
+    series=None,
+    alterna: float | None = None,
 ) -> Path:
-    """Campana importada: campaign.json, por run params/predictions y metricas.parquet."""
+    """Campana importada: campaign.json, por run params/predictions y metricas.parquet.
+
+    Con `alterna`, escribe tambien `predictions_bc.parquet` con `y_pred` sumado
+    `alterna` (la salida con correccion).
+    """
     folder = Path(root) / nombre
     folder.mkdir(parents=True)
     (folder / "campaign.json").write_text(
@@ -79,6 +87,10 @@ def _write_campaign(
         frame[["ventana", "tramo", "timestamp", "y_true", "y_pred"]].to_parquet(
             run / "predictions.parquet", index=False
         )
+        if alterna is not None:
+            bc = frame[["ventana", "tramo", "timestamp", "y_true", "y_pred"]].copy()
+            bc["y_pred"] = bc["y_pred"] + alterna
+            bc.to_parquet(run / "predictions_bc.parquet", index=False)
         (run / "params.json").write_text(
             json.dumps(
                 {
@@ -553,3 +565,72 @@ def test_campanas_con_distintas_series_comparan_la_comun(tmp_path):
     paths = compare.save(comparison, tmp_path / "out")
     assert paths["md"].is_file() and paths["parquet"].is_file()
     assert set(pd.read_parquet(paths["parquet"])["campana"]) == {"cmp-seis", "cmp-una"}
+
+# --- Salida alterna `@bc` (design 8, 4.2) ------------------------------------
+def test_alterna_bc_lee_predictions_bc_y_comparte_las_comunes(tmp_path):
+    _write_campaign(tmp_path, "cmp-a", _frames(), alterna=2.0)
+    _write_campaign(tmp_path, "cmp-b", _frames())
+
+    comparison = compare.build(
+        ["cmp-a", "cmp-a@bc", "cmp-b"], data_dir=tmp_path, nombre="prueba"
+    )
+    table = comparison.tabla
+
+    assert comparison.campanas == ("cmp-a", "cmp-a@bc", "cmp-b")
+    assert comparison.comunes == len(BASE_ROWS) * len(ALL_SERIES)
+    principal = _get(table, "pm25-plc2", "2023-01", "valid", "rmse")
+    alterna = table[
+        (table["campana"] == "cmp-a@bc")
+        & (table["base"] == compare.TODAS)
+        & (table["serie"] == "pm25-plc2")
+        & (table["ventana"] == "2023-01")
+        & (table["tramo"] == "valid")
+        & (table["metrica"] == "rmse")
+    ].iloc[0]
+    assert principal["valor"] == pytest.approx(2.0)
+    # `y_pred` + 2 en la alterna: (4^2 + 0^2) / 2 -> rmse 2*sqrt(2).
+    assert alterna["valor"] == pytest.approx(2 * np.sqrt(2))
+
+
+def test_alterna_bc_no_usa_metricas_parquet(tmp_path):
+    """`@bc` no corre `check_metricas`: sin `metricas.parquet` no falla."""
+    folder = _write_campaign(tmp_path, "cmp-a", _frames(), alterna=0.0)
+    (folder / "metricas.parquet").unlink()
+    _write_campaign(tmp_path, "cmp-b", _frames())
+
+    comparison = compare.build(
+        ["cmp-a@bc", "cmp-b"], data_dir=tmp_path, nombre="prueba"
+    )
+
+    assert comparison.campanas == ("cmp-a@bc", "cmp-b")
+
+
+def test_alterna_bc_sufijo_invalido_falla(tmp_path):
+    _write_campaign(tmp_path, "cmp-a", _frames(), alterna=0.0)
+    _write_campaign(tmp_path, "cmp-b", _frames())
+
+    with pytest.raises(compare.CompareError, match="zz"):
+        compare.build(["cmp-a@zz", "cmp-b"], data_dir=tmp_path, nombre="prueba")
+
+
+def test_alterna_bc_sin_archivo_falla(tmp_path):
+    _write_campaign(tmp_path, "cmp-a", _frames())
+    _write_campaign(tmp_path, "cmp-b", _frames())
+
+    with pytest.raises(compare.CompareError, match="predictions_bc"):
+        compare.build(["cmp-a@bc", "cmp-b"], data_dir=tmp_path, nombre="prueba")
+
+
+def test_alterna_bc_descarta_por_nombre_base(tmp_path):
+    folder = _write_campaign(tmp_path, "cmp-a", _frames(), alterna=0.0)
+    _write_descartes(folder, campana=True)
+    _write_campaign(tmp_path, "cmp-b", _frames())
+    _write_campaign(tmp_path, "cmp-c", _frames())
+
+    comparison = compare.build(
+        ["cmp-a@bc", "cmp-b", "cmp-c"], data_dir=tmp_path, nombre="prueba"
+    )
+
+    assert "cmp-a@bc" not in comparison.campanas
+    assert any("cmp-a@bc" in aviso and "descartada" in aviso for aviso in comparison.avisos)
+    assert comparison.campanas == ("cmp-b", "cmp-c")
