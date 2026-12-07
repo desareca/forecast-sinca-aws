@@ -19,7 +19,11 @@ HOMOLOGAS = {
     "aedmd-meteo-mlp-b0-log": "aedmd-meteo-mlp-b0",
     "dmda-meteo-log": "dmda-meteo-sin-pesos",
 }
-MAX_RUNTIME_PROVISORIO = 21600
+MAX_RUNTIME = {  # cota medida x 3 (5.3)
+    "aedmd-meteo-conv-b0-log": 27600,
+    "aedmd-meteo-mlp-b0-log": 18000,
+    "dmda-meteo-log": 11400,
+}
 
 
 def _load_campaign_script():
@@ -42,7 +46,7 @@ def test_campana_log_valida(campaign, nombre):
     assert spec["nombre"] == nombre and len(nombre) <= 26
     assert spec["series"] == config.ZONA
     assert spec["instancia"] == "ml.m5.2xlarge" and spec["spot"] is False
-    assert spec["max_runtime_s"] == MAX_RUNTIME_PROVISORIO
+    assert spec["max_runtime_s"] == MAX_RUNTIME[nombre]
     assert spec["params"]["transformacion"] == "log1p"
 
     # Los params pasan la validacion de 1.1 y el id con fecha cabe en D18.
