@@ -300,6 +300,73 @@ def test_ae_dmd_registrado_y_defaults():
     }
 
 
+def test_ae_dmd_beta_intermedio():
+    assert config.validate_params("ae_dmd", {**AE, "beta": 0.5})["beta"] == 0.5
+    with pytest.raises(ConfigError, match="params.beta"):
+        config.validate_params("ae_dmd", {**AE, "beta": 1.5})
+
+
+# --- `ae_dmd` con busqueda GEC (D49) -----------------------------------------
+GEC = {"entradas": ["meteo"], "encoder": "conv1d", "beta": 0.5, "busqueda": "gec"}
+
+
+def test_ae_gec_agrega_los_defectos_y_quita_epocas():
+    assert config.validate_params("ae_dmd", GEC) == {
+        "entradas": ["meteo"],
+        "encoder": "conv1d",
+        "beta": 0.5,
+        "h": 144,
+        "m": 24,
+        "semillas": 3,
+        "seed": 0,
+        "pasos_entrenamiento": 6,
+        "busqueda": "gec",
+        "epocas_min": 15,
+        "epocas_max": 60,
+        "mejora_min": 0.005,
+        "paciencia_lr": 3,
+        "paciencia_parada": 5,
+        "lr": 1e-3,
+        "tolerancia": 0.05,
+    }
+
+
+def test_ae_gec_acepta_los_campos_del_espacio():
+    params = config.validate_params(
+        "ae_dmd",
+        {**GEC, "epocas_min": 10, "epocas_max": 40, "paciencia_parada": 4,
+         "mejora_min": 0.01, "lr": 5e-4, "tolerancia": 0.1},
+    )
+    assert params["epocas_min"] == 10
+    assert params["epocas_max"] == 40
+    assert params["paciencia_parada"] == 4
+    assert params["mejora_min"] == 0.01
+    assert params["lr"] == 5e-4
+    assert params["tolerancia"] == 0.1
+
+
+@pytest.mark.parametrize("campo", ["epocas", "paso_ventanas"])
+def test_ae_gec_rechaza_epocas_fijas(campo):
+    with pytest.raises(ConfigError, match=f"params.{campo}"):
+        config.validate_params("ae_dmd", {**GEC, campo: 20})
+
+
+def test_ae_gec_rechaza_calendario():
+    with pytest.raises(ConfigError, match="params.entradas"):
+        config.validate_params(
+            "ae_dmd", {**GEC, "entradas": ["meteo", "calendario"]}
+        )
+
+
+def test_ae_gec_invalidos_nombran_el_campo():
+    with pytest.raises(ConfigError, match="params.busqueda"):
+        config.validate_params("ae_dmd", {**AE, "busqueda": "otra"})
+    with pytest.raises(ConfigError, match="params.epocas_max"):
+        config.validate_params("ae_dmd", {**GEC, "epocas_max": 10})
+    with pytest.raises(ConfigError, match="params.paciencia_parada"):
+        config.validate_params("ae_dmd", {**GEC, "paciencia_parada": 2})
+
+
 @pytest.mark.parametrize(
     "cambio,campo",
     [

@@ -80,7 +80,8 @@ ENTRADAS_MODELS: tuple[str, ...] = ("dmd_entradas",)
 ENTRADAS: tuple[str, ...] = ("meteo", "calendario")
 
 # `ae_dmd` (D47): forma secuencial (beta 0) o conjunta (beta 1) con encoder
-# MLP o Conv1D; el resto con estos defectos.
+# MLP o Conv1D; el resto con estos defectos. `busqueda = "gec"` (D49) activa el
+# entrenamiento con parada y trae sus defectos; sin el, `ae-dmd` no cambia.
 AE_MODELS: tuple[str, ...] = ("ae_dmd",)
 AE_DEFAULTS: dict = {
     "h": 144,
@@ -92,6 +93,16 @@ AE_DEFAULTS: dict = {
     "pasos_entrenamiento": 6,
 }
 AE_ENCODERS: tuple[str, ...] = ("mlp", "conv1d")
+AE_BUSQUEDAS: tuple[str, ...] = ("gec",)
+GEC_DEFAULTS: dict = {
+    "epocas_min": 15,
+    "epocas_max": 60,
+    "mejora_min": 0.005,
+    "paciencia_lr": 3,
+    "paciencia_parada": 5,
+    "lr": 1e-3,
+    "tolerancia": 0.05,
+}
 
 
 def _int_param(params: dict, name: str, minimo: int, default: int) -> int:
@@ -99,6 +110,27 @@ def _int_param(params: dict, name: str, minimo: int, default: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < minimo:
         raise ConfigError(
             f"campo 'params.{name}': debe ser un entero >= {minimo} (vino {value!r})"
+        )
+    return value
+
+
+def _num_param(
+    params: dict, name: str, minimo: float, default: float, maximo: float | None = None
+) -> float:
+    value = params.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ConfigError(
+            f"campo 'params.{name}': debe ser un numero (vino {value!r})"
+        )
+    value = float(value)
+    if value < minimo or (maximo is not None and value > maximo):
+        rango = (
+            f">= {minimo}"
+            if maximo is None
+            else f"entre {minimo} y {maximo}"
+        )
+        raise ConfigError(
+            f"campo 'params.{name}': debe ser un numero {rango} (vino {value!r})"
         )
     return value
 
@@ -146,8 +178,19 @@ def _entradas_params(params: dict) -> dict:
 
 
 def _ae_params(params: dict) -> dict:
-    """Params de `ae_dmd` (D47): `meteo` obligatoria, encoder, beta y rangos."""
+    """Params de `ae_dmd` (D47, D49): `meteo` obligatoria, encoder, beta y rangos.
+
+    `busqueda = "gec"` rechaza `epocas`, `paso_ventanas` y `entradas` distinto
+    de `["meteo"]`, y agrega `epocas_min`, `epocas_max`, `mejora_min`,
+    `paciencia_lr`, `paciencia_parada`, `lr` y `tolerancia` con sus defectos.
+    """
     validated = dict(params)
+
+    busqueda = params.get("busqueda")
+    if busqueda is not None and busqueda not in AE_BUSQUEDAS:
+        raise ConfigError(
+            f"campo 'params.busqueda': debe ser ausente o 'gec' (vino {busqueda!r})"
+        )
 
     entradas = params.get("entradas")
     if not isinstance(entradas, list):
@@ -163,6 +206,11 @@ def _ae_params(params: dict) -> dict:
         raise ConfigError("campo 'params.entradas': no admite valores repetidos")
     if "meteo" not in entradas:
         raise ConfigError("campo 'params.entradas': 'meteo' es obligatoria")
+    if busqueda == "gec" and entradas != ["meteo"]:
+        raise ConfigError(
+            "campo 'params.entradas': con busqueda 'gec' debe ser ['meteo'] "
+            f"(vino {entradas!r})"
+        )
     validated["entradas"] = list(entradas)
 
     encoder = params.get("encoder")
@@ -173,27 +221,68 @@ def _ae_params(params: dict) -> dict:
     validated["encoder"] = encoder
 
     beta = params.get("beta")
-    if isinstance(beta, bool) or beta not in (0, 1):
-        raise ConfigError(f"campo 'params.beta': debe ser 0 o 1 (vino {beta!r})")
-    validated["beta"] = beta
+    if (
+        isinstance(beta, bool)
+        or not isinstance(beta, (int, float))
+        or not 0.0 <= float(beta) <= 1.0
+    ):
+        raise ConfigError(
+            f"campo 'params.beta': debe ser un numero entre 0 y 1 (vino {beta!r})"
+        )
+    validated["beta"] = float(beta)
 
     validated["h"] = _int_param(params, "h", 1, AE_DEFAULTS["h"])
     m = _int_param(params, "m", 1, AE_DEFAULTS["m"])
     if m not in (24, 48):
         raise ConfigError(f"campo 'params.m': debe ser 24 o 48 (vino {m!r})")
     validated["m"] = m
-    validated["epocas"] = _int_param(params, "epocas", 1, AE_DEFAULTS["epocas"])
     validated["semillas"] = _int_param(params, "semillas", 1, AE_DEFAULTS["semillas"])
     validated["seed"] = _int_param(params, "seed", 0, AE_DEFAULTS["seed"])
-    validated["paso_ventanas"] = _int_param(
-        params, "paso_ventanas", 1, AE_DEFAULTS["paso_ventanas"]
-    )
     pasos = _int_param(params, "pasos_entrenamiento", 1, AE_DEFAULTS["pasos_entrenamiento"])
     if pasos > 24:
         raise ConfigError(
             f"campo 'params.pasos_entrenamiento': debe estar entre 1 y 24 (vino {pasos!r})"
         )
     validated["pasos_entrenamiento"] = pasos
+
+    if busqueda == "gec":
+        for name in ("epocas", "paso_ventanas"):
+            if name in params:
+                raise ConfigError(
+                    f"campo 'params.{name}': no aplica con busqueda 'gec'"
+                )
+        validated["busqueda"] = "gec"
+        validated["epocas_min"] = _int_param(
+            params, "epocas_min", 1, GEC_DEFAULTS["epocas_min"]
+        )
+        validated["epocas_max"] = _int_param(
+            params,
+            "epocas_max",
+            validated["epocas_min"],
+            GEC_DEFAULTS["epocas_max"],
+        )
+        validated["mejora_min"] = _num_param(
+            params, "mejora_min", 0.0, GEC_DEFAULTS["mejora_min"], maximo=1.0
+        )
+        validated["paciencia_lr"] = _int_param(
+            params, "paciencia_lr", 1, GEC_DEFAULTS["paciencia_lr"]
+        )
+        validated["paciencia_parada"] = _int_param(
+            params,
+            "paciencia_parada",
+            validated["paciencia_lr"],
+            GEC_DEFAULTS["paciencia_parada"],
+        )
+        validated["lr"] = _num_param(params, "lr", 0.0, GEC_DEFAULTS["lr"])
+        validated["tolerancia"] = _num_param(
+            params, "tolerancia", 0.0, GEC_DEFAULTS["tolerancia"]
+        )
+        return validated
+
+    validated["epocas"] = _int_param(params, "epocas", 1, AE_DEFAULTS["epocas"])
+    validated["paso_ventanas"] = _int_param(
+        params, "paso_ventanas", 1, AE_DEFAULTS["paso_ventanas"]
+    )
     return validated
 
 
