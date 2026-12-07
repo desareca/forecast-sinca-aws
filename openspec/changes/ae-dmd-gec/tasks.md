@@ -57,10 +57,10 @@ Fin del tramo: **pase** al Tramo 6 si 5.2 y 5.3 no encuentran nada fuera de lo p
   docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_gec.py
   ```
 - [x] 5.2 Chequeo de la red compartida (design 10b): β = 0,5, d = 128, MLP y Conv1D, las mismas 2 ventanas, 1 semilla; red compartida frente a una red por ridge (1e-3, 1e-4, 1e-5). Tabla con el `rmse_pond` de valid de cada ridge, la diferencia relativa `|compartida − propia| / propia`, y las épocas de cada una. Si alguna pasa de 2 %: **parada (a)**.
-- [ ] 5.3 Cota y `max_runtime_s` (design 10c): por campaña, (162 + 54 + 3 + 3)·`t_ent` + 111·`t_pred_repaso` con los tiempos y épocas medidas del caso de su encoder y β (d = 256), y el peor caso con 60 épocas. Anotar ambas y la suma de las medidas (estimación del lote con concurrencia 2). Si alguna medida pasa de 10 h: **parada (b)**. Si no: `max_runtime_s` = cota medida × 3, a múltiplo de 600, mínimo 3600, en los 4 JSON; commitear.
-- [ ] 5.4 Anotar en el traspaso la tabla de tiempos, el chequeo, la cota por campaña y el `max_runtime_s`. Correr `make test`.
+- [x] 5.3 Cota y `max_runtime_s` (design 10c): por campaña, (162 + 54 + 3 + 3)·`t_ent` + 111·`t_pred_repaso` con los tiempos y épocas medidas del caso de su encoder y β (d = 256), y el peor caso con 60 épocas. Anotar ambas y la suma de las medidas (estimación del lote con concurrencia 2). Si alguna medida pasa de 10 h: **parada (b)**. Si no: `max_runtime_s` = cota medida × 3, a múltiplo de 600, mínimo 3600, en los 4 JSON; commitear.
+- [x] 5.4 Anotar en el traspaso la tabla de tiempos, el chequeo, la cota por campaña y el `max_runtime_s`. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 5 hecho: imagen smoke y 4 casos de tiempos (15–21 ép.; 19,7–72,6 s por ajuste; repaso 2,1–2,5 s); chequeo de la red compartida con 5 ridges > 2 % (máx. 25,2 %), aceptado por el operador (la compartida sale igual o mejor en 4 de 5); cota medida 1,37–4,17 h y `max_runtime_s` 15 000 / 26 400 / 39 600 / 45 600. `make test` en verde (861). Sigue Tramo 6: build, push, revisión de lotes y lanzamiento. Desvío: el test de las 4 campañas fijaba 36000; ahora valida el valor medido.
 
 ## Tramo 6 - Build, push y lanzamiento del lote (implementador, con las llaves de `sinca-local`)
 
@@ -162,5 +162,7 @@ En 2025-07 las diferencias pasan de 2 % en 1e-3 y 1e-5 de los dos encoders; en 2
 
 Ninguna cota medida pasa de 10 h. Suma de las 4 medidas ≈ 11,6 h; con concurrencia 2, ≈ 5,8 h de lote. El peor caso sí pasa de 10 h en `mlp-b05` (12,73 h) y `conv-b05` (16,45 h).
 
-**Consulta al operador:** el chequeo de 5.2 dio diferencias > 2 % en 5 de 12 ridges (hasta 25 %), así que el tramo 5 para en la parada (a) y no se sigue al Tramo 6 ni se escribe `max_runtime_s`. Opciones: (1) aceptar el riesgo y seguir con la red compartida y `max_runtime_s` = cota medida × 3 (45 600 s el mayor); (2) rediseñar el chequeo (p. ej. más semillas o la media de las 2 ventanas) antes de decidir; (3) volver al arquitecto.
+**Consulta al operador:** el chequeo de 5.2 dio diferencias > 2 % en 5 de 12 ridges (hasta 25 %). **Decisión del operador (opción 1): se acepta.** La red compartida sale igual o mejor que la propia en 4 de los 5 casos > 2 % (mlp 2025-07 1e-3 y 1e-5, conv1d 2025-07 1e-3 y 1e-5); solo conv1d 2023-04 1e-5 queda 3,24 % peor (10,71 frente a 10,38).
+
+**5.3 (hecho).** `max_runtime_s` = cota medida × 3, a múltiplo de 600: `mlp-b0` 15 000, `conv-b0` 26 400, `mlp-b05` 39 600, `conv-b05` 45 600 (el mínimo del archivo es 3600; todas lo superan).
 
