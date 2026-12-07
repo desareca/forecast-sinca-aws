@@ -652,3 +652,197 @@ def test_parada_sin_valid_levanta_value_error():
     v.tramos = {"train": (0, 50), "valid": (0, 4)}
     with pytest.raises(ValueError, match="valid"):
         _fit_es(v)
+
+
+# --- Espacio GEC y busqueda (design 2 y 4, D49) -------------------------------
+def test_nueve_configs_gec_en_orden():
+    assert len(aedmd.CONFIGS_GEC) == 9
+    assert [(c["d"], c["ridge"]) for c in aedmd.CONFIGS_GEC] == [
+        (d, r) for d in aedmd.D_GEC for r in aedmd.RIDGES_GEC
+    ]
+    assert len({(c["d"], c["ridge"]) for c in aedmd.CONFIGS_GEC}) == 9
+
+
+def test_ventanas_gec_son_las_dieciocho_de_abril_a_septiembre():
+    nombres = aedmd.ventanas_gec()
+    assert len(nombres) == 18
+    assert nombres[0] == "2023-04"
+    assert nombres[-1] == "2025-09"
+    assert all(int(n.split("-")[1]) in aedmd.MESES_GEC for n in nombres)
+
+
+class _NetFalso:
+    def __init__(self, valor):
+        self.valor = float(valor)
+
+    def state_dict(self):
+        torch = pytest.importorskip("torch")
+        return {"w": torch.tensor([self.valor])}
+
+
+def _fake_gec(monkeypatch, codigo, conteos=None, llamadas=None, nan_filas=None):
+    """Reemplaza `fit_ae_es`, prediccion, reconstruccion, `rmse_pond` e ICAP.
+
+    `codigo(ventana, config, seed)` es el valor que devuelve la red y la
+    prediccion; `conteos[valor]` = `(tp, fp, fn, tn)`; `nan_filas[d]` marca
+    filas NaN de la prediccion de esa `d`.
+    """
+    nan_filas = nan_filas or {}
+
+    def fit(pares, ventana, config, ridges, beta, seed, pasos, parada=None):
+        if llamadas is not None:
+            llamadas.append((ventana.nombre, int(config["d"]), seed))
+        valor = float(codigo(ventana, config, seed))
+        return {
+            "net": _NetFalso(valor),
+            "mejor_epoca": seed + 1,
+            "epocas": seed + 1,
+            "baja_lr": [],
+            "curvas": [],
+            "A": {float(r): np.diag([valor, float(config["d"])]) for r in ridges},
+            "B": {float(r): None for r in ridges},
+        }
+
+    def predict(ventana, modelo, A, B, h, m, ini, fin):
+        arr = np.full((fin - ini + 1, 6), float(modelo.valor))
+        d = int(round(float(A[1, 1])))
+        for fila in nan_filas.get(d, []):
+            arr[fila, :] = np.nan
+        return arr
+
+    monkeypatch.setattr(aedmd, "fit_ae_es", fit)
+    monkeypatch.setattr(aedmd, "predict_range_ae", predict)
+    monkeypatch.setattr(aedmd, "_reconstruccion", lambda *a, **k: (np.zeros((1, 6)), 0.5))
+    monkeypatch.setattr(
+        aedmd.metrics, "rmse_pond", lambda yt, yp, u: float(np.nanmean(yp))
+    )
+    if conteos is not None:
+
+        def counts(ventana, pred, tramo, filas=None):
+            valor = int(round(float(np.nanmean(pred))))
+            if callable(conteos):
+                tp, fp, fn, tn = conteos(valor, filas)
+            else:
+                tp, fp, fn, tn = conteos[valor]
+            dias = int(filas.sum()) if filas is not None else tp + fp + fn + tn
+            return tp, fp, fn, tn, dias
+
+        monkeypatch.setattr(dmdc, "_icap_counts", counts)
+
+
+def _configs_dos():
+    return [{"d": 16, "ridge": 1e-4}, {"d": 32, "ridge": 1e-4}]
+
+
+@pytest.mark.parametrize(
+    ("p16", "p32", "f1_16", "f1_32", "elegida"),
+    [
+        (20.0, 21.0, (1, 1, 0, 0), (5, 0, 0, 0), {"d": 32, "ridge": 1e-4}),  # borde 1,05
+        (20.0, 21.01, (1, 1, 0, 0), (5, 0, 0, 0), {"d": 16, "ridge": 1e-4}),  # fuera
+        (20.0, 21.0, (5, 0, 0, 0), (5, 0, 0, 0), {"d": 16, "ridge": 1e-4}),  # empate
+        (20.0, 21.0, (0, 0, 0, 0), (0, 0, 0, 0), {"d": 16, "ridge": 1e-4}),  # sin F1
+    ],
+)
+def test_busqueda_gec_elige_f1_al_cinco_por_ciento(
+    monkeypatch, p16, p32, f1_16, f1_32, elegida
+):
+    v = _ventana()
+    valores = {16: p16, 32: p32}
+    _fake_gec(
+        monkeypatch,
+        lambda ventana, config, seed: valores[config["d"]],
+        conteos={
+            int(round(p16)): f1_16,
+            int(round(p32)): f1_32,
+            21: f1_32,
+        },
+    )
+    monkeypatch.setattr(aedmd, "RIDGES_GEC", (1e-4,))
+    elegida_real, rows, seleccion, _ = aedmd.search_ae_gec(
+        [v], _configs_dos(), {**PARAMS, "semillas": 1, "tolerancia": 0.05}
+    )
+    assert elegida_real == elegida
+    assert seleccion["tolerancia"] == 0.05
+    assert seleccion["ventanas"] == [v.nombre]
+
+
+def test_busqueda_gec_todas_puntuan_los_mismos_dias(monkeypatch):
+    v = _ventana()
+    _fake_gec(
+        monkeypatch,
+        lambda ventana, config, seed: 20.0,
+        conteos=lambda valor, filas: (int(filas.sum()), 0, 0, 0),
+        nan_filas={16: [0], 32: [1]},
+    )
+    monkeypatch.setattr(aedmd, "RIDGES_GEC", (1e-4,))
+    _, rows, _, _ = aedmd.search_ae_gec(
+        [v], _configs_dos(), {**PARAMS, "semillas": 1}
+    )
+    dias = {row["dias"] for row in rows}
+    assert len(dias) == 1
+    assert dias.pop() == (199 - 141 + 1) - 2
+
+
+def test_busqueda_gec_ensamble_promedia_las_semillas(monkeypatch):
+    v = _ventana()
+    _fake_gec(
+        monkeypatch,
+        lambda ventana, config, seed: seed + 1,
+        conteos={1: (5, 0, 0, 0), 2: (5, 0, 0, 0), 3: (5, 0, 0, 0)},
+    )
+    monkeypatch.setattr(aedmd, "RIDGES_GEC", (1e-4,))
+    _, rows, _, _ = aedmd.search_ae_gec(
+        [v], [{"d": 16, "ridge": 1e-4}], {**PARAMS, "semillas": 3}
+    )
+    assert rows[0]["puntaje"] == pytest.approx(2.0)
+    assert rows[0]["mejor_epoca_mediana"] == 2
+
+
+def test_busqueda_gec_tres_ridges_comparten_red(monkeypatch):
+    v = _ventana()
+    llamadas: list = []
+    _fake_gec(
+        monkeypatch,
+        lambda ventana, config, seed: 20.0,
+        conteos={20: (5, 0, 0, 0)},
+        llamadas=llamadas,
+    )
+    ridges = (1e-3, 1e-4, 1e-5)
+    monkeypatch.setattr(aedmd, "RIDGES_GEC", ridges)
+    configs = [{"d": 16, "ridge": r} for r in ridges]
+    _, rows, _, artefactos = aedmd.search_ae_gec(
+        [v], configs, {**PARAMS, "semillas": 1}
+    )
+    assert llamadas == [(v.nombre, 16, 0)]
+    assert len(artefactos["redes"]) == 1
+    red = next(iter(artefactos["redes"].values()))
+    assert set(red["A"]) == set(ridges)
+    assert {row["config"]["d"] for row in rows} == {16}
+
+
+def test_busqueda_gec_trae_los_campos_de_configs(monkeypatch):
+    v = _ventana()
+    _fake_gec(monkeypatch, lambda ventana, config, seed: 20.0, conteos={20: (1, 0, 0, 0)})
+    monkeypatch.setattr(aedmd, "RIDGES_GEC", (1e-4,))
+    _, rows, _, artefactos = aedmd.search_ae_gec(
+        [v], [{"d": 16, "ridge": 1e-4}], {**PARAMS, "semillas": 1}
+    )
+    assert set(rows[0]) == {
+        "config",
+        "puntaje",
+        "celdas",
+        "f1",
+        "tp",
+        "fp",
+        "fn",
+        "dias",
+        "rmse_rec",
+        "lambda_max",
+        "mejor_epoca_mediana",
+        "en_tolerancia",
+        "elegida",
+    }
+    assert rows[0]["rmse_rec"] == pytest.approx(0.5)
+    assert rows[0]["lambda_max"] == pytest.approx(20.0)
+    assert set(artefactos) == {"redes", "curvas"}
+    assert (v.nombre, 16, 0) in artefactos["curvas"]

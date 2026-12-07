@@ -18,12 +18,12 @@ Fin del tramo: **pase** al Tramo 2.
 
 Fin del tramo: **pase** al Tramo 3.
 
-- [ ] 2.1 `aedmd.py` (design 2): `D_GEC`, `RIDGES_GEC`, `CONFIGS_GEC` (9, orden d, ridge) y `ventanas_gec()` (las 18 de mes 04–09 de `partition.windows()`), constantes que los tests reemplazan. Tests: 9 sin duplicadas y en orden; 18 ventanas de `2023-04` a `2025-09`.
-- [ ] 2.2 `aedmd.py` (design 4): `search_ae_gec(ventanas, configs, params)`: por ventana, d y semilla un `fit_ae_es`; pesos de la mejor época y `A` por ridge en RAM; por config y ventana, valid = media de semillas (cada una con su mejor época); filas comunes de las 9, `puntaje`, F1/tp/fp/fn/días, `rmse_rec`, `lambda_max`, `mejor_epoca_mediana`; `choose_elegida` con 0,05 y `selection_summary` (con `tolerancia` y ventanas). Devuelve también los pesos y las curvas.
-- [ ] 2.3 Tests con espacio y ventanas reducidos: gana el F1 dentro del 5 % (borde 1,05 incluido); fuera del 5 %; empate; sin F1; todas las configs puntúan los mismos días; ensamble = media de las semillas con su mejor época; los 3 ridges de un d comparten pesos y mejor época; campos de `configs.json` presentes.
-- [ ] 2.4 Correr `make test`.
+- [x] 2.1 `aedmd.py` (design 2): `D_GEC`, `RIDGES_GEC`, `CONFIGS_GEC` (9, orden d, ridge) y `ventanas_gec()` (las 18 de mes 04–09 de `partition.windows()`), constantes que los tests reemplazan. Tests: 9 sin duplicadas y en orden; 18 ventanas de `2023-04` a `2025-09`.
+- [x] 2.2 `aedmd.py` (design 4): `search_ae_gec(ventanas, configs, params)`: por ventana, d y semilla un `fit_ae_es`; pesos de la mejor época y `A` por ridge en RAM; por config y ventana, valid = media de semillas (cada una con su mejor época); filas comunes de las 9, `puntaje`, F1/tp/fp/fn/días, `rmse_rec`, `lambda_max`, `mejor_epoca_mediana`; `choose_elegida` con 0,05 y `selection_summary` (con `tolerancia` y ventanas). Devuelve también los pesos y las curvas.
+- [x] 2.3 Tests con espacio y ventanas reducidos: gana el F1 dentro del 5 % (borde 1,05 incluido); fuera del 5 %; empate; sin F1; todas las configs puntúan los mismos días; ensamble = media de las semillas con su mejor época; los 3 ridges de un d comparten pesos y mejor época; campos de `configs.json` presentes.
+- [x] 2.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 hecho: `D_GEC`/`RIDGES_GEC`/`CONFIGS_GEC` (9) y `ventanas_gec()` (18, 2023-04 a 2025-09); `search_ae_gec` con una red por (ventana, d, semilla), A por ridge, ensamble de semillas, filas comunes de las 9, `puntaje`/F1/`rmse_rec`/`lambda_max`/`mejor_epoca_mediana` y seleccion al 5 % con la `tolerancia` del param; devuelve pesos y curvas. Tests con espacio y ventanas reducidos. `make test` en verde (840). Sigue Tramo 3: reajuste, test, control y salidas.
 
 ## Tramo 3 - Reajuste, test y salidas
 
