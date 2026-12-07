@@ -99,7 +99,7 @@ Fin del tramo: **pase** al Tramo 8. Parte leyendo el traspaso del Tramo 6. Si el
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña>
   ```
-- [ ] 7.3 Comparar (design 13, D23, D32) en dos corridas: (a) las 4 nuevas + `persistencia-20261127-2352`, `lightgbm-b-20261128-1128`, `dmda-meteo-sin-pesos-20261205-1958`, `aedmd-meteo-mlp-b0-20261206-0213`, `aedmd-meteo-mlp-b1-20261206-0207`, `aedmd-meteo-conv-b0-20261206-0215` y `aedmd-meteo-conv-b1-20261206-0209` (`--nombre ae-dmd-gec`); (b) solo las 4 nuevas (`--nombre ae-dmd-gec-solas`):
+- [x] 7.3 Comparar (design 13, D23, D32) en dos corridas: (a) las 4 nuevas + `persistencia-20261127-2352`, `lightgbm-b-20261128-1128`, `dmda-meteo-sin-pesos-20261205-1958`, `aedmd-meteo-mlp-b0-20261206-0213`, `aedmd-meteo-mlp-b1-20261206-0207`, `aedmd-meteo-conv-b0-20261206-0215` y `aedmd-meteo-conv-b1-20261206-0209` (`--nombre ae-dmd-gec`); (b) solo las 4 nuevas (`--nombre ae-dmd-gec-solas`):
   ```powershell
   docker compose run --rm dev python scripts/compare.py <campañas> --nombre <nombre>
   ```
