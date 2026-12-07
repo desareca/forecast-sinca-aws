@@ -289,171 +289,6 @@ def test_fila_t_de_mp_interpolada_no_predice():
     assert np.isfinite(pred[41 - 24]).all()
 
 
-# --- DMDc en modo log (design 5, D51) ----------------------------------------
-def _ventana_log(
-    n: int = 200,
-    meteo: int = 5,
-    train_fin: int = 140,
-    nombre: str = "sintetica-log",
-) -> zona_frame.Ventana:
-    """Ventana sintetica con `log1p` en las 6 series de MP y su tope."""
-    ventana = _ventana(
-        n=n, meteo=meteo, control=False, train_fin=train_fin, nombre=nombre
-    )
-    valores = np.log1p(ventana.raw)
-    ventana.media = valores[: train_fin + 1].mean(axis=0)
-    desv = valores[: train_fin + 1].std(axis=0)
-    ventana.desv = np.where(desv > 0, desv, 1.0)
-    ventana.z = (valores - ventana.media) / ventana.desv
-    ventana.tope = np.log1p(2.0 * ventana.raw[: train_fin + 1].max(axis=0))
-    ventana.transformacion = "log1p"
-    return ventana
-
-
-def test_predict_pasos_promedio_en_z_es_predict():
-    ventana = _ventana(meteo=0)
-    A, _, V = _sistema_rollout(6)
-    t = 40
-    estados = ventana.z[t : t + 1]
-
-    x = dmdc.predict_pasos(
-        estados,
-        ventana.observado[t : t + 1],
-        None,
-        A,
-        None,
-        V,
-        ventana.media,
-        ventana.desv,
-    )
-    pred = dmdc.predict(
-        estados,
-        ventana.observado[t : t + 1],
-        None,
-        A,
-        None,
-        V,
-        ventana.media,
-        ventana.desv,
-    )
-
-    assert x.shape == (1, dmdc.STEPS, 6)
-    z_pasos = ((x[0] - ventana.media) / ventana.desv).mean(axis=0)
-    z_pred = (pred[0] - ventana.media) / ventana.desv
-    np.testing.assert_allclose(z_pasos, z_pred, atol=1e-6)
-
-
-def test_predict_pasos_mismas_filas_nan_que_predict():
-    ventana = _ventana()
-    ventana.meteo = ventana.meteo.copy()
-    ventana.meteo[25:30, 0] = np.nan
-    A, _, V = _sistema_rollout(dmdc.state_dim(ventana, 6))
-    ini, fin = 24, 80
-
-    pred = dmdc.predict_range(ventana, A, None, V, 6, ini, fin)
-    x = dmdc.predict_pasos(
-        dmdc.states_in(ventana, 6, ini, fin),
-        ventana.observado[ini : fin + 1],
-        None,
-        A,
-        None,
-        V,
-        ventana.media,
-        ventana.desv,
-    )
-
-    np.testing.assert_array_equal(
-        np.isnan(x).all(axis=(1, 2)), np.isnan(pred).all(axis=1)
-    )
-
-
-def test_predict_pasos_rechaza_el_control():
-    A, B, V = _sistema_rollout(6)
-    with pytest.raises(ValueError, match="control"):
-        dmdc.predict_pasos(
-            np.zeros((1, 6)),
-            np.ones((1, 6), dtype=bool),
-            np.zeros((24, 1)),
-            A,
-            B,
-            V,
-            np.zeros(6),
-            np.ones(6),
-        )
-
-
-def test_predict_range_log_es_la_salida_sin_correccion():
-    from sinca.train import logt
-
-    ventana = _ventana_log(meteo=0)
-    A, _, V = _sistema_rollout(dmdc.state_dim(ventana, 6))
-    h, ini, fin = 6, 30, 150
-
-    pred = dmdc.predict_range(ventana, A, None, V, h, ini, fin)
-    x = dmdc.predict_pasos(
-        dmdc.states_in(ventana, h, ini, fin),
-        ventana.observado[ini : fin + 1],
-        None,
-        A,
-        None,
-        V,
-        ventana.media,
-        ventana.desv,
-    )
-
-    np.testing.assert_allclose(pred, logt.finalizar(x, ventana.tope), equal_nan=True)
-
-
-def _config_log_base(**cambio) -> dict:
-    config = {"h": 3, "m": 2, "r": 2, "control": "ridge-1e-4", "duplicada_de": None}
-    config.update(cambio)
-    return config
-
-
-def test_search_ampliado_en_log_usa_la_salida_sin_correccion():
-    from sinca.train import logt
-
-    ventana = _ventana_log()
-    cfg = _config_log_base(m=5)
-
-    _, rows, _ = dmdc.search_ampliado([ventana], [dict(cfg)])
-
-    factor = dmdc.fit_ventana(ventana, cfg["h"], m=cfg["m"])
-    A, B, V = dmdc._operadores(factor, cfg)
-    ini, fin = ventana.tramos["valid"]
-    pred = dmdc.predict_range(ventana, A, B, V, cfg["h"], ini, fin, m=cfg["m"])
-    filas = np.isfinite(pred).all(axis=1)
-    correccion = np.full((dmdc.STEPS, 6), 0.5)
-    x = dmdc.predict_pasos(
-        dmdc.states_in(ventana, cfg["h"], ini, fin, cfg["m"]),
-        ventana.observado[ini : fin + 1],
-        None,
-        A,
-        B,
-        V,
-        ventana.media,
-        ventana.desv,
-    )
-    corregida = logt.finalizar(x, ventana.tope, correccion)
-    assert not np.allclose(pred[filas], corregida[filas], equal_nan=True)
-
-    target = ventana.target[ini : fin + 1][filas]
-    valores = [
-        metrics.rmse_pond(target[:, s], pred[filas][:, s], ventana.umbrales[s])
-        for s in range(6)
-    ]
-    assert rows[0]["puntaje"] == pytest.approx(float(np.mean(valores)))
-    assert rows[0]["elegida"] is True
-
-
-def test_configs_ampliados_en_log_traen_los_mismos_campos():
-    ventana_log = _ventana_log()
-    _, rows_log, _ = dmdc.search_ampliado([ventana_log], [_config_log_base(m=5)])
-    _, rows_base, _ = dmdc.search_ampliado([_ventana()], [_config_log_base(m=5)])
-
-    assert set(rows_log[0]) == set(rows_base[0])
-
-
 # --- Busqueda y seleccion (3.1) ----------------------------------------------
 def _configs_chicos() -> list[dict]:
     """27 configuraciones con `h`, `r` y control chicos para el test."""
@@ -786,7 +621,333 @@ def test_control_test_de_la_elegida_coincide_con_las_metricas():
     assert resultado["elegida"]["dias"] == tp + fp + fn + tn
 
 
-# --- Bootstrap con control (3.4) ---------------------------------------------
+# --- DMDc en modo log (design 5, D51) ----------------------------------------
+def _ventana_log(
+    n: int = 200,
+    meteo: int = 5,
+    train_fin: int = 140,
+    nombre: str = "sintetica-log",
+) -> zona_frame.Ventana:
+    """Ventana sintetica con `log1p` en las 6 series de MP y su tope."""
+    ventana = _ventana(
+        n=n, meteo=meteo, control=False, train_fin=train_fin, nombre=nombre
+    )
+    valores = np.log1p(ventana.raw)
+    ventana.media = valores[: train_fin + 1].mean(axis=0)
+    desv = valores[: train_fin + 1].std(axis=0)
+    ventana.desv = np.where(desv > 0, desv, 1.0)
+    ventana.z = (valores - ventana.media) / ventana.desv
+    ventana.tope = np.log1p(2.0 * ventana.raw[: train_fin + 1].max(axis=0))
+    ventana.transformacion = "log1p"
+    return ventana
+
+
+def test_predict_pasos_promedio_en_z_es_predict():
+    ventana = _ventana(meteo=0)
+    A, _, V = _sistema_rollout(6)
+    t = 40
+    estados = ventana.z[t : t + 1]
+
+    x = dmdc.predict_pasos(
+        estados,
+        ventana.observado[t : t + 1],
+        None,
+        A,
+        None,
+        V,
+        ventana.media,
+        ventana.desv,
+    )
+    pred = dmdc.predict(
+        estados,
+        ventana.observado[t : t + 1],
+        None,
+        A,
+        None,
+        V,
+        ventana.media,
+        ventana.desv,
+    )
+
+    assert x.shape == (1, dmdc.STEPS, 6)
+    z_pasos = ((x[0] - ventana.media) / ventana.desv).mean(axis=0)
+    z_pred = (pred[0] - ventana.media) / ventana.desv
+    np.testing.assert_allclose(z_pasos, z_pred, atol=1e-6)
+
+
+def test_predict_pasos_mismas_filas_nan_que_predict():
+    ventana = _ventana()
+    ventana.meteo = ventana.meteo.copy()
+    ventana.meteo[25:30, 0] = np.nan
+    A, _, V = _sistema_rollout(dmdc.state_dim(ventana, 6))
+    ini, fin = 24, 80
+
+    pred = dmdc.predict_range(ventana, A, None, V, 6, ini, fin)
+    x = dmdc.predict_pasos(
+        dmdc.states_in(ventana, 6, ini, fin),
+        ventana.observado[ini : fin + 1],
+        None,
+        A,
+        None,
+        V,
+        ventana.media,
+        ventana.desv,
+    )
+
+    np.testing.assert_array_equal(
+        np.isnan(x).all(axis=(1, 2)), np.isnan(pred).all(axis=1)
+    )
+
+
+def test_predict_pasos_rechaza_el_control():
+    A, B, V = _sistema_rollout(6)
+    with pytest.raises(ValueError, match="control"):
+        dmdc.predict_pasos(
+            np.zeros((1, 6)),
+            np.ones((1, 6), dtype=bool),
+            np.zeros((24, 1)),
+            A,
+            B,
+            V,
+            np.zeros(6),
+            np.ones(6),
+        )
+
+
+def test_predict_range_log_es_la_salida_sin_correccion():
+    from sinca.train import logt
+
+    ventana = _ventana_log(meteo=0)
+    A, _, V = _sistema_rollout(dmdc.state_dim(ventana, 6))
+    h, ini, fin = 6, 30, 150
+
+    pred = dmdc.predict_range(ventana, A, None, V, h, ini, fin)
+    x = dmdc.predict_pasos(
+        dmdc.states_in(ventana, h, ini, fin),
+        ventana.observado[ini : fin + 1],
+        None,
+        A,
+        None,
+        V,
+        ventana.media,
+        ventana.desv,
+    )
+
+    np.testing.assert_allclose(pred, logt.finalizar(x, ventana.tope), equal_nan=True)
+
+
+def _config_log_base(**cambio) -> dict:
+    config = {"h": 3, "m": 2, "r": 2, "control": "ridge-1e-4", "duplicada_de": None}
+    config.update(cambio)
+    return config
+
+
+def test_search_ampliado_en_log_usa_la_salida_sin_correccion():
+    from sinca.train import logt
+
+    ventana = _ventana_log()
+    cfg = _config_log_base(m=5)
+
+    _, rows, _ = dmdc.search_ampliado([ventana], [dict(cfg)])
+
+    factor = dmdc.fit_ventana(ventana, cfg["h"], m=cfg["m"])
+    A, B, V = dmdc._operadores(factor, cfg)
+    ini, fin = ventana.tramos["valid"]
+    pred = dmdc.predict_range(ventana, A, B, V, cfg["h"], ini, fin, m=cfg["m"])
+    filas = np.isfinite(pred).all(axis=1)
+    correccion = np.full((dmdc.STEPS, 6), 0.5)
+    x = dmdc.predict_pasos(
+        dmdc.states_in(ventana, cfg["h"], ini, fin, cfg["m"]),
+        ventana.observado[ini : fin + 1],
+        None,
+        A,
+        B,
+        V,
+        ventana.media,
+        ventana.desv,
+    )
+    corregida = logt.finalizar(x, ventana.tope, correccion)
+    assert not np.allclose(pred[filas], corregida[filas], equal_nan=True)
+
+    target = ventana.target[ini : fin + 1][filas]
+    valores = [
+        metrics.rmse_pond(target[:, s], pred[filas][:, s], ventana.umbrales[s])
+        for s in range(6)
+    ]
+    assert rows[0]["puntaje"] == pytest.approx(float(np.mean(valores)))
+    assert rows[0]["elegida"] is True
+
+
+def test_configs_ampliados_en_log_traen_los_mismos_campos():
+    ventana_log = _ventana_log()
+    _, rows_log, _ = dmdc.search_ampliado([ventana_log], [_config_log_base(m=5)])
+    _, rows_base, _ = dmdc.search_ampliado([_ventana()], [_config_log_base(m=5)])
+
+    assert set(rows_log[0]) == set(rows_base[0])
+
+
+def _fake_frame():
+    import types
+
+    return types.SimpleNamespace(
+        slugs=config.ALL_SERIES, meteo_series=(), calendario=None
+    )
+
+
+def _modelo_con_ventanas(monkeypatch, transformacion: str):
+    """Aisla `model` de los datos: ventanas sinteticas y busqueda falsa."""
+    llamadas: list[str] = []
+
+    def fake_ventana(frame, nombre, transformacion="ninguna"):
+        llamadas.append(transformacion)
+        ventana = (
+            _ventana_log(n=200, meteo=0, train_fin=100, nombre=nombre)
+            if transformacion == "log1p"
+            else _ventana(n=200, meteo=0, control=False, train_fin=100, nombre=nombre)
+        )
+        if nombre == "test":
+            ventana.tramos = {"train": (0, 100), "test": (101, 199)}
+        else:
+            ventana.tramos = {"train": (0, 100), "valid": (101, 199)}
+        return ventana
+
+    def fake_search(ventanas, configs, pesos=False, tolerancia=0.02):
+        elegida = _config_log_base()
+        rows = [
+            {
+                "config": dict(elegida),
+                "puntaje": 1.0,
+                "celdas": 6,
+                "f1": 0.5,
+                "tp": 1,
+                "fp": 0,
+                "fn": 0,
+                "dias": 1,
+                "r_efectivo": 2,
+                "duplicada_de": None,
+                "en_tolerancia": True,
+                "elegida": True,
+            }
+        ]
+        seleccion = {
+            "criterio": "f1_en_tolerancia",
+            "tolerancia": tolerancia,
+            "mejor_rmse": dict(elegida),
+            "n_en_tolerancia": 1,
+            "dias": 1,
+        }
+        return elegida, rows, seleccion
+
+    monkeypatch.setattr(partition, "windows", lambda: ["v1", "v2"])
+    monkeypatch.setattr(partition, "TEST_WINDOW", "test")
+    monkeypatch.setattr(zona_frame, "ventana_data", fake_ventana)
+    monkeypatch.setattr(dmdc, "search_ampliado", fake_search)
+
+    params = {"entradas": ["meteo"], "pesos": False, "n_boot": 0}
+    if transformacion == "log1p":
+        params.update({"transformacion": "log1p", "espacio": "ampliado"})
+    return dmdc.model(_fake_frame(), params), llamadas
+
+
+def test_model_log_guarda_alternativa_log_y_la_replica_0(monkeypatch):
+    (predicciones, diagnostic), llamadas = _modelo_con_ventanas(
+        monkeypatch, "log1p"
+    )
+
+    assert set(llamadas) == {"log1p"}
+    assert set(diagnostic["alternativa"]) == set(predicciones)
+    for slug in config.ALL_SERIES:
+        assert set(diagnostic["alternativa"][slug]) == set(predicciones[slug])
+        for clave, serie in diagnostic["alternativa"][slug].items():
+            assert serie.index.equals(predicciones[slug][clave].index)
+    assert set(diagnostic["log"]["sigma2"]) == {"v1", "v2", "test"}
+    for ventana in ("v1", "v2", "test"):
+        assert len(diagnostic["log"]["sigma2"][ventana][config.ALL_SERIES[0]]) == 24
+        assert set(diagnostic["log"]["recortes"][ventana]) == (
+            {"train", "test"} if ventana == "test" else {"train", "valid"}
+        )
+    assert set(diagnostic["modos"]["replica"]) == {0}
+    assert diagnostic["n_boot"] == 0
+
+
+def test_model_sin_transformacion_no_trae_alternativa_ni_log(monkeypatch):
+    (predicciones, diagnostic), llamadas = _modelo_con_ventanas(
+        monkeypatch, "ninguna"
+    )
+
+    assert set(llamadas) == {"ninguna"}
+    assert "alternativa" not in diagnostic
+    assert "log" not in diagnostic
+
+
+def test_repass_log_devuelve_dos_salidas_y_el_documento():
+    ventana = _ventana_log()
+    cfg = _config_log_base(m=5)
+
+    principal, alternativa, log_doc = dmdc.repass(
+        [ventana], cfg, slugs=config.ALL_SERIES
+    )
+
+    assert set(principal) == set(alternativa) == {
+        (ventana.nombre, "train"),
+        (ventana.nombre, "valid"),
+    }
+    for clave, valores in principal.items():
+        assert alternativa[clave].shape == valores.shape
+        assert np.isfinite(alternativa[clave])[np.isfinite(valores)].all()
+    assert not np.allclose(
+        principal[(ventana.nombre, "valid")],
+        alternativa[(ventana.nombre, "valid")],
+        equal_nan=True,
+    )
+    assert log_doc["transformacion"] == "log1p"
+    assert set(log_doc["sigma2"][ventana.nombre]) == set(config.ALL_SERIES)
+    assert len(log_doc["sigma2"][ventana.nombre][config.ALL_SERIES[0]]) == 24
+    assert set(log_doc["recortes"][ventana.nombre]) == {"train", "valid"}
+    assert log_doc["sin_corregir"] == []
+
+
+def test_sigma2_de_una_ventana_no_depende_de_su_valid():
+    import copy
+
+    a = _ventana_log()
+    b = copy.deepcopy(a)
+    b.raw[141:] += 100.0
+    b.z[141:] -= 3.0
+
+    cfg = _config_log_base(m=5)
+    _, _, log_a = dmdc.repass([a], cfg, slugs=config.ALL_SERIES)
+    _, _, log_b = dmdc.repass([b], cfg, slugs=config.ALL_SERIES)
+
+    assert log_a["sigma2"] == log_b["sigma2"]
+    assert log_a["n"] == log_b["n"]
+
+
+def test_repass_log_cubre_las_37_ventanas():
+    ventanas = [
+        _ventana_log(n=200, meteo=5, train_fin=140, nombre=f"w{i:02d}")
+        for i in range(37)
+    ]
+
+    principal, alternativa, log_doc = dmdc.repass(
+        ventanas, _config_log_base(m=5), slugs=config.ALL_SERIES
+    )
+
+    assert len(principal) == 37 * 2
+    assert set(log_doc["sigma2"]) == {ventana.nombre for ventana in ventanas}
+    assert set(log_doc["tope"]) == {ventana.nombre for ventana in ventanas}
+
+
+def test_bootstrap_con_n_boot_cero_no_trae_replicas():
+    ventana = _ventana_boot()
+    cfg = {"h": 6, "r": 2, "control": "ridge-1e-4"}
+
+    filas = dmdc.bootstrap_modes(
+        [ventana], cfg, False, 0, 0, list(config.ALL_SERIES)
+    )
+
+    assert len(filas) == 0
+
 def _ventana_boot(nombre: str = "2023-01") -> zona_frame.Ventana:
     return _ventana(n=600, train_fin=500, nombre=nombre)
 

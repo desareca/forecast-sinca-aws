@@ -860,20 +860,93 @@ def window_fits(
     return out
 
 
+def _rango_pasos(
+    ventana: "Ventana",
+    fit: tuple[np.ndarray, np.ndarray | None, np.ndarray],
+    config: dict,
+    ini: int,
+    fin: int,
+) -> tuple[np.ndarray | None, int]:
+    """`x` de los pasos de `[lo, fin]` y `lo`; `(None, lo)` si no hay filas."""
+    h = int(config["h"])
+    m = _meteo_delays(config.get("m"))
+    meteo_lo = m - 1 if ventana.meteo is not None else 0
+    lo = max(ini, h - 1, meteo_lo)
+    if lo > fin:
+        return None, lo
+    A, B, V = fit
+    control = None if ventana.c is None else ventana.c[lo : fin + 1 + STEPS - 1]
+    return (
+        predict_pasos(
+            states_in(ventana, h, lo, fin, m),
+            ventana.observado[lo : fin + 1],
+            control,
+            A,
+            B,
+            V,
+            ventana.media,
+            ventana.desv,
+        ),
+        lo,
+    )
+
+
+def _final_tramo(
+    ventana: "Ventana",
+    x: np.ndarray | None,
+    lo: int,
+    ini: int,
+    fin: int,
+    sigma2: np.ndarray | None = None,
+) -> np.ndarray:
+    """Salida del tramo en ug/m3 desde los pasos `x`, rellenando el borde."""
+    out = np.full((max(fin - ini + 1, 0), len(ventana.media)), np.nan)
+    if x is not None:
+        out[lo - ini :] = logt.finalizar(x, ventana.tope, sigma2)
+    return out
+
+
 def repass(
     ventanas: list["Ventana"],
     config: dict,
     pesos: bool = False,
     fits: dict[str, tuple[np.ndarray, np.ndarray | None, np.ndarray] | None]
     | None = None,
-) -> dict[tuple[str, str], np.ndarray]:
+    slugs: tuple[str, ...] | None = None,
+) -> tuple[
+    dict[tuple[str, str], np.ndarray],
+    dict[tuple[str, str], np.ndarray] | None,
+    dict | None,
+]:
     """Predicciones de cada ventana con la configuracion elegida.
 
     Predice `train` y el tramo de validacion de la ventana (`valid` o `test`);
-    `ref` lo recorta el runner del bloque `test`.
+    `ref` lo recorta el runner del bloque `test`. Devuelve
+    `(principal, alternativa, log)`: en modo log, `principal` es la salida sin
+    correccion, `alternativa` la que suma `sigma2 / 2` y `log` el documento de
+    `zona/log.json` (design 4, 5 y 7); sin transformacion, los dos ultimos son
+    `None`.
     """
     fits = window_fits(ventanas, config, pesos) if fits is None else fits
-    out: dict[tuple[str, str], np.ndarray] = {}
+    log = bool(ventanas) and ventanas[0].transformacion == "log1p"
+    n_series = len(ventanas[0].media) if ventanas else 0
+    if log and slugs is None:
+        from .config import ALL_SERIES
+
+        slugs = ALL_SERIES
+    principal: dict[tuple[str, str], np.ndarray] = {}
+    alternativa: dict[tuple[str, str], np.ndarray] | None = {} if log else None
+    log_doc: dict | None = None
+    if log:
+        log_doc = {
+            "transformacion": "log1p",
+            "sigma2": {},
+            "n": {},
+            "sin_corregir": [],
+            "tope": {},
+            "recortes": {},
+        }
+
     for ventana in ventanas:
         tramos = [
             (tramo, rango)
@@ -881,16 +954,105 @@ def repass(
             if tramo != "ref"
         ]
         fit = fits.get(ventana.nombre)
+        if not log:
+            for tramo, (ini, fin) in tramos:
+                if fit is None:
+                    principal[(ventana.nombre, tramo)] = np.full(
+                        (fin - ini + 1, len(ventana.media)), np.nan
+                    )
+                    continue
+                A, B, V = fit
+                principal[(ventana.nombre, tramo)] = predict_range(
+                    ventana, A, B, V, config["h"], ini, fin, m=config.get("m")
+                )
+            continue
+
+        ini_train, fin_train = ventana.tramos["train"]
+        if fit is None:
+            sigma2 = np.zeros((STEPS, n_series))
+            n = np.zeros((STEPS, n_series), dtype=int)
+            sin = [(k, s) for k in range(1, STEPS + 1) for s in range(n_series)]
+            x_train, lo_train = None, max(ini_train, int(config["h"]) - 1)
+        else:
+            x_train, lo_train = _rango_pasos(
+                ventana, fit, config, ini_train, fin_train
+            )
+            if x_train is None:
+                sigma2 = np.zeros((STEPS, n_series))
+                n = np.zeros((STEPS, n_series), dtype=int)
+                sin = [
+                    (k, s)
+                    for k in range(1, STEPS + 1)
+                    for s in range(n_series)
+                ]
+            else:
+                sigma2, n, sin = logt.sigma2_residuos(
+                    x_train,
+                    ventana.raw,
+                    ventana.observado,
+                    ini_train,
+                    fin_train,
+                    lo_train,
+                )
         for tramo, (ini, fin) in tramos:
             if fit is None:
-                out[(ventana.nombre, tramo)] = np.full(
-                    (fin - ini + 1, len(ventana.media)), np.nan
+                for destino in (principal, alternativa):
+                    destino[(ventana.nombre, tramo)] = np.full(
+                        (fin - ini + 1, len(ventana.media)), np.nan
+                    )
+                pasos = recortados = np.zeros(n_series, dtype=int)
+            else:
+                if tramo == "train":
+                    x, lo = x_train, lo_train
+                else:
+                    x, lo = _rango_pasos(ventana, fit, config, ini, fin)
+                principal[(ventana.nombre, tramo)] = _final_tramo(
+                    ventana, x, lo, ini, fin
                 )
-                continue
-            A, B, V = fit
-            out[(ventana.nombre, tramo)] = predict_range(
-                ventana, A, B, V, config["h"], ini, fin, m=config.get("m")
-            )
+                alternativa[(ventana.nombre, tramo)] = _final_tramo(
+                    ventana, x, lo, ini, fin, sigma2
+                )
+                pasos, recortados = (
+                    (np.zeros(n_series, dtype=int),) * 2
+                    if x is None
+                    else logt.recortes(x, ventana.tope, sigma2)
+                )
+            log_doc["recortes"].setdefault(ventana.nombre, {})[tramo] = {
+                slugs[s]: {
+                    "pasos": int(pasos[s]),
+                    "recortados": int(recortados[s]),
+                }
+                for s in range(n_series)
+            }
+        log_doc["sigma2"][ventana.nombre] = {
+            slugs[s]: sigma2[:, s].tolist() for s in range(n_series)
+        }
+        log_doc["n"][ventana.nombre] = {
+            slugs[s]: n[:, s].tolist() for s in range(n_series)
+        }
+        log_doc["sin_corregir"] += [[ventana.nombre, slugs[s], k] for k, s in sin]
+        log_doc["tope"][ventana.nombre] = {
+            slugs[s]: float(ventana.tope[s]) for s in range(n_series)
+        }
+    return principal, alternativa, log_doc
+
+
+def _series_predict(
+    arrays: dict[tuple[str, str], np.ndarray],
+    ventanas: list["Ventana"],
+    slugs: tuple[str, ...],
+) -> dict[str, dict[tuple[str, str], pd.Series]]:
+    """Predicciones por serie de `arrays`, con la grilla de cada tramo."""
+    out: dict[str, dict[tuple[str, str], pd.Series]] = {slug: {} for slug in slugs}
+    for ventana in ventanas:
+        for tramo in [t for t in ventana.tramos if t != "ref"]:
+            ini, fin = ventana.tramos[tramo]
+            index = ventana.index[ini : fin + 1]
+            valores = arrays[(ventana.nombre, tramo)]
+            for i, slug in enumerate(slugs):
+                out[slug][(ventana.nombre, tramo)] = pd.Series(
+                    valores[:, i], index=index, name="y_pred"
+                )
     return out
 
 
@@ -1052,7 +1214,9 @@ def model(
             ventanas[:-1], configs(espacio), pesos=pesos
         )
     fits = window_fits(ventanas, elegida, pesos=pesos)
-    arrays = repass(ventanas, elegida, pesos=pesos, fits=fits)
+    arrays, alternativa, log_doc = repass(
+        ventanas, elegida, pesos=pesos, fits=fits, slugs=frame.slugs
+    )
 
     control: dict | None = None
     if seleccion is not None:
@@ -1093,18 +1257,9 @@ def model(
     if len(bootstrap):
         modos_rows = pd.concat([modos_rows, bootstrap], ignore_index=True)
 
-    predicciones: dict[str, dict[tuple[str, str], pd.Series]] = {
-        slug: {} for slug in frame.slugs
-    }
-    for ventana in ventanas:
-        for tramo in [t for t in ventana.tramos if t != "ref"]:
-            ini, fin = ventana.tramos[tramo]
-            index = ventana.index[ini : fin + 1]
-            valores = arrays[(ventana.nombre, tramo)]
-            for i, slug in enumerate(frame.slugs):
-                predicciones[slug][(ventana.nombre, tramo)] = pd.Series(
-                    valores[:, i], index=index, name="y_pred"
-                )
+    predicciones: dict[str, dict[tuple[str, str], pd.Series]] = _series_predict(
+        arrays, ventanas, frame.slugs
+    )
 
     extra = {
         "entradas": entradas,
@@ -1139,4 +1294,9 @@ def model(
         diagnostic["meteo_test"] = meteo_test
     if control is not None:
         diagnostic["control_test"] = control
+    if alternativa is not None:
+        diagnostic["alternativa"] = _series_predict(
+            alternativa, ventanas, frame.slugs
+        )
+        diagnostic["log"] = log_doc
     return predicciones, diagnostic
