@@ -22,8 +22,17 @@ def _frame(rows) -> pd.DataFrame:
     return frame
 
 
-def _write_campaign(root: Path, nombre: str, frame: pd.DataFrame) -> Path:
-    """Campana importada: campaign.json, por serie params/predictions y metricas."""
+def _write_campaign(
+    root: Path,
+    nombre: str,
+    frame: pd.DataFrame,
+    alterna: float | None = None,
+) -> Path:
+    """Campana importada: campaign.json, por serie params/predictions y metricas.
+
+    Con `alterna`, escribe tambien `predictions_bc.parquet` con `y_pred` sumado
+    `alterna` (la salida con correccion).
+    """
     folder = Path(root) / nombre
     folder.mkdir(parents=True)
     (folder / "campaign.json").write_text(
@@ -37,6 +46,10 @@ def _write_campaign(root: Path, nombre: str, frame: pd.DataFrame) -> Path:
         frame[["ventana", "tramo", "timestamp", "y_true", "y_pred"]].to_parquet(
             run / "predictions.parquet", index=False
         )
+        if alterna is not None:
+            bc = frame[["ventana", "tramo", "timestamp", "y_true", "y_pred"]].copy()
+            bc["y_pred"] = bc["y_pred"] + alterna
+            bc.to_parquet(run / "predictions_bc.parquet", index=False)
         (run / "params.json").write_text(
             json.dumps({"campana": nombre, "serie": serie, "pollutant": pollutant}),
             encoding="utf-8",
@@ -204,6 +217,9 @@ def test_script_parte_una_campana_y_deja_metricas_intactas(tmp_path):
 
     markdown = (out / "prueba-gec.md").read_text(encoding="utf-8")
     assert "## rmse_pond" in markdown
+    assert "## sesgo" in markdown
+    assert "## rmse_picos" in markdown
+    assert "## sesgo_picos" in markdown
     assert "## ICAP_zona" in markdown
     assert "**GEC**" in markdown and "**Fuera de GEC**" in markdown
     assert "| tramo | cmp-a |" in markdown
@@ -212,3 +228,64 @@ def test_script_parte_una_campana_y_deja_metricas_intactas(tmp_path):
     assert list(table.columns) == list(gec.COLUMNS)
     assert set(table["campana"]) == {"cmp-a"}
     assert set(table["zona"]) == {gec.ZONA_GEC, gec.ZONA_FUERA}
+
+# --- Sesgo y picos por zona (design 8, 4.3) ---------------------------------
+def test_sesgo_y_picos_solo_en_la_zona_con_picos(tmp_path):
+    _write_campaign(
+        tmp_path,
+        "cmp-a",
+        _frame(
+            [
+                ("test", "test", "2026-09-15 12:00", 200.0, 210.0),
+                ("test", "test", "2026-02-10 12:00", 10.0, 12.0),
+            ]
+        ),
+    )
+
+    table = gec.build(["cmp-a"], data_dir=tmp_path, nombre="picos").tabla
+
+    # GEC: sobreestima 10 en un pico; las metricas por serie usan n = series.
+    for metrica, valor in (
+        ("rmse", 10.0),
+        ("rmse_pond", 10.0),
+        ("sesgo", 10.0),
+        ("rmse_picos", 10.0),
+        ("sesgo_picos", 10.0),
+    ):
+        fila = _get(table, "cmp-a", gec.ZONA_GEC, "test", metrica)
+        assert fila["valor"] == pytest.approx(valor), metrica
+        assert fila["n"] == len(ALL_SERIES)
+    # Fuera de GEC no hay picos: sin valor de picos, pero si sesgo y rmse.
+    assert _get(table, "cmp-a", gec.ZONA_FUERA, "test", "rmse_picos") is None
+    assert _get(table, "cmp-a", gec.ZONA_FUERA, "test", "sesgo_picos") is None
+    assert _get(table, "cmp-a", gec.ZONA_FUERA, "test", "sesgo")["valor"] == pytest.approx(2.0)
+    assert _get(table, "cmp-a", gec.ZONA_FUERA, "test", "rmse")["valor"] == pytest.approx(2.0)
+
+
+def test_alterna_bc_lee_predictions_bc(tmp_path):
+    _write_campaign(
+        tmp_path,
+        "cmp-a",
+        _frame([("test", "test", "2026-09-15 12:00", 10.0, 12.0)]),
+        alterna=5.0,
+    )
+
+    split = gec.build(
+        ["cmp-a", "cmp-a@bc"], data_dir=tmp_path, nombre="alterna"
+    )
+    table = split.tabla
+
+    assert split.campanas == ("cmp-a", "cmp-a@bc")
+    assert split.comunes == len(ALL_SERIES)
+    assert _get(table, "cmp-a", gec.ZONA_GEC, "test", "sesgo")["valor"] == pytest.approx(2.0)
+    assert _get(table, "cmp-a@bc", gec.ZONA_GEC, "test", "sesgo")["valor"] == pytest.approx(7.0)
+    assert _get(table, "cmp-a@bc", gec.ZONA_GEC, "test", "rmse")["valor"] == pytest.approx(7.0)
+
+
+def test_alterna_bc_sufijo_invalido_falla(tmp_path):
+    _write_campaign(tmp_path, "cmp-a", _frame(_episode_rows()), alterna=0.0)
+
+    from sinca.train import compare
+
+    with pytest.raises(compare.CompareError, match="zz"):
+        gec.build(["cmp-a@zz"], data_dir=tmp_path, nombre="alterna")

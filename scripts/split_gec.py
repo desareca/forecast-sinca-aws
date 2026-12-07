@@ -23,7 +23,11 @@ OUT_DIR = ROOT / "data" / "comparacion"
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Parte campanas en GEC y fuera de GEC.")
-    parser.add_argument("campanas", nargs="+", help="ids de campanas importadas (1 o mas)")
+    parser.add_argument(
+        "campanas",
+        nargs="+",
+        help="ids de campanas importadas (1 o mas); `<campana>@bc` lee la alterna",
+    )
     parser.add_argument("--nombre", required=True, help="nombre de la salida")
     parser.add_argument("--data", default=str(DATA_DIR), help="carpeta con las campanas")
     parser.add_argument("--out", default=str(OUT_DIR), help="carpeta de salida")

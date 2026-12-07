@@ -3,9 +3,10 @@
 Sobre las horas comunes de las campanas comparadas (`compare.common_keys`),
 cada fila se asigna a GEC (`GEC_START` a `GEC_END` por hora local del
 `timestamp`) o fuera de GEC. Por campana, zona y tramo (`valid` con las 36
-ventanas juntas, `test` y `ref`) entrega `rmse_pond` y `rmse` (media de las 6
-series) y la clasificacion del `ICAP_zona` por dia: `tp`, `fp`, `fn`, `tn`,
-`dias` y `f1`.
+ventanas juntas, `test` y `ref`) entrega `rmse_pond`, `rmse`, `sesgo`,
+`rmse_picos` y `sesgo_picos` (media de las series con valor; `n` = series) y la
+clasificacion del `ICAP_zona` por dia: `tp`, `fp`, `fn`, `tn`, `dias` y `f1`.
+Las campanas se pueden pedir como `<campana>@bc` (salida alterna).
 
 No toca `metricas.parquet`; la salida es `data/comparacion/<nombre>-gec.md` y
 `.parquet`.
@@ -25,7 +26,13 @@ ZONA_GEC = "gec"
 ZONA_FUERA = "fuera"
 ZONAS: tuple[str, ...] = (ZONA_GEC, ZONA_FUERA)
 TRAMOS: tuple[str, ...] = compare.TRAMOS
-METRICAS_SERIE: tuple[str, ...] = ("rmse_pond", "rmse")
+METRICAS_SERIE: tuple[str, ...] = (
+    "rmse_pond",
+    "rmse",
+    "sesgo",
+    "rmse_picos",
+    "sesgo_picos",
+)
 METRICAS_EPISODIO: tuple[str, ...] = ("tp", "fp", "fn", "tn", "dias", "f1")
 COLUMNS: tuple[str, ...] = ("campana", "zona", "tramo", "metrica", "valor", "n")
 
@@ -175,25 +182,29 @@ def build(
         raise compare.CompareError("se necesita al menos una campana")
 
     avisos: list[str] = []
-    seleccion: list[tuple[str, dict]] = []
+    seleccion: list[tuple[str, str, bool, dict]] = []
     for name in campanas:
-        doc_descartes, existe = compare.load_descartes(data_dir, name)
+        base, alterna = compare.split_alterna(name)
+        doc_descartes, existe = compare.load_descartes(data_dir, base)
         if not existe and not incluir_descartes:
             avisos.append(
-                f"{name}: falta descartes.json en la copia local; "
-                f"corre scripts/import_run.py {name}"
+                f"{base}: falta descartes.json en la copia local; "
+                f"corre scripts/import_run.py {base}"
             )
         if not incluir_descartes and compare.descartes.campana_descartada(doc_descartes):
             avisos.append(f"{name} descartada: queda fuera del reparto")
             continue
-        seleccion.append((name, doc_descartes))
+        seleccion.append((name, base, alterna, doc_descartes))
 
     if not seleccion:
         raise compare.CompareError("no quedan campanas sin descartar; usa --incluir-descartes")
 
     campaigns = [
-        compare.load_campaign(data_dir, name, doc_descartes, incluir_descartes)
-        for name, doc_descartes in seleccion
+        compare.load_campaign(
+            data_dir, base, doc_descartes, incluir_descartes, alterna=alterna,
+            nombre=name,
+        )
+        for name, base, alterna, doc_descartes in seleccion
     ]
     keys = compare.common_keys(campaigns)
     compare.check_target(campaigns, keys)
@@ -213,9 +224,9 @@ def build(
         table = table.astype({"valor": float, "n": int})
     return Split(
         nombre=str(nombre),
-        tabla=_sorted(table, [name for name, _ in seleccion]),
+        tabla=_sorted(table, [name for name, _, _, _ in seleccion]),
         comunes=int(len(keys)),
-        campanas=tuple(name for name, _ in seleccion),
+        campanas=tuple(name for name, _, _, _ in seleccion),
         avisos=tuple(avisos),
     )
 
@@ -290,7 +301,7 @@ def _episode_block(
 
 
 def render(split: Split) -> str:
-    """Markdown con `rmse_pond`, `rmse` y la clasificacion por zona."""
+    """Markdown con las metricas por serie y la clasificacion por zona."""
     index = _index(split.tabla)
     lines = [
         f"# Reparto GEC {split.nombre}",
@@ -299,7 +310,8 @@ def render(split: Split) -> str:
         f"- Horas comunes: {split.comunes} filas (serie, ventana, tramo y timestamp)",
         "- GEC: 1 abr a 15 sep por la hora local del `timestamp`; fuera: el resto.",
         "- `valid`: las 36 ventanas juntas; `test` y `ref`: todas sus filas.",
-        "- `rmse_pond` y `rmse`: media de las 6 series. `dias`: dias con hora 23:00 local en la zona.",
+        "- Metricas por serie: media de las series con valor; una zona sin picos no escribe valor.",
+        "- `dias`: dias con hora 23:00 local en la zona.",
         "",
     ]
     for metrica in METRICAS_SERIE:
