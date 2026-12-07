@@ -17,12 +17,12 @@ Fin del tramo: **pase** al Tramo 2.
 
 Fin del tramo: **pase** al Tramo 3.
 
-- [ ] 2.1 `dmdc.py` (design 5): `predict_pasos(...)` devuelve `x` `(n, 24, 6)` en escala log (sin `B`); `predict_range` con `ventana.transformacion = "log1p"` devuelve la salida sin corrección vía `logt.finalizar`; con `"ninguna"` queda como hoy. Tests: el promedio en z de los pasos igual a `predict` (1e-6); mismas filas NaN que antes; regresión con transformación ausente.
-- [ ] 2.2 `dmdc.py` (design 5): `model` pasa `transformacion` a `ventana_data`; `search_ampliado` y `control_test` usan la salida sin corrección (misma regla de selección). Tests con espacio y ventanas reducidos: la elegida sale de la salida sin corrección (borde de la tolerancia, empate, sin F1); `configs.json` con las mismas configs y campos que el homólogo.
-- [ ] 2.3 `dmdc.py` (design 4 y 5): `repass` en modo log: por ventana, `x` del `train` → `σ²` → salida sin y con corrección para `train` y `valid`/`test`; devuelve ambas, `σ²`, `n`, `sin_corregir` y `recortes`; `model` lo pone en `diagnostic["alternativa"]` (por serie y `(ventana, tramo)`) y `diagnostic["log"]`; con `n_boot = 0` no hay réplicas y `modos.parquet`/`operadores.npz` de las 37 ventanas se guardan. Tests: dos salidas con las mismas claves; `σ²` de las 37 ventanas; `σ²` de una ventana no depende de su `valid`; `modos.parquet` solo con réplica 0; sin transformación `diagnostic` no trae `alternativa` ni `log`.
-- [ ] 2.4 Correr `make test`.
+- [x] 2.1 `dmdc.py` (design 5): `predict_pasos(...)` devuelve `x` `(n, 24, 6)` en escala log (sin `B`); `predict_range` con `ventana.transformacion = "log1p"` devuelve la salida sin corrección vía `logt.finalizar`; con `"ninguna"` queda como hoy. Tests: el promedio en z de los pasos igual a `predict` (1e-6); mismas filas NaN que antes; regresión con transformación ausente.
+- [x] 2.2 `dmdc.py` (design 5): `model` pasa `transformacion` a `ventana_data`; `search_ampliado` y `control_test` usan la salida sin corrección (misma regla de selección). Tests con espacio y ventanas reducidos: la elegida sale de la salida sin corrección (borde de la tolerancia, empate, sin F1); `configs.json` con las mismas configs y campos que el homólogo.
+- [x] 2.3 `dmdc.py` (design 4 y 5): `repass` en modo log: por ventana, `x` del `train` → `σ²` → salida sin y con corrección para `train` y `valid`/`test`; devuelve ambas, `σ²`, `n`, `sin_corregir` y `recortes`; `model` lo pone en `diagnostic["alternativa"]` (por serie y `(ventana, tramo)`) y `diagnostic["log"]`; con `n_boot = 0` no hay réplicas y `modos.parquet`/`operadores.npz` de las 37 ventanas se guardan. Tests: dos salidas con las mismas claves; `σ²` de las 37 ventanas; `σ²` de una ventana no depende de su `valid`; `modos.parquet` solo con réplica 0; sin transformación `diagnostic` no trae `alternativa` ni `log`.
+- [x] 2.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 hecho (commits d1ecefa, 4833154, 789ba85): `predict_pasos` y `predict_range` sin corrección (2.1), `model` con `transformacion` y búsqueda/control sobre la salida sin corrección (2.2), `repass` con `σ²`, salida alterna y `diagnostic.alternativa`/`log` (2.3). `make test`: 908 passed. Sigue el Tramo 3 (AE β = 0 con log). Sin desvíos.
 
 ## Tramo 3 - AE β = 0 con log
 
