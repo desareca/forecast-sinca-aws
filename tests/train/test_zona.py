@@ -146,6 +146,9 @@ def test_zona_escribe_las_seis_series_y_su_configuracion(validated, monkeypatch)
         assert set(predictions["tramo"]) == {"valid", "test"}
         assert len(predictions) > 0
         assert not predictions[["y_true", "y_pred"]].isna().any().any()
+        # Sin `transformacion` no se escribe la alterna ni `log.json` (7).
+        assert not (folder / "predictions_bc.parquet").exists()
+        assert not (folder / "metrics_bc.json").exists()
 
     zona_params = json.loads(
         (base / config.ZONA / runner.PARAMS_FILE).read_text(encoding="utf-8")
@@ -158,6 +161,7 @@ def test_zona_escribe_las_seis_series_y_su_configuracion(validated, monkeypatch)
     assert zona_params["elegida"] == elegida
     assert zona_params["seed"] == 0 and zona_params["boot_seed"] == 0
     assert zona_params["n_boot"] == 0
+    assert not (base / config.ZONA / "log.json").exists()
     assert len(zona_configs["configs"]) == len(SMALL_CONFIGS) == 48
     assert sum(row["elegida"] for row in zona_configs["configs"]) == 1
     assert zona_configs["elegida"] == elegida
@@ -693,3 +697,141 @@ def test_import_run_registra_ae_gec_y_modelos_lo_lista(gec_out):
     assert CAMPANA in inventario
     dmd = {c.nombre for c in campaigns.listar_dmd(gec_out).campanas}
     assert CAMPANA not in dmd
+
+
+# --- Salida alterna con `transformacion = "log1p"` (design 7, 4.1) -----------
+def _assert_log_files(base, ventanas):
+    zona = base / config.ZONA
+    log = json.loads((zona / "log.json").read_text(encoding="utf-8"))
+    assert log["transformacion"] == "log1p"
+    assert set(log["sigma2"]) == set(ventanas)
+    assert set(log["n"]) == set(ventanas)
+    assert set(log["tope"]) == set(ventanas)
+    assert set(log["recortes"]) == set(ventanas)
+    for ventana in ventanas:
+        for slug in config.ALL_SERIES:
+            assert len(log["sigma2"][ventana][slug]) == 24
+            assert len(log["n"][ventana][slug]) == 24
+            assert isinstance(log["tope"][ventana][slug], float)
+        for series in log["recortes"][ventana].values():
+            assert set(series) == set(config.ALL_SERIES)
+            for datos in series.values():
+                assert datos["pasos"] >= datos["recortados"] >= 0
+    assert all(isinstance(fila, list) and len(fila) == 3 for fila in log["sin_corregir"])
+    return log
+
+
+def _assert_alterna(base, log):
+    """Las 6 carpetas traen la alterna y la principal es la sin correccion."""
+    assert any(
+        valor > 0
+        for ventana in log["sigma2"].values()
+        for serie in ventana.values()
+        for valor in serie
+    )
+    for slug in config.ALL_SERIES:
+        folder = base / slug
+        principal = pd.read_parquet(folder / runner.PREDICTIONS_FILE)
+        alterna = pd.read_parquet(folder / "predictions_bc.parquet")
+        metrics = json.loads((folder / runner.METRICS_FILE).read_text(encoding="utf-8"))
+        metrics_bc = json.loads(
+            (folder / "metrics_bc.json").read_text(encoding="utf-8")
+        )
+        assert list(alterna.columns) == list(principal.columns)
+        claves = ["ventana", "tramo", "timestamp", "y_true"]
+        pd.testing.assert_frame_equal(
+            principal[claves], alterna[claves], check_dtype=False
+        )
+        assert not alterna["y_pred"].equals(principal["y_pred"])
+        assert set(metrics_bc) == set(metrics)
+        assert metrics_bc["serie"] == slug
+        assert len(metrics_bc["metricas"]) == len(metrics["metricas"])
+
+
+def test_zona_dmd_log_escribe_la_alterna(validated, monkeypatch):
+    import importlib.util
+
+    from sinca.train import aggregate
+
+    monkeypatch.setattr(dmdc, "DELAYS_AMPLIADO", (3, 4))
+    monkeypatch.setattr(dmdc, "METEO_DELAYS_AMPLIADO", (2,))
+    monkeypatch.setattr(dmdc, "RANKS_AMPLIADO", (2, 3))
+    monkeypatch.setattr(dmdc, "CONTROLS_AMPLIADO", ("ridge-1e-3",))
+    monkeypatch.setattr(partition, "N_WINDOWS", 2)
+    out = validated / "out-log-dmdc"
+    campaign = _campaign(
+        validated,
+        "dmd_entradas",
+        {
+            "entradas": ["meteo"],
+            "espacio": "ampliado",
+            "transformacion": "log1p",
+            "n_boot": 0,
+        },
+    )
+    code = runner.main(
+        [
+            "--data", str(validated / "data"),
+            "--out", str(out),
+            "--campaign", campaign,
+            "--run", config.ZONA,
+        ]
+    )
+
+    assert code == 0
+    base = out / "training" / CAMPANA
+    ventanas = [*partition.windows(), partition.TEST_WINDOW]
+    log = _assert_log_files(base, ventanas)
+    assert log["recortes"][ventanas[0]]["train"]
+    assert set(log["recortes"][partition.TEST_WINDOW]) == {"train", "test"}
+    _assert_alterna(base, log)
+
+    # `import_run` baja la salida completa y arma `metricas.parquet` de la principal.
+    path = ROOT / "scripts" / "import_run.py"
+    spec = importlib.util.spec_from_file_location("import_run_log", path)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    dest = script.fetch(Store(str(out)), CAMPANA, validated / "import-log-dmdc")
+    for slug in config.ALL_SERIES:
+        assert (dest / slug / "predictions_bc.parquet").is_file()
+        assert (dest / slug / "metrics_bc.json").is_file()
+    assert (dest / config.ZONA / "log.json").is_file()
+
+    doc = json.loads(Path(campaign).read_text(encoding="utf-8"))
+    runs, fallos = script.load_runs(CAMPANA, dest, doc)
+    aggregation = aggregate.build(CAMPANA, runs)
+    slug = config.ALL_SERIES[0]
+    principal = json.loads((dest / slug / runner.METRICS_FILE).read_text(encoding="utf-8"))
+    item = principal["metricas"][0]
+    fila = aggregation.tabla
+    fila = fila[
+        (fila["serie"] == slug)
+        & (fila["ventana"] == item["ventana"])
+        & (fila["tramo"] == item["tramo"])
+        & (fila["metrica"] == item["metrica"])
+    ]
+    assert len(fila) == 1
+    assert fila["valor"].iloc[0] == pytest.approx(item["valor"])
+
+
+def test_zona_ae_log_escribe_la_alterna(validated, monkeypatch):
+    monkeypatch.setattr(aedmd, "CONFIGS", AE_CONFIGS)
+    monkeypatch.setattr(aedmd, "REEMPLAZO_BUSQUEDA", {})
+    monkeypatch.setattr(partition, "N_WINDOWS", 2)
+    params = dict(AE_PARAMS)
+    params.update({"entradas": ["meteo"], "beta": 0, "transformacion": "log1p"})
+    out = validated / "out-log-ae"
+    code = runner.main(
+        [
+            "--data", str(validated / "data"),
+            "--out", str(out),
+            "--campaign", _campaign(validated, "ae_dmd", params),
+            "--run", config.ZONA,
+        ]
+    )
+
+    assert code == 0
+    base = out / "training" / CAMPANA
+    ventanas = [*partition.windows(), partition.TEST_WINDOW]
+    log = _assert_log_files(base, ventanas)
+    _assert_alterna(base, log)

@@ -22,6 +22,9 @@ from . import config, runner, zona_frame
 log = logging.getLogger(__name__)
 
 CONFIGS_FILE = "configs.json"
+LOG_FILE = "log.json"
+PREDICTIONS_BC_FILE = "predictions_bc.parquet"
+METRICS_BC_FILE = "metrics_bc.json"
 MODOS_FILE = "modos.parquet"
 TEMPORADA_FILE = "modos_temporada.parquet"
 OPERADORES_FILE = "operadores.npz"
@@ -46,6 +49,7 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
     particion = {"origen": origen, "filas": int(len(table))}
 
     resumen: dict[str, dict] = {}
+    alternativa = diagnostic.get("alternativa")
     for slug in frame.slugs:
         estacion, pollutant = config.SERIES[slug]
         serie_frame = pd.DataFrame(
@@ -79,6 +83,24 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
         out.write_json(f"{prefix}/{slug}/{runner.PARAMS_FILE}", params_doc)
         out.write_json(f"{prefix}/{slug}/{runner.METRICS_FILE}", metrics_doc)
         out.write_parquet(f"{prefix}/{slug}/{runner.PREDICTIONS_FILE}", predictions)
+        if alternativa is not None:
+            metric_rows_bc, count_rows_bc, predictions_bc = (
+                runner.evaluate_predictions(
+                    serie_frame, table, alternativa[slug], pollutant
+                )
+            )
+            metrics_bc_doc = {
+                "campana": cfg["campana"],
+                "serie": slug,
+                "modelo": cfg["modelo"],
+                "sha": sha,
+                "filas": count_rows_bc,
+                "metricas": metric_rows_bc,
+            }
+            out.write_parquet(
+                f"{prefix}/{slug}/{PREDICTIONS_BC_FILE}", predictions_bc
+            )
+            out.write_json(f"{prefix}/{slug}/{METRICS_BC_FILE}", metrics_bc_doc)
         resumen[slug] = {"metricas": metric_rows, "filas": count_rows}
 
     zona_params = {
@@ -101,6 +123,9 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
     if diagnostic.get("control_test") is not None:
         configs_doc["control_test"] = diagnostic["control_test"]
     out.write_json(f"{prefix}/{config.ZONA}/{CONFIGS_FILE}", configs_doc)
+    log_doc = diagnostic.get("log")
+    if log_doc is not None:
+        out.write_json(f"{prefix}/{config.ZONA}/{LOG_FILE}", log_doc)
     modos_frame = diagnostic.get("modos")
     if modos_frame is not None:
         out.write_parquet(f"{prefix}/{config.ZONA}/{MODOS_FILE}", modos_frame)
