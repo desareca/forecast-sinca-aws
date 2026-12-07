@@ -28,6 +28,7 @@ OPERADORES_FILE = "operadores.npz"
 METEO_TEST_FILE = "meteo_test.parquet"
 RECONSTRUCCION_FILE = "reconstruccion.parquet"
 ENTRENAMIENTO_FILE = "entrenamiento.json"
+CURVAS_FILE = "curvas.json"
 
 
 def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
@@ -115,6 +116,9 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
     entrenamiento = diagnostic.get("entrenamiento")
     if entrenamiento is not None:
         out.write_json(f"{prefix}/{config.ZONA}/{ENTRENAMIENTO_FILE}", entrenamiento)
+    curvas = diagnostic.get("curvas")
+    if curvas is not None:
+        out.write_json(f"{prefix}/{config.ZONA}/{CURVAS_FILE}", curvas)
     meteo_test = diagnostic.get("meteo_test")
     if meteo_test is not None:
         buffer = io.BytesIO()

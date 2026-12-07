@@ -554,3 +554,142 @@ def test_import_run_registra_ae_sin_modos(validated, monkeypatch):
     assert registro["runs_creados"]
     rutas = [str(call.args[1]) for call in client.log_artifact.call_args_list]
     assert not any(ruta.endswith("modos.parquet") for ruta in rutas)
+
+
+# --- `ae_dmd` con `busqueda = "gec"`: curvas, test y control (3.3 y 3.4) ----
+GEC_CONFIGS = [{"d": 4, "ridge": 1e-4}, {"d": 8, "ridge": 1e-4}]
+GEC_PARAMS = {
+    "entradas": ["meteo"],
+    "encoder": "mlp",
+    "beta": 0,
+    "h": 6,
+    "m": 24,
+    "busqueda": "gec",
+    "semillas": 1,
+    "seed": 0,
+    "pasos_entrenamiento": 6,
+    "epocas_min": 2,
+    "epocas_max": 3,
+    "tolerancia": 0.05,
+}
+
+
+@pytest.fixture(scope="module")
+def gec_out(validated) -> object:
+    """Salida de una campana GEC sintetica con espacio y ventanas reducidos."""
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(aedmd, "CONFIGS_GEC", GEC_CONFIGS)
+    monkeypatch.setattr(aedmd, "RIDGES_GEC", (1e-4,))
+    monkeypatch.setattr(partition, "N_WINDOWS", 8)
+    out = validated / "out-gec"
+    try:
+        code = runner.main(
+            [
+                "--data", str(validated / "data"),
+                "--out", str(out),
+                "--campaign", _campaign(validated, "ae_dmd", GEC_PARAMS),
+                "--run", config.ZONA,
+            ]
+        )
+    finally:
+        monkeypatch.undo()
+    assert code == 0
+    (Path(out) / "campaign.json").write_bytes(
+        (Path(validated) / "campaign.json").read_bytes()
+    )
+    return out
+
+
+def test_zona_ae_dmd_gec_escribe_curvas_y_params(gec_out):
+    base = gec_out / "training" / CAMPANA
+    for slug in config.ALL_SERIES:
+        folder = base / slug
+        for nombre in (runner.PARAMS_FILE, runner.METRICS_FILE, runner.PREDICTIONS_FILE):
+            assert (folder / nombre).exists(), (slug, nombre)
+
+    zona = base / config.ZONA
+    for nombre in (
+        runner.PARAMS_FILE,
+        "configs.json",
+        "reconstruccion.parquet",
+        "entrenamiento.json",
+        "curvas.json",
+    ):
+        assert (zona / nombre).exists(), nombre
+    for nombre in ("modos.parquet", "modos_temporada.parquet", "operadores.npz"):
+        assert not (zona / nombre).exists(), nombre
+
+    zona_params = json.loads((zona / runner.PARAMS_FILE).read_text(encoding="utf-8"))
+    zona_configs = json.loads((zona / "configs.json").read_text(encoding="utf-8"))
+    ae = zona_params["ae"]
+    assert ae["busqueda"] == "gec"
+    assert ae["tolerancia"] == pytest.approx(0.05)
+    assert "epocas" not in ae and "paso_ventanas" not in ae
+    assert ae["epocas_test"] >= 1
+    assert "epoca_baja_lr" in ae
+    assert set(ae["mejores_epocas"]) == {"n", "min", "mediana", "max"}
+    assert ae["mejores_epocas"]["n"] == 8
+    assert len(zona_configs["configs"]) == len(GEC_CONFIGS)
+    assert set(zona_configs["control_test"]) == {"mejor_rmse", "elegida"}
+    assert (
+        zona_configs["control_test"]["elegida"]["config"] == zona_configs["elegida"]
+    )
+    assert len(zona_params["seleccion"]["ventanas"]) == 5
+
+    curvas = json.loads((zona / "curvas.json").read_text(encoding="utf-8"))
+    assert set(curvas) == {"busqueda", "reajuste", "test"}
+    gec = {f"2023-{mes:02d}" for mes in (4, 5, 6, 7, 8)}
+    assert {c["ventana"] for c in curvas["busqueda"]} == gec
+    assert len(curvas["busqueda"]) == len(gec) * len(GEC_CONFIGS)
+    assert {c["origen"] for c in curvas["reajuste"]} == {"busqueda", "reajuste", "fijo"}
+    assert set(curvas["test"]) == {"epocas", "baja_lr_en"}
+
+    reconstruccion = pd.read_parquet(zona / "reconstruccion.parquet")
+    assert len(reconstruccion.columns) == 6
+    assert len(reconstruccion) > 24 * 30
+    entrenamiento = json.loads((zona / "entrenamiento.json").read_text(encoding="utf-8"))
+    assert entrenamiento["ventana"] == partition.TEST_WINDOW
+    assert len(entrenamiento["semillas"]) == 1
+    assert len(entrenamiento["semillas"][0]["rec"]) == ae["epocas_test"]
+
+
+def test_import_run_registra_ae_gec_y_modelos_lo_lista(gec_out):
+    """`import_run` acepta la salida GEC y `listar`/`listar_dmd` la separan."""
+    import importlib.util
+    from unittest.mock import MagicMock
+
+    from sinca.dashboard.calc import campaigns
+    from sinca.train import aggregate
+
+    dest = gec_out / "training" / CAMPANA
+    (dest / "resumen.json").write_text(
+        json.dumps(
+            {"campana": CAMPANA, "corridas": [{"run": config.ZONA, "estado": "SUCCEEDED"}]}
+        ),
+        encoding="utf-8",
+    )
+    doc = json.loads((gec_out / "campaign.json").read_text(encoding="utf-8"))
+
+    path = ROOT / "scripts" / "import_run.py"
+    spec = importlib.util.spec_from_file_location("import_run_gec", path)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+
+    runs, fallos = script.load_runs(CAMPANA, dest, doc)
+    aggregation = aggregate.build(CAMPANA, runs)
+    metricas_path = script.save_metricas(dest, aggregation.tabla)
+    client = MagicMock()
+    client.search_runs.return_value = []
+    registro = script.register(
+        CAMPANA, dest, doc, aggregation, fallos, client, metricas_path
+    )
+
+    assert registro["runs_creados"]
+    rutas = [str(call.args[1]) for call in client.log_artifact.call_args_list]
+    assert any(ruta.endswith("configs.json") for ruta in rutas)
+    assert not any(ruta.endswith("modos.parquet") for ruta in rutas)
+
+    inventario = {c.nombre for c in campaigns.listar(gec_out).campanas}
+    assert CAMPANA in inventario
+    dmd = {c.nombre for c in campaigns.listar_dmd(gec_out).campanas}
+    assert CAMPANA not in dmd
