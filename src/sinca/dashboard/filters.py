@@ -132,9 +132,16 @@ def correlation_select(key: str = "correlacion") -> str:
 
 
 def _etiquetas_grupo(directory, nombres) -> dict[str, str]:
-    """Texto de cada grupo del selector, con las familias y sus cantidades."""
+    """Opción corta de cada grupo: la fecha y cuántas campañas trae (I6).
+
+    El detalle por familia va en un texto bajo el selector.
+    """
     return {
-        grupo: calc_campaigns.etiqueta_grupo(directory, nombres, grupo)
+        grupo: (
+            grupo
+            if grupo == calc_campaigns.TODOS
+            else f"{grupo} · {len(calc_campaigns.en_grupo(nombres, grupo))}"
+        )
         for grupo in calc_campaigns.grupos(nombres)
     }
 
@@ -212,6 +219,9 @@ def models_sidebar() -> Seleccion | None:
             key=CLAVE_GRUPO,
             help="Fecha de creación de la campaña; hoy coincide con el change.",
         )
+        detalle = calc_campaigns.familias(data_dir(), nombres, grupo)
+        if detalle:
+            st.caption(detalle)
         visibles = calc_campaigns.en_grupo(nombres, grupo)
         if st.session_state.get("modelos_grupo_previo") != grupo:
             st.session_state[CLAVE_CAMPANAS] = (
@@ -295,6 +305,9 @@ def dmd_sidebar(
             key="dmd_grupo",
             help="Fecha de creación de la campaña; hoy coincide con el change.",
         )
+        detalle = calc_campaigns.familias(data_dir(), aptas, grupo)
+        if detalle:
+            st.caption(detalle)
         visibles = calc_campaigns.en_grupo(aptas, grupo)
         _opcionvalida("dmd_campana", visibles)
         campana = st.selectbox(

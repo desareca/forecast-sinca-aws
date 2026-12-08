@@ -522,19 +522,25 @@ def en_grupo(nombres, seleccion: str) -> list[str]:
     return [nombre for nombre in nombres if grupo(nombre) == seleccion]
 
 
-def etiqueta_grupo(directory: str | Path, nombres, seleccion: str) -> str:
-    """Texto del grupo: `<fecha> · <familia> (<n>) · …` (design 1).
+def familias(directory: str | Path, nombres, seleccion: str) -> str:
+    """Familias del grupo con su cantidad: `AE · búsqueda GEC (2) · …`.
 
     Las familias son modelo + variante gruesa y van ordenadas por cantidad.
     """
     if seleccion == TODOS:
-        return TODOS
+        return ""
     root = Path(directory) / TRAINING_DIR
     cuenta: dict[str, int] = {}
     for nombre in en_grupo(nombres, seleccion):
         familia = familia_corta(root / base_campana(nombre), es_alterna(nombre))
         cuenta[familia] = cuenta.get(familia, 0) + 1
-    if not cuenta:
-        return seleccion
     ordenadas = sorted(cuenta.items(), key=lambda item: (-item[1], item[0]))
-    return " · ".join([seleccion, *(f"{familia} ({n})" for familia, n in ordenadas)])
+    return " · ".join(f"{familia} ({n})" for familia, n in ordenadas)
+
+
+def etiqueta_grupo(directory: str | Path, nombres, seleccion: str) -> str:
+    """Texto del grupo: `<fecha> · <familia> (<n>) · …` (design 1)."""
+    if seleccion == TODOS:
+        return TODOS
+    detalle = familias(directory, nombres, seleccion)
+    return f"{seleccion} · {detalle}" if detalle else seleccion

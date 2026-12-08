@@ -336,6 +336,11 @@ def test_etiqueta_grupo_cuenta_familias(tmp_path):
     assert campaigns.etiqueta_grupo(tmp_path, nombres, campaigns.TODOS) == (
         campaigns.TODOS
     )
+    # Iteración I6: las familias van aparte, para el texto bajo el selector.
+    assert campaigns.familias(tmp_path, nombres, "2026-12-07") == (
+        "AE · búsqueda GEC (2) · AE · log1p (1)"
+    )
+    assert campaigns.familias(tmp_path, nombres, campaigns.TODOS) == ""
 
 
 def test_estado_derivado_sin_corridas_es_fallida():
