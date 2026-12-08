@@ -16,11 +16,16 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...train import descartes
+from ...train import config, descartes
 
 TRAINING_DIR = "training"
 METRICAS_FILE = "metricas.parquet"
 RESUMEN_FILE = "resumen.json"
+
+# Salida alterna `@bc`: se lista como campaña propia (design 3).
+ALTERNA = "@bc"
+BC_PREDICCIONES = "predictions_bc.parquet"
+BC_METRICAS = "metrics_bc.json"
 
 # Artefactos del run multiserie `zona` que necesita la sección DMD.
 ZONA_DIR = "zona"
@@ -146,6 +151,32 @@ def _descartada(folder: Path) -> bool:
     return descartes.campana_descartada(doc) or bool(descartes.runs_descartados(doc))
 
 
+def es_alterna(nombre: str) -> bool:
+    """`<campaña>@bc`: variante con la corrección σ²/2 (design 3)."""
+    return str(nombre).endswith(ALTERNA)
+
+
+def base_campana(nombre: str) -> str:
+    """Nombre de la campaña base; `<c>@bc` sin el sufijo."""
+    nombre = str(nombre)
+    return nombre[: -len(ALTERNA)] if es_alterna(nombre) else nombre
+
+
+def carpeta(directory: str | Path, nombre: str) -> Path:
+    """Carpeta de la campaña; en `<c>@bc`, la de su base."""
+    return Path(directory) / TRAINING_DIR / base_campana(nombre)
+
+
+def _tiene_alterna(folder: Path) -> bool:
+    """`predictions_bc.parquet` y `metrics_bc.json` en todos sus runs."""
+    runs = [item.get("run") for item in config.series_runs(campaign_doc(folder))]
+    return bool(runs) and all(
+        (folder / str(run) / BC_PREDICCIONES).is_file()
+        and (folder / str(run) / BC_METRICAS).is_file()
+        for run in runs
+    )
+
+
 def _json_doc(path: Path) -> dict:
     """Documento JSON de `path`; `{}` si falta, no es legible o no es dict."""
     try:
@@ -250,7 +281,15 @@ def listar(directory: str | Path) -> Inventario:
                 corridas=tuple(doc.get("corridas") or ()),
             )
         )
-    return Inventario(tuple(campanas), tuple(avisos))
+        if _tiene_alterna(folder):
+            campanas.append(
+                Campana(
+                    nombre=f"{folder.name}{ALTERNA}",
+                    estado=state,
+                    corridas=tuple(doc.get("corridas") or ()),
+                )
+            )
+    return Inventario(tuple(sorted(campanas, key=lambda item: item.nombre)), tuple(avisos))
 
 
 def _datos(folder: str | Path) -> tuple[str, dict]:
@@ -358,11 +397,11 @@ def descriptivo(folder: str | Path) -> str:
     return " · ".join(partes)
 
 
-def familia_corta(folder: str | Path) -> str:
+def familia_corta(folder: str | Path, alterna: bool = False) -> str:
     """Familia para la etiqueta del grupo: modelo y variante gruesa.
 
     La AE va sin encoder ni β, para que la búsqueda GEC cuente como una sola
-    familia.
+    familia. La alterna agrega `corrección σ²/2` para no contarse con su base.
     """
     modelo, params = _datos(folder)
     if modelo == "ae_dmd":
@@ -380,6 +419,8 @@ def familia_corta(folder: str | Path) -> str:
             )
             if parte
         ]
+    if alterna:
+        partes.append("corrección σ²/2")
     return " · ".join(partes) or "otras"
 
 
@@ -414,7 +455,8 @@ def listar_dmd(directory: str | Path, archivo: str = MODOS_FILE) -> Inventario:
     aptas = tuple(
         campana
         for campana in inventario.campanas
-        if (root / campana.nombre / ZONA_DIR / archivo).is_file()
+        if not es_alterna(campana.nombre)
+        and (root / campana.nombre / ZONA_DIR / archivo).is_file()
     )
     return Inventario(aptas, inventario.avisos)
 
@@ -428,9 +470,10 @@ def baseline_existentes(nombres) -> list[str]:
 def grupo(nombre: str) -> str:
     """Grupo de una campaña: la fecha del nombre (`2026-12-02`).
 
-    Sin sufijo `-AAAAMMDD-HHMM` queda en `sin fecha`.
+    Sin sufijo `-AAAAMMDD-HHMM` queda en `sin fecha`. La alterna comparte el
+    grupo de su base.
     """
-    match = _FECHA.search(str(nombre))
+    match = _FECHA.search(base_campana(nombre))
     if match is None:
         return SIN_FECHA
     fecha = match.group(1)
@@ -464,7 +507,7 @@ def etiqueta_grupo(directory: str | Path, nombres, seleccion: str) -> str:
     root = Path(directory) / TRAINING_DIR
     cuenta: dict[str, int] = {}
     for nombre in en_grupo(nombres, seleccion):
-        familia = familia_corta(root / nombre)
+        familia = familia_corta(root / base_campana(nombre), es_alterna(nombre))
         cuenta[familia] = cuenta.get(familia, 0) + 1
     if not cuenta:
         return seleccion

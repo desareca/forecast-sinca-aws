@@ -134,7 +134,7 @@ def _etiquetas_grupo(directory, nombres) -> dict[str, str]:
 def opcion_campana(directory, nombre: str) -> str:
     """Texto de una campaña en el selector, con su descriptivo."""
     return calc_campaigns.opcion(
-        nombre, directory / calc_campaigns.TRAINING_DIR / nombre
+        nombre, calc_campaigns.carpeta(directory, nombre)
     )
 
 

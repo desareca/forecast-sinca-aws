@@ -328,6 +328,8 @@ def test_fixture_training_lista_el_baseline(datos_sinteticos):
         training["ae_fija"],
         training["ae_gec"],
         training["ae_log"],
+        f"{training['ae_log']}@bc",
+        f"{training['dmd_log']}@bc",
     ]
     assert sorted(item.nombre for item in inventario.campanas) == sorted(esperadas)
     assert all(item.estado == campaigns.COMPLETA for item in inventario.campanas)
@@ -571,3 +573,94 @@ def test_listar_dmd_sin_params_json_no_filtra(tmp_path):
     assert [item.nombre for item in campaigns.listar_dmd(tmp_path).campanas] == [
         "dmda-meteo"
     ]
+
+
+# --- Salida alterna `@bc` como campaña (design 3) ----------------------------
+def _bc(folder, *runs: str) -> None:
+    """`predictions_bc.parquet` y `metrics_bc.json` en los runs de la campaña."""
+    for run in runs:
+        path = folder / run
+        path.mkdir(exist_ok=True)
+        pd.DataFrame({"y_pred": []}).to_parquet(
+            path / campaigns.BC_PREDICCIONES, index=False
+        )
+        (path / campaigns.BC_METRICAS).write_text("{}", encoding="utf-8")
+
+
+def _series(folder, *runs: str) -> None:
+    """`campaign.json` con las corridas indicadas."""
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "campana": folder.name,
+                "modelo": "dmd",
+                "series": list(runs),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_listar_suma_la_alterna(tmp_path):
+    folder = _campana(tmp_path, "dmd-log-20261207-1643", _resumen("SUCCEEDED"))
+    _series(folder, "pm25-enc", "pm10-enc")
+    _bc(folder, "pm25-enc", "pm10-enc")
+
+    nombres = [item.nombre for item in campaigns.listar(tmp_path).campanas]
+
+    assert nombres == ["dmd-log-20261207-1643", "dmd-log-20261207-1643@bc"]
+
+
+def test_alterna_sin_salida_no_aparece(tmp_path):
+    folder = _campana(tmp_path, "dmd-20261207-1643", _resumen("SUCCEEDED"))
+    _series(folder, "pm25-enc", "pm10-enc")
+    _bc(folder, "pm25-enc")
+
+    nombres = [item.nombre for item in campaigns.listar(tmp_path).campanas]
+
+    assert nombres == ["dmd-20261207-1643"]
+
+
+def test_alterna_hereda_el_estado_de_la_base(tmp_path):
+    folder = _campana(
+        tmp_path, "dmd-20261207-1643", _resumen("SUCCEEDED", "FAILED")
+    )
+    _series(folder, "pm25-enc")
+    _bc(folder, "pm25-enc")
+
+    inventario = campaigns.listar(tmp_path)
+
+    assert [item.estado for item in inventario.campanas] == [
+        campaigns.PARCIAL,
+        campaigns.PARCIAL,
+    ]
+
+
+def test_opcion_de_la_alterna_usa_la_base_y_la_correccion(tmp_path):
+    folder = _campana(tmp_path, "dmd-log-20261207-1643", _resumen("SUCCEEDED"))
+    _campaign_json(
+        folder,
+        "dmd_entradas",
+        {"entradas": ["meteo"], "transformacion": "log1p"},
+    )
+
+    nombre = f"{folder.name}{campaigns.ALTERNA}"
+    assert campaigns.opcion(nombre, folder) == (
+        "dmd-log@bc — DMDc · meteo · log1p · corrección σ²/2"
+    )
+    assert campaigns.grupo(nombre) == "2026-12-07"
+    assert campaigns.nombre_corto(nombre) == "dmd-log@bc"
+
+
+def test_familia_corta_de_la_alterna_separa_de_la_base(tmp_path):
+    folder = _campana(tmp_path, "dmd-log-20261207-1643", _resumen("SUCCEEDED"))
+    _campaign_json(
+        folder,
+        "dmd_entradas",
+        {"entradas": ["meteo"], "transformacion": "log1p"},
+    )
+
+    assert campaigns.familia_corta(folder) == "DMDc · log1p"
+    assert campaigns.familia_corta(folder, alterna=True) == (
+        "DMDc · log1p · corrección σ²/2"
+    )
