@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from ... import filters, models
-from ...calc import modes, windows
+from ...calc import precalc, windows
 from ....train import partition
 
 TITLE = "Estabilidad"
@@ -99,8 +99,14 @@ def render() -> None:
     if seleccion is None:
         return
 
-    frame = seleccion.filtrar(models.load_modos(seleccion.campana))
-    tabla = modes.estabilidad(frame, seleccion.banda, seleccion.modo)
+    if not models.avisar_precalc(seleccion.campana, (precalc.ESTABILIDAD_FILE,)):
+        return
+
+    frame = models.load_estabilidad(seleccion.campana)
+    filtro = (frame["banda"] == seleccion.banda) & (
+        frame["modo"].astype(int) == int(seleccion.modo)
+    )
+    tabla = frame[filtro].reset_index(drop=True)
     if tabla.empty or tabla["modulo"].isna().all():
         st.info("Sin modos de esa banda en las ventanas de la campaña.")
         return
@@ -118,10 +124,7 @@ def render() -> None:
         st.caption("Sin réplicas del bootstrap en las ventanas de la campaña.")
 
     st.subheader("Forma del modo entre ventanas")
-    formas = models.load_formas(seleccion.campana)
-    similitud = modes.similitudes(
-        frame, formas, seleccion.banda, seleccion.modo
-    )
+    similitud = tabla[["ventana", "similitud"]]
     if similitud.empty or similitud["similitud"].isna().all():
         st.info("Sin Φ en `operadores.npz` para comparar la forma del modo.")
         return

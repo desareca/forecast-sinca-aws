@@ -10,7 +10,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from ... import filters, models
-from ...calc import modes
+from ...calc import modes, precalc
 from ....train import config
 
 TITLE = "Espectro"
@@ -143,9 +143,11 @@ def render() -> None:
     if seleccion.ventana is None:
         st.info("Sin ventanas en `zona/modos.parquet`.")
         return
+    if not models.avisar_precalc(seleccion.campana, (precalc.ESPECTRO_FILE,)):
+        return
 
-    frame = seleccion.filtrar(models.load_modos(seleccion.campana))
-    ajuste = modes.con_banda(modes.de_ventana(frame, seleccion.ventana))
+    frame = seleccion.filtrar(models.load_espectro(seleccion.campana))
+    ajuste = modes.de_ventana(frame, seleccion.ventana)
     if ajuste.empty:
         st.info(f"Sin modos en la ventana {seleccion.ventana}.")
         return

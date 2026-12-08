@@ -1,32 +1,20 @@
 """Página Resumen de DMD: una fila por campaña con las cifras del test.
 
-Solo grafica: los cálculos están en `dashboard/calc/dmd_summary.py`.
+Solo grafica: los cálculos están en `dashboard/calc/dmd_summary.py` y la página
+lee las cifras ya formateadas del precálculo (`resumen.json`).
 """
 from __future__ import annotations
 
 import streamlit as st
 
 from ... import filters, models
-from ...calc import campaigns as calc_campaigns
 from ...calc import cobertura as calc_cobertura
-from ...calc import dmd_summary
+from ...calc import dmd_summary, precalc
 from ...data import data_dir
 
 TITLE = "Resumen"
 RANGO = "completo"
 CLAVE_CAMPANAS = "dmd_resumen_campanas"
-
-
-def _cifras(nombre: str) -> dmd_summary.Cifras:
-    return dmd_summary.Cifras(
-        modos=models.load_modos(nombre),
-        temporada=models.load_temporada(nombre),
-        configs=models.load_configs(nombre),
-        condicion=models.load_condicion(nombre),
-        info=calc_campaigns.zona_info(
-            data_dir() / calc_campaigns.TRAINING_DIR / nombre
-        ),
-    )
 
 
 def render() -> None:
@@ -57,5 +45,11 @@ def render() -> None:
         st.info("Elige al menos una campaña para comparar.")
         return
 
-    tabla = dmd_summary.resumen({nombre: _cifras(nombre) for nombre in elegidas})
-    st.dataframe(tabla, use_container_width=True)
+    filas: dict[str, dict[str, str]] = {}
+    for nombre in elegidas:
+        if not models.avisar_precalc(nombre, (precalc.RESUMEN_FILE,)):
+            continue
+        filas[nombre] = models.load_resumen(nombre)
+    if not filas:
+        return
+    st.dataframe(dmd_summary.frame(filas), use_container_width=True)
