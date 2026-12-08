@@ -116,6 +116,16 @@ def modo_banda(
     return trabajo.iloc[posicion - 1]
 
 
+def cuantos_modos(frame: pd.DataFrame, banda: str) -> int:
+    """Cuántos modos trae la banda, como máximo, en las ventanas del ajuste."""
+    ajuste = frame[frame["replica"] == 0]
+    cuenta = 0
+    for ventana in ventanas(ajuste):
+        fila = ajuste[ajuste["ventana"] == ventana]
+        cuenta = max(cuenta, len(modos_banda(fila, banda)))
+    return max(cuenta, 1)
+
+
 # Peso por serie del modo elegido: `peso_<slug>` que ya trae `modos.parquet`.
 PESO_PREFIX = "peso_"
 PESOS_COLUMNS: tuple[str, ...] = ("serie", "peso")

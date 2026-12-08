@@ -6,10 +6,10 @@ falta; `--forzar` lo recalcula. Un corte a mitad deja los artefactos terminados
 y la siguiente corrida retoma.
 
 Los cálculos son los mismos del dashboard (`dmd_shap.cargar`, `empuje.calcular`,
-`modes.condicion`): se mueve la llamada, no la fórmula. El `ZonaFrame` se lee
-una vez por campaña y se comparte, así la meteo se imputa una vez por ventana.
-La guardia de calce del SHAP corre al calcular: si falla, el artefacto no se
-escribe.
+`modes.*`, `familias.*`): se mueve la llamada, no la fórmula. El `ZonaFrame` se
+lee una vez por campaña y se comparte, así la meteo se imputa una vez por
+ventana. La guardia de calce del SHAP corre al calcular: si falla, el artefacto
+no se escribe.
 """
 from __future__ import annotations
 
@@ -20,18 +20,28 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from sinca.dashboard.calc import (
     campaigns,
     cobertura,
     dmd_shap,
     empuje,
+    familias,
     modes,
     precalc,
 )
 from sinca.dashboard.data import data_dir
 from sinca.ingest.store import Store
-from sinca.train import zona_frame
+from sinca.train import partition, zona_frame
+
+# Artefactos de la base: `modos.parquet` y `params.json`, este último para la
+# forma de Φ (h y meteo). `ventanas`, `pares` y `formas` van siempre.
+BASE = (
+    precalc.VENTANAS_FILE,
+    precalc.PARES_FILE,
+    precalc.FORMAS_FILE,
+)
 
 
 def campanas(directory: str | Path, nombres=None) -> list[str]:
@@ -50,12 +60,13 @@ def plan(directory: str | Path, campana: str) -> tuple[campaigns.ZonaInfo, tuple
     """
     folder = Path(directory) / campaigns.TRAINING_DIR / campana
     info = campaigns.zona_info(folder)
-    if campaigns.es_log(folder):
-        return info, (precalc.CONDICION_FILE,)
-    nombres = [precalc.SHAP_FILE]
-    if "calendario" in info.entradas:
-        nombres.append(precalc.EMPUJE_FILE)
+    nombres: list[str] = []
+    if not campaigns.es_log(folder):
+        nombres.append(precalc.SHAP_FILE)
+        if "calendario" in info.entradas:
+            nombres.append(precalc.EMPUJE_FILE)
     nombres.append(precalc.CONDICION_FILE)
+    nombres.extend(BASE)
     return info, tuple(nombres)
 
 
@@ -67,6 +78,36 @@ def _condicion(zona: Path) -> dict[str, float]:
             ventana: modes.condicion(data[f"{ventana}_K"])
             for ventana in ventanas
         }
+
+
+def _operadores(zona: Path) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """`K` y `U` de cada ventana, en el orden de la partición (test al final)."""
+    with np.load(zona / campaigns.OPERADORES_FILE) as data:
+        orden = [*partition.windows(), partition.TEST_WINDOW]
+        return {
+            ventana: (data[f"{ventana}_K"], data[f"{ventana}_U"])
+            for ventana in orden
+            if f"{ventana}_K" in data.files and f"{ventana}_U" in data.files
+        }
+
+
+def _escribir_parquet(
+    directory: Path, campana: str, nombre: str, tabla: pd.DataFrame
+) -> None:
+    with precalc.temporal(precalc.ruta(directory, campana, nombre)) as tmp:
+        tabla.to_parquet(tmp, index=False)
+
+
+def _escribir_json(directory: Path, campana: str, nombre: str, doc) -> None:
+    with precalc.temporal(precalc.ruta(directory, campana, nombre)) as tmp:
+        tmp.write_text(json.dumps(doc, indent=2, sort_keys=True), encoding="utf-8")
+
+
+def _escribir_npz(
+    directory: Path, campana: str, nombre: str, arrays: dict[str, np.ndarray]
+) -> None:
+    with precalc.temporal(precalc.ruta(directory, campana, nombre)) as tmp:
+        np.savez(tmp, **arrays)
 
 
 def procesar(
@@ -101,36 +142,48 @@ def procesar(
         return resultado
 
     store = Store(str(directory))
-    try:
-        frame = zona_frame.load(store, entradas=info.entradas)
-    except Exception as exc:  # noqa: BLE001 - se informa y se sigue
-        resultado["errores"].append(f"no se pudo leer validated/: {exc}")
-        return resultado
+    cache: dict = {"frame": None, "preparado": None}
+
+    def frame():
+        if cache["frame"] is None:
+            cache["frame"] = zona_frame.load(store, entradas=info.entradas)
+        return cache["frame"]
+
+    def preparado():
+        if cache["preparado"] is None:
+            cache["preparado"] = familias.cargar(_operadores(zona))
+        return cache["preparado"]
 
     for nombre in pendientes:
         inicio = time.perf_counter()
         try:
             if nombre == precalc.SHAP_FILE:
-                shap = dmd_shap.cargar(store, zona, campana, frame=frame)
+                shap = dmd_shap.cargar(store, zona, campana, frame=frame())
                 with precalc.temporal(
                     precalc.ruta(directory, campana, nombre)
                 ) as tmp:
                     dmd_shap.guardar(shap, tmp)
             elif nombre == precalc.EMPUJE_FILE:
-                tabla = empuje.calcular(store, zona, frame=frame)
-                with precalc.temporal(
-                    precalc.ruta(directory, campana, nombre)
-                ) as tmp:
-                    tabla.to_parquet(tmp, index=False)
-            else:
-                doc = _condicion(zona)
-                with precalc.temporal(
-                    precalc.ruta(directory, campana, nombre)
-                ) as tmp:
-                    tmp.write_text(
-                        json.dumps(doc, indent=2, sort_keys=True),
-                        encoding="utf-8",
-                    )
+                tabla = empuje.calcular(store, zona, frame=frame())
+                _escribir_parquet(directory, campana, nombre, tabla)
+            elif nombre == precalc.CONDICION_FILE:
+                _escribir_json(directory, campana, nombre, _condicion(zona))
+            elif nombre == precalc.VENTANAS_FILE:
+                _escribir_parquet(
+                    directory,
+                    campana,
+                    nombre,
+                    familias.tabla_ventanas(preparado().ventanas),
+                )
+            elif nombre == precalc.PARES_FILE:
+                _escribir_parquet(directory, campana, nombre, preparado().pares)
+            elif nombre == precalc.FORMAS_FILE:
+                _escribir_npz(
+                    directory,
+                    campana,
+                    nombre,
+                    familias.formas_npz(preparado().ventanas),
+                )
             resultado["hechos"].append(nombre)
         except Exception as exc:  # noqa: BLE001 - se informa y se sigue
             resultado["errores"].append(f"{nombre}: {exc}")

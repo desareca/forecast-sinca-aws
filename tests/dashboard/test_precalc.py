@@ -11,8 +11,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sinca.dashboard.calc import dmd_shap, empuje, modes, precalc
+from sinca.dashboard.calc import dmd_shap, empuje, familias, modes, precalc
 from sinca.ingest.store import Store
+from sinca.train import partition
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -183,10 +184,7 @@ def test_forzar_recalcula(raiz, datos_sinteticos):
 
     resultado = precalc_dmd.procesar(raiz, campana, forzar=True)
 
-    assert set(resultado["hechos"]) == {
-        precalc.SHAP_FILE,
-        precalc.CONDICION_FILE,
-    }
+    assert set(resultado["hechos"]) == set(precalc_dmd.plan(raiz, campana)[1])
     assert shap_path.stat().st_mtime_ns != viejo
 
 
@@ -245,7 +243,7 @@ def test_log1p_no_escribe_shap(raiz, datos_sinteticos):
 
     resultado = precalc_dmd.procesar(raiz, campana)
 
-    assert resultado["hechos"] == [precalc.CONDICION_FILE]
+    assert precalc.CONDICION_FILE in resultado["hechos"]
     assert not precalc.existe(raiz, campana, precalc.SHAP_FILE)
     assert not precalc.existe(raiz, campana, precalc.EMPUJE_FILE)
 
@@ -284,3 +282,80 @@ def test_condicion_igual_al_calculo_directo(raiz, datos_sinteticos):
             if nombre.endswith("_K")
         }
     assert doc == pytest.approx(esperado)
+
+
+# --- familias, formas y pares (6.1) ------------------------------------------
+def _preparado_directo(raiz: Path, campana: str) -> familias.Preparado:
+    """Familias armadas desde `operadores.npz`, como hoy en `models.py`."""
+    with np.load(_zona(raiz, campana) / "operadores.npz") as data:
+        orden = [*partition.windows(), partition.TEST_WINDOW]
+        datos = {
+            ventana: (data[f"{ventana}_K"], data[f"{ventana}_U"])
+            for ventana in orden
+            if f"{ventana}_K" in data.files and f"{ventana}_U" in data.files
+        }
+    return familias.cargar(datos)
+
+
+def test_pares_igual_al_calculo_directo(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+
+    resultado = precalc_dmd.procesar(raiz, campana)
+
+    assert precalc.PARES_FILE in resultado["hechos"]
+    leido = pd.read_parquet(precalc.leer(raiz, campana, precalc.PARES_FILE))
+    directo = _preparado_directo(raiz, campana)
+    pd.testing.assert_frame_equal(leido, directo.pares, check_dtype=False)
+
+
+def test_formas_en_complex64_y_norma_1(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd_meteo_cal"]
+
+    precalc_dmd.procesar(raiz, campana)
+
+    directo = _preparado_directo(raiz, campana)
+    with np.load(precalc.leer(raiz, campana, precalc.FORMAS_FILE)) as data:
+        formas = {nombre: data[nombre] for nombre in data.files}
+
+    assert set(formas) == {ventana.nombre for ventana in directo.ventanas}
+    for ventana in directo.ventanas:
+        assert formas[ventana.nombre].dtype == np.complex64
+        np.testing.assert_allclose(
+            np.linalg.norm(formas[ventana.nombre], axis=0), 1.0, rtol=0, atol=1e-5
+        )
+
+
+def test_familias_iguales_armadas_sin_formas(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+
+    precalc_dmd.procesar(raiz, campana)
+
+    ventanas = pd.read_parquet(precalc.leer(raiz, campana, precalc.VENTANAS_FILE))
+    pares = pd.read_parquet(precalc.leer(raiz, campana, precalc.PARES_FILE))
+    armado = familias.armar(ventanas, pares)
+    directo = _preparado_directo(raiz, campana)
+
+    assert all(ventana.formas is None for ventana in armado.ventanas)
+    leidas = familias.familias(armado.ventanas, armado.pares, 0.9)
+    esperadas = familias.familias(directo.ventanas, directo.pares, 0.9)
+    assert [cadena.etiqueta for cadena in leidas] == [
+        cadena.etiqueta for cadena in esperadas
+    ]
+    assert [cadena.persistencia for cadena in leidas] == [
+        cadena.persistencia for cadena in esperadas
+    ]
+
+
+def test_forma_desde_formas_npz(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+
+    precalc_dmd.procesar(raiz, campana)
+
+    directo = _preparado_directo(raiz, campana)
+    ultima = directo.ventanas[-1]
+    with np.load(precalc.leer(raiz, campana, precalc.FORMAS_FILE)) as data:
+        formas = data[ultima.nombre]
+
+    esperada = familias.forma(ultima, 0, 2)
+    leida = familias.forma(formas, 0, 2)
+    pd.testing.assert_frame_equal(leida, esperada, check_dtype=False, atol=1e-5)

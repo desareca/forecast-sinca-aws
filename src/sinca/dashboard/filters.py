@@ -252,12 +252,7 @@ def _ventanas(frame: pd.DataFrame) -> list[str]:
 
 def _modos_maximos(frame: pd.DataFrame, banda: str) -> int:
     """Cuántos modos trae la banda, como máximo, en las ventanas del ajuste."""
-    ajuste = frame[frame["replica"] == 0]
-    cuenta = 0
-    for ventana in _ventanas(ajuste):
-        fila = ajuste[ajuste["ventana"] == ventana]
-        cuenta = max(cuenta, len(modes.modos_banda(fila, banda)))
-    return max(cuenta, 1)
+    return modes.cuantos_modos(frame, banda)
 
 
 def _opcionvalida(clave: str, opciones: list) -> None:

@@ -19,10 +19,31 @@ PRECALC_DIR = "precalc"
 SHAP_FILE = "shap.npz"
 EMPUJE_FILE = "empuje.parquet"
 CONDICION_FILE = "condicion.json"
+VENTANAS_FILE = "ventanas.parquet"
+PARES_FILE = "pares.parquet"
+FORMAS_FILE = "formas.npz"
+ESTABILIDAD_FILE = "estabilidad.parquet"
+ENERGIA_FILE = "energia.parquet"
+REPARTO_FILE = "reparto.parquet"
+ESPECTRO_FILE = "espectro.parquet"
+RESUMEN_FILE = "resumen.json"
 FUENTES_FILE = "fuentes.json"
 
-# Artefactos del precálculo (design 8); `fuentes.json` va aparte.
-ARTEFACTOS: tuple[str, ...] = (SHAP_FILE, EMPUJE_FILE, CONDICION_FILE)
+# Artefactos del precálculo (design 8); `fuentes.json` va aparte. El SHAP y el
+# empuje no existen en las campañas log1p ni, el empuje, sin calendario.
+ARTEFACTOS: tuple[str, ...] = (
+    SHAP_FILE,
+    EMPUJE_FILE,
+    CONDICION_FILE,
+    VENTANAS_FILE,
+    PARES_FILE,
+    FORMAS_FILE,
+    ESTABILIDAD_FILE,
+    ENERGIA_FILE,
+    REPARTO_FILE,
+    ESPECTRO_FILE,
+    RESUMEN_FILE,
+)
 
 COMANDO = "docker compose run --rm dev python scripts/precalc_dmd.py"
 

@@ -9,6 +9,7 @@ que grafican el mapa y el detalle. La carga y la caché viven en `models.py`.
 """
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -36,13 +37,18 @@ FORMA_COLUMNS: tuple[str, ...] = ("retardo", "serie", "valor")
 # --- Phi normalizado por ventana (design 10) ----------------------------------
 @dataclass(frozen=True)
 class Ventana:
-    """Modos de una ventana con Im >= 0 y cada columna de `Phi` a norma 1."""
+    """Modos de una ventana con Im >= 0 y cada columna de `Phi` a norma 1.
+
+    `formas` queda en `None` cuando la ventana viene del precálculo
+    (`ventanas.parquet`); las formas se leen aparte, por ventana
+    (`formas.npz`). Las cadenas solo necesitan `lambdas`, `k` y `pesos`.
+    """
 
     nombre: str
-    formas: np.ndarray  # (filas, m) complejo, columnas a norma 1
     lambdas: np.ndarray  # (m,) complejo
     k: np.ndarray  # (m,) el `k` del contrato de `modos.parquet`
     pesos: np.ndarray  # (series, m), suma 1 por modo
+    formas: np.ndarray | None = None  # (filas, m) complejo, columnas a norma 1
 
     @property
     def modulo(self) -> np.ndarray:
@@ -86,9 +92,20 @@ def preparar(
 
 
 # --- Emparejamiento entre ventanas consecutivas (design 10) --------------------
+def _formas_de(ventana: Ventana | np.ndarray) -> np.ndarray:
+    """`Phi` de una ventana; error si viene del precálculo y no se leyó."""
+    if not isinstance(ventana, Ventana):
+        return np.asarray(ventana)
+    if ventana.formas is None:
+        raise ValueError(
+            f"la ventana {ventana.nombre} no trae Φ: léela de formas.npz"
+        )
+    return ventana.formas
+
+
 def similitudes(a: Ventana, b: Ventana) -> np.ndarray:
     """`|Phi_a^H · Phi_b|`: similitud de forma de todos contra todos."""
-    return np.abs(a.formas.conj().T @ b.formas)
+    return np.abs(_formas_de(a).conj().T @ _formas_de(b))
 
 
 def emparejar(a: Ventana, b: Ventana) -> pd.DataFrame:
@@ -319,7 +336,7 @@ def _nombres_meteo(n_meteo: int) -> tuple[str, ...]:
 
 
 def forma(
-    ventana: Ventana,
+    ventana: Ventana | np.ndarray,
     j: int,
     h: int,
     n_meteo: int = 0,
@@ -327,13 +344,15 @@ def forma(
 ) -> pd.DataFrame:
     """Parte real de `Phi` con la fase alineada, `(horas, series)`, escala relativa.
 
-    Alinea la fase a la mayor componente (`Re(Phi * e^-i arg Phi[j*])`), separa
-    el bloque de MP (`h × series`, bloque de `t` primero) y, si `n_meteo` > 0,
-    el de meteo (`24 × n_meteo`); dentro de cada bloque rehace la matriz con el
-    bloque de `t` primero y divide todo por el máximo absoluto común. Una fila
-    por retardo (0 = `t`). Las series de meteo salen como `meteo1`, `meteo2`…
+    Acepta una `Ventana` o directamente su `Phi` (`(filas, m)` complejo), como
+    se lee de `formas.npz`. Alinea la fase a la mayor componente (`Re(Phi *
+    e^-i arg Phi[j*])`), separa el bloque de MP (`h × series`, bloque de `t`
+    primero) y, si `n_meteo` > 0, el de meteo (`24 × n_meteo`); dentro de cada
+    bloque rehace la matriz con el bloque de `t` primero y divide todo por el
+    máximo absoluto común. Una fila por retardo (0 = `t`). Las series de meteo
+    salen como `meteo1`, `meteo2`…
     """
-    columna = np.asarray(ventana.formas[:, j], dtype=complex)
+    columna = np.asarray(_formas_de(ventana)[:, j], dtype=complex)
     pico = int(np.argmax(np.abs(columna))) if columna.size else 0
     alineada = columna * np.exp(-1j * np.angle(columna[pico]))
     mp = int(h) * len(series)
@@ -373,7 +392,12 @@ def forma(
 
 
 class Preparado(NamedTuple):
-    """Resultado cacheable por campaña: ventanas normalizadas y sus pares."""
+    """Resultado cacheable por campaña: ventanas normalizadas y sus pares.
+
+    Es lo liviano del precálculo: las ventanas pueden venir de
+    `ventanas.parquet` sin Φ (`formas=None`); las formas de una ventana se
+    leen de `formas.npz` solo al abrir el detalle Forma.
+    """
 
     ventanas: tuple[Ventana, ...]
     pares: pd.DataFrame
@@ -388,3 +412,75 @@ def cargar(
         preparar(nombre, K, U, series) for nombre, (K, U) in datos.items()
     )
     return Preparado(ventanas, emparejamientos(ventanas))
+
+
+# --- Precálculo: ventanas, pares y formas (design 8) ---------------------------
+def columnas_ventanas(series: tuple[str, ...] = config.ALL_SERIES) -> tuple[str, ...]:
+    """Columnas de `ventanas.parquet`: `k`, `lambda` y peso por serie."""
+    return ("ventana", "k", "lambda_re", "lambda_im") + tuple(
+        f"peso_{serie}" for serie in series
+    )
+
+
+def tabla_ventanas(
+    ventanas: list[Ventana] | tuple[Ventana, ...],
+    series: tuple[str, ...] = config.ALL_SERIES,
+) -> pd.DataFrame:
+    """Una fila por modo y ventana, sin Φ; alcanza para las cadenas."""
+    filas: list[dict] = []
+    for ventana in ventanas:
+        for j in range(len(ventana.lambdas)):
+            fila = {
+                "ventana": ventana.nombre,
+                "k": int(ventana.k[j]),
+                "lambda_re": float(ventana.lambdas[j].real),
+                "lambda_im": float(ventana.lambdas[j].imag),
+            }
+            for i, serie in enumerate(series):
+                fila[f"peso_{serie}"] = float(ventana.pesos[i, j])
+            filas.append(fila)
+    return pd.DataFrame(filas, columns=list(columnas_ventanas(series)))
+
+
+def armar(
+    ventanas: pd.DataFrame,
+    pares: pd.DataFrame,
+    series: tuple[str, ...] = config.ALL_SERIES,
+) -> Preparado:
+    """`Preparado` desde `ventanas.parquet` y `pares.parquet` (sin formas)."""
+    ventanas = ventanas.reset_index(drop=True)
+    nombres = list(dict.fromkeys(ventanas["ventana"].astype(str)))
+    salida: list[Ventana] = []
+    for nombre in nombres:
+        bloque = ventanas[ventanas["ventana"].astype(str) == nombre].sort_values(
+            "k", kind="stable"
+        )
+        salida.append(
+            Ventana(
+                nombre=nombre,
+                lambdas=bloque["lambda_re"].to_numpy(dtype=float)
+                + 1j * bloque["lambda_im"].to_numpy(dtype=float),
+                k=bloque["k"].to_numpy(dtype=int),
+                pesos=np.vstack(
+                    [bloque[f"peso_{serie}"].to_numpy(dtype=float) for serie in series]
+                ),
+            )
+        )
+    return Preparado(
+        tuple(salida), pares.reset_index(drop=True)[list(PARES_COLUMNS)]
+    )
+
+
+def formas_npz(
+    ventanas: list[Ventana] | tuple[Ventana, ...],
+) -> dict[str, np.ndarray]:
+    """`Phi` por ventana en complex64, para `formas.npz`."""
+    return {
+        ventana.nombre: np.asarray(_formas_de(ventana), dtype=np.complex64)
+        for ventana in ventanas
+    }
+
+
+def con_formas(ventana: Ventana, formas: np.ndarray) -> Ventana:
+    """Copia de la ventana con su `Phi` (el de `formas.npz`)."""
+    return dataclasses.replace(ventana, formas=np.asarray(formas, dtype=complex))
