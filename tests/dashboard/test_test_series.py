@@ -9,7 +9,7 @@ import streamlit as st
 from sinca.dashboard import models
 from sinca.dashboard.calc import test_series
 from sinca.ingest.config import TIMEZONE
-from sinca.train import config, metrics
+from sinca.train import aggregate, config, metrics
 
 
 @pytest.fixture(autouse=True)
@@ -53,6 +53,37 @@ def test_hourly_filtra_la_serie_y_el_test():
         pd.Timestamp("2026-02-01 00:00", tz=TIMEZONE),
         pd.Timestamp("2026-02-02 00:00", tz=TIMEZONE),
     ]
+
+
+# --- ICAP_zona horario (iteración I8) ----------------------------------------
+def test_hourly_zona_es_el_icap_zona_del_test(datos_sinteticos):
+    campanas = tuple(datos_sinteticos["training"]["baseline"])
+    predicciones = models.load_predictions(campanas, "todas")
+
+    out = test_series.hourly_zona(predicciones.por_campana)
+
+    assert list(out.columns) == list(test_series.HOURLY_COLUMNS)
+    assert set(out["campana"]) == set(campanas)
+    primera = predicciones.por_campana[campanas[0]]
+    test = primera[primera["tramo"] == "test"]
+    zonas = aggregate.zone_frame(test_series._per_serie(test))
+    propias = out[out["campana"] == campanas[0]].reset_index(drop=True)
+    assert len(propias) == len(zonas)
+    np.testing.assert_allclose(propias["y_true"], zonas["y_true"], rtol=1e-6)
+
+
+def test_hourly_zona_deja_fuera_la_que_no_tiene_las_seis(datos_sinteticos):
+    campanas = tuple(datos_sinteticos["training"]["baseline"])
+    predicciones = models.load_predictions(campanas, "todas")
+    serie = config.ALL_SERIES[0]
+    incompleta = predicciones.por_campana[campanas[0]]
+    incompleta = incompleta[incompleta["serie"] == serie]
+    incompleta = incompleta.assign(campana="corta")
+
+    out = test_series.hourly_zona({"corta": incompleta})
+
+    assert out.empty
+    assert list(out.columns) == list(test_series.HOURLY_COLUMNS)
 
 
 def test_monthly_error_un_valor_por_mes_y_modelo(datos_sinteticos):

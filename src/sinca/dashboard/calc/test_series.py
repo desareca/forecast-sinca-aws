@@ -21,6 +21,8 @@ from ...train import aggregate, config, metrics, partition
 TEST = partition.TEST_WINDOW
 METRICA = "rmse_pond"
 ZONA = "zona"
+# El `ICAP_zona` vive en la escala del índice: el episodio es > 100 (I8).
+ZONA_UMBRAL = 100.0
 METRICAS: tuple[str, ...] = ("rmse_pond", "rmse", "sesgo", "f1")
 HOURLY_COLUMNS: tuple[str, ...] = ("campana", "timestamp", "y_true", "y_pred")
 MONTHLY_COLUMNS: tuple[str, ...] = ("campana", "mes", "valor", "n")
@@ -54,6 +56,43 @@ def hourly(por_campana: dict[str, pd.DataFrame], serie: str) -> pd.DataFrame:
         frames.append(
             block[["timestamp", "y_true", "y_pred"]].assign(campana=str(campana))
         )
+    if not frames:
+        return pd.DataFrame(columns=list(HOURLY_COLUMNS))
+    out = pd.concat(frames, ignore_index=True)
+    out["timestamp"] = pd.to_datetime(out["timestamp"])
+    return out[list(HOURLY_COLUMNS)].sort_values(
+        ["campana", "timestamp"]
+    ).reset_index(drop=True)
+
+
+def _per_serie(block: pd.DataFrame) -> dict[str, tuple[pd.DataFrame, str]]:
+    """Filas de cada una de las 6 series con su contaminante."""
+    presentes = set(block["serie"])
+    return {
+        serie: (block[block["serie"] == serie], config.SERIES[serie][1])
+        for serie in config.ALL_SERIES
+        if serie in presentes
+    }
+
+
+def hourly_zona(por_campana: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """`ICAP_zona` real y predicho del test, una fila por campaña y hora.
+
+    El máximo de las 6 series (`aggregate.zone_frame`, las horas completas de
+    las seis); la campaña que no las trae queda fuera.
+    """
+    frames: list[pd.DataFrame] = []
+    for campana, frame in por_campana.items():
+        test = frame[frame["tramo"] == TEST]
+        if test.empty:
+            continue
+        per_serie = _per_serie(test)
+        if len(per_serie) != len(config.ALL_SERIES):
+            continue
+        zonas = aggregate.zone_frame(per_serie)
+        if zonas.empty:
+            continue
+        frames.append(zonas.assign(campana=str(campana))[list(HOURLY_COLUMNS)])
     if not frames:
         return pd.DataFrame(columns=list(HOURLY_COLUMNS))
     out = pd.concat(frames, ignore_index=True)
@@ -141,16 +180,7 @@ def _metrica_serie(
 
 def _f1(block: pd.DataFrame) -> tuple[float, int, int, int, int]:
     """`(f1, n, series, episodios, dias)` del `ICAP_zona` de un mes."""
-    per_serie = {
-        serie: (
-            block[block["serie"] == serie][
-                ["ventana", "tramo", "timestamp", "y_true", "y_pred"]
-            ],
-            config.SERIES[serie][1],
-        )
-        for serie in config.ALL_SERIES
-        if serie in set(block["serie"])
-    }
+    per_serie = _per_serie(block)
     zonas = (
         aggregate.zone_frame(per_serie)
         if len(per_serie) == len(config.ALL_SERIES)

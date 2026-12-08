@@ -170,6 +170,18 @@ def test_paginas_modelos_con_la_alterna(page, monkeypatch, datos_sinteticos):
     assert not at.exception, f"{page} falló con @bc: {at.exception}"
 
 
+def test_test_con_la_serie_zona(monkeypatch, datos_sinteticos):
+    """Iteración I8: con `Zona (media de las 6)`, el horario grafica el `ICAP_zona`."""
+    monkeypatch.setenv("DASH_PAGE", "modelos_test")
+
+    at = AppTest.from_file(str(RUNNER), default_timeout=180)
+    at.run()
+    at.selectbox(key="test_serie").set_value("Zona (media de las 6)").run()
+
+    assert not at.exception
+    assert not any("Sin horas del tramo test" in item.value for item in at.info)
+
+
 def test_epoca_y_nivel_con_un_par_de_combinacion(monkeypatch, datos_sinteticos):
     """La combinación usa A y B de la selección (design 6)."""
     a = datos_sinteticos["training"]["dmd"]

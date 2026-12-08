@@ -35,11 +35,10 @@ def _filtros() -> tuple[str, str]:
     return SERIE_DE[etiqueta], metrica
 
 
-def _horario(data: pd.DataFrame, serie: str) -> None:
+def _horario(data: pd.DataFrame, umbral: float, yaxis: str, caption: str) -> None:
     if data.empty:
         st.info("Sin horas del tramo test para la serie elegida.")
         return
-    umbral = metrics.icap_threshold(config.SERIES[serie][1])
     fig = go.Figure()
     real = data.drop_duplicates("timestamp").sort_values("timestamp")
     fig.add_scatter(
@@ -68,15 +67,12 @@ def _horario(data: pd.DataFrame, serie: str) -> None:
         height=420,
         margin=dict(l=0, r=0, t=10, b=0),
         xaxis_title="Fecha",
-        yaxis_title="Concentración (ug/m3)",
+        yaxis_title=yaxis,
         legend_title_text="Modelo",
     )
     fig.update_xaxes(rangeslider_visible=True)
     st.plotly_chart(fig, use_container_width=True)
-    st.caption(
-        "Línea violeta: valor real. Línea punteada: umbral del contaminante "
-        "(concentración del ancla ICAP 100). Desliza la barra para acercar."
-    )
+    st.caption(caption)
 
 
 def _celda_mensual(fila: pd.Series, metrica: str, serie: str) -> str:
@@ -166,8 +162,22 @@ def render() -> None:
     serie, metrica = _filtros()
 
     st.subheader("Real contra predicho")
-    data = test_series.hourly(por_campana, serie)
-    _horario(data, serie)
+    if serie == test_series.ZONA:
+        _horario(
+            test_series.hourly_zona(por_campana),
+            test_series.ZONA_UMBRAL,
+            "ICAP_zona (índice)",
+            "Línea violeta: `ICAP_zona` real (máximo de las 6 series por hora). "
+            "Línea punteada: umbral 100. Desliza la barra para acercar.",
+        )
+    else:
+        _horario(
+            test_series.hourly(por_campana, serie),
+            metrics.icap_threshold(config.SERIES[serie][1]),
+            "Concentración (ug/m3)",
+            "Línea violeta: valor real. Línea punteada: umbral del contaminante "
+            "(concentración del ancla ICAP 100). Desliza la barra para acercar.",
+        )
 
     st.subheader(f"{metrica} por mes")
     st.caption(
