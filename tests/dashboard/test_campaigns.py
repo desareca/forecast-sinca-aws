@@ -32,6 +32,13 @@ def _campana(
     return folder
 
 
+def _campaign_json(folder, modelo: str, params: dict | None = None) -> None:
+    (folder / "campaign.json").write_text(
+        json.dumps({"campana": folder.name, "modelo": modelo, "params": params or {}}),
+        encoding="utf-8",
+    )
+
+
 def _zona(folder, archivo: str = campaigns.MODOS_FILE) -> None:
     """Archivo suelto de `zona/` (el fixture no lee su contenido)."""
     zona = folder / "zona"
@@ -216,10 +223,92 @@ def test_en_grupo_filtra_y_todos_no_filtra():
     assert campaigns.en_grupo(nombres, campaigns.SIN_FECHA) == ["smoke"]
 
 
-def test_etiqueta_agrega_la_descripcion():
-    assert campaigns.etiqueta("2026-12-02") == "2026-12-02 · 011 DMD con entradas"
-    assert campaigns.etiqueta("2026-01-01") == "2026-01-01"
-    assert campaigns.etiqueta(campaigns.TODOS) == campaigns.TODOS
+def test_descriptivo_por_modelo(tmp_path):
+    casos = [
+        ("persistencia-20261127-2352", "persistencia", {}, "Persistencia"),
+        ("lightgbm-a-20261128-1127", "lightgbm_a", {}, "LightGBM A"),
+        ("lightgbm-b-20261128-1128", "lightgbm_b", {}, "LightGBM B"),
+        (
+            "dmd-sin-pesos-20261129-0044",
+            "dmd",
+            {"pesos": False},
+            "DMD · sin entradas · sin pesos",
+        ),
+        (
+            "dmd-meteo-cal-20261202-0002",
+            "dmd_entradas",
+            {"entradas": ["meteo", "calendario"], "pesos": False},
+            "DMDc · meteo + calendario · sin pesos",
+        ),
+        (
+            "dmda-meteo-20261205-1958",
+            "dmd_entradas",
+            {"entradas": ["meteo"], "pesos": True, "espacio": "ampliado"},
+            "DMDc ampliado · meteo · con pesos",
+        ),
+        (
+            "aedmdg-mlp-b05-20261207-0239",
+            "ae_dmd",
+            {"entradas": ["meteo"], "encoder": "mlp", "beta": 0.5, "busqueda": "gec"},
+            "AE MLP · β 0,5 · meteo · búsqueda GEC",
+        ),
+        (
+            "aedmd-log-20261207-1641",
+            "ae_dmd",
+            {
+                "entradas": ["meteo"],
+                "encoder": "conv1d",
+                "beta": 0,
+                "transformacion": "log1p",
+            },
+            "AE Conv1D · β 0 · meteo · log1p",
+        ),
+    ]
+    for nombre, modelo, params, esperado in casos:
+        folder = _campana(tmp_path, nombre, _resumen("SUCCEEDED"))
+        _campaign_json(folder, modelo, params)
+        assert campaigns.descriptivo(folder) == esperado
+
+
+def test_descriptivo_sin_campaign_json_y_campo_desconocido(tmp_path):
+    sin_doc = _campana(tmp_path, "sin-doc-20260101-0000", _resumen("SUCCEEDED"))
+    desconocido = _campana(tmp_path, "raro-20260101-0001", _resumen("SUCCEEDED"))
+    _campaign_json(desconocido, "modelo_raro", {"campo": "x"})
+
+    assert campaigns.descriptivo(sin_doc) == ""
+    assert campaigns.descriptivo(desconocido) == ""
+
+
+def test_opcion_usa_nombre_corto_y_descriptivo(tmp_path):
+    folder = _campana(
+        tmp_path, "persistencia-20261127-2352", _resumen("SUCCEEDED")
+    )
+    _campaign_json(folder, "persistencia")
+
+    assert campaigns.opcion(folder.name, folder) == "persistencia — Persistencia"
+    assert campaigns.nombre_corto("smoke") == "smoke"
+
+
+def test_etiqueta_grupo_cuenta_familias(tmp_path):
+    nombres = [
+        "aedmdg-mlp-b05-20261207-0239",
+        "aedmdg-conv-b0-20261207-0240",
+        "aedmd-meteo-mlp-b0-log-20261207-1641",
+    ]
+    for nombre, modelo, params in (
+        (nombres[0], "ae_dmd", {"busqueda": "gec"}),
+        (nombres[1], "ae_dmd", {"busqueda": "gec"}),
+        (nombres[2], "ae_dmd", {"transformacion": "log1p"}),
+    ):
+        folder = _campana(tmp_path, nombre, _resumen("SUCCEEDED"))
+        _campaign_json(folder, modelo, params)
+
+    etiqueta = campaigns.etiqueta_grupo(tmp_path, nombres, "2026-12-07")
+
+    assert etiqueta == "2026-12-07 · AE · búsqueda GEC (2) · AE · log1p (1)"
+    assert campaigns.etiqueta_grupo(tmp_path, nombres, campaigns.TODOS) == (
+        campaigns.TODOS
+    )
 
 
 def test_estado_derivado_sin_corridas_es_fallida():
@@ -231,19 +320,28 @@ def test_fixture_training_lista_el_baseline(datos_sinteticos):
 
     inventario = campaigns.listar(data_dir())
 
+    training = datos_sinteticos["training"]
     esperadas = [
-        *datos_sinteticos["training"]["baseline"],
-        datos_sinteticos["training"]["dmd"],
+        *training["baseline"],
+        training["dmd"],
         *campaigns_dmd_fixture(datos_sinteticos),
+        training["ae_fija"],
+        training["ae_gec"],
+        training["ae_log"],
     ]
     assert sorted(item.nombre for item in inventario.campanas) == sorted(esperadas)
     assert all(item.estado == campaigns.COMPLETA for item in inventario.campanas)
 
 
 def campaigns_dmd_fixture(datos_sinteticos) -> list[str]:
-    """Las campañas con entradas del fixture (011)."""
+    """Las campañas del fixture con `zona/modos.parquet` (011 y la log)."""
     training = datos_sinteticos["training"]
-    return [training["dmd_base96"], training["dmd_cal"], training["dmd_meteo_cal"]]
+    return [
+        training["dmd_base96"],
+        training["dmd_cal"],
+        training["dmd_meteo_cal"],
+        training["dmd_log"],
+    ]
 
 
 def test_listar_dmd_sin_modos_no_aparece(tmp_path):
@@ -442,12 +540,15 @@ def test_ae_dmd_carga_en_modelos_y_queda_fuera_de_dmd(tmp_path):
     assert campaigns.listar_dmd(tmp_path, campaigns.OPERADORES_FILE).campanas == ()
 
 # --- Campanas con `transformacion = "log1p"` (design 9, 4.4) ----------------
-def test_listar_dmd_excluye_la_campana_log(tmp_path):
+def test_listar_dmd_incluye_la_campana_log(tmp_path):
+    """D51: las log1p entran a las páginas DMD; solo quedan fuera del SHAP."""
     folder = _campana(tmp_path, "dmda-meteo-log", _resumen("SUCCEEDED"))
     _params_zona(folder, ["meteo"], transformacion="log1p")
     _zona(folder, campaigns.MODOS_FILE)
 
-    assert campaigns.listar_dmd(tmp_path).campanas == ()
+    assert [item.nombre for item in campaigns.listar_dmd(tmp_path).campanas] == [
+        "dmda-meteo-log"
+    ]
     assert [item.nombre for item in campaigns.listar(tmp_path).campanas] == [
         "dmda-meteo-log"
     ]

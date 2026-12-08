@@ -47,14 +47,16 @@ TODOS = "Todos"
 SIN_FECHA = "sin fecha"
 _FECHA = re.compile(r"-(\d{8})-\d{4}$")
 
-# Descripción legible de cada grupo, escrita a mano: hoy cada fecha corresponde
-# a un change. Sin descripción, el selector muestra solo la fecha.
-DESCRIPCIONES: dict[str, str] = {
-    "2026-11-27": "006 baseline · persistencia",
-    "2026-11-28": "006 baseline · LightGBM",
-    "2026-11-29": "009 DMD",
-    "2026-12-02": "011 DMD con entradas",
+# Nombre legible del modelo (design 1). Los desconocidos se omiten.
+MODELOS: dict[str, str] = {
+    "persistencia": "Persistencia",
+    "lightgbm_a": "LightGBM A",
+    "lightgbm_b": "LightGBM B",
+    "dmd": "DMD",
+    "dmd_entradas": "DMDc",
+    "ae_dmd": "AE",
 }
+ENCODERS = {"mlp": "MLP", "conv1d": "Conv1D"}
 
 # Campañas del baseline (D8), preseleccionadas si existen.
 BASELINE: tuple[str, ...] = (
@@ -144,14 +146,23 @@ def _descartada(folder: Path) -> bool:
     return descartes.campana_descartada(doc) or bool(descartes.runs_descartados(doc))
 
 
-def _params_doc(folder: Path) -> dict:
-    """Documento de `zona/params.json`; `{}` si falta o no es legible."""
-    path = Path(folder) / ZONA_DIR / PARAMS_FILE
+def _json_doc(path: Path) -> dict:
+    """Documento JSON de `path`; `{}` si falta, no es legible o no es dict."""
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
     return doc if isinstance(doc, dict) else {}
+
+
+def campaign_doc(folder: str | Path) -> dict:
+    """Documento de `campaign.json`; `{}` si falta o no es legible."""
+    return _json_doc(Path(folder) / "campaign.json")
+
+
+def _params_doc(folder: Path) -> dict:
+    """Documento de `zona/params.json`; `{}` si falta o no es legible."""
+    return _json_doc(Path(folder) / ZONA_DIR / PARAMS_FILE)
 
 
 def _lista(doc: dict, campo: str) -> tuple[str, ...]:
@@ -242,19 +253,161 @@ def listar(directory: str | Path) -> Inventario:
     return Inventario(tuple(campanas), tuple(avisos))
 
 
-def _es_log(folder: Path) -> bool:
-    """`zona/params.json` con `params.transformacion = "log1p"` (design 9)."""
-    params = _params_doc(folder).get("params")
-    return isinstance(params, dict) and params.get("transformacion") == "log1p"
+def _datos(folder: str | Path) -> tuple[str, dict]:
+    """Modelo y parámetros de una campaña, de `campaign.json` con relleno de zona.
+
+    `campaign.json` manda; `zona/params.json` completa lo que falte (las
+    campañas viejas no siempre repiten todo).
+    """
+    folder = Path(folder)
+    doc = campaign_doc(folder)
+    zona = _params_doc(folder)
+    params = doc.get("params") if isinstance(doc.get("params"), dict) else {}
+    zparams = zona.get("params") if isinstance(zona.get("params"), dict) else {}
+    merged = dict(zparams)
+    merged.update(params)
+    for clave in ("entradas", "espacio", "transformacion", "meteo", "control"):
+        if clave not in merged and clave in zona:
+            merged[clave] = zona[clave]
+    modelo = str(doc.get("modelo") or zona.get("modelo") or "")
+    return modelo, merged
+
+
+def modelo(folder: str | Path) -> str:
+    """`modelo` de la campaña (`campaign.json`, si no `zona/params.json`)."""
+    return _datos(folder)[0]
+
+
+def es_log(folder: str | Path) -> bool:
+    """`params.transformacion = "log1p"` (design 9 y D51)."""
+    return _datos(folder)[1].get("transformacion") == "log1p"
+
+
+def _beta(valor) -> str | None:
+    """`β 0,5`: el número con coma, sin ceros de más."""
+    try:
+        numero = float(valor)
+    except (TypeError, ValueError):
+        return None
+    return f"{numero:g}".replace(".", ",")
+
+
+def _parte_modelo(modelo: str, params: dict) -> str | None:
+    """Primera parte del descriptivo: modelo y sus rasgos propios."""
+    if modelo == "dmd_entradas":
+        return "DMDc" + (" ampliado" if params.get("espacio") == "ampliado" else "")
+    if modelo == "ae_dmd":
+        encoder = ENCODERS.get(str(params.get("encoder") or "").lower())
+        partes = ["AE" + (f" {encoder}" if encoder else "")]
+        beta = _beta(params.get("beta"))
+        if beta is not None:
+            partes.append(f"β {beta}")
+        return " · ".join(partes)
+    return MODELOS.get(modelo)
+
+
+def _parte_entradas(modelo: str, params: dict) -> str | None:
+    """Entradas del estado, solo para DMD, DMDc y AE."""
+    if modelo not in ("dmd", "dmd_entradas", "ae_dmd"):
+        return None
+    entradas = params.get("entradas")
+    if not isinstance(entradas, (list, tuple)) or not entradas:
+        return "sin entradas"
+    meteo = "meteo" in entradas
+    calendario = "calendario" in entradas
+    if meteo and calendario:
+        return "meteo + calendario"
+    if meteo:
+        return "meteo"
+    if calendario:
+        return "calendario"
+    return " + ".join(str(item) for item in entradas)
+
+
+def _parte_variante(modelo: str, params: dict) -> list[str]:
+    """Variantes: pesos, búsqueda GEC, log1p y corrección de la alterna."""
+    partes: list[str] = []
+    if modelo in ("dmd", "dmd_entradas"):
+        pesos = params.get("pesos")
+        if pesos is True:
+            partes.append("con pesos")
+        elif pesos is False:
+            partes.append("sin pesos")
+    if modelo == "ae_dmd" and params.get("busqueda") == "gec":
+        partes.append("búsqueda GEC")
+    if params.get("transformacion") == "log1p":
+        partes.append("log1p")
+    return partes
+
+
+def descriptivo(folder: str | Path) -> str:
+    """Descriptivo de una campaña: modelo, entradas y variante (design 1).
+
+    Falta un campo o es desconocido: esa parte se omite, nunca falla.
+    """
+    modelo, params = _datos(folder)
+    partes = [
+        parte
+        for parte in (
+            _parte_modelo(modelo, params),
+            _parte_entradas(modelo, params),
+            *_parte_variante(modelo, params),
+        )
+        if parte
+    ]
+    return " · ".join(partes)
+
+
+def familia_corta(folder: str | Path) -> str:
+    """Familia para la etiqueta del grupo: modelo y variante gruesa.
+
+    La AE va sin encoder ni β, para que la búsqueda GEC cuente como una sola
+    familia.
+    """
+    modelo, params = _datos(folder)
+    if modelo == "ae_dmd":
+        partes = ["AE"]
+        if params.get("busqueda") == "gec":
+            partes.append("búsqueda GEC")
+        if params.get("transformacion") == "log1p":
+            partes.append("log1p")
+    else:
+        partes = [
+            parte
+            for parte in (
+                _parte_modelo(modelo, params),
+                *_parte_variante(modelo, params),
+            )
+            if parte
+        ]
+    return " · ".join(partes) or "otras"
+
+
+def nombre_corto(nombre: str) -> str:
+    """Nombre sin sufijo `-AAAAMMDD-HHMM`; `@bc` se conserva al final."""
+    if nombre.endswith("@bc"):
+        return nombre_corto(nombre[:-3]) + "@bc"
+    return _FECHA.sub("", str(nombre))
+
+
+def opcion(nombre: str, folder: str | Path) -> str:
+    """Opción del selector: `<nombre corto> — <descriptivo>` (design 1)."""
+    partes = [nombre_corto(nombre)]
+    descripcion = descriptivo(folder)
+    if nombre.endswith("@bc"):
+        descripcion = " · ".join(part for part in (descripcion, "corrección σ²/2") if part)
+    if descripcion:
+        partes.append(descripcion)
+    return " — ".join(partes)
 
 
 def listar_dmd(directory: str | Path, archivo: str = MODOS_FILE) -> Inventario:
     """Campañas de `listar` que además traen `zona/<archivo>`.
 
     Las páginas DMD piden `modos.parquet`; la pestaña DMD de Diagnóstico,
-    `operadores.npz`. `listar` (Modelos) no filtra. Una campaña con
-    `params.transformacion = "log1p"` queda fuera: Σ SHAP + media ya no es
-    `y_pred` con `expm1`.
+    `operadores.npz`. `listar` (Modelos) no filtra. Las log1p con
+    `modos.parquet` entran a las páginas DMD; el filtro de log1p vive en la
+    regla de la sección Diagnóstico → DMD (`calc/cobertura.py`).
     """
     inventario = listar(directory)
     root = Path(directory) / TRAINING_DIR
@@ -262,7 +415,6 @@ def listar_dmd(directory: str | Path, archivo: str = MODOS_FILE) -> Inventario:
         campana
         for campana in inventario.campanas
         if (root / campana.nombre / ZONA_DIR / archivo).is_file()
-        and not _es_log(root / campana.nombre)
     )
     return Inventario(aptas, inventario.avisos)
 
@@ -302,7 +454,19 @@ def en_grupo(nombres, seleccion: str) -> list[str]:
     return [nombre for nombre in nombres if grupo(nombre) == seleccion]
 
 
-def etiqueta(seleccion: str) -> str:
-    """Texto del selector: `2026-12-02 · 011 DMD con entradas`."""
-    descripcion = DESCRIPCIONES.get(seleccion)
-    return f"{seleccion} · {descripcion}" if descripcion else seleccion
+def etiqueta_grupo(directory: str | Path, nombres, seleccion: str) -> str:
+    """Texto del grupo: `<fecha> · <familia> (<n>) · …` (design 1).
+
+    Las familias son modelo + variante gruesa y van ordenadas por cantidad.
+    """
+    if seleccion == TODOS:
+        return TODOS
+    root = Path(directory) / TRAINING_DIR
+    cuenta: dict[str, int] = {}
+    for nombre in en_grupo(nombres, seleccion):
+        familia = familia_corta(root / nombre)
+        cuenta[familia] = cuenta.get(familia, 0) + 1
+    if not cuenta:
+        return seleccion
+    ordenadas = sorted(cuenta.items(), key=lambda item: (-item[1], item[0]))
+    return " · ".join([seleccion, *(f"{familia} ({n})" for familia, n in ordenadas)])

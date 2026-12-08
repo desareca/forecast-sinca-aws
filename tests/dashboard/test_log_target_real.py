@@ -90,13 +90,17 @@ HAY_ANTERIORES = all(
 
 @pytest.mark.real
 @pytest.mark.skipif(not HAY_NUEVAS, reason="sin las 3 campañas log en data/")
-def test_tres_en_modelos_y_fuera_de_dmd():
-    """Las 3 aparecen en Modelos y ninguna en la pestaña DMD."""
+def test_logs_en_modelos_y_solo_la_dmd_en_dmd():
+    """Las 3 aparecen en Modelos; la DMD log entra a DMD, las AE no."""
     modelos = {c.nombre for c in campaigns.listar(RAIZ / "data").campanas}
     dmd = {c.nombre for c in campaigns.listar_dmd(RAIZ / "data").campanas}
 
     assert set(NUEVAS) <= modelos
-    assert not set(NUEVAS) & dmd
+    assert "dmda-meteo-log-20261207-1643" in dmd
+    assert {
+        "aedmd-meteo-mlp-b0-log-20261207-1641",
+        "aedmd-meteo-conv-b0-log-20261207-1639",
+    }.isdisjoint(dmd)
 
 
 @pytest.mark.real
