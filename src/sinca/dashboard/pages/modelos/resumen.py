@@ -134,7 +134,8 @@ def _tarjeta(
 def _tarjetas(resumen: pd.DataFrame, campanas, estados: dict[str, str], cortos) -> None:
     referencia = _referencia(campanas, cortos)
     for bloque in _bloques(campanas):
-        columnas = st.columns(len(bloque))
+        # Ancho fijo: la última fila queda alineada a la izquierda (I11).
+        columnas = st.columns(TARJETAS_POR_FILA)
         for columna, campana in zip(columnas, bloque):
             _tarjeta(columna, resumen, campana, referencia, estados)
 
