@@ -60,13 +60,13 @@ Campañas reales de referencia: 26 visibles en Modelos (persistencia, LightGBM A
 
 ## Tramo 7 — Las páginas DMD leen el precálculo
 
-- [ ] 7.1 `models.py`: lectores con `st.cache_data` (clave: `mtime` del archivo leído) de cada artefacto; un ayudante de página muestra el `st.error` con el comando exacto si falta y el `st.warning` con `--forzar` si cambió una fuente. Se retiran de las páginas las llamadas a `dmd_shap.cargar`, `empuje.calcular`, `modes.condicion` y `familias.cargar`.
-- [ ] 7.2 Resumen, Espectro y Estabilidad leen `resumen.json`, `espectro.parquet` y `estabilidad.parquet`.
-- [ ] 7.3 Familias (mapa y tabla con `ventanas` + `pares`; Forma lee `formas.npz` de la ventana) y Energía (`energia`, `reparto`, `condicion`, `empuje`).
-- [ ] 7.4 Diagnóstico → DMD lee `shap.npz` (sin log1p, con el motivo para las excluidas).
-- [ ] 7.5 Test de "sin cálculo al abrir": con el precálculo del fixture, las 5 páginas y Diagnóstico → DMD cargan con `dmd_shap.cargar`, `empuje.calcular`, `modes.condicion`, `familias.cargar` y la imputación de meteo reemplazados por funciones que fallan. Tests de precálculo faltante y de fuente cambiada. `make test` en verde.
+- [x] 7.1 `models.py`: lectores con `st.cache_data` (clave: `mtime` del archivo leído) de cada artefacto; un ayudante de página muestra el `st.error` con el comando exacto si falta y el `st.warning` con `--forzar` si cambió una fuente. Se retiran de las páginas las llamadas a `dmd_shap.cargar`, `empuje.calcular`, `modes.condicion` y `familias.cargar`. (6cc9690)
+- [x] 7.2 Resumen, Espectro y Estabilidad leen `resumen.json`, `espectro.parquet` y `estabilidad.parquet`. (b760ae9)
+- [x] 7.3 Familias (mapa y tabla con `ventanas` + `pares`; Forma lee `formas.npz` de la ventana) y Energía (`energia`, `reparto`, `condicion`, `empuje`). (4ed068d)
+- [x] 7.4 Diagnóstico → DMD lee `shap.npz` (sin log1p, con el motivo para las excluidas). (7c4e20d)
+- [x] 7.5 Test de "sin cálculo al abrir": con el precálculo del fixture, las 5 páginas y Diagnóstico → DMD cargan con `dmd_shap.cargar`, `empuje.calcular`, `modes.condicion`, `familias.cargar` y la imputación de meteo reemplazados por funciones que fallan. Tests de precálculo faltante y de fuente cambiada. `make test` en verde. (0e0f66a)
 
-> Traspaso:
+> Traspaso: Tramo 7 hecho: `models.py` lee cada artefacto con `st.cache_data` por `mtime` y `avisar_precalc` muestra el error con el comando o el aviso de fuente cambiada; las 5 páginas DMD y Diagnóstico → DMD ya no calculan (Familias lee las formas por ventana y Diagnóstico, el `shap.npz`). Fixture `precalc_dmd` en `conftest` y tests de "sin cálculo al abrir", faltante y fuente cambiada. `make test` 1032 passed, 1 skipped. Sigue: Tramo 8 (precálculo con datos reales).
 
 ## Tramo 8 — Precálculo con datos reales
 
