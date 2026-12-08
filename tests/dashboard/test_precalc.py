@@ -1,13 +1,65 @@
-"""Tests del precálculo DMD: `calc/precalc.py`."""
+"""Tests del precálculo DMD: `calc/precalc.py` y `scripts/precalc_dmd.py`."""
 from __future__ import annotations
 
+import importlib.util
+import os
+import shutil
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import pytest
 
-from sinca.dashboard.calc import precalc
+from sinca.dashboard.calc import dmd_shap, empuje, precalc
+from sinca.ingest.store import Store
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _cargar_script():
+    path = ROOT / "scripts" / "precalc_dmd.py"
+    spec = importlib.util.spec_from_file_location("precalc_dmd", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+precalc_dmd = _cargar_script()
+
+
+@pytest.fixture()
+def raiz(datos_sinteticos):
+    """`data/` sintético con `precalc/` limpio antes y después."""
+    root = datos_sinteticos["root"]
+    carpeta = root / precalc.PRECALC_DIR
+    if carpeta.exists():
+        shutil.rmtree(carpeta)
+    yield root
+    if carpeta.exists():
+        shutil.rmtree(carpeta)
+
+
+def _arbol(root: Path) -> dict[str, int]:
+    return {
+        path.relative_to(root).as_posix(): path.stat().st_mtime_ns
+        for path in root.rglob("*")
+        if path.is_file()
+    }
+
+
+@pytest.fixture()
+def copia(tmp_path, datos_sinteticos):
+    """Copia de `data/` para romper una fuente sin tocar el fixture de sesión."""
+    destino = tmp_path / "data"
+    shutil.copytree(datos_sinteticos["root"], destino)
+    carpeta = destino / precalc.PRECALC_DIR
+    if carpeta.exists():
+        shutil.rmtree(carpeta)
+    return destino
+
+
+def _zona(directory: Path, campana: str) -> Path:
+    return directory / "training" / campana / "zona"
 
 
 # --- calc/precalc.py (5.1) ----------------------------------------------------
@@ -74,3 +126,140 @@ def test_cambiadas_compara_mtime_y_tamano(tmp_path):
 
 def test_cambiadas_sin_fuentes_no_avisa(tmp_path):
     assert precalc.cambiadas(tmp_path, "c") == ()
+
+
+# --- scripts/precalc_dmd.py (5.2) --------------------------------------------
+def test_sin_argumentos_procesa_la_seccion_dmd(raiz, datos_sinteticos):
+    nombres = precalc_dmd.campanas(raiz)
+    training = datos_sinteticos["training"]
+
+    assert set(nombres) == {
+        training["dmd"],
+        training["dmd_meteo_cal"],
+        training["dmd_cal"],
+        training["dmd_base96"],
+        training["dmd_log"],
+    }
+    assert not set(training["baseline"]) & set(nombres)
+
+
+def test_segunda_corrida_no_recalcula_ni_cambia_el_mtime(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+
+    primero = precalc_dmd.procesar(raiz, campana)
+    assert precalc.SHAP_FILE in primero["hechos"]
+    assert precalc.CONDICION_FILE in primero["hechos"]
+    shap_path = precalc.ruta(raiz, campana, precalc.SHAP_FILE)
+    mtime = shap_path.stat().st_mtime_ns
+
+    segundo = precalc_dmd.procesar(raiz, campana)
+
+    assert segundo["hechos"] == []
+    assert precalc.SHAP_FILE in segundo["omitidos"]
+    assert shap_path.stat().st_mtime_ns == mtime
+
+
+def test_retoma_tras_un_corte(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+    precalc_dmd.procesar(raiz, campana)
+    shap_path = precalc.ruta(raiz, campana, precalc.SHAP_FILE)
+    mtime = shap_path.stat().st_mtime_ns
+    precalc.ruta(raiz, campana, precalc.CONDICION_FILE).unlink()
+
+    resultado = precalc_dmd.procesar(raiz, campana)
+
+    assert resultado["hechos"] == [precalc.CONDICION_FILE]
+    assert precalc.existe(raiz, campana, precalc.CONDICION_FILE)
+    assert shap_path.stat().st_mtime_ns == mtime
+
+
+def test_forzar_recalcula(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+    precalc_dmd.procesar(raiz, campana)
+    shap_path = precalc.ruta(raiz, campana, precalc.SHAP_FILE)
+    viejo = 1_000_000_000
+    os.utime(shap_path, ns=(viejo, viejo))
+
+    resultado = precalc_dmd.procesar(raiz, campana, forzar=True)
+
+    assert set(resultado["hechos"]) == {
+        precalc.SHAP_FILE,
+        precalc.CONDICION_FILE,
+    }
+    assert shap_path.stat().st_mtime_ns != viejo
+
+
+def test_no_escribe_fuera_de_precalc(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd_meteo_cal"]
+    antes = _arbol(raiz)
+
+    precalc_dmd.procesar(raiz, campana)
+
+    despues = _arbol(raiz)
+    fuera = {
+        clave: valor
+        for clave, valor in despues.items()
+        if not clave.startswith(f"{precalc.PRECALC_DIR}/")
+    }
+    assert fuera == antes
+    assert precalc.existe(raiz, campana, precalc.SHAP_FILE)
+
+
+# --- artefactos (5.3) ---------------------------------------------------------
+def test_shap_igual_al_calculo_directo(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd_meteo_cal"]
+
+    resultado = precalc_dmd.procesar(raiz, campana)
+
+    assert precalc.SHAP_FILE in resultado["hechos"]
+    shap = dmd_shap.leer(precalc.leer(raiz, campana, precalc.SHAP_FILE))
+    directo = dmd_shap.cargar(Store(str(raiz)), _zona(raiz, campana), campana)
+
+    assert shap.campana == campana
+    assert shap.horas.equals(directo.horas)
+    assert shap.salidas == directo.salidas
+    assert [(g.serie, g.ini, g.fin, g.tipo) for g in shap.grupos] == [
+        (g.serie, g.ini, g.fin, g.tipo) for g in directo.grupos
+    ]
+    np.testing.assert_allclose(shap.shap, directo.shap, rtol=0, atol=1e-6)
+    np.testing.assert_allclose(shap.predicho, directo.predicho, rtol=0, atol=1e-6)
+    np.testing.assert_allclose(shap.media, directo.media)
+    assert shap.target is not None
+    np.testing.assert_allclose(shap.suma(), shap.predicho, rtol=0, atol=1e-6)
+
+
+def test_empuje_igual_al_calculo_directo(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd_meteo_cal"]
+
+    resultado = precalc_dmd.procesar(raiz, campana)
+
+    assert precalc.EMPUJE_FILE in resultado["hechos"]
+    leido = pd.read_parquet(precalc.leer(raiz, campana, precalc.EMPUJE_FILE))
+    directo = empuje.calcular(Store(str(raiz)), _zona(raiz, campana))
+    pd.testing.assert_frame_equal(leido, directo, check_dtype=False)
+
+
+def test_log1p_no_escribe_shap(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd_log"]
+
+    resultado = precalc_dmd.procesar(raiz, campana)
+
+    assert resultado["hechos"] == [precalc.CONDICION_FILE]
+    assert not precalc.existe(raiz, campana, precalc.SHAP_FILE)
+    assert not precalc.existe(raiz, campana, precalc.EMPUJE_FILE)
+
+
+def test_calce_roto_no_escribe_el_shap(copia, datos_sinteticos, monkeypatch):
+    monkeypatch.setenv("SINCA_DATA_DIR", str(copia))
+    campana = datos_sinteticos["training"]["dmd"]
+    zona = _zona(copia, campana)
+    with np.load(zona / "operadores.npz") as data:
+        arrays = {nombre: data[nombre].copy() for nombre in data.files}
+    arrays["test_media"] = arrays["test_media"] + 1.0
+    np.savez(zona / "operadores.npz", **arrays)
+
+    resultado = precalc_dmd.procesar(copia, campana)
+
+    assert any(precalc.SHAP_FILE in error for error in resultado["errores"])
+    assert not precalc.existe(copia, campana, precalc.SHAP_FILE)
+    assert precalc.existe(copia, campana, precalc.CONDICION_FILE)
