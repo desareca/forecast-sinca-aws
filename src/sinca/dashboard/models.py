@@ -15,9 +15,8 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from ..ingest.store import Store
-from ..train import compare, config, descartes, gec, partition
-from .calc import dmd_shap, empuje, familias, modes
+from ..train import compare, config, descartes, gec
+from .calc import dmd_shap, familias, precalc
 from .calc.campaigns import (
     CONFIGS_FILE,
     METRICAS_FILE,
@@ -278,92 +277,132 @@ def load_configs(campana: str) -> dict:
     return _configs(campana, zona_key(campana))
 
 
-@st.cache_data(show_spinner="Calculando la condición de la matriz de modos…")
-def _condicion(campana: str, key: str) -> dict[str, float]:
-    path = _zona(campana) / OPERADORES_FILE
-    if not path.is_file():
-        return {}
-    with np.load(path) as data:
-        ventanas = sorted(name[:-2] for name in data.files if name.endswith("_K"))
-        return {ventana: modes.condicion(data[f"{ventana}_K"]) for ventana in ventanas}
+# --- Precálculo DMD: solo lectura (sección DMD, design 8) ---------------------
+def precalc_key(campana: str, archivo: str) -> str:
+    """Clave de caché: campaña y `mtime` del artefacto leído."""
+    return f"{campana}/{archivo}:{_mtime(precalc.ruta(data_dir(), campana, archivo))}"
 
 
-def load_condicion(campana: str) -> dict[str, float]:
-    """Condición de `W` por ventana, desde `zona/operadores.npz`."""
-    return _condicion(campana, zona_key(campana))
+def avisar_precalc(campana: str, archivos) -> bool:
+    """Avisa en la página si falta el precálculo o si cambió una fuente.
+
+    Falta algo: `st.error` con el comando exacto y `False` (la página no sigue).
+    Cambió una fuente: `st.warning` con `--forzar`; se muestra lo guardado.
+    """
+    faltan = precalc.faltantes(data_dir(), campana, archivos)
+    if faltan:
+        st.error(
+            f"Falta el precálculo de {campana}: {', '.join(faltan)}. "
+            f"Corre: `{precalc.comando(campana)}`"
+        )
+        return False
+    cambiadas = precalc.cambiadas(data_dir(), campana)
+    if cambiadas:
+        st.warning(
+            "Cambiaron fuentes desde que se escribió el precálculo: "
+            + ", ".join(cambiadas)
+            + f". Recalcula con `{precalc.comando(campana)} --forzar`; "
+            "se muestra lo guardado."
+        )
+    return True
 
 
 @st.cache_data(show_spinner=False)
-def _formas(campana: str, key: str) -> dict[str, np.ndarray]:
-    path = _zona(campana) / OPERADORES_FILE
-    if not path.is_file():
-        return {}
-    with np.load(path) as data:
-        ventanas = sorted(name[:-2] for name in data.files if name.endswith("_K"))
-        return {
-            ventana: modes.formas_complejas(
-                data[f"{ventana}_K"], data[f"{ventana}_U"]
-            )
-            for ventana in ventanas
-            if f"{ventana}_U" in data.files
-        }
+def _precalc_parquet(campana: str, archivo: str, key: str) -> pd.DataFrame:
+    return pd.read_parquet(precalc.leer(data_dir(), campana, archivo))
 
 
-def load_formas(campana: str) -> dict[str, np.ndarray]:
-    """`Phi = U W` por ventana, desde `zona/operadores.npz`."""
-    return _formas(campana, zona_key(campana))
+def load_precalc_parquet(campana: str, archivo: str) -> pd.DataFrame:
+    """Artefacto parquet del precálculo; `PrecalcFaltante` si no está."""
+    return _precalc_parquet(campana, archivo, precalc_key(campana, archivo))
 
 
-@st.cache_data(show_spinner="Armando las familias de modos…")
-def _familias(campana: str, key: str) -> familias.Preparado:
-    """Phi normalizado y emparejamientos; umbral y filtros quedan fuera."""
-    path = _zona(campana) / OPERADORES_FILE
-    if not path.is_file():
-        return familias.cargar({})
-    with np.load(path) as data:
-        orden = [*partition.windows(), partition.TEST_WINDOW]
-        datos = {
-            ventana: (data[f"{ventana}_K"], data[f"{ventana}_U"])
-            for ventana in orden
-            if f"{ventana}_K" in data.files and f"{ventana}_U" in data.files
-        }
-    return familias.cargar(datos)
+@st.cache_data(show_spinner=False)
+def _precalc_json(campana: str, archivo: str, key: str) -> dict:
+    return json.loads(
+        precalc.leer(data_dir(), campana, archivo).read_text(encoding="utf-8")
+    )
 
 
-def load_familias(campana: str) -> familias.Preparado:
-    """Ventanas normalizadas y emparejamientos de una campaña (cacheado)."""
-    return _familias(campana, operadores_key(campana))
+def load_precalc_json(campana: str, archivo: str) -> dict:
+    """Artefacto JSON del precálculo; `PrecalcFaltante` si no está."""
+    return _precalc_json(campana, archivo, precalc_key(campana, archivo))
 
 
-def shap_key(campana: str) -> str:
-    """Clave de caché del SHAP: campaña y `mtime` de `operadores.npz`."""
-    return operadores_key(campana)
+def load_resumen(campana: str) -> dict[str, str]:
+    """Cifras ya formateadas del Resumen (`resumen.json`)."""
+    return load_precalc_json(campana, precalc.RESUMEN_FILE)
 
 
-def operadores_key(campana: str) -> str:
-    """Clave de caché de `operadores.npz`: campaña y su `mtime`."""
-    path = _zona(campana) / OPERADORES_FILE
-    return f"{campana}/{_mtime(path)}"
+def load_espectro(campana: str) -> pd.DataFrame:
+    """`modos.parquet` con banda e inestabilidad (`espectro.parquet`)."""
+    return load_precalc_parquet(campana, precalc.ESPECTRO_FILE)
 
 
-@st.cache_data(show_spinner="Calculando el SHAP del DMD…")
-def _shap(campana: str, key: str) -> dmd_shap.Shap:
-    return dmd_shap.cargar(Store(str(data_dir())), _zona(campana), campana)
+def load_estabilidad(campana: str) -> pd.DataFrame:
+    """Modo elegido por (banda, modo) y ventana, con similitud (`estabilidad.parquet`)."""
+    return load_precalc_parquet(campana, precalc.ESTABILIDAD_FILE)
 
 
-def load_shap(campana: str) -> dmd_shap.Shap:
-    """SHAP del test de una campaña, desde `validated/` y `operadores.npz`."""
-    return _shap(campana, shap_key(campana))
+def load_energia(campana: str) -> pd.DataFrame:
+    """Energía GEC/resto por (banda, modo) y ventana (`energia.parquet`)."""
+    return load_precalc_parquet(campana, precalc.ENERGIA_FILE)
 
 
-@st.cache_data(show_spinner="Calculando el empuje del calendario…")
-def _empuje(campana: str, key: str) -> pd.DataFrame:
-    return empuje.calcular(Store(str(data_dir())), _zona(campana))
+def load_reparto(campana: str) -> pd.DataFrame:
+    """Reparto por banda y ventana (`reparto.parquet`)."""
+    return load_precalc_parquet(campana, precalc.REPARTO_FILE)
+
+
+def load_condicion(campana: str) -> dict[str, float]:
+    """Condición de `W` por ventana (`condicion.json`)."""
+    return load_precalc_json(campana, precalc.CONDICION_FILE)
 
 
 def load_empuje(campana: str) -> pd.DataFrame:
-    """Empuje del calendario por ventana, desde `validated/` y `operadores.npz`."""
-    return _empuje(campana, operadores_key(campana))
+    """Empuje del calendario por ventana (`empuje.parquet`)."""
+    return load_precalc_parquet(campana, precalc.EMPUJE_FILE)
+
+
+@st.cache_data(show_spinner=False)
+def _familias(campana: str, base_key: str, pares_key: str) -> familias.Preparado:
+    """Ventanas y pares sin Φ; las formas se leen aparte, por ventana."""
+    directory = data_dir()
+    ventanas = pd.read_parquet(
+        precalc.leer(directory, campana, precalc.VENTANAS_FILE)
+    )
+    pares = pd.read_parquet(precalc.leer(directory, campana, precalc.PARES_FILE))
+    return familias.armar(ventanas, pares)
+
+
+def load_familias(campana: str) -> familias.Preparado:
+    """Ventanas y emparejamientos del precálculo (sin Φ)."""
+    return _familias(
+        campana,
+        precalc_key(campana, precalc.VENTANAS_FILE),
+        precalc_key(campana, precalc.PARES_FILE),
+    )
+
+
+@st.cache_data(show_spinner="Leyendo la forma del modo…")
+def _forma(campana: str, ventana: str, key: str) -> np.ndarray:
+    with np.load(precalc.leer(data_dir(), campana, precalc.FORMAS_FILE)) as data:
+        return np.asarray(data[ventana])
+
+
+def load_forma(campana: str, ventana: str) -> np.ndarray:
+    """`Phi` de una ventana, desde `formas.npz` (solo al abrir Forma)."""
+    return _forma(campana, ventana, precalc_key(campana, precalc.FORMAS_FILE))
+
+
+@st.cache_data(show_spinner="Leyendo el SHAP del precálculo…")
+def _shap(campana: str, key: str) -> dmd_shap.Shap:
+    return dmd_shap.leer(precalc.leer(data_dir(), campana, precalc.SHAP_FILE))
+
+
+def load_shap(campana: str) -> dmd_shap.Shap:
+    """SHAP del test de la campaña (`shap.npz`, sin calcular)."""
+    return _shap(campana, precalc_key(campana, precalc.SHAP_FILE))
 
 
 @st.cache_data(show_spinner=False)
