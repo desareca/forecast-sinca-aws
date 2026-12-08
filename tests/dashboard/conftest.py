@@ -262,6 +262,13 @@ DMD_SIN_ENTRADAS_H = 96
 DMD_METEO_CAL = "dmd-meteo-cal-20260101-0000"
 DMD_CAL = "dmd-cal-20260101-0000"
 DMD_BASE96 = "dmd-base96-20260101-0000"
+
+# Fixtures de AE y de la campaña DMD log1p (tramo 1, tarea 1.2).
+AE_FIJA = "aedmd-meteo-mlp-b1-20260101-0000"
+AE_GEC = "aedmdg-mlp-b05-20260101-0001"
+AE_LOG = "aedmd-meteo-conv-b0-log-20260101-0002"
+DMD_LOG = "dmda-meteo-log-20260101-0003"
+RECONSTRUCCION_FILAS = 7800
 DMD_ENTRADAS: dict[str, tuple[tuple[str, ...], int]] = {
     DMD_METEO_CAL: (("meteo", "calendario"), DMD_ENTRADAS_H),
     DMD_CAL: (("calendario",), DMD_ENTRADAS_H),
@@ -676,6 +683,280 @@ def _write_zona_campaign(root: Path, nombre: str) -> Path:
     return folder
 
 
+def _reconstruccion() -> pd.DataFrame:
+    """Reconstrucción del tramo test: 7800 filas × 6 series, sin timestamp."""
+    index = pd.date_range(
+        pd.Timestamp(partition.TEST_INI, tz=TZ), periods=RECONSTRUCCION_FILAS, freq="h"
+    )
+    h = np.arange(len(index), dtype=float)
+    return pd.DataFrame(
+        {
+            serie: 20.0 + 5.0 * factor + 4.0 * np.sin(2 * np.pi * h / 24.0)
+            for factor, serie in enumerate(config.ALL_SERIES)
+        }
+    )
+
+
+def _ae_params(encoder: str, beta: float, busqueda: str | None, log: bool) -> dict:
+    params: dict = {
+        "entradas": ["meteo"],
+        "encoder": encoder,
+        "beta": beta,
+        "h": 144,
+        "m": 24,
+        "epocas": 20,
+        "semillas": 3,
+        "seed": 0,
+        "paso_ventanas": 3,
+        "pasos_entrenamiento": 6,
+    }
+    if busqueda is not None:
+        params["busqueda"] = busqueda
+    if log:
+        params["transformacion"] = "log1p"
+    return params
+
+
+def _ae_configs(gec: bool) -> dict:
+    """`configs.json` del fixture: 9 configs (GEC) o 12 (fijas)."""
+    ds = (16, 32, 64) if gec else (16, 32, 64, 128)
+    ridges = (0.01, 0.001, 0.0001)
+    configs: list[dict] = []
+    elegida: dict = {}
+    for index, (d, ridge) in enumerate(
+        [(d, ridge) for d in ds for ridge in ridges]
+    ):
+        config = {"d": d, "ridge": ridge}
+        elegidas = index == 2
+        if elegidas:
+            elegida = dict(config)
+        item = {
+            "config": config,
+            "puntaje": 20.0 - 0.1 * index,
+            "celdas": 72,
+            "f1": 0.70 + 0.005 * index,
+            "tp": 30,
+            "fp": 12,
+            "fn": 10,
+            "dias": 220,
+            "rmse_rec": 0.60 + 0.001 * index,
+            "lambda_max": 0.99,
+            "en_tolerancia": index < 2,
+            "elegida": elegidas,
+        }
+        if gec:
+            item["mejor_epoca_mediana"] = 9 + index % 3
+        configs.append(item)
+    if not elegida:
+        elegida = dict(configs[2]["config"])
+    return {
+        "elegida": elegida,
+        "configs": configs,
+        "control_test": {
+            "mejor_rmse": {
+                "config": dict(elegida),
+                "rmse_pond": 27.0,
+                "f1": 0.62,
+                "dias": 217,
+            },
+            "elegida": {
+                "config": dict(elegida),
+                "rmse_pond": 27.5,
+                "f1": 0.60,
+                "dias": 217,
+            },
+        },
+    }
+
+
+def _ae_entrenamiento(log: bool) -> dict:
+    """`entrenamiento.json`: `rec` y `pred` por semilla (pred nulo con β = 0)."""
+    rec = [1.0 - 0.03 * epoca for epoca in range(20)]
+    pred = [None if log else 1.1 - 0.03 * epoca for epoca in range(20)]
+    return {
+        "ventana": partition.TEST_WINDOW,
+        "semillas": [{"semilla": 0, "rec": rec, "pred": pred}],
+    }
+
+
+def _ae_curvas() -> dict:
+    """`curvas.json` de una AE GEC: búsqueda, reajuste y test."""
+    curvas = [
+        {
+            "epoca": epoca,
+            "rec": 1.0 - 0.03 * epoca,
+            "pred": 1.1 - 0.03 * epoca,
+            "rmse_pond": 27.0 - 0.1 * epoca,
+        }
+        for epoca in range(1, 21)
+    ]
+    return {
+        "busqueda": [
+            {
+                "d": 16,
+                "ventana": "2023-02",
+                "semilla": 0,
+                "mejor_epoca": 15,
+                "epocas": 20,
+                "baja_lr": [8],
+                "curvas": curvas,
+            }
+        ],
+        "reajuste": [
+            {
+                "ventana": "2023-02",
+                "semilla": 0,
+                "mejor_epoca": 15,
+                "epocas": 20,
+                "baja_lr": [8],
+                "origen": "reajuste",
+            }
+        ],
+        "test": {"epocas": 9, "baja_lr_en": 6},
+    }
+
+
+def _write_bc(folder: Path) -> None:
+    """Copia `predictions.parquet` a la alterna y agrega `metrics_bc.json`."""
+    for run in sorted(path for path in folder.iterdir() if path.is_dir()):
+        predicciones = run / "predictions.parquet"
+        if not predicciones.is_file():
+            continue
+        pd.read_parquet(predicciones).to_parquet(
+            run / "predictions_bc.parquet", index=False
+        )
+        (run / "metrics_bc.json").write_text(
+            json.dumps(
+                {"campana": f"{folder.name}@bc", "serie": run.name, "metricas": []}
+            ),
+            encoding="utf-8",
+        )
+
+
+def _write_ae_campaign(
+    root: Path,
+    nombre: str,
+    *,
+    encoder: str,
+    beta: float,
+    busqueda: str | None = None,
+    log: bool = False,
+) -> Path:
+    """Campaña AE: runs con predicciones y `zona/` de reconstrucción y curvas."""
+    folder = root / "training" / nombre
+    folder.mkdir(parents=True)
+    params = _ae_params(encoder, beta, busqueda, log)
+    corridas = [{"run": serie, "estado": "SUCCEEDED"} for serie in config.ALL_SERIES]
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "modelo": "ae_dmd",
+                "params": params,
+                "series": config.ZONA,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (folder / "resumen.json").write_text(
+        json.dumps({"campana": nombre, "estado": "COMPLETA", "corridas": corridas}),
+        encoding="utf-8",
+    )
+    (folder / "descartes.json").write_text(
+        json.dumps({"campana": None, "runs": {}}), encoding="utf-8"
+    )
+
+    zona = folder / config.ZONA
+    zona.mkdir()
+    elegida = {"d": 16, "ridge": 0.001}
+    (zona / "params.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "run": config.ZONA,
+                "modelo": "ae_dmd",
+                "params": params,
+                "elegida": elegida,
+                "entradas": ["meteo"],
+                "dim_estado": 984,
+                "meteo": [],
+                "control": [],
+                "retardos_meteo": 24,
+                "ae": {**params, **elegida},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (zona / "configs.json").write_text(
+        json.dumps(_ae_configs(gec=busqueda == "gec")), encoding="utf-8"
+    )
+    (zona / "entrenamiento.json").write_text(
+        json.dumps(_ae_entrenamiento(log)), encoding="utf-8"
+    )
+    if busqueda == "gec":
+        (zona / "curvas.json").write_text(json.dumps(_ae_curvas()), encoding="utf-8")
+    _reconstruccion().to_parquet(zona / "reconstruccion.parquet", index=False)
+
+    runs: dict[str, aggregate.RunData] = {}
+    for serie in config.ALL_SERIES:
+        pollutant = config.SERIES[serie][1]
+        frame = _training_frame(serie, 0.0)
+        run = folder / serie
+        run.mkdir()
+        frame.to_parquet(run / "predictions.parquet", index=False)
+        (run / "params.json").write_text(
+            json.dumps(
+                {
+                    "campana": nombre,
+                    "serie": serie,
+                    "pollutant": pollutant,
+                    "modelo": "ae_dmd",
+                    "params": {},
+                }
+            ),
+            encoding="utf-8",
+        )
+        runs[serie] = aggregate.RunData(
+            metricas=_metrics_doc(nombre, serie, frame, pollutant, "ae_dmd"),
+            pollutant=pollutant,
+            predictions=frame,
+        )
+    aggregate.build(nombre, runs).tabla.to_parquet(
+        folder / "metricas.parquet", index=False
+    )
+    if log:
+        _write_bc(folder)
+    return folder
+
+
+def _write_dmd_log(root: Path, nombre: str) -> Path:
+    """Campaña DMDc log1p con `zona/modos.parquet` y operadores."""
+    folder = _write_zona_campaign(root, nombre)
+    campaign = json.loads((folder / "campaign.json").read_text(encoding="utf-8"))
+    params = {
+        "entradas": ["meteo"],
+        "pesos": False,
+        "espacio": "ampliado",
+        "transformacion": "log1p",
+    }
+    campaign.update({"modelo": "dmd_entradas", "params": params})
+    (folder / "campaign.json").write_text(json.dumps(campaign), encoding="utf-8")
+    path = folder / "zona" / "params.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc.update(
+        {
+            "modelo": "dmd_entradas",
+            "params": {**(doc.get("params") or {}), **params},
+            "entradas": ["meteo"],
+            "espacio": "ampliado",
+            "transformacion": "log1p",
+        }
+    )
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    _write_bc(folder)
+    return folder
+
+
 def _write_training(root: Path) -> dict:
     """`training/` sintético: baseline, una descartada y una sin resumen."""
     corridas = [{"run": serie, "estado": "SUCCEEDED"} for serie in config.ALL_SERIES]
@@ -723,6 +1004,15 @@ def _write_training(root: Path) -> dict:
     for nombre, (entradas, h) in DMD_ENTRADAS.items():
         _write_entradas_campaign(root, nombre, entradas, h)
 
+    _write_ae_campaign(root, AE_FIJA, encoder="mlp", beta=1.0)
+    _write_ae_campaign(
+        root, AE_GEC, encoder="mlp", beta=0.5, busqueda="gec"
+    )
+    _write_ae_campaign(
+        root, AE_LOG, encoder="conv1d", beta=0.0, log=True
+    )
+    _write_dmd_log(root, DMD_LOG)
+
     return {
         "baseline": [PERSISTENCIA, LGBM_A, LGBM_B],
         "descartada": DESCARTADA,
@@ -731,6 +1021,10 @@ def _write_training(root: Path) -> dict:
         "dmd_meteo_cal": DMD_METEO_CAL,
         "dmd_cal": DMD_CAL,
         "dmd_base96": DMD_BASE96,
+        "dmd_log": DMD_LOG,
+        "ae_fija": AE_FIJA,
+        "ae_gec": AE_GEC,
+        "ae_log": AE_LOG,
     }
 
 
