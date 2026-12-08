@@ -24,12 +24,12 @@ Campañas reales de referencia: 26 visibles en Modelos (persistencia, LightGBM A
 > Traspaso: Tramo 2 hecho: `@bc` se lista como campaña (estado de la base), `cache_key`/`_todas`/`_predictions` la aceptan, Modelos la incluye y las demás secciones la excluyen con motivo propio. `make test` 966 passed. Sigue: Tramo 3 (cálculos de Época y nivel, y Test por mes).
 
 ## Tramo 3 — Cálculos de Época y nivel, y de mes
-- [ ] 3.1 `models.load_gec(campanas)` con caché sobre `gec.build` (design 4). Test: los valores igualan a `gec.build` con las mismas campañas y a una sola campaña usa todas sus horas.
-- [ ] 3.2 `calc/nivel.py` (design 5): niveles, `n`, `sesgo` en µg/m³, `sesgo_pct` y media `x (k/6)`. Tests: los 5 niveles con MP2.5 y MP10, sesgo −25 µg/m³ y −16,7 %, nivel sin horas.
-- [ ] 3.3 `calc/combinacion.py` (design 6): combinada, A sola y B sola sobre las horas comunes de A y B, con `gec.zone_mask`, y métricas con `compare.campaign_rows` y `gec.campaign_rows`. Tests: julio toma A y octubre B, horas distintas, A = B igual a la campaña sola, par con `@bc`.
-- [ ] 3.4 `calc/test_series.mensual` (design 7): serie o `zona`, métricas `rmse_pond`/`rmse`/`sesgo`/`f1`, `dias_episodio` (tp + fn) y días totales, marca `GEC`/`parcial`/`fuera`. Tests: F1 con 3 días de episodio (2 bien, 1 no), mes sin episodios, enero/mayo/septiembre, igual a la vista actual con `rmse_pond` de una serie. `make test` en verde.
+- [x] 3.1 `models.load_gec(campanas)` con caché sobre `gec.build` (design 4). Test: los valores igualan a `gec.build` con las mismas campañas y a una sola campaña usa todas sus horas. (cdfb569)
+- [x] 3.2 `calc/nivel.py` (design 5): niveles, `n`, `sesgo` en µg/m³, `sesgo_pct` y media `x (k/6)`. Tests: los 5 niveles con MP2.5 y MP10, sesgo −25 µg/m³ y −16,7 %, nivel sin horas. (7d07209)
+- [x] 3.3 `calc/combinacion.py` (design 6): combinada, A sola y B sola sobre las horas comunes de A y B, con `gec.zone_mask`, y métricas con `compare.campaign_rows` y `gec.campaign_rows`. Tests: julio toma A y octubre B, horas distintas, A = B igual a la campaña sola, par con `@bc`. (f6f6f10)
+- [x] 3.4 `calc/test_series.mensual` (design 7): serie o `zona`, métricas `rmse_pond`/`rmse`/`sesgo`/`f1`, `dias_episodio` (tp + fn) y días totales, marca `GEC`/`parcial`/`fuera`. Tests: F1 con 3 días de episodio (2 bien, 1 no), mes sin episodios, enero/mayo/septiembre, igual a la vista actual con `rmse_pond` de una serie. `make test` en verde. (5516b89)
 
-> Traspaso:
+> Traspaso: Tramo 3 hecho: `load_gec` cacheado, sesgo por nivel (5 niveles, sesgo y %), combinación A/B por GEC y vista mensual con F1, episodios y marca de época. `make test` 983 passed. Sigue: Tramo 4 (páginas Época y nivel y Test por mes).
 
 ## Tramo 4 — Páginas de Modelos
 
