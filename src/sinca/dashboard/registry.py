@@ -13,7 +13,7 @@ from .pages.datos import calidad, episodios, meteo, relaciones, series
 from .pages.dmd import energia, espectro, estabilidad, familias
 from .pages.dmd import resumen as dmd_resumen
 from .pages.modelos import diagnostico, episodios as modelos_episodios
-from .pages.modelos import resumen, test, ventanas
+from .pages.modelos import epoca, resumen, test, ventanas
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,7 @@ def sections() -> tuple[Section, ...]:
                 Page("modelos_resumen", resumen.TITLE, resumen.RANGO, resumen.render),
                 Page("modelos_ventanas", ventanas.TITLE, ventanas.RANGO, ventanas.render),
                 Page("modelos_test", test.TITLE, test.RANGO, test.render),
+                Page("modelos_epoca", epoca.TITLE, epoca.RANGO, epoca.render),
                 Page(
                     "modelos_episodios",
                     modelos_episodios.TITLE,

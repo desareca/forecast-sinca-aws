@@ -35,6 +35,7 @@ def test_modelos_y_dmd_estan():
         "modelos_resumen",
         "modelos_ventanas",
         "modelos_test",
+        "modelos_epoca",
         "modelos_episodios",
         "modelos_diagnostico",
         "dmd_resumen",
@@ -48,6 +49,7 @@ def test_modelos_y_dmd_estan():
         "Resumen",
         "Ventanas",
         "Test",
+        "Época y nivel",
         "Episodios",
         "Diagnóstico",
     ]
