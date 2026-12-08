@@ -38,7 +38,7 @@ Campañas reales de referencia: 26 visibles en Modelos (persistencia, LightGBM A
 - [x] 4.3 Smoke de las dos páginas con el fixture, incluida una `@bc` y un par de combinación. (9b6ed5e)
 - [ ] 4.4 [OPERADOR] Revisión visual de Modelos con datos reales: `docker compose up dashboard`; recorrer Época y nivel (con las `@bc` y una combinación) y Test por mes. Confirmar o listar ajustes como ítems de `## Iteraciones`.
 
-> Traspaso: Tramo 4 con 4.1–4.3 hechos: página Época y nivel (GEC por zona y tramo, sesgo por nivel en µg/m³ o %, combinación A/B con aviso) registrada; Test con vista por mes (serie o zona, 4 métricas, tabla, barras, episodios y época); smoke con `@bc` y par de combinación. `make test` 986 passed. Falta 4.4 [OPERADOR]: revisión visual y ajustes como ítems.
+> Traspaso: Tramo 4 cerrado: 4.1–4.3 hechos (página Época y nivel con GEC por zona y tramo, sesgo por nivel en µg/m³ o %, combinación A/B con aviso; Test con vista por mes) y 4.4 aprobado por el operador. Iteraciones I1–I11 hechas salvo I7 e I9, que quedan para después del Tramo 8. `make test` 1004 passed. Sigue: Tramo 5 (precálculo DMD: base, SHAP, empuje y condición).
 
 ## Tramo 5 — Precálculo DMD: base, SHAP, empuje y condición
 
