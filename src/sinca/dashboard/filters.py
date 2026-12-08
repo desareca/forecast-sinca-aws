@@ -295,9 +295,6 @@ def dmd_sidebar(
             key="dmd_grupo",
             help="Fecha de creación de la campaña; hoy coincide con el change.",
         )
-        detalle = calc_campaigns.familias(data_dir(), aptas, grupo)
-        if detalle:
-            st.caption(detalle)
         visibles = calc_campaigns.en_grupo(aptas, grupo)
         _opcionvalida("dmd_campana", visibles)
         campana = st.selectbox(
