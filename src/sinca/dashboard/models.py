@@ -26,6 +26,8 @@ from .calc.campaigns import (
     TEMPORADA_FILE,
     TRAINING_DIR,
     ZONA_DIR,
+    base_campana,
+    es_alterna,
 )
 from .data import data_dir
 
@@ -58,7 +60,8 @@ def empty_table() -> pd.DataFrame:
 
 
 def _folder(nombre: str) -> Path:
-    return data_dir() / TRAINING_DIR / nombre
+    """Carpeta de la campaña; en `<c>@bc`, la de su base."""
+    return data_dir() / TRAINING_DIR / base_campana(nombre)
 
 
 def _training_dir() -> Path:
@@ -70,14 +73,30 @@ def _mtime(path: Path) -> int:
     return path.stat().st_mtime_ns if path.is_file() else 0
 
 
+def _alterna_files(base: str, folder: Path) -> list[str]:
+    """`mtime` de `predictions_bc.parquet` de cada run de la base."""
+    try:
+        doc = json.loads((folder / "campaign.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return [f"{base}/{compare.ALTERNA_FILE}:0"]
+    return [
+        f"{base}/{item.get('run')}/{compare.ALTERNA_FILE}:"
+        f"{_mtime(folder / str(item.get('run')) / compare.ALTERNA_FILE)}"
+        for item in config.series_runs(doc)
+    ]
+
+
 def cache_key(campanas) -> str:
     """Clave de caché: campañas ordenadas y `mtime` de sus archivos de origen."""
     names = tuple(sorted(dict.fromkeys(str(name) for name in campanas)))
     parts: list[str] = []
     for name in names:
         folder = _folder(name)
+        base = base_campana(name)
         for fname in (METRICAS_FILE, descartes.FILE):
-            parts.append(f"{name}/{fname}:{_mtime(folder / fname)}")
+            parts.append(f"{base}/{fname}:{_mtime(folder / fname)}")
+        if es_alterna(name):
+            parts.extend(_alterna_files(base, folder))
     return "|".join(parts)
 
 
@@ -90,9 +109,26 @@ def _read_metricas(folder: Path) -> pd.DataFrame:
 
 @st.cache_data(show_spinner=False)
 def _todas(campanas: tuple[str, ...], key: str, base: str) -> Tabla:
-    frames = [
-        _read_metricas(_folder(name)).assign(base=base) for name in campanas
-    ]
+    frames: list[pd.DataFrame] = []
+    for name in campanas:
+        base_name, alterna = compare.split_alterna(name)
+        if alterna:
+            try:
+                campaign = compare.load_campaign(
+                    _training_dir(), base_name, alterna=True, nombre=name
+                )
+            except compare.CompareError as exc:
+                return Tabla(base, empty_table(), error=str(exc))
+            frames.append(
+                pd.DataFrame(
+                    compare.campaign_rows(
+                        name, base, campaign.predictions, campaign.pollutants
+                    ),
+                    columns=list(compare.COLUMNS),
+                )
+            )
+            continue
+        frames.append(_read_metricas(_folder(name)).assign(base=base))
     if not frames:
         return Tabla(base, empty_table())
     tabla = pd.concat(frames, ignore_index=True)
@@ -126,10 +162,18 @@ def load_table(campanas, base: str = compare.COMUNES) -> Tabla:
     return _todas(names, key, base)
 
 
+def _load_campaign(name: str) -> compare.Campaign:
+    """Campaña base o su alterna `<c>@bc` (design 3)."""
+    base_name, alterna = compare.split_alterna(name)
+    return compare.load_campaign(
+        _training_dir(), base_name, alterna=alterna, nombre=name
+    )
+
+
 @st.cache_data(show_spinner="Cargando predicciones…")
 def _predictions(campanas: tuple[str, ...], key: str, base: str) -> Predicciones:
     try:
-        loaded = [compare.load_campaign(_training_dir(), name) for name in campanas]
+        loaded = [_load_campaign(name) for name in campanas]
     except compare.CompareError as exc:
         return Predicciones(base, {}, error=str(exc))
 

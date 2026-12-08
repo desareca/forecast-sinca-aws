@@ -1,6 +1,8 @@
 """Tests de `dashboard/models.py`: tabla, predicciones y diagnóstico (design 3)."""
 from __future__ import annotations
 
+import os
+
 import pandas as pd
 import pytest
 import streamlit as st
@@ -121,3 +123,62 @@ def test_diagnostico_solo_lightgbm(datos_sinteticos):
     for runs in diagnosticos.values():
         assert set(runs) == set(config.ALL_SERIES)
         assert set(runs["pm25-plc2"]) >= {"importancia", "configs", "elegida"}
+
+
+# --- Salida alterna `@bc` (design 3) -----------------------------------------
+def _alterna(datos_sinteticos) -> tuple[str, str]:
+    base = datos_sinteticos["training"]["dmd_log"]
+    return base, f"{base}@bc"
+
+
+def test_alterna_sola_en_todas_calcula_sus_metricas(datos_sinteticos):
+    base, nombre = _alterna(datos_sinteticos)
+
+    alterna = models.load_table([nombre], compare.TODAS)
+    original = models.load_table([base], compare.TODAS)
+
+    assert alterna.error is None
+    assert set(alterna.tabla["campana"]) == {nombre}
+    assert list(alterna.tabla.columns) == list(compare.COLUMNS)
+    claves = ["serie", "ventana", "tramo", "metrica"]
+    comun = alterna.tabla.merge(original.tabla, on=claves, suffixes=("_bc", "_base"))
+    assert len(comun) == len(alterna.tabla)
+    assert (comun["valor_bc"].isna() == comun["valor_base"].isna()).all()
+    diferencia = (comun["valor_bc"] - comun["valor_base"]).abs().dropna()
+    assert (diferencia < 1e-9).all()
+    assert (comun["n_bc"] == comun["n_base"]).all()
+
+
+def test_alterna_con_su_base_en_comunes(datos_sinteticos):
+    base, nombre = _alterna(datos_sinteticos)
+
+    result = models.load_table([base, nombre], compare.COMUNES)
+
+    assert result.error is None
+    assert result.comunes > 0
+    assert set(result.tabla["campana"]) == {base, nombre}
+
+
+def test_predicciones_de_la_alterna(datos_sinteticos):
+    base, nombre = _alterna(datos_sinteticos)
+
+    alterna = models.load_predictions([nombre], compare.TODAS)
+    original = models.load_predictions([base], compare.TODAS)
+
+    assert alterna.error is None
+    assert set(alterna.por_campana) == {nombre}
+    pd.testing.assert_frame_equal(
+        alterna.por_campana[nombre], original.por_campana[base], check_dtype=False
+    )
+
+
+def test_cache_key_suma_el_mtime_de_la_alterna(datos_sinteticos):
+    base, nombre = _alterna(datos_sinteticos)
+    path = models._folder(nombre) / config.ALL_SERIES[0] / compare.ALTERNA_FILE
+
+    antes = models.cache_key([nombre])
+    estado = path.stat()
+    os.utime(path, ns=(estado.st_atime_ns, estado.st_mtime_ns + 1_000_000))
+    despues = models.cache_key([nombre])
+
+    assert antes != despues
