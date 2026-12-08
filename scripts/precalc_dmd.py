@@ -42,6 +42,12 @@ BASE = (
     precalc.PARES_FILE,
     precalc.FORMAS_FILE,
 )
+# Derivados de `modos.parquet`: estabilidad, energía y reparto.
+MODOS = (
+    precalc.ESTABILIDAD_FILE,
+    precalc.ENERGIA_FILE,
+    precalc.REPARTO_FILE,
+)
 
 
 def campanas(directory: str | Path, nombres=None) -> list[str]:
@@ -67,6 +73,7 @@ def plan(directory: str | Path, campana: str) -> tuple[campaigns.ZonaInfo, tuple
             nombres.append(precalc.EMPUJE_FILE)
     nombres.append(precalc.CONDICION_FILE)
     nombres.extend(BASE)
+    nombres.extend(MODOS)
     return info, tuple(nombres)
 
 
@@ -89,6 +96,52 @@ def _operadores(zona: Path) -> dict[str, tuple[np.ndarray, np.ndarray]]:
             for ventana in orden
             if f"{ventana}_K" in data.files and f"{ventana}_U" in data.files
         }
+
+
+def _forma_phi(zona: Path) -> dict[str, np.ndarray]:
+    """`Phi = U W` por ventana, completo (no solo Im >= 0), como `models`."""
+    return {
+        ventana: modes.formas_complejas(K, U)
+        for ventana, (K, U) in _operadores(zona).items()
+    }
+
+
+def _modos_frame(zona: Path) -> pd.DataFrame:
+    return pd.read_parquet(zona / campaigns.MODOS_FILE)
+
+
+def _temporada_frame(zona: Path) -> pd.DataFrame:
+    return pd.read_parquet(zona / campaigns.TEMPORADA_FILE)
+
+
+def _estabilidad(frame: pd.DataFrame, formas: dict[str, np.ndarray]) -> pd.DataFrame:
+    """Modo elegido por (banda, modo) en cada ventana, con la similitud de Φ."""
+    filas: list[pd.DataFrame] = []
+    for banda in modes.BANDAS:
+        for modo in range(1, modes.cuantos_modos(frame, banda) + 1):
+            tabla = modes.estabilidad(frame, banda, modo)
+            similitud = modes.similitudes(frame, formas, banda, modo)
+            tabla = tabla.merge(similitud, on="ventana", how="left")
+            filas.append(tabla.assign(banda=banda, modo=modo))
+    columnas = ["banda", "modo", *modes.ESTABILIDAD_COLUMNS, "similitud"]
+    filas = [tabla for tabla in filas if not tabla.empty]
+    if not filas:
+        return pd.DataFrame(columns=columnas)
+    return pd.concat(filas, ignore_index=True)[columnas]
+
+
+def _energia(frame: pd.DataFrame, temporada: pd.DataFrame) -> pd.DataFrame:
+    """Energía GEC/resto del modo elegido por (banda, modo) en cada ventana."""
+    filas: list[pd.DataFrame] = []
+    for banda in modes.BANDAS:
+        for modo in range(1, modes.cuantos_modos(frame, banda) + 1):
+            tabla = modes.energia_modo(frame, temporada, banda, modo)
+            filas.append(tabla.assign(banda=banda, modo=modo))
+    columnas = ["banda", "modo", *modes.ENERGIA_COLUMNS]
+    filas = [tabla for tabla in filas if not tabla.empty]
+    if not filas:
+        return pd.DataFrame(columns=columnas)
+    return pd.concat(filas, ignore_index=True)[columnas]
 
 
 def _escribir_parquet(
@@ -142,7 +195,13 @@ def procesar(
         return resultado
 
     store = Store(str(directory))
-    cache: dict = {"frame": None, "preparado": None}
+    cache: dict = {
+        "frame": None,
+        "preparado": None,
+        "modos": None,
+        "temporada": None,
+        "formas": None,
+    }
 
     def frame():
         if cache["frame"] is None:
@@ -153,6 +212,21 @@ def procesar(
         if cache["preparado"] is None:
             cache["preparado"] = familias.cargar(_operadores(zona))
         return cache["preparado"]
+
+    def modos_frame():
+        if cache["modos"] is None:
+            cache["modos"] = _modos_frame(zona)
+        return cache["modos"]
+
+    def temporada():
+        if cache["temporada"] is None:
+            cache["temporada"] = _temporada_frame(zona)
+        return cache["temporada"]
+
+    def formas_phi():
+        if cache["formas"] is None:
+            cache["formas"] = _forma_phi(zona)
+        return cache["formas"]
 
     for nombre in pendientes:
         inicio = time.perf_counter()
@@ -183,6 +257,25 @@ def procesar(
                     campana,
                     nombre,
                     familias.formas_npz(preparado().ventanas),
+                )
+            elif nombre == precalc.ESTABILIDAD_FILE:
+                _escribir_parquet(
+                    directory,
+                    campana,
+                    nombre,
+                    _estabilidad(modos_frame(), formas_phi()),
+                )
+            elif nombre == precalc.ENERGIA_FILE:
+                _escribir_parquet(
+                    directory,
+                    campana,
+                    nombre,
+                    _energia(modos_frame(), temporada()),
+                )
+            elif nombre == precalc.REPARTO_FILE:
+                _escribir_parquet(
+                    directory, campana, nombre,
+                    modes.reparto_ventanas(modos_frame(), temporada()),
                 )
             resultado["hechos"].append(nombre)
         except Exception as exc:  # noqa: BLE001 - se informa y se sigue

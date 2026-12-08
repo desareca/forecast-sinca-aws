@@ -359,3 +359,74 @@ def test_forma_desde_formas_npz(raiz, datos_sinteticos):
     esperada = familias.forma(ultima, 0, 2)
     leida = familias.forma(formas, 0, 2)
     pd.testing.assert_frame_equal(leida, esperada, check_dtype=False, atol=1e-5)
+
+
+# --- estabilidad, energía y reparto (6.2) ------------------------------------
+def _formas_phi(raiz: Path, campana: str) -> dict[str, np.ndarray]:
+    with np.load(_zona(raiz, campana) / "operadores.npz") as data:
+        orden = [*partition.windows(), partition.TEST_WINDOW]
+        return {
+            ventana: modes.formas_complejas(
+                data[f"{ventana}_K"], data[f"{ventana}_U"]
+            )
+            for ventana in orden
+            if f"{ventana}_K" in data.files and f"{ventana}_U" in data.files
+        }
+
+
+def test_estabilidad_igual_al_calculo_directo(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+
+    precalc_dmd.procesar(raiz, campana)
+
+    frame = pd.read_parquet(_zona(raiz, campana) / "modos.parquet")
+    leido = pd.read_parquet(precalc.leer(raiz, campana, precalc.ESTABILIDAD_FILE))
+    fila = leido[
+        (leido["banda"] == modes.DIARIO) & (leido["modo"] == 1)
+    ].reset_index(drop=True)
+    directo = modes.estabilidad(frame, modes.DIARIO, 1)
+    similitud = modes.similitudes(
+        frame, _formas_phi(raiz, campana), modes.DIARIO, 1
+    )
+
+    pd.testing.assert_frame_equal(
+        fila[list(modes.ESTABILIDAD_COLUMNS)], directo, check_dtype=False
+    )
+    np.testing.assert_allclose(
+        fila["similitud"], similitud["similitud"].to_numpy(), rtol=0, atol=1e-12
+    )
+
+
+def test_energia_igual_al_calculo_directo(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+
+    precalc_dmd.procesar(raiz, campana)
+
+    frame = pd.read_parquet(_zona(raiz, campana) / "modos.parquet")
+    temporada = pd.read_parquet(
+        _zona(raiz, campana) / "modos_temporada.parquet"
+    )
+    leido = pd.read_parquet(precalc.leer(raiz, campana, precalc.ENERGIA_FILE))
+    fila = leido[
+        (leido["banda"] == modes.DIARIO) & (leido["modo"] == 1)
+    ].reset_index(drop=True)
+    directo = modes.energia_modo(frame, temporada, modes.DIARIO, 1)
+
+    pd.testing.assert_frame_equal(
+        fila[list(modes.ENERGIA_COLUMNS)], directo, check_dtype=False
+    )
+
+
+def test_reparto_igual_al_calculo_directo(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+
+    precalc_dmd.procesar(raiz, campana)
+
+    frame = pd.read_parquet(_zona(raiz, campana) / "modos.parquet")
+    temporada = pd.read_parquet(
+        _zona(raiz, campana) / "modos_temporada.parquet"
+    )
+    leido = pd.read_parquet(precalc.leer(raiz, campana, precalc.REPARTO_FILE))
+    directo = modes.reparto_ventanas(frame, temporada)
+
+    pd.testing.assert_frame_equal(leido, directo, check_dtype=False)
