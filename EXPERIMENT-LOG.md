@@ -897,4 +897,21 @@ Una entrada por experimento o change de modelado. Breve: lo que no cabe aquí va
   - `HALLAZGO:` GEC concentra la pérdida: en `test` el log sube `rmse_pond` en GEC a 37.38 / 38.87 / 42.12 (homólogas 28.63 / 30.33 / 30.60) y el `@bc` queda en 31.02 / 32.05 / 35.36; fuera de GEC el log (5.29 / 5.46 / 5.65) supera a su homóloga (6.76 / 6.09 / 5.91) y el `@bc` queda entre ambas.
   - `HALLAZGO:` en la global con persistencia y LightGBM B, `test` `rmse_pond`: LightGBM B 23.58, DMDc sin pesos 24.72, DMDc `@bc` 26.32, MLP `@bc` 27.41, Conv1D `@bc` 30.26; los log sin corrección 31.87 / 33.39 / 36.17.
   - `HALLAZGO:` `σ²` dentro de muestra es mayor en MP2.5 que en MP10 (paso 24: 0.465–0.596 contra 0.407–0.470) y crece del paso 1 al 24; `n` mínimo 11 314 y 0 recortes.
+
+### Sesgo por concentración y combinaciones (horas comunes, `test`)
+
+Sesgo (%) por nivel de concentración de MP, relativo al umbral de episodio:
+
+| nivel | DMDc | log | `@bc` | LightGBM B |
+|---|---|---|---|---|
+| < 25 % | +3.9 | 0.0 | +3.1 | +5.0 |
+| 50-100 % | -9.3 | -20.6 | -12.2 | -2.2 |
+| 100-150 % | -13.1 | -24.1 | -14.3 | +4.1 |
+| > 150 % | -30.2 | -44.4 | -31.7 | -6.8 |
+
+  - `HALLAZGO:` las 4 subestiman más cuanto mayor es la concentración (de +3.9 a -30.2 en el DMDc; de 0.0 a -44.4 en el log). La corrección `σ²/2` sube todos los niveles en una cantidad parecida (+3.1 / +8.4 / +9.8 / +12.7 puntos frente al log) y no corrige los picos. LightGBM B es el único que casi no subestima los picos (+5.0 / -2.2 / +4.1 / -6.8).
+  - `HALLAZGO:` por mes de `test` (`rmse_pond`), el DMDc `@bc` gana al DMDc en 8 de 11 meses; la pérdida se concentra en mayo (38.2 frente a 33.1).
+  - `HALLAZGO:` en `valid` el DMDc `@bc` gana al DMDc en 15 de 17 ventanas fuera de GEC y en 9 de 18 en GEC.
+  - `HALLAZGO:` los errores del DMDc `@bc` frente al DMDc tienen correlación 0.92.
+  - `HALLAZGO:` combinaciones con regla por época fijada antes (no elegida por `test`): DMDc en GEC + DMDc `@bc` fuera da `valid` 17.78 / `test` 24.65 (`rmse` `test` 14.74); LightGBM en GEC + DMDc `@bc` fuera, `test` 23.54 (`rmse` `test` 17.61); media DMDc + `@bc`, `rmse` `test` 14.51.
 - **Decisión / siguiente paso:** el change cierra como comparativo. Con `test`: el log sin corrección no alcanza a su homóloga en ninguna de las 3 parejas; la corrección de sesgo recupera la mayor parte (queda 1.4–4.1 peor en `rmse_pond`, con mejor `rmse` y sesgo casi nulo) y en GEC sigue por detrás, mientras que fuera de GEC el log gana. El DMDc y el AE sin transformación siguen siendo la referencia; las 3 campañas log quedan como línea probada, en Modelos y fuera de DMD. Criterio de cierre verificado: lote `COMPLETA` dentro de `max_runtime_s`; `predictions_bc.parquet`, `metrics_bc.json`, `log.json` (37 × 6 × 24), `configs.json` con `control_test` e `icap_zona` con clasificación; las campañas anteriores iguales; `make test` y `make test-real` en verde.
