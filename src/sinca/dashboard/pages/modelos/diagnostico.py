@@ -11,7 +11,7 @@ import streamlit as st
 from ... import filters, models
 from ...calc import campaigns as calc_campaigns
 from ...calc import cobertura as calc_cobertura
-from ...calc import diagnostics, dmd_shap
+from ...calc import diagnostics, dmd_shap, precalc
 from ...data import data_dir
 from ....train import config
 
@@ -223,6 +223,8 @@ def _dmd() -> None:
     if campana is None:
         return
 
+    if not models.avisar_precalc(campana, (precalc.SHAP_FILE,)):
+        return
     try:
         shap = models.load_shap(campana)
     except ValueError as exc:
