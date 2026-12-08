@@ -110,4 +110,4 @@ Cada ítem: `- [ ] I<n> [<página o módulo>] <qué>`. El implementador toma 1 a
 
 ## Notas de implementación
 
-- Tramo 2: `design.md` no fija el motivo de exclusión de `<c>@bc` en DMD, Diagnóstico → DMD y AE; se agregó `MOTIVO_ALTERNA = "variante @bc: entra solo en Modelos"` en `calc/cobertura.py` para que la partición completa (criterio 1) siga valiendo.
+- Tramo 2: `design.md` no fija el motivo de exclusión de `<c>@bc` en DMD, Diagnóstico → DMD y AE; se agregó `MOTIVO_ALTERNA = "variante @bc: entra solo en Modelos"` en `calc/cobertura.py` para que la partición completa (criterio 1) siga valiendo. El operador aprobó la exclusión: sus modos, reconstrucción y curvas son los de su base.
