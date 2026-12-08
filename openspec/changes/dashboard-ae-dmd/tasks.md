@@ -100,6 +100,18 @@ Campañas reales de referencia: 26 visibles en Modelos (persistencia, LightGBM A
 
 Cada ítem: `- [ ] I<n> [<página o módulo>] <qué>`. El implementador toma 1 a 3 por sesión, en orden, un commit por ítem y `make test` en verde; marca `[x]` con el hash. Se detiene si un ítem pide una página nueva, una fuente de datos o una dependencia nueva.
 
+- [x] I1 [Época y nivel] Nivel: las celdas salían todas vacías (valid/test/ref, µg/m³ y %); corregir. (870c22d)
+- [x] I2 [Época y nivel] Nota de Nivel: `ref` es 2026-07-01 a 2026-10-04. (ec2643a)
+- [x] I3 [Época y nivel] Combinación: `rmse_picos` y `sesgo_picos` salían en "–" en test y ref; promediar las series con valor. (790002b)
+- [ ] I4 [Modelos] La selección de campañas se pierde al cambiar de página; mantenerla.
+- [ ] I5 [Modelos] Tablas: el nombre de campaña se corta y la `@bc` no se distingue de su base; usar el nombre corto con `@bc` o el descriptivo.
+- [ ] I6 [Modelos] Etiqueta de grupo del 2026-12-07 demasiado larga; agrupar por change o acortar.
+- [ ] I7 [Modelos/DMD] Usar el descriptivo en vez del nombre técnico en las tablas y en "Campañas a comparar" de DMD Resumen.
+- [ ] I8 [Test] Con "Zona (media de las 6)", "Real contra predicho" dice sin horas; graficar `ICAP_zona` u ocultar la vista.
+- [ ] I9 [Diagnóstico DMD] Los AE log deben salir como "sin operadores", igual que el resto de los AE.
+- [ ] I10 [Ventanas] Colores de línea poco distinguibles.
+- [ ] I11 [Resumen] Tarjetas KPI: ancho máximo por tarjeta; las que no caben pasan a la fila siguiente.
+
 ## Tramo 11 — Cierre
 
 - [ ] 11.1 Verificar el criterio de cierre y anotarlo en el traspaso: (1) test `real` de cobertura: en cada sección (Modelos, DMD, Diagnóstico → DMD, AE), toda campaña de `data/training/` no descartada y no `FALLIDA` está incluida o en la lista de excluidas con motivo; (2) las páginas DMD no calculan al abrirse y Σ SHAP + media = `y_pred` del test con el SHAP leído; (3) `make test` y `make test-real` en verde. Las iteraciones no cambian el criterio.
