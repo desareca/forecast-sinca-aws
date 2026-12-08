@@ -117,9 +117,13 @@ def valores(cifras: Cifras) -> dict[str, str]:
     }
 
 
-def resumen(campanas: dict[str, Cifras]) -> pd.DataFrame:
-    """Tabla con una fila por campaña y las cifras de `FILAS` en las columnas."""
-    filas = {nombre: valores(cifras) for nombre, cifras in campanas.items()}
+def frame(filas: dict[str, dict[str, str]]) -> pd.DataFrame:
+    """Tabla del Resumen desde cifras ya formateadas (`resumen.json`)."""
     tabla = pd.DataFrame.from_dict(filas, orient="index", columns=list(FILAS))
     tabla.index.name = "Campaña"
     return tabla
+
+
+def resumen(campanas: dict[str, Cifras]) -> pd.DataFrame:
+    """Tabla con una fila por campaña y las cifras de `FILAS` en las columnas."""
+    return frame({nombre: valores(cifras) for nombre, cifras in campanas.items()})

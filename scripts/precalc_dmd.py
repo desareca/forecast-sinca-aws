@@ -26,6 +26,7 @@ from sinca.dashboard.calc import (
     campaigns,
     cobertura,
     dmd_shap,
+    dmd_summary,
     empuje,
     familias,
     modes,
@@ -48,6 +49,8 @@ MODOS = (
     precalc.ENERGIA_FILE,
     precalc.REPARTO_FILE,
 )
+# Espectro y las cifras del Resumen, también desde `modos.parquet`.
+RESUMENES = (precalc.ESPECTRO_FILE, precalc.RESUMEN_FILE)
 
 
 def campanas(directory: str | Path, nombres=None) -> list[str]:
@@ -74,6 +77,7 @@ def plan(directory: str | Path, campana: str) -> tuple[campaigns.ZonaInfo, tuple
     nombres.append(precalc.CONDICION_FILE)
     nombres.extend(BASE)
     nombres.extend(MODOS)
+    nombres.extend(RESUMENES)
     return info, tuple(nombres)
 
 
@@ -112,6 +116,29 @@ def _modos_frame(zona: Path) -> pd.DataFrame:
 
 def _temporada_frame(zona: Path) -> pd.DataFrame:
     return pd.read_parquet(zona / campaigns.TEMPORADA_FILE)
+
+
+def _configs(zona: Path) -> dict:
+    path = zona / campaigns.CONFIGS_FILE
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _cifras(
+    zona: Path,
+    info: campaigns.ZonaInfo,
+    modos: pd.DataFrame,
+    temporada: pd.DataFrame,
+    condicion: dict[str, float],
+) -> dmd_summary.Cifras:
+    return dmd_summary.Cifras(
+        modos=modos,
+        temporada=temporada,
+        configs=_configs(zona),
+        condicion=condicion,
+        info=info,
+    )
 
 
 def _estabilidad(frame: pd.DataFrame, formas: dict[str, np.ndarray]) -> pd.DataFrame:
@@ -201,6 +228,7 @@ def procesar(
         "modos": None,
         "temporada": None,
         "formas": None,
+        "condicion": None,
     }
 
     def frame():
@@ -228,6 +256,11 @@ def procesar(
             cache["formas"] = _forma_phi(zona)
         return cache["formas"]
 
+    def condicion():
+        if cache["condicion"] is None:
+            cache["condicion"] = _condicion(zona)
+        return cache["condicion"]
+
     for nombre in pendientes:
         inicio = time.perf_counter()
         try:
@@ -241,7 +274,7 @@ def procesar(
                 tabla = empuje.calcular(store, zona, frame=frame())
                 _escribir_parquet(directory, campana, nombre, tabla)
             elif nombre == precalc.CONDICION_FILE:
-                _escribir_json(directory, campana, nombre, _condicion(zona))
+                _escribir_json(directory, campana, nombre, condicion())
             elif nombre == precalc.VENTANAS_FILE:
                 _escribir_parquet(
                     directory,
@@ -276,6 +309,17 @@ def procesar(
                 _escribir_parquet(
                     directory, campana, nombre,
                     modes.reparto_ventanas(modos_frame(), temporada()),
+                )
+            elif nombre == precalc.ESPECTRO_FILE:
+                _escribir_parquet(
+                    directory, campana, nombre, modes.con_banda(modos_frame())
+                )
+            elif nombre == precalc.RESUMEN_FILE:
+                cifras = _cifras(
+                    zona, info, modos_frame(), temporada(), condicion()
+                )
+                _escribir_json(
+                    directory, campana, nombre, dmd_summary.valores(cifras)
                 )
             resultado["hechos"].append(nombre)
         except Exception as exc:  # noqa: BLE001 - se informa y se sigue

@@ -11,7 +11,15 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sinca.dashboard.calc import dmd_shap, empuje, familias, modes, precalc
+from sinca.dashboard.calc import (
+    campaigns,
+    dmd_shap,
+    dmd_summary,
+    empuje,
+    familias,
+    modes,
+    precalc,
+)
 from sinca.ingest.store import Store
 from sinca.train import partition
 
@@ -430,3 +438,52 @@ def test_reparto_igual_al_calculo_directo(raiz, datos_sinteticos):
     directo = modes.reparto_ventanas(frame, temporada)
 
     pd.testing.assert_frame_equal(leido, directo, check_dtype=False)
+
+
+# --- espectro y resumen (6.3) -------------------------------------------------
+def test_espectro_igual_a_modos_con_banda(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+
+    precalc_dmd.procesar(raiz, campana)
+
+    frame = pd.read_parquet(_zona(raiz, campana) / "modos.parquet")
+    leido = pd.read_parquet(precalc.leer(raiz, campana, precalc.ESPECTRO_FILE))
+
+    pd.testing.assert_frame_equal(leido, modes.con_banda(frame), check_dtype=False)
+
+
+def test_resumen_igual_al_calculo_directo(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+
+    precalc_dmd.procesar(raiz, campana)
+
+    zona = _zona(raiz, campana)
+    frame = pd.read_parquet(zona / "modos.parquet")
+    temporada = pd.read_parquet(zona / "modos_temporada.parquet")
+    with np.load(zona / "operadores.npz") as data:
+        condicion = {
+            nombre[:-2]: modes.condicion(data[nombre])
+            for nombre in data.files
+            if nombre.endswith("_K")
+        }
+    doc = json.loads(
+        precalc.leer(raiz, campana, precalc.RESUMEN_FILE).read_text(
+            encoding="utf-8"
+        )
+    )
+    esperado = dmd_summary.valores(
+        dmd_summary.Cifras(
+            modos=frame,
+            temporada=temporada,
+            configs=json.loads(
+                (zona / "configs.json").read_text(encoding="utf-8")
+            ),
+            condicion=condicion,
+            info=campaigns.zona_info(raiz / "training" / campana),
+        )
+    )
+
+    assert doc == esperado
+    assert list(dmd_summary.frame({campana: doc}).columns) == list(
+        dmd_summary.FILAS
+    )
