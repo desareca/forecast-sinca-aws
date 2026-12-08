@@ -10,7 +10,7 @@ import streamlit as st
 
 from ... import filters, models
 from ...calc import combinacion, nivel
-from ....train import aggregate, compare, gec
+from ....train import aggregate, compare, config, gec
 
 TITLE = "Época y nivel"
 RANGO = "completo"
@@ -139,14 +139,16 @@ def _nivel(por_campana: dict[str, pd.DataFrame], unidad: str) -> None:
 
 
 def _tabla_compare(tabla: pd.DataFrame, tramo: str) -> pd.DataFrame:
+    """Campañas en las filas; media de las series con valor por métrica."""
+    ventana = aggregate.MEDIA if tramo == "valid" else aggregate.TEST_WINDOW
     block = tabla[
         (tabla["tramo"] == tramo)
-        & (tabla["serie"] == aggregate.CAMPANA_SERIES)
-        & (tabla["ventana"] == aggregate.MEDIA)
+        & (tabla["ventana"] == ventana)
+        & tabla["serie"].isin(config.ALL_SERIES)
     ]
     if block.empty:
         return pd.DataFrame()
-    display = block.pivot(index="campana", columns="metrica", values="valor")
+    display = block.groupby(["campana", "metrica"])["valor"].mean().unstack()
     display = display.reindex(columns=list(compare.METRICAS_MD))
     for metrica in compare.METRICAS_MD:
         if metrica in display.columns:
@@ -203,7 +205,7 @@ def _combinacion(seleccion: filters.Seleccion) -> None:
         st.subheader(tramo, divider=True)
         col_series, col_zonas = st.columns(2)
         with col_series:
-            st.caption("Métricas (promedio de las 6 series)")
+            st.caption("Métricas (media de las series con valor)")
             if series.empty:
                 st.info("Sin horas en el tramo.")
             else:
