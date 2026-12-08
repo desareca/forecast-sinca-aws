@@ -5,6 +5,7 @@ Solo grafica: los cálculos están en `dashboard/calc/windows.py`.
 from __future__ import annotations
 
 import pandas as pd
+import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -23,6 +24,14 @@ SERIE_LABEL = {
 SERIE_LABEL[windows.PROMEDIO] = "promedio"
 SERIE_DE = {label: serie for serie, label in SERIE_LABEL.items()}
 
+# Paleta de 26 colores: con más modelos vuelve al principio (I10).
+COLORES: tuple[str, ...] = tuple(px.colors.qualitative.Alphabet)
+
+
+def _color(posicion: int) -> str:
+    """Color de la línea de una campaña, por su posición en la leyenda."""
+    return COLORES[posicion % len(COLORES)]
+
 
 def _filtros() -> tuple[str, str]:
     etiqueta = st.sidebar.selectbox("Serie", list(SERIE_DE), key="ventanas_serie")
@@ -32,19 +41,19 @@ def _filtros() -> tuple[str, str]:
     return SERIE_DE[etiqueta], metrica
 
 
-def _grafico(wide: pd.DataFrame, metrica: str) -> None:
-    if wide.empty:
-        st.info("Sin ventanas de validación para la selección.")
-        return
+def figura(wide: pd.DataFrame, metrica: str) -> go.Figure:
+    """Una línea por modelo, con un color distinto para cada una."""
     posicion = {str(name): index for index, name in enumerate(wide.index)}
     x = list(posicion.values())
     fig = go.Figure()
-    for campana in wide.columns:
+    for orden, campana in enumerate(wide.columns):
         fig.add_scatter(
             x=x,
             y=wide[campana].to_numpy(),
             mode="lines+markers",
             name=str(campana),
+            line=dict(color=_color(orden), width=2),
+            marker=dict(color=_color(orden)),
             customdata=list(wide.index),
             hovertemplate="%{customdata}<br>%{y:.2f}<extra>"
             + str(campana)
@@ -70,7 +79,14 @@ def _grafico(wide: pd.DataFrame, metrica: str) -> None:
         ),
         yaxis_title=metrica,
     )
-    st.plotly_chart(fig, use_container_width=True)
+    return fig
+
+
+def _grafico(wide: pd.DataFrame, metrica: str) -> None:
+    if wide.empty:
+        st.info("Sin ventanas de validación para la selección.")
+        return
+    st.plotly_chart(figura(wide, metrica), use_container_width=True)
     st.caption(
         "Una línea por modelo sobre las 36 ventanas valid. Franjas naranjas: "
         "ventana GEC (1 de abril a 15 de septiembre)."
