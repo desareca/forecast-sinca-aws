@@ -148,10 +148,16 @@ def test_pagina_rota_falla(tmp_path):
 
 @pytest.mark.parametrize(
     "page",
-    ("modelos_resumen", "modelos_ventanas", "modelos_test", "modelos_episodios"),
+    (
+        "modelos_resumen",
+        "modelos_ventanas",
+        "modelos_test",
+        "modelos_epoca",
+        "modelos_episodios",
+    ),
 )
 def test_paginas_modelos_con_la_alterna(page, monkeypatch, datos_sinteticos):
-    """Las 4 páginas de Modelos aceptan `<c>@bc` junto a su base (design 3)."""
+    """Las páginas de Modelos aceptan `<c>@bc` junto a su base (design 3)."""
     base = datos_sinteticos["training"]["dmd_log"]
     monkeypatch.setenv("DASH_PAGE", page)
 
@@ -162,3 +168,22 @@ def test_paginas_modelos_con_la_alterna(page, monkeypatch, datos_sinteticos):
     at.run()
 
     assert not at.exception, f"{page} falló con @bc: {at.exception}"
+
+
+def test_epoca_y_nivel_con_un_par_de_combinacion(monkeypatch, datos_sinteticos):
+    """La combinación usa A y B de la selección (design 6)."""
+    a = datos_sinteticos["training"]["dmd"]
+    b = datos_sinteticos["training"]["dmd_meteo_cal"]
+    monkeypatch.setenv("DASH_PAGE", "modelos_epoca")
+
+    at = AppTest.from_file(str(RUNNER), default_timeout=120)
+    at.session_state["modelos_grupo"] = "Todos"
+    at.session_state["modelos_grupo_previo"] = "Todos"
+    at.session_state["modelos_campanas"] = [a, b]
+    at.session_state["epoca_combinacion_a"] = a
+    at.session_state["epoca_combinacion_b"] = b
+    at.run()
+
+    assert not at.exception, f"Época y nivel falló con combinación: {at.exception}"
+    assert at.selectbox(key="epoca_combinacion_a").value == a
+    assert at.selectbox(key="epoca_combinacion_b").value == b
