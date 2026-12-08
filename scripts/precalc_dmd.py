@@ -33,7 +33,7 @@ from sinca.dashboard.calc import (
     precalc,
 )
 from sinca.dashboard.data import data_dir
-from sinca.ingest.store import Store
+from sinca.ingest.store import DATA_FILE, Store
 from sinca.train import partition, zona_frame
 
 # Artefactos de la base: `modos.parquet` y `params.json`, este último para la
@@ -51,6 +51,16 @@ MODOS = (
 )
 # Espectro y las cifras del Resumen, también desde `modos.parquet`.
 RESUMENES = (precalc.ESPECTRO_FILE, precalc.RESUMEN_FILE)
+
+# Fuentes que leen los artefactos: el run `zona` de la campaña y `validated/`.
+FUENTES_ZONA: tuple[str, ...] = (
+    "params.json",
+    "configs.json",
+    campaigns.MODOS_FILE,
+    campaigns.TEMPORADA_FILE,
+    campaigns.OPERADORES_FILE,
+    "meteo_test.parquet",
+)
 
 
 def campanas(directory: str | Path, nombres=None) -> list[str]:
@@ -123,6 +133,21 @@ def _configs(zona: Path) -> dict:
     if not path.is_file():
         return {}
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def fuentes(directory: Path, campana: str) -> dict:
+    """Huellas de las fuentes leídas: el run `zona` y `validated/`."""
+    folder = directory / campaigns.TRAINING_DIR / campana
+    zona = folder / campaigns.ZONA_DIR
+    rutas: dict[str, Path] = {
+        nombre: zona / nombre for nombre in FUENTES_ZONA
+    }
+    rutas["campaign.json"] = folder / "campaign.json"
+    store = Store(str(directory))
+    for key in store.list("validated/"):
+        if key.endswith(DATA_FILE):
+            rutas[key] = directory / key
+    return precalc.fuentes(directory, rutas)
 
 
 def _cifras(
@@ -326,6 +351,11 @@ def procesar(
             resultado["errores"].append(f"{nombre}: {exc}")
         finally:
             resultado["tiempos"][nombre] = time.perf_counter() - inicio
+    if resultado["hechos"]:
+        try:
+            precalc.escribir_fuentes(directory, campana, fuentes(directory, campana))
+        except Exception as exc:  # noqa: BLE001 - se informa y se sigue
+            resultado["errores"].append(f"{precalc.FUENTES_FILE}: {exc}")
     return resultado
 
 

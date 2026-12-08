@@ -487,3 +487,26 @@ def test_resumen_igual_al_calculo_directo(raiz, datos_sinteticos):
     assert list(dmd_summary.frame({campana: doc}).columns) == list(
         dmd_summary.FILAS
     )
+
+
+# --- fuentes (6.4) ------------------------------------------------------------
+def test_fuentes_avisa_si_cambia_una_fuente(copia, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+
+    precalc_dmd.procesar(copia, campana)
+
+    doc = json.loads(
+        precalc.leer(copia, campana, precalc.FUENTES_FILE).read_text(
+            encoding="utf-8"
+        )
+    )
+    zona = f"training/{campana}/zona"
+    assert f"{zona}/modos.parquet" in doc
+    assert any(nombre.startswith("validated/") for nombre in doc)
+    assert precalc.cambiadas(copia, campana) == ()
+
+    (copia / "training" / campana / "zona" / "configs.json").write_text(
+        '{"otra": true}', encoding="utf-8"
+    )
+
+    assert precalc.cambiadas(copia, campana) == (f"{zona}/configs.json",)
