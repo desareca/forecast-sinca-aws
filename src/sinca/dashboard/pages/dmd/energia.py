@@ -10,7 +10,7 @@ import streamlit as st
 
 from ... import filters, models
 from ...calc import campaigns as calc_campaigns
-from ...calc import modes
+from ...calc import modes, precalc
 from ...data import data_dir
 
 TITLE = "Energía y método"
@@ -81,8 +81,8 @@ def _condicion(condicion: dict[str, float], nombres: list[str]) -> None:
     _eje_ventanas(fig, nombres)
     st.plotly_chart(fig, use_container_width=True)
     st.caption(
-        "Condición de la matriz de modos `W`, rehecha desde `K` de "
-        "`zona/operadores.npz`. Escala logarítmica; valores altos indican modos "
+        "Condición de la matriz de modos `W`, leída del precálculo "
+        "(`condicion.json`). Escala logarítmica; valores altos indican modos "
         "casi degenerados."
     )
 
@@ -160,13 +160,25 @@ def render() -> None:
     if seleccion is None:
         return
 
-    frame = seleccion.filtrar(models.load_modos(seleccion.campana))
-    temporada = models.load_temporada(seleccion.campana)
+    info = calc_campaigns.zona_info(
+        data_dir() / calc_campaigns.TRAINING_DIR / seleccion.campana
+    )
+    archivos = (
+        precalc.ENERGIA_FILE,
+        precalc.REPARTO_FILE,
+        precalc.CONDICION_FILE,
+    )
+    if "calendario" in info.entradas:
+        archivos += (precalc.EMPUJE_FILE,)
+    if not models.avisar_precalc(seleccion.campana, archivos):
+        return
 
     st.subheader("Energía del modo elegido")
-    tabla = modes.energia_modo(
-        frame, temporada, seleccion.banda, seleccion.modo
+    energia = models.load_energia(seleccion.campana)
+    filtro = (energia["banda"] == seleccion.banda) & (
+        energia["modo"].astype(int) == int(seleccion.modo)
     )
+    tabla = energia[filtro][list(modes.ENERGIA_COLUMNS)].reset_index(drop=True)
     if tabla.empty:
         st.info("Sin energía del modo elegido en las ventanas de la campaña.")
     else:
@@ -174,28 +186,28 @@ def render() -> None:
 
     st.subheader("Condición de la matriz de modos")
     condicion = models.load_condicion(seleccion.campana)
-    nombres = [ventana for ventana in modes.ventanas(frame) if ventana in condicion]
+    orden = pd.DataFrame({"ventana": list(condicion)})
+    nombres = [
+        ventana for ventana in modes.ventanas(orden) if ventana in condicion
+    ]
     if not nombres:
-        st.info("Sin `zona/operadores.npz` para calcular la condición.")
+        st.info("Sin condición del precálculo para las ventanas de la campaña.")
     else:
         _condicion(condicion, nombres)
 
     st.subheader("Reparto por banda")
-    reparto = modes.reparto_ventanas(frame, temporada)
+    reparto = models.load_reparto(seleccion.campana)
     if reparto.empty or not reparto["pct"].abs().sum():
         st.info("Sin energía por banda en las ventanas de la campaña.")
     else:
         _reparto(reparto)
 
     st.subheader("Empuje del calendario")
-    info = calc_campaigns.zona_info(
-        data_dir() / calc_campaigns.TRAINING_DIR / seleccion.campana
-    )
     if "calendario" not in info.entradas:
         st.info("Sin calendario en la campaña: no hay empuje que medir.")
         return
     empuje = models.load_empuje(seleccion.campana)
     if empuje.empty:
-        st.info("Sin `B` de calendario en `zona/operadores.npz`.")
+        st.info("Sin empuje del calendario en el precálculo.")
     else:
         _empuje_calendario(empuje)

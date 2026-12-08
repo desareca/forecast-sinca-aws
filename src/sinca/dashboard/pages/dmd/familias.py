@@ -12,7 +12,7 @@ import streamlit as st
 
 from ... import filters, models
 from ...calc import familias as calc
-from ...calc import campaigns as calc_campaigns
+from ...calc import campaigns as calc_campaigns, precalc
 from ...data import data_dir
 from ....train import config
 
@@ -193,7 +193,7 @@ def _detalle(cadena: calc.Cadena) -> None:
 
 
 def _forma(
-    preparado: calc.Preparado,
+    campana: str,
     cadena: calc.Cadena,
     info: calc_campaigns.ZonaInfo,
 ) -> None:
@@ -201,12 +201,12 @@ def _forma(
     _valida(CLAVE_FORMA, ventanas)
     st.session_state.setdefault(CLAVE_FORMA, ventanas[-1])
     nombre = st.selectbox("Ventana de la forma", ventanas, key=CLAVE_FORMA)
+    if not models.avisar_precalc(campana, (precalc.FORMAS_FILE,)):
+        return
     indice = ventanas.index(nombre)
-    ventana = next(
-        item for item in preparado.ventanas if item.nombre == nombre
-    )
+    formas = models.load_forma(campana, nombre)
     n_meteo = len(info.meteo) if "meteo" in info.entradas else 0
-    tabla = calc.forma(ventana, cadena.miembros[indice].j, info.h, n_meteo)
+    tabla = calc.forma(formas, cadena.miembros[indice].j, info.h, n_meteo)
     fig = go.Figure()
     for serie in config.ALL_SERIES:
         de_serie = tabla[tabla["serie"] == serie]
@@ -267,10 +267,14 @@ def render() -> None:
     if seleccion is None:
         return
 
+    if not models.avisar_precalc(
+        seleccion.campana, (precalc.VENTANAS_FILE, precalc.PARES_FILE)
+    ):
+        return
     preparado = models.load_familias(seleccion.campana)
     nombres = [ventana.nombre for ventana in preparado.ventanas]
     if not nombres:
-        st.info("Sin `zona/operadores.npz` para comparar la forma de los modos.")
+        st.info("Sin ventanas en el precálculo para comparar los modos.")
         return
 
     umbral, persistencia, modulo = _filtros()
@@ -301,7 +305,7 @@ def render() -> None:
 
     st.subheader("Forma")
     _forma(
-        preparado,
+        seleccion.campana,
         cadena,
         calc_campaigns.zona_info(
             data_dir() / calc_campaigns.TRAINING_DIR / seleccion.campana
