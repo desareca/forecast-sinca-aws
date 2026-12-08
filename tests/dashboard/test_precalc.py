@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import shutil
 from pathlib import Path
@@ -10,7 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sinca.dashboard.calc import dmd_shap, empuje, precalc
+from sinca.dashboard.calc import dmd_shap, empuje, modes, precalc
 from sinca.ingest.store import Store
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -263,3 +264,23 @@ def test_calce_roto_no_escribe_el_shap(copia, datos_sinteticos, monkeypatch):
     assert any(precalc.SHAP_FILE in error for error in resultado["errores"])
     assert not precalc.existe(copia, campana, precalc.SHAP_FILE)
     assert precalc.existe(copia, campana, precalc.CONDICION_FILE)
+
+
+# --- condición (5.4) ----------------------------------------------------------
+def test_condicion_igual_al_calculo_directo(raiz, datos_sinteticos):
+    campana = datos_sinteticos["training"]["dmd"]
+
+    precalc_dmd.procesar(raiz, campana)
+
+    doc = json.loads(
+        precalc.leer(raiz, campana, precalc.CONDICION_FILE).read_text(
+            encoding="utf-8"
+        )
+    )
+    with np.load(_zona(raiz, campana) / "operadores.npz") as data:
+        esperado = {
+            nombre[:-2]: modes.condicion(data[nombre])
+            for nombre in data.files
+            if nombre.endswith("_K")
+        }
+    assert doc == pytest.approx(esperado)
