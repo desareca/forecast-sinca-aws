@@ -43,6 +43,14 @@ def meteo_label(serie: str) -> str:
 # Base de horas de la sección Modelos (design 3).
 HORAS = {"Comunes (horas comunes)": "comunes", "Todas las horas": "todas"}
 
+# Filtros de Modelos y sus copias de memoria (iteración I4). Streamlit borra el
+# estado de un widget que no se dibuja: al cambiar de página se pierde la
+# selección. La copia vive en una clave propia, que sí sobrevive.
+CLAVE_GRUPO = "modelos_grupo"
+CLAVE_CAMPANAS = "modelos_campanas"
+MEMORIA_GRUPO = "modelos_grupo_memoria"
+MEMORIA_CAMPANAS = "modelos_campanas_memoria"
+
 
 @dataclass(frozen=True)
 class Seleccion:
@@ -147,6 +155,38 @@ def fuera_sidebar(fuera) -> None:
             st.caption(f"{calc_campaigns.nombre_corto(campana.nombre)} — {motivo}")
 
 
+def _estado(state=None):
+    """Estado de sesión de Streamlit, o el mapa que pase el test."""
+    return st.session_state if state is None else state
+
+
+def recordado(clave: str, memoria: str, opciones, state=None) -> None:
+    """Repone un filtro de Modelos que el cambio de página dejó sin valor.
+
+    Si el widget ya tiene valor, no toca nada. Si no, lo trae de `memoria`: el
+    grupo si sigue en `opciones` y las campañas recortadas a las de `opciones`.
+    """
+    state = _estado(state)
+    if clave in state:
+        return
+    guardado = state.get(memoria)
+    if guardado is None:
+        return
+    if clave == CLAVE_CAMPANAS:
+        state[clave] = [nombre for nombre in guardado if nombre in opciones]
+    elif guardado in opciones:
+        state[clave] = guardado
+
+
+def memorizar(clave: str, memoria: str, state=None) -> None:
+    """Guarda el valor del filtro en su copia, para la página siguiente."""
+    state = _estado(state)
+    if clave not in state:
+        return
+    valor = state[clave]
+    state[memoria] = valor if clave == CLAVE_GRUPO else list(valor)
+
+
 def models_sidebar() -> Seleccion | None:
     """Selector global de Modelos: grupo, campañas y horas comunes o todas.
 
@@ -164,27 +204,31 @@ def models_sidebar() -> Seleccion | None:
             )
             return None
         etiquetas = _etiquetas_grupo(data_dir(), nombres)
+        recordado(CLAVE_GRUPO, MEMORIA_GRUPO, list(etiquetas))
         grupo = st.selectbox(
             "Grupo",
             list(etiquetas),
             format_func=etiquetas.get,
-            key="modelos_grupo",
+            key=CLAVE_GRUPO,
             help="Fecha de creación de la campaña; hoy coincide con el change.",
         )
         visibles = calc_campaigns.en_grupo(nombres, grupo)
         if st.session_state.get("modelos_grupo_previo") != grupo:
-            st.session_state["modelos_campanas"] = (
+            st.session_state[CLAVE_CAMPANAS] = (
                 calc_campaigns.baseline_existentes(visibles)
                 if grupo == calc_campaigns.TODOS
                 else visibles
             )
             st.session_state["modelos_grupo_previo"] = grupo
+        recordado(CLAVE_CAMPANAS, MEMORIA_CAMPANAS, visibles)
         campanas = st.multiselect(
             "Campañas",
             visibles,
-            key="modelos_campanas",
+            key=CLAVE_CAMPANAS,
             format_func=lambda nombre: opcion_campana(data_dir(), nombre),
         )
+        memorizar(CLAVE_GRUPO, MEMORIA_GRUPO)
+        memorizar(CLAVE_CAMPANAS, MEMORIA_CAMPANAS)
         etiqueta = st.radio(
             "Horas",
             list(HORAS),
