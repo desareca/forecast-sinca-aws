@@ -125,3 +125,29 @@ def test_modelos_incluye_todo(tmp_path):
 
     assert incluidas == tuple(folders)
     assert excluidas == ()
+
+
+def test_alterna_solo_entra_a_modelos(tmp_path):
+    folder = _campana(tmp_path, "dmd-log-20260101-0000", "dmd_entradas")
+    _archivo(folder, "modos.parquet")
+    _archivo(folder, "operadores.npz", parquet=False)
+
+    assert cobertura.motivo(cobertura.MODELOS, folder, alterna=True) is None
+    for seccion in (cobertura.DMD, cobertura.DIAGNOSTICO, cobertura.AE):
+        assert cobertura.motivo(seccion, folder, alterna=True) == (
+            cobertura.MOTIVO_ALTERNA
+        )
+
+
+def test_fixture_alterna_en_modelos_y_fuera_del_resto(datos_sinteticos):
+    training = datos_sinteticos["training"]
+    alternas = {f"{training['ae_log']}@bc", f"{training['dmd_log']}@bc"}
+
+    incluidas, _ = cobertura.seccion(cobertura.MODELOS, data_dir())
+    assert alternas <= {item.nombre for item in incluidas}
+
+    for seccion in (cobertura.DMD, cobertura.DIAGNOSTICO, cobertura.AE):
+        _, excluidas = cobertura.seccion(seccion, data_dir())
+        motivos = {item.nombre: motivo for item, motivo in excluidas}
+        assert alternas <= set(motivos)
+        assert all(motivos[nombre] == cobertura.MOTIVO_ALTERNA for nombre in alternas)

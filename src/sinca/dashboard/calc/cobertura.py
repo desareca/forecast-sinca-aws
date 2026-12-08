@@ -22,18 +22,23 @@ MOTIVO_LOG = "log1p: Σ SHAP + media ≠ y_pred (expm1)"
 MOTIVO_SIN_MODOS = "sin modos DMD: modelo {modelo}"
 MOTIVO_SIN_OPERADORES = "sin operadores"
 MOTIVO_NO_AE = "no es AE"
+MOTIVO_ALTERNA = "variante @bc: entra solo en Modelos"
 
 
-def motivo(seccion: str, folder: str | Path) -> str | None:
+def motivo(seccion: str, folder: str | Path, alterna: bool | None = None) -> str | None:
     """Motivo de exclusión de `folder` en `seccion`, o `None` si le toca."""
     if seccion not in SECCIONES:
         raise ValueError(f"sección desconocida: {seccion!r}")
     folder = Path(folder)
+    if alterna is None:
+        alterna = calc_campaigns.es_alterna(folder.name)
     zona = folder / calc_campaigns.ZONA_DIR
     modelo = calc_campaigns.modelo(folder) or "desconocido"
 
     if seccion == MODELOS:
         return None
+    if alterna:
+        return MOTIVO_ALTERNA
     if seccion == DMD:
         if (zona / calc_campaigns.MODOS_FILE).is_file():
             return None
@@ -73,20 +78,17 @@ def cobertura(
 
 def seccion(nombre: str, directory: str | Path):
     """Campañas incluidas y excluidas de una sección, como `Campana`."""
-    from .campaigns import TRAINING_DIR, listar
+    from .campaigns import TRAINING_DIR, base_campana, es_alterna, listar
 
     inventario = listar(directory)
     root = Path(directory) / TRAINING_DIR
-    folders = [root / item.nombre for item in inventario.campanas]
-    incluidas, excluidas = cobertura(nombre, folders)
-    incluidas_set = set(incluidas)
-    motivos = dict(excluidas)
-    campanas = tuple(
-        item for item in inventario.campanas if root / item.nombre in incluidas_set
-    )
-    fuera = tuple(
-        (item, motivos[root / item.nombre])
-        for item in inventario.campanas
-        if root / item.nombre in motivos
-    )
-    return campanas, fuera
+    incluidas = []
+    fuera = []
+    for item in inventario.campanas:
+        folder = root / base_campana(item.nombre)
+        razon = motivo(nombre, folder, es_alterna(item.nombre))
+        if razon is None:
+            incluidas.append(item)
+        else:
+            fuera.append((item, razon))
+    return tuple(incluidas), tuple(fuera)
