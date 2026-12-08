@@ -16,7 +16,7 @@ import pandas as pd
 import streamlit as st
 
 from ..ingest.store import Store
-from ..train import compare, config, descartes, partition
+from ..train import compare, config, descartes, gec, partition
 from .calc import dmd_shap, empuje, familias, modes
 from .calc.campaigns import (
     CONFIGS_FILE,
@@ -51,6 +51,16 @@ class Predicciones(NamedTuple):
     base: str
     por_campana: dict[str, pd.DataFrame]
     error: str | None = None
+
+
+class Gec(NamedTuple):
+    """Reparto GEC / fuera de GEC de la selección, o el error de `gec`."""
+
+    campanas: tuple[str, ...]
+    tabla: pd.DataFrame
+    comunes: int = 0
+    error: str | None = None
+    avisos: tuple[str, ...] = ()
 
 
 def empty_table() -> pd.DataFrame:
@@ -196,6 +206,31 @@ def load_predictions(campanas, base: str = compare.COMUNES) -> Predicciones:
     if not names:
         return Predicciones(base, {}, error="sin campañas seleccionadas")
     return _predictions(names, cache_key(names), base)
+
+
+# --- GEC / fuera de GEC (sección Modelos, design 4) ---------------------------
+def empty_gec_table() -> pd.DataFrame:
+    return pd.DataFrame(columns=list(gec.COLUMNS)).astype({"valor": float, "n": int})
+
+
+@st.cache_data(show_spinner="Repartiendo GEC y fuera de GEC…")
+def _gec(campanas: tuple[str, ...], key: str, nombre: str) -> Gec:
+    try:
+        split = gec.build(campanas, _training_dir(), nombre)
+    except compare.CompareError as exc:
+        return Gec(campanas, empty_gec_table(), error=str(exc))
+    return Gec(split.campanas, split.tabla, split.comunes, avisos=split.avisos)
+
+
+def load_gec(campanas, nombre: str = NOMBRE) -> Gec:
+    """GEC / fuera de GEC sobre las horas comunes de la selección.
+
+    Con una sola campaña usa todas sus horas (`gec.build`).
+    """
+    names = tuple(sorted(dict.fromkeys(str(name) for name in campanas)))
+    if not names:
+        return Gec((), empty_gec_table(), error="sin campañas seleccionadas")
+    return _gec(names, cache_key(names), nombre)
 
 
 # --- Run `zona` (sección DMD, design 2) ---------------------------------------

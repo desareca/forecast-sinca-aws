@@ -182,3 +182,33 @@ def test_cache_key_suma_el_mtime_de_la_alterna(datos_sinteticos):
     despues = models.cache_key([nombre])
 
     assert antes != despues
+
+
+# --- GEC / fuera de GEC (design 4) -------------------------------------------
+def test_load_gec_igual_a_gec_build(datos_sinteticos):
+    from sinca.train import gec
+
+    campanas = tuple(sorted(_baseline(datos_sinteticos)))
+    esperado = gec.build(campanas, models._training_dir(), models.NOMBRE)
+
+    result = models.load_gec(campanas)
+
+    assert result.error is None
+    assert result.comunes == esperado.comunes
+    assert list(result.tabla.columns) == list(gec.COLUMNS)
+    pd.testing.assert_frame_equal(
+        result.tabla.reset_index(drop=True),
+        esperado.tabla.reset_index(drop=True),
+        check_dtype=False,
+    )
+
+
+def test_load_gec_una_campana_usa_todas_sus_horas(datos_sinteticos):
+    campana = _baseline(datos_sinteticos)[0]
+    cargada = compare.load_campaign(models._training_dir(), campana)
+
+    result = models.load_gec([campana])
+
+    assert result.error is None
+    assert result.campanas == (campana,)
+    assert result.comunes == len(cargada.predictions)
