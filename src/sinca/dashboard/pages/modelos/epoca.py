@@ -85,6 +85,31 @@ def _celda_nivel(fila: pd.Series, unidad: str) -> str:
     return f"{texto} ({int(fila['series'])}/6 · n {int(fila['n'])})"
 
 
+def _tabla_nivel(
+    tabla: pd.DataFrame, tramo: str, metrica: str, unidad: str
+) -> pd.DataFrame:
+    """Campañas en las filas y niveles en las columnas, para un tramo."""
+    block = tabla[(tabla["tramo"] == tramo) & (tabla["metrica"] == metrica)]
+    if block.empty:
+        return pd.DataFrame()
+    campanas = list(dict.fromkeys(block["campana"]))
+    part = block.set_index(["campana", "nivel"])
+    datos = {
+        campana: [
+            _celda_nivel(part.loc[(campana, nombre)], unidad)
+            if (campana, nombre) in part.index
+            else "–"
+            for nombre in nivel.NIVELES
+        ]
+        for campana in campanas
+    }
+    display = pd.DataFrame.from_dict(
+        datos, orient="index", columns=list(nivel.NIVELES)
+    )
+    display.index.name = "Campaña"
+    return display
+
+
 def _nivel(por_campana: dict[str, pd.DataFrame], unidad: str) -> None:
     st.subheader("Nivel de concentración")
     st.warning(
@@ -102,25 +127,9 @@ def _nivel(por_campana: dict[str, pd.DataFrame], unidad: str) -> None:
         st.info("Sin horas del tramo test para repartir por nivel.")
         return
     for tramo in nivel.TRAMOS:
-        block = tabla[(tabla["tramo"] == tramo) & (tabla["metrica"] == metrica)]
-        if block.empty:
+        display = _tabla_nivel(tabla, tramo, metrica, unidad)
+        if display.empty:
             continue
-        campanas = list(dict.fromkeys(block["campana"]))
-        part = block.set_index(["campana", "nivel"])
-        display = pd.DataFrame(
-            {
-                campana: [
-                    _celda_nivel(part.loc[(campana, nombre)], unidad)
-                    if (campana, nombre) in part.index
-                    else "–"
-                    for nombre in nivel.NIVELES
-                ]
-                for campana in campanas
-            },
-            index=campanas,
-            columns=list(nivel.NIVELES),
-        )
-        display.index.name = "Campaña"
         st.subheader(tramo, divider=True)
         st.dataframe(display, use_container_width=True)
     st.caption(
