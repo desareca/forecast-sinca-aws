@@ -16,6 +16,12 @@ def cache_limpia():
     st.cache_data.clear()
 
 
+@pytest.fixture(autouse=True)
+def _precalc(precalc_dmd):
+    """La condición de `W` se lee del precálculo (design 8)."""
+    return precalc_dmd
+
+
 def _cifras(campana: str) -> dmd_summary.Cifras:
     return dmd_summary.Cifras(
         modos=models.load_modos(campana),

@@ -10,7 +10,7 @@ import pytest
 import streamlit as st
 
 from sinca.dashboard import models
-from sinca.dashboard.calc import campaigns, dmd_shap
+from sinca.dashboard.calc import campaigns, dmd_shap, precalc
 from sinca.ingest.store import Store
 from sinca.train import zona_frame
 
@@ -20,6 +20,7 @@ RAIZ = Path(__file__).resolve().parents[2]
 REALES = ("dmd-sin-pesos-20261129-0125", "dmd-con-pesos-20261129-0127")
 HAY_REALES = all(
     (RAIZ / "data" / "training" / nombre / "zona" / "operadores.npz").is_file()
+    and (RAIZ / "data" / precalc.PRECALC_DIR / nombre / precalc.SHAP_FILE).is_file()
     for nombre in REALES
 )
 
@@ -54,6 +55,12 @@ def cache_limpia():
     st.cache_data.clear()
     yield
     st.cache_data.clear()
+
+
+@pytest.fixture(autouse=True)
+def _precalc(precalc_dmd):
+    """El SHAP del dashboard se lee del precálculo (design 8)."""
+    return precalc_dmd
 
 
 def test_retardos_recorta_los_grupos_que_no_existen():
@@ -198,17 +205,15 @@ def test_grupos_sin_entradas_son_solo_mp():
     }
 
 
-def test_clave_de_cache_usa_el_mtime_de_operadores(datos_sinteticos):
-    campana = datos_sinteticos["training"]["dmd"]
-    path = (
-        datos_sinteticos["root"]
-        / "training"
-        / campana
-        / "zona"
-        / "operadores.npz"
+def test_clave_de_cache_usa_el_mtime_del_precalculo(precalc_dmd):
+    campana = precalc_dmd["training"]["dmd"]
+    path = precalc.ruta(
+        Path(precalc_dmd["root"]), campana, precalc.SHAP_FILE
     )
 
-    assert models.shap_key(campana) == f"{campana}/{path.stat().st_mtime_ns}"
+    assert models.precalc_key(campana, precalc.SHAP_FILE) == (
+        f"{campana}/{precalc.SHAP_FILE}:{path.stat().st_mtime_ns}"
+    )
 
 
 @pytest.mark.skipif(not HAY_REALES, reason="sin campañas DMD reales en data/")
@@ -234,7 +239,10 @@ def test_suma_con_datos_reales(monkeypatch, campana):
 
 
 BASE = "dmd-base-sin-pesos-20261202-0014"
-HAY_BASE = (RAIZ / "data" / "training" / BASE / "zona" / "operadores.npz").is_file()
+HAY_BASE = (
+    (RAIZ / "data" / "training" / BASE / "zona" / "operadores.npz").is_file()
+    and (RAIZ / "data" / precalc.PRECALC_DIR / BASE / precalc.SHAP_FILE).is_file()
+)
 
 
 @pytest.mark.real

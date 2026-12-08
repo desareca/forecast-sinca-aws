@@ -22,7 +22,9 @@ def _baseline(datos_sinteticos):
     return tuple(datos_sinteticos["training"]["baseline"])
 
 
-def test_zona_carga_modos_temporada_configs_y_condicion(datos_sinteticos):
+def test_zona_carga_modos_temporada_configs_y_condicion(
+    datos_sinteticos, precalc_dmd
+):
     campana = datos_sinteticos["training"]["dmd"]
 
     modos = models.load_modos(campana)

@@ -20,6 +20,12 @@ def cache_limpia():
     st.cache_data.clear()
 
 
+@pytest.fixture(autouse=True)
+def _precalc(precalc_dmd):
+    """Diagnóstico → DMD lee `shap.npz` del precálculo (design 8)."""
+    return precalc_dmd
+
+
 def _run() -> AppTest:
     at = AppTest.from_file(str(RUNNER), default_timeout=180)
     at.run()
@@ -130,13 +136,13 @@ def test_etiquetas_de_meteo_legibles():
     assert diagnostico._label("pm25-plc2") == "Padre Las Casas II MP2.5"
 
 
-def test_sin_validated_muestra_error(zona_campaign, monkeypatch):
+def test_sin_precalculo_muestra_error(zona_campaign, monkeypatch):
     monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
 
     at = _run()
 
     assert not at.exception
-    assert any("Sin SHAP" in item.value for item in at.error)
+    assert any("Falta el precálculo" in item.value for item in at.error)
 
 
 def test_sin_campanas_dmd_avisa(monkeypatch, tmp_path):

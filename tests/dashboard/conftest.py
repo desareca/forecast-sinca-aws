@@ -6,6 +6,8 @@ carpeta y se apunta `SINCA_DATA_DIR` ahí.
 """
 from __future__ import annotations
 
+import functools
+import importlib.util
 import json
 from pathlib import Path
 
@@ -1062,6 +1064,27 @@ def datos_sinteticos(monkeypatch, sintetico) -> dict:
     """Apunta `SINCA_DATA_DIR` al fixture en todos los tests del dashboard."""
     monkeypatch.setenv("SINCA_DATA_DIR", str(sintetico["root"]))
     return sintetico
+
+
+@functools.lru_cache(maxsize=1)
+def _precalc_script():
+    """`scripts/precalc_dmd.py` como módulo (no es paquete)."""
+    path = Path(__file__).resolve().parents[2] / "scripts" / "precalc_dmd.py"
+    spec = importlib.util.spec_from_file_location("precalc_dmd_fixture", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture()
+def precalc_dmd(datos_sinteticos) -> dict:
+    """Escribe el precálculo DMD del fixture (idempotente entre tests)."""
+    script = _precalc_script()
+    root = Path(datos_sinteticos["root"])
+    for nombre in script.campanas(root):
+        resultado = script.procesar(root, nombre)
+        assert not resultado["errores"], resultado["errores"]
+    return datos_sinteticos
 
 
 ZONA = "dmd-20260101-0000"

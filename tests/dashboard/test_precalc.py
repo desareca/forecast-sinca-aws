@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+import streamlit as st
+from streamlit.testing.v1 import AppTest
 
 from sinca.dashboard.calc import (
     campaigns,
@@ -24,6 +26,15 @@ from sinca.ingest.store import Store
 from sinca.train import partition
 
 ROOT = Path(__file__).resolve().parents[2]
+RUNNER = Path(__file__).with_name("_page_runner.py")
+PAGINAS_PRECALC = (
+    "dmd_resumen",
+    "dmd_espectro",
+    "dmd_estabilidad",
+    "dmd_familias",
+    "dmd_energia",
+    "modelos_diagnostico",
+)
 
 
 def _cargar_script():
@@ -510,3 +521,91 @@ def test_fuentes_avisa_si_cambia_una_fuente(copia, datos_sinteticos):
     )
 
     assert precalc.cambiadas(copia, campana) == (f"{zona}/configs.json",)
+
+
+# --- las páginas leen el precálculo (design 8) -------------------------------
+def _pagina(pagina: str, timeout: int = 180) -> AppTest:
+    at = AppTest.from_file(str(RUNNER), default_timeout=timeout)
+    at.run()
+    return at
+
+
+def _generar(directory: Path) -> list[str]:
+    nombres = precalc_dmd.campanas(directory)
+    for nombre in nombres:
+        resultado = precalc_dmd.procesar(directory, nombre)
+        assert not resultado["errores"], resultado["errores"]
+    return nombres
+
+
+def test_models_lee_la_forma_de_una_ventana(precalc_dmd):
+    from sinca.dashboard import models
+
+    campana = precalc_dmd["training"]["dmd"]
+    root = Path(precalc_dmd["root"])
+    with np.load(precalc.leer(root, campana, precalc.FORMAS_FILE)) as data:
+        ventana = data.files[0]
+        esperada = data[ventana]
+
+    np.testing.assert_array_equal(models.load_forma(campana, ventana), esperada)
+
+
+def test_paginas_leen_sin_calcular(precalc_dmd, monkeypatch):
+    """Con el precálculo, abrir las páginas no calcula nada (design 8)."""
+    from sinca.train import zona_frame
+
+    def fallar(*args, **kwargs):
+        raise AssertionError("la página calculó al abrir")
+
+    monkeypatch.setattr(dmd_shap, "cargar", fallar)
+    monkeypatch.setattr(empuje, "calcular", fallar)
+    monkeypatch.setattr(modes, "condicion", fallar)
+    monkeypatch.setattr(familias, "cargar", fallar)
+    monkeypatch.setattr(zona_frame, "load", fallar)
+    st.cache_data.clear()
+
+    for pagina in PAGINAS_PRECALC:
+        monkeypatch.setenv("DASH_PAGE", pagina)
+        at = _pagina(pagina)
+
+        assert not at.exception, f"{pagina} falló: {at.exception}"
+        assert not any(
+            "Falta el precálculo" in item.value for item in at.error
+        ), pagina
+
+
+def test_precalculo_faltante_muestra_el_comando(copia, monkeypatch):
+    nombres = _generar(copia)
+    for nombre in nombres:
+        precalc.ruta(copia, nombre, precalc.ESPECTRO_FILE).unlink()
+    monkeypatch.setenv("SINCA_DATA_DIR", str(copia))
+    monkeypatch.setenv("DASH_PAGE", "dmd_espectro")
+
+    at = _pagina("dmd_espectro")
+
+    assert not at.exception
+    assert any(
+        "Falta el precálculo" in item.value and "precalc_dmd.py" in item.value
+        for item in at.error
+    )
+
+
+def test_fuente_cambiada_avisa_y_muestra_lo_guardado(copia, datos_sinteticos, monkeypatch):
+    nombres = _generar(copia)
+    campana = datos_sinteticos["training"]["dmd"]
+    assert campana in nombres
+    (copia / "training" / campana / "zona" / "configs.json").write_text(
+        '{"otra": true}', encoding="utf-8"
+    )
+    monkeypatch.setenv("SINCA_DATA_DIR", str(copia))
+    monkeypatch.setenv("DASH_PAGE", "dmd_resumen")
+    st.cache_data.clear()
+
+    at = _pagina("dmd_resumen", timeout=300)
+
+    assert not at.exception
+    assert any(
+        "Cambiaron fuentes" in item.value and "--forzar" in item.value
+        for item in at.warning
+    )
+    assert at.dataframe and not at.dataframe[0].value.empty

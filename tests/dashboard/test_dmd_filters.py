@@ -37,6 +37,12 @@ def cache_limpia():
     st.cache_data.clear()
 
 
+@pytest.fixture(autouse=True)
+def _precalc(precalc_dmd):
+    """Las páginas DMD leen el precálculo del fixture (design 8)."""
+    return precalc_dmd
+
+
 def _run() -> AppTest:
     at = AppTest.from_file(str(RUNNER), default_timeout=180)
     at.run()
@@ -325,9 +331,10 @@ def test_familias_forma_con_meteo_y_fixture(datos_sinteticos):
     campana = datos_sinteticos["training"]["dmd_meteo_cal"]
     preparado = models.load_familias(campana)
     info = campaigns.zona_info(datos_sinteticos["root"] / "training" / campana)
+    ventana = preparado.ventanas[-1].nombre
 
     tabla = calc_familias.forma(
-        preparado.ventanas[-1], 0, info.h, len(info.meteo)
+        models.load_forma(campana, ventana), 0, info.h, len(info.meteo)
     )
 
     mp = tabla[~tabla["serie"].str.startswith("meteo")]

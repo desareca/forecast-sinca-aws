@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from sinca.dashboard import models
+from sinca.dashboard.calc import precalc
 from sinca.ingest.store import Store
 from sinca.train import partition, zona_frame
 
@@ -21,6 +22,7 @@ NUEVAS = (
 )
 HAY_NUEVAS = all(
     (RAIZ / "data" / "training" / nombre / "zona" / "operadores.npz").is_file()
+    and (RAIZ / "data" / precalc.PRECALC_DIR / nombre / precalc.SHAP_FILE).is_file()
     for nombre in NUEVAS
 )
 

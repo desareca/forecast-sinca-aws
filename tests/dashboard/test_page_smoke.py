@@ -24,7 +24,7 @@ HAY_VALIDATED = (DATA / "validated" / "sinca").is_dir()
 
 
 @pytest.mark.parametrize("page", PAGES, ids=[page.id for page in PAGES])
-def test_cada_pagina_renderiza(page, monkeypatch):
+def test_cada_pagina_renderiza(page, precalc_dmd, monkeypatch):
     monkeypatch.setenv("DASH_PAGE", page.id)
 
     at = AppTest.from_file(str(RUNNER), default_timeout=120)
