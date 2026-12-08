@@ -36,7 +36,7 @@ Campañas reales de referencia: 26 visibles en Modelos (persistencia, LightGBM A
 - [x] 4.1 Página "Época y nivel" en `pages/modelos/` y en `registry.py`, con tres pestañas: GEC y fuera de GEC (por campaña, zona y tramo), Nivel de concentración (µg/m³ por defecto, % alternativo, advertencia escrita) y Combinación (A en GEC y B fuera, cualquier par, aviso de contaminación por el test). (7bdb166)
 - [x] 4.2 Test: vista por mes (serie o `zona`, métrica, tabla campañas × mes y barras, días de episodio junto al F1, marca de época). (b972287)
 - [x] 4.3 Smoke de las dos páginas con el fixture, incluida una `@bc` y un par de combinación. (9b6ed5e)
-- [ ] 4.4 [OPERADOR] Revisión visual de Modelos con datos reales: `docker compose up dashboard`; recorrer Época y nivel (con las `@bc` y una combinación) y Test por mes. Confirmar o listar ajustes como ítems de `## Iteraciones`.
+- [x] 4.4 [OPERADOR] Revisión visual de Modelos con datos reales: `docker compose up dashboard`; recorrer Época y nivel (con las `@bc` y una combinación) y Test por mes. Confirmar o listar ajustes como ítems de `## Iteraciones`.
 
 > Traspaso: Tramo 4 cerrado: 4.1–4.3 hechos (página Época y nivel con GEC por zona y tramo, sesgo por nivel en µg/m³ o %, combinación A/B con aviso; Test con vista por mes) y 4.4 aprobado por el operador. Iteraciones I1–I11 hechas salvo I7 e I9, que quedan para después del Tramo 8. `make test` 1004 passed. Sigue: Tramo 5 (precálculo DMD: base, SHAP, empuje y condición).
 
@@ -51,12 +51,12 @@ Campañas reales de referencia: 26 visibles en Modelos (persistencia, LightGBM A
 
 ## Tramo 6 — Precálculo DMD: familias, formas y resúmenes
 
-- [ ] 6.1 `ventanas.parquet`, `pares.parquet` y `formas.npz` (Φ con Im ≥ 0, columnas a norma 1, complex64) desde `familias.cargar`; `Preparado` se separa en lo liviano (ventanas y pares) y las formas (lectura por ventana). Tests: pares iguales al cálculo directo, norma 1 (atol 1e-5), complex64, familias iguales armadas sin formas.
-- [ ] 6.2 `estabilidad.parquet` (incluye la similitud de forma, que usa Φ), `energia.parquet` y `reparto.parquet`, para todas las combinaciones (banda, modo). Tests de equivalencia con `modes.estabilidad`, `energia_modo` y `reparto_ventanas`.
-- [ ] 6.3 `espectro.parquet` y `resumen.json` (las cifras de Resumen de la ventana `test` y el rango de |λ| en valid, con `dmd_summary`). Tests de equivalencia.
-- [ ] 6.4 `fuentes.json` se escribe al final de la corrida con las fuentes leídas (`zona/` y `validated/`). Test: fuente tocada aparece en `cambiadas`. `make test` en verde.
+- [x] 6.1 `ventanas.parquet`, `pares.parquet` y `formas.npz` (Φ con Im ≥ 0, columnas a norma 1, complex64) desde `familias.cargar`; `Preparado` se separa en lo liviano (ventanas y pares) y las formas (lectura por ventana). Tests: pares iguales al cálculo directo, norma 1 (atol 1e-5), complex64, familias iguales armadas sin formas. (edec210)
+- [x] 6.2 `estabilidad.parquet` (incluye la similitud de forma, que usa Φ), `energia.parquet` y `reparto.parquet`, para todas las combinaciones (banda, modo). Tests de equivalencia con `modes.estabilidad`, `energia_modo` y `reparto_ventanas`. (80c7d11)
+- [x] 6.3 `espectro.parquet` y `resumen.json` (las cifras de Resumen de la ventana `test` y el rango de |λ| en valid, con `dmd_summary`). Tests de equivalencia. (60e29d2)
+- [x] 6.4 `fuentes.json` se escribe al final de la corrida con las fuentes leídas (`zona/` y `validated/`). Test: fuente tocada aparece en `cambiadas`. `make test` en verde. (c2a66a3)
 
-> Traspaso:
+> Traspaso: Tramo 6 hecho: artefactos `ventanas.parquet`, `pares.parquet`, `formas.npz` (complex64), `estabilidad.parquet` (con similitud), `energia.parquet`, `reparto.parquet`, `espectro.parquet`, `resumen.json` y `fuentes.json` (`zona/` + `validated/`); `Ventana` sin Φ y `familias.armar` rearma. `make test` 1029 passed. Sigue: Tramo 7 (las páginas DMD leen el precálculo).
 
 ## Tramo 7 — Las páginas DMD leen el precálculo
 
