@@ -751,3 +751,150 @@ Una entrada por experimento o change de modelado. Breve: lo que no cabe aquí va
   - `control_test` de Conv1D β0,5: la mejor por `puntaje` (d 64, ridge 1e-5) da 21.79 en `test`, frente a 26.87 de la elegida (un solo ajuste, visto solo en `test`).
   - Errores frente al DMDc: correlación 0.80–0.85 con β0,5 y 0.92 con β0. Ensamble DMDc + MLP β0,5 en `test`: 24.36 (DMDc 24.72, LightGBM 23.58).
 - **Decisión / siguiente paso:** el change cierra como comparativo: early stopping y búsqueda GEC no alcanzan al DMDc en `test` (mejor nueva MLP β0,5, 26.42 contra 24.72 del DMDc y 23.58 de LightGBM); en `ref` la mejor nueva (Conv1D β0,5, 23.47) queda entre LightGBM (23.82) y DMDc (24.20), y fuera de GEC las 4 superan a las referencias en `test`. Criterio de cierre verificado: lote de 4 `COMPLETA` dentro de `max_runtime_s`; `configs.json` de 9 con `control_test` y elegida por la regla del 5 %; `curvas.json` con 18 ventanas GEC y 35 de reajuste; `params.json` con `E`, `E_lr` y 105 mejores épocas; `reconstruccion.parquet` e `icap_zona` con clasificación; las 4 en Modelos y fuera de DMD, las anteriores iguales; `make test` y `make test-real` en verde.
+
+---
+
+## 2026-12-07 — log-target: `log1p` y corrección de sesgo en el DMDc y el AE
+
+- **Hipótesis:** modelar `log1p` de las 6 series de MP y volver con `expm1` y promedio por paso, con corrección `σ²/2` opcional (`σ²` de los residuos del `train`), reduce el sesgo y los picos del DMDc de `dmd-ampliado` y del AE β0 de `ae-dmd`. Comparativo: no exige ganar (D51–D52).
+- **Qué se probó:** las 3 campañas con `transformacion = "log1p"` (`dmda-meteo-log-20261207-1643`, `aedmd-meteo-mlp-b0-log-20261207-1641`, `aedmd-meteo-conv-b0-log-20261207-1639`; imagen `24cdc679134e`, lote `lote-20261207-1639`, `ml.m5.2xlarge` on-demand, concurrencia 2) frente a sus homólogas sin transformación (`dmda-meteo-sin-pesos-20261205-1958`, `aedmd-meteo-mlp-b0-20261206-0213`, `aedmd-meteo-conv-b0-20261206-0215`). En cada campaña la salida principal es la **sin corrección**; `<campaña>@bc` es la **con corrección**. 6 series, 36 ventanas `valid` de 2023-01 a 2025-12, `test` 2026-01-01 a 2026-11-22 y `ref` 2026-07-01 a 2026-10-04. Horas comunes: 134 070 por pareja y 126 396 en la global. Detalle en `data/comparacion/log-target{,-dmdc,-mlp,-conv}{,-gec}.md`.
+- **Regla de lectura:** comparativo; se concluye con `test` (`ref` de apoyo) y `valid` se reporta. `σ²` es dentro de muestra (subestima el error fuera de muestra); la selección de configs usa la salida sin corrección; `rmse_rec` está en z-log y los modos en espacio log (no comparables con los del homólogo). El MLflow del baseline no trae la clasificación: fuente `metricas.parquet`.
+
+### Por pareja (horas comunes; `v`/`t`/`r` = valid/test/ref; picos con n = series con valor)
+
+**DMDc `dmda-meteo`**
+
+| base | rmse_pond v | rmse_pond t | rmse_pond r | rmse v | rmse t | rmse r | sesgo v | sesgo t | sesgo r | rmse_picos v (6) | rmse_picos t (5) | rmse_picos r (3) | sesgo_picos v | sesgo_picos t | sesgo_picos r |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| homóloga | 18.39 | 24.54 | 24.06 | 14.48 | 14.84 | 17.18 | 0.93 | 0.21 | 0.76 | 51.42 | 46.57 | 28.01 | -46.22 | -41.57 | -21.25 |
+| log | 19.62 | 31.95 | 31.09 | 14.07 | 16.46 | 19.18 | -5.35 | -5.95 | -7.68 | 63.65 | 64.52 | 39.36 | -60.11 | -60.83 | -34.42 |
+| `@bc` | 17.79 | 26.43 | 25.15 | 13.52 | 14.70 | 17.11 | -0.51 | -1.22 | -1.98 | 53.65 | 55.31 | 31.10 | -48.11 | -49.50 | -22.73 |
+
+**AE MLP β0 `aedmd-meteo-mlp`**
+
+| base | rmse_pond v | rmse_pond t | rmse_pond r | rmse v | rmse t | rmse r | sesgo v | sesgo t | sesgo r | rmse_picos v (6) | rmse_picos t (5) | rmse_picos r (3) | sesgo_picos v | sesgo_picos t | sesgo_picos r |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| homóloga | 19.55 | 25.97 | 25.65 | 14.86 | 15.45 | 18.01 | -0.40 | 0.09 | 0.07 | 55.89 | 49.93 | 30.89 | -50.96 | -43.75 | -23.93 |
+| log | 21.44 | 33.37 | 34.81 | 15.35 | 17.17 | 20.79 | -6.66 | -6.12 | -7.85 | 66.20 | 64.06 | 43.91 | -62.45 | -60.36 | -39.16 |
+| `@bc` | 19.30 | 27.40 | 28.62 | 14.49 | 15.51 | 18.88 | -1.50 | -0.84 | -1.48 | 55.33 | 53.44 | 34.86 | -49.41 | -47.41 | -27.34 |
+
+**AE Conv1D β0 `aedmd-meteo-conv`**
+
+| base | rmse_pond v | rmse_pond t | rmse_pond r | rmse v | rmse t | rmse r | sesgo v | sesgo t | sesgo r | rmse_picos v (6) | rmse_picos t (5) | rmse_picos r (3) | sesgo_picos v | sesgo_picos t | sesgo_picos r |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| homóloga | 18.95 | 26.19 | 26.12 | 14.69 | 15.17 | 17.89 | 0.19 | -0.22 | -0.30 | 53.80 | 51.36 | 31.01 | -48.55 | -46.34 | -25.11 |
+| log | 21.62 | 36.19 | 37.99 | 15.46 | 18.19 | 22.04 | -6.96 | -7.15 | -9.31 | 68.14 | 68.81 | 48.10 | -64.67 | -65.40 | -44.02 |
+| `@bc` | 19.41 | 30.31 | 31.75 | 14.52 | 16.03 | 19.55 | -1.78 | -2.09 | -3.26 | 57.37 | 58.71 | 39.12 | -51.88 | -53.61 | -33.49 |
+
+### GEC y fuera de GEC (comunes; GEC = 1 abr–15 sep por hora local)
+
+**DMDc**
+
+| base | zona | rmse_pond v | rmse_pond t | rmse_pond r | rmse v | rmse t | rmse r | sesgo v | sesgo t | sesgo r | rmse_picos v | rmse_picos t | rmse_picos r | sesgo_picos v | sesgo_picos t | sesgo_picos r | F1 v | F1 t | F1 r |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| homóloga | GEC | 44.33 | 28.63 | 25.45 | 23.74 | 19.78 | 19.27 | -0.18 | -1.14 | -0.32 | 54.78 | 46.57 | 28.01 | -46.87 | -41.57 | -21.25 | 0.80 | 0.69 | 0.70 |
+| log | GEC | 51.54 | 37.38 | 33.00 | 25.24 | 22.56 | 21.92 | -9.88 | -10.68 | -10.11 | 66.78 | 64.52 | 39.36 | -61.13 | -60.83 | -34.42 | 0.71 | 0.46 | 0.59 |
+| `@bc` | GEC | 43.93 | 31.02 | 26.68 | 23.13 | 19.92 | 19.35 | -2.95 | -3.78 | -3.62 | 56.76 | 55.31 | 31.10 | -48.29 | -49.50 | -22.73 | 0.74 | 0.70 | 0.67 |
+| homóloga | fuera | 10.79 | 6.76 | 8.26 | 8.14 | 6.76 | 8.26 | 2.42 | 1.58 | 3.99 | 31.28 | — | — | -17.52 | — | — | 0.60 | — | — |
+| log | fuera | 10.41 | 5.29 | 5.73 | 6.47 | 5.29 | 5.73 | -0.87 | -1.14 | -0.47 | 41.64 | — | — | -33.67 | — | — | 0.67 | — | — |
+| `@bc` | fuera | 10.28 | 5.66 | 7.04 | 7.05 | 5.66 | 7.04 | 2.06 | 1.38 | 2.92 | 34.63 | — | — | -23.75 | — | — | 0.86 | — | — |
+
+**AE MLP β0**
+
+| base | zona | rmse_pond v | rmse_pond t | rmse_pond r | rmse v | rmse t | rmse r | sesgo v | sesgo t | sesgo r | rmse_picos v | rmse_picos t | rmse_picos r | sesgo_picos v | sesgo_picos t | sesgo_picos r | F1 v | F1 t | F1 r |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| homóloga | GEC | 48.57 | 30.33 | 27.20 | 25.51 | 20.88 | 20.39 | -2.29 | -1.88 | -0.95 | 58.90 | 49.93 | 30.89 | -51.13 | -43.75 | -23.93 | 0.77 | 0.72 | 0.70 |
+| log | GEC | 56.04 | 38.87 | 36.87 | 27.84 | 23.54 | 23.80 | -11.52 | -10.65 | -10.29 | 69.39 | 64.06 | 43.91 | -63.31 | -60.36 | -39.16 | 0.66 | 0.60 | 0.56 |
+| `@bc` | GEC | 48.27 | 32.05 | 30.32 | 25.50 | 21.09 | 21.45 | -4.06 | -2.86 | -3.03 | 58.56 | 53.44 | 34.86 | -49.25 | -47.41 | -27.34 | 0.75 | 0.69 | 0.73 |
+| homóloga | fuera | 11.73 | 6.09 | 7.18 | 7.58 | 6.09 | 7.18 | 1.78 | 2.09 | 3.14 | 43.48 | — | — | -31.78 | — | — | 0.50 | — | — |
+| log | fuera | 11.58 | 5.46 | 5.71 | 6.94 | 5.46 | 5.71 | -1.81 | -1.53 | -0.62 | 49.83 | — | — | -43.06 | — | — | 0.00 | — | — |
+| `@bc` | fuera | 11.04 | 5.65 | 6.92 | 7.02 | 5.65 | 6.92 | 1.29 | 1.19 | 3.13 | 42.91 | — | — | -34.50 | — | — | 0.50 | — | — |
+
+**AE Conv1D β0**
+
+| base | zona | rmse_pond v | rmse_pond t | rmse_pond r | rmse v | rmse t | rmse r | sesgo v | sesgo t | sesgo r | rmse_picos v | rmse_picos t | rmse_picos r | sesgo_picos v | sesgo_picos t | sesgo_picos r | F1 v | F1 t | F1 r |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| homóloga | GEC | 46.64 | 30.60 | 27.68 | 25.37 | 20.53 | 20.25 | -1.01 | -2.29 | -1.33 | 56.96 | 51.36 | 31.01 | -48.36 | -46.34 | -25.11 | 0.73 | 0.68 | 0.70 |
+| log | GEC | 56.68 | 42.12 | 40.21 | 28.00 | 24.97 | 25.23 | -11.92 | -12.57 | -12.12 | 71.72 | 68.81 | 48.10 | -66.04 | -65.40 | -44.02 | 0.63 | 0.43 | 0.40 |
+| `@bc` | GEC | 48.76 | 35.36 | 33.59 | 25.54 | 21.82 | 22.23 | -4.43 | -5.21 | -5.28 | 61.00 | 58.71 | 39.12 | -52.32 | -53.61 | -33.49 | 0.74 | 0.66 | 0.67 |
+| homóloga | fuera | 11.40 | 5.91 | 7.18 | 7.36 | 5.91 | 7.18 | 1.63 | 1.89 | 2.75 | 42.35 | — | — | -29.37 | — | — | 0.67 | — | — |
+| log | fuera | 11.76 | 5.65 | 5.94 | 7.04 | 5.65 | 5.94 | -1.91 | -1.65 | -0.95 | 50.29 | — | — | -43.04 | — | — | 0.40 | — | — |
+| `@bc` | fuera | 11.15 | 5.74 | 6.89 | 7.04 | 5.74 | 6.89 | 1.21 | 1.07 | 2.74 | 43.43 | — | — | -34.24 | — | — | 0.57 | — | — |
+
+  - Fuera de GEC no hay picos en `test`/`ref` (0 episodios); el F1 de `test`/`ref` también queda nulo.
+
+### Global (126 396 horas comunes)
+
+| base | rmse_pond v | rmse_pond t | rmse_pond r | rmse v | rmse t | rmse r |
+|---|---|---|---|---|---|---|
+| persistencia | 18.79 | 24.90 | 26.35 | 16.37 | 18.03 | 21.15 |
+| LightGBM B | 19.52 | 23.58 | 23.82 | 17.75 | 17.67 | 19.17 |
+| DMDc meteo sin pesos | 18.39 | 24.72 | 24.20 | 14.48 | 14.94 | 17.33 |
+| DMDc log | 19.61 | 31.87 | 31.40 | 14.08 | 16.51 | 19.58 |
+| DMDc log `@bc` | 17.80 | 26.32 | 25.36 | 13.54 | 14.75 | 17.35 |
+| AE MLP β0 | 19.60 | 26.19 | 25.81 | 14.92 | 15.60 | 18.22 |
+| AE MLP β0 log | 21.43 | 33.39 | 35.13 | 15.37 | 17.24 | 21.23 |
+| AE MLP β0 log `@bc` | 19.32 | 27.41 | 28.82 | 14.53 | 15.59 | 19.15 |
+| AE Conv1D β0 | 19.02 | 26.41 | 26.28 | 14.74 | 15.29 | 18.09 |
+| AE Conv1D β0 log | 21.60 | 36.17 | 38.35 | 15.47 | 18.25 | 22.53 |
+| AE Conv1D β0 log `@bc` | 19.41 | 30.26 | 31.99 | 14.55 | 16.07 | 19.87 |
+
+### Clasificación del `ICAP_zona` (por día, comunes; `test`)
+
+| base | tp | fn | fp | tn | accuracy | recall | precision | f1 |
+|---|---|---|---|---|---|---|---|---|
+| persistencia | 22 | 11 | 13 | 152 | 0.88 | 0.67 | 0.63 | 0.65 |
+| LightGBM B | 37 | 4 | 30 | 175 | 0.86 | 0.90 | 0.55 | 0.69 |
+| DMDc meteo sin pesos | 24 | 10 | 12 | 171 | 0.90 | 0.71 | 0.67 | 0.69 |
+| DMDc log | 11 | 23 | 3 | 180 | 0.88 | 0.32 | 0.79 | 0.46 |
+| DMDc log `@bc` | 23 | 11 | 9 | 174 | 0.91 | 0.68 | 0.72 | 0.70 |
+| AE MLP β0 | 25 | 9 | 10 | 173 | 0.91 | 0.74 | 0.71 | 0.72 |
+| AE MLP β0 log | 16 | 18 | 3 | 180 | 0.90 | 0.47 | 0.84 | 0.60 |
+| AE MLP β0 log `@bc` | 23 | 11 | 10 | 173 | 0.90 | 0.68 | 0.70 | 0.69 |
+| AE Conv1D β0 | 23 | 11 | 11 | 172 | 0.90 | 0.68 | 0.68 | 0.68 |
+| AE Conv1D β0 log | 10 | 24 | 2 | 181 | 0.88 | 0.29 | 0.83 | 0.43 |
+| AE Conv1D β0 log `@bc` | 20 | 14 | 7 | 176 | 0.90 | 0.59 | 0.74 | 0.66 |
+
+### Configs elegidas, `control_test` y reconstrucción
+
+| campaña | elegida | `puntaje` | F1 búsqueda | `rmse_rec` (z-log) | `lambda_max` | `control_test` (mejor por `rmse_pond` → elegida) |
+|---|---|---|---|---|---|---|
+| DMDc log | `h` 144 / `m` 24 / `r` completo / ridge-1e-5 | 19.63 | 0.704 | — | — | h48/m24/r384/ridge-1e-5 30.84 (F1 0.49) → elegida 31.95 (F1 0.46), 233 vs 217 días |
+| MLP β0 log | `d` 64 / ridge 1e-4 | 20.23 | 0.765 | 0.462 | 0.99973 | la elegida: 33.37 (F1 0.60), 217 días |
+| Conv1D β0 log | `d` 64 / ridge 1e-4 | 20.50 | 0.789 | 0.469 | 0.99976 | la elegida: 36.19 (F1 0.43), 217 días |
+
+  - `configs.json`: 72 configs en el DMDc y 12 en cada AE, todas con `control_test`. `rmse_rec` del AE queda en z-log (0.462 / 0.469); no se compara con el del homólogo.
+
+### `σ²` medio por serie y paso, recortes
+
+| serie | DMDc k1 | DMDc k12 | DMDc k24 | MLP k1 | MLP k12 | MLP k24 | Conv k1 | Conv k12 | Conv k24 |
+|---|---|---|---|---|---|---|---|---|---|
+| pm25-plc2 | 0.140 | 0.461 | 0.499 | 0.239 | 0.509 | 0.532 | 0.251 | 0.515 | 0.537 |
+| pm10-plc2 | 0.108 | 0.366 | 0.398 | 0.179 | 0.405 | 0.425 | 0.189 | 0.409 | 0.428 |
+| pm25-nie | 0.168 | 0.507 | 0.561 | 0.254 | 0.557 | 0.592 | 0.265 | 0.561 | 0.596 |
+| pm10-nie | 0.123 | 0.367 | 0.407 | 0.179 | 0.408 | 0.434 | 0.188 | 0.409 | 0.436 |
+| pm25-enc | 0.127 | 0.425 | 0.465 | 0.207 | 0.469 | 0.492 | 0.216 | 0.476 | 0.499 |
+| pm10-enc | 0.111 | 0.392 | 0.433 | 0.181 | 0.441 | 0.466 | 0.191 | 0.445 | 0.470 |
+
+  - 37 ventanas × 6 series × 24 pasos por campaña; `n` mínimo 11 314; 0 celdas en `sin_corregir` y 0 pasos recortados de 72 224 496. Tope por serie en 7.11–7.43 (log).
+
+### Tiempos reales frente a la cota (Tramo 5)
+
+| campaña | real | cota | `max_runtime_s` |
+|---|---|---|---|
+| Conv1D β0 log | 9 159 s | 9 077 s | 27 600 |
+| MLP β0 log | 5 102 s | 5 958 s | 18 000 |
+| DMDc log | 1 475 s | 3 622 s | 11 400 |
+
+  - Suma de cotas 18 658 s. El Conv1D se pasó de su cota por 82 s (2 %) y quedó dentro de `max_runtime_s`; no se relanza.
+
+- **Resultado:** el log **sin corrección** empeora `test` frente a su homóloga en las 3 parejas (`rmse_pond` +7.41 DMDc, +7.40 MLP, +10.00 Conv1D) y subestima (−5.95 / −6.12 / −7.15 de sesgo). La corrección recupera casi todo (`@bc` +1.89 / +1.43 / +4.12) y devuelve el sesgo a −1.22 / −0.84 / −2.09, todavía por debajo de la homóloga (≈0). En `ref` el orden es el mismo (`@bc` 25.15 / 28.62 / 31.75 contra 24.06 / 25.65 / 26.12 y 31.09 / 34.81 / 37.99 del log). En `valid` el `@bc` del DMDc es el mejor de su pareja (17.79). La pérdida del log se concentra en MP2.5 y en GEC; fuera de GEC el log gana a su homóloga en `test` (DMDc 5.29 contra 6.76; MLP 5.46 contra 6.09; Conv1D 5.65 contra 5.91).
+  - `HALLAZGO:` en `test` el log sin corrección sube `rmse_pond` de las 6 series en +30 % (DMDc 24.54→31.95), +29 % (MLP 25.97→33.37) y +38 % (Conv1D 26.19→36.19); `@bc` queda en +8 %, +6 % y +16 %.
+  - `HALLAZGO:` la pérdida del log está en MP2.5: `test` `rmse_pond` por serie (homóloga → log → `@bc`) en pm25-plc2 31.43→40.79→31.88 (DMDc), 33.84→45.39→35.56 (MLP), 33.67→48.23→38.85 (Conv1D); en pm25-nie el Conv1D 29.61→48.99→40.12. En las 3 series MP10 el log queda a ≤3.5 de su homóloga y `@bc` a ≤2.7.
+  - `HALLAZGO:` el sesgo del log en `test` es −5.95 / −6.12 / −7.15 y el de `@bc` −1.22 / −0.84 / −2.09 (homólogas 0.21 / 0.09 / −0.22). En GEC el sesgo del log llega a −10.68 / −10.65 / −12.57 y el `@bc` a −3.78 / −2.86 / −5.21.
+  - `HALLAZGO:` los picos empeoran con el log: `sesgo_picos` en `test` −60.83 / −60.36 / −65.40 frente a −41.57 / −43.75 / −46.34 de las homólogas; `@bc` queda en −49.50 / −47.41 / −53.61, aún peor que la homóloga. Fuera de GEC los picos solo existen en `valid` y el `@bc` se acerca a la homóloga (−23.75 contra −17.52 en el DMDc).
+  - `HALLAZGO:` clasificación del `ICAP_zona` en `test`: el log baja el recall (0.32 / 0.47 / 0.29) y sube la precision (0.79 / 0.84 / 0.83); el F1 cae a 0.46 / 0.60 / 0.43. El `@bc` recupera recall (0.68 / 0.68 / 0.59) y F1 (0.70 / 0.69 / 0.66) frente a 0.69 / 0.72 / 0.68 de las homólogas.
+  - `HALLAZGO:` GEC concentra la pérdida: en `test` el log sube `rmse_pond` en GEC a 37.38 / 38.87 / 42.12 (homólogas 28.63 / 30.33 / 30.60) y el `@bc` queda en 31.02 / 32.05 / 35.36; fuera de GEC el log (5.29 / 5.46 / 5.65) supera a su homóloga (6.76 / 6.09 / 5.91) y el `@bc` queda entre ambas.
+  - `HALLAZGO:` en la global con persistencia y LightGBM B, `test` `rmse_pond`: LightGBM B 23.58, DMDc sin pesos 24.72, DMDc `@bc` 26.32, MLP `@bc` 27.41, Conv1D `@bc` 30.26; los log sin corrección 31.87 / 33.39 / 36.17.
+  - `HALLAZGO:` `σ²` dentro de muestra es mayor en MP2.5 que en MP10 (paso 24: 0.465–0.596 contra 0.407–0.470) y crece del paso 1 al 24; `n` mínimo 11 314 y 0 recortes.
+- **Decisión / siguiente paso:** el change cierra como comparativo. Con `test`: el log sin corrección no alcanza a su homóloga en ninguna de las 3 parejas; la corrección de sesgo recupera la mayor parte (queda 1.4–4.1 peor en `rmse_pond`, con mejor `rmse` y sesgo casi nulo) y en GEC sigue por detrás, mientras que fuera de GEC el log gana. El DMDc y el AE sin transformación siguen siendo la referencia; las 3 campañas log quedan como línea probada, en Modelos y fuera de DMD. Criterio de cierre verificado: lote `COMPLETA` dentro de `max_runtime_s`; `predictions_bc.parquet`, `metrics_bc.json`, `log.json` (37 × 6 × 24), `configs.json` con `control_test` e `icap_zona` con clasificación; las campañas anteriores iguales; `make test` y `make test-real` en verde.
