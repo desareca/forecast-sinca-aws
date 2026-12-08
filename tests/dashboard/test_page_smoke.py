@@ -144,3 +144,21 @@ def test_pagina_rota_falla(tmp_path):
     at.run()
 
     assert at.exception
+
+
+@pytest.mark.parametrize(
+    "page",
+    ("modelos_resumen", "modelos_ventanas", "modelos_test", "modelos_episodios"),
+)
+def test_paginas_modelos_con_la_alterna(page, monkeypatch, datos_sinteticos):
+    """Las 4 páginas de Modelos aceptan `<c>@bc` junto a su base (design 3)."""
+    base = datos_sinteticos["training"]["dmd_log"]
+    monkeypatch.setenv("DASH_PAGE", page)
+
+    at = AppTest.from_file(str(RUNNER), default_timeout=120)
+    at.session_state["modelos_grupo"] = "Todos"
+    at.session_state["modelos_grupo_previo"] = "Todos"
+    at.session_state["modelos_campanas"] = [base, f"{base}@bc"]
+    at.run()
+
+    assert not at.exception, f"{page} falló con @bc: {at.exception}"
