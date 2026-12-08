@@ -15,6 +15,7 @@ from ..ingest.config import STATIONS, TARGET_VARS, TIMEZONE
 from ..train import partition
 from . import models
 from .calc import campaigns as calc_campaigns
+from .calc import cobertura as calc_cobertura
 from .calc import modes
 from .data import data_dir, pull_info
 
@@ -122,6 +123,30 @@ def correlation_select(key: str = "correlacion") -> str:
     return CORRELATION_METHODS[label]
 
 
+def _etiquetas_grupo(directory, nombres) -> dict[str, str]:
+    """Texto de cada grupo del selector, con las familias y sus cantidades."""
+    return {
+        grupo: calc_campaigns.etiqueta_grupo(directory, nombres, grupo)
+        for grupo in calc_campaigns.grupos(nombres)
+    }
+
+
+def opcion_campana(directory, nombre: str) -> str:
+    """Texto de una campaña en el selector, con su descriptivo."""
+    return calc_campaigns.opcion(
+        nombre, directory / calc_campaigns.TRAINING_DIR / nombre
+    )
+
+
+def fuera_sidebar(fuera) -> None:
+    """Expander con las campañas excluidas de la sección y su motivo."""
+    if not fuera:
+        return
+    with st.sidebar.expander(f"Fuera de esta sección ({len(fuera)})"):
+        for campana, motivo in fuera:
+            st.caption(f"{calc_campaigns.nombre_corto(campana.nombre)} — {motivo}")
+
+
 def models_sidebar() -> Seleccion | None:
     """Selector global de Modelos: grupo, campañas y horas comunes o todas.
 
@@ -138,10 +163,11 @@ def models_sidebar() -> Seleccion | None:
                 "Corre `scripts/import_run.py <campaña>`."
             )
             return None
+        etiquetas = _etiquetas_grupo(data_dir(), nombres)
         grupo = st.selectbox(
             "Grupo",
-            calc_campaigns.grupos(nombres),
-            format_func=calc_campaigns.etiqueta,
+            list(etiquetas),
+            format_func=etiquetas.get,
             key="modelos_grupo",
             help="Fecha de creación de la campaña; hoy coincide con el change.",
         )
@@ -157,6 +183,7 @@ def models_sidebar() -> Seleccion | None:
             "Campañas",
             visibles,
             key="modelos_campanas",
+            format_func=lambda nombre: opcion_campana(data_dir(), nombre),
         )
         etiqueta = st.radio(
             "Horas",
@@ -205,25 +232,41 @@ def dmd_sidebar(
     deja solo la campaña (página Familias) y devuelve la banda y el modo por
     defecto, que esa página no usa.
     """
-    aptas = [item.nombre for item in calc_campaigns.listar_dmd(data_dir()).campanas]
+    incluidas, fuera = calc_cobertura.seccion(calc_cobertura.DMD, data_dir())
+    aptas = [item.nombre for item in incluidas]
     with st.sidebar:
         st.subheader("DMD")
         if not aptas:
             st.info(
                 "Sin campañas DMD en `data/training/`: falta `zona/modos.parquet`."
             )
+            fuera_sidebar(fuera)
             return None
         _opcionvalida("dmd_campana", aptas)
+        etiquetas = _etiquetas_grupo(data_dir(), aptas)
         grupo = st.selectbox(
             "Grupo",
-            calc_campaigns.grupos(aptas),
-            format_func=calc_campaigns.etiqueta,
+            list(etiquetas),
+            format_func=etiquetas.get,
             key="dmd_grupo",
             help="Fecha de creación de la campaña; hoy coincide con el change.",
         )
         visibles = calc_campaigns.en_grupo(aptas, grupo)
         _opcionvalida("dmd_campana", visibles)
-        campana = st.selectbox("Campaña", visibles, key="dmd_campana")
+        campana = st.selectbox(
+            "Campaña",
+            visibles,
+            key="dmd_campana",
+            format_func=lambda nombre: opcion_campana(data_dir(), nombre),
+        )
+        fuera_sidebar(fuera)
+        if calc_campaigns.es_log(
+            data_dir() / calc_campaigns.TRAINING_DIR / campana
+        ):
+            st.warning(
+                "Campaña log1p: los modos y operadores están en espacio log1p "
+                "y no se comparan con los de su homóloga."
+            )
         frame = models.load_modos(campana)
         if not con_modo:
             return DmdSeleccion(campana, BANDAS_DMD[0], 1)

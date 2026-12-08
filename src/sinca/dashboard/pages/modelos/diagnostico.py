@@ -10,6 +10,7 @@ import streamlit as st
 
 from ... import filters, models
 from ...calc import campaigns as calc_campaigns
+from ...calc import cobertura as calc_cobertura
 from ...calc import diagnostics, dmd_shap
 from ...data import data_dir
 from ....train import config
@@ -101,17 +102,26 @@ def _lightgbm() -> None:
 
 
 def _campana_dmd() -> str | None:
-    """Selector de campañas DMD: solo las que traen `zona/operadores.npz`."""
-    inventario = calc_campaigns.listar_dmd(
-        data_dir(), calc_campaigns.OPERADORES_FILE
+    """Selector de campañas DMD: `operadores.npz` y sin log1p (design 2)."""
+    incluidas, fuera = calc_cobertura.seccion(
+        calc_cobertura.DIAGNOSTICO, data_dir()
     )
-    nombres = [item.nombre for item in inventario.campanas]
-    if not nombres:
-        st.info(SIN_DMD)
-        return None
-    if st.session_state.get(CLAVE_DMD) not in nombres:
-        st.session_state.pop(CLAVE_DMD, None)
-    return st.selectbox("Campaña DMD", nombres, key=CLAVE_DMD)
+    nombres = [item.nombre for item in incluidas]
+    with st.sidebar:
+        if not nombres:
+            st.info(SIN_DMD)
+            filters.fuera_sidebar(fuera)
+            return None
+        if st.session_state.get(CLAVE_DMD) not in nombres:
+            st.session_state.pop(CLAVE_DMD, None)
+        campana = st.selectbox(
+            "Campaña DMD",
+            nombres,
+            key=CLAVE_DMD,
+            format_func=lambda nombre: filters.opcion_campana(data_dir(), nombre),
+        )
+        filters.fuera_sidebar(fuera)
+    return campana
 
 
 def _label(serie: str) -> str:

@@ -63,9 +63,8 @@ def test_resumen_filtra_por_grupo(pagina, datos_sinteticos):
 
     grupo = at.selectbox(key="modelos_grupo")
     assert grupo.options[0] == campaigns.TODOS
-    assert set(grupo.options) >= {
-        campaigns.etiqueta(g) for g in ("2026-11-27", "2026-11-28", "2026-01-01")
-    }
+    for fecha in ("2026-11-27", "2026-11-28", "2026-01-01"):
+        assert any(opcion.startswith(fecha) for opcion in grupo.options)
 
     grupo.set_value("2026-11-27").run()
 
@@ -87,4 +86,7 @@ def test_resumen_con_datos_reales(pagina, monkeypatch):
     assert valores[campaigns.BASELINE[0]] == "25.11"
     assert valores[campaigns.BASELINE[1]] == "23.58"
     assert valores[campaigns.BASELINE[2]] == "23.26"
-    assert "2026-12-02 · 011 DMD con entradas" in at.selectbox(key="modelos_grupo").options
+    assert any(
+        opcion.startswith("2026-12-02")
+        for opcion in at.selectbox(key="modelos_grupo").options
+    )

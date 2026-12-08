@@ -8,6 +8,7 @@ import streamlit as st
 
 from ... import filters, models
 from ...calc import campaigns as calc_campaigns
+from ...calc import cobertura as calc_cobertura
 from ...calc import dmd_summary
 from ...data import data_dir
 
@@ -38,7 +39,8 @@ def render() -> None:
 
     filters.dmd_sidebar()
 
-    aptas = [item.nombre for item in calc_campaigns.listar_dmd(data_dir()).campanas]
+    incluidas, _ = calc_cobertura.seccion(calc_cobertura.DMD, data_dir())
+    aptas = [item.nombre for item in incluidas]
     if not aptas:
         st.info(
             "Sin campañas DMD en `data/training/`: falta `zona/modos.parquet`."

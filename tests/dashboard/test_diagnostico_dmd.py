@@ -7,6 +7,8 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
+from sinca.dashboard.calc import campaigns
+
 RUNNER = Path(__file__).with_name("_page_runner.py")
 AVISO = "Sin campañas DMD"
 
@@ -33,11 +35,15 @@ def test_pestanas_lightgbm_y_dmd(datos_sinteticos, monkeypatch):
     assert [tab.label for tab in at.tabs] == ["LightGBM", "DMD"]
     assert at.selectbox(key="diagnostico_serie").value is not None
     training = datos_sinteticos["training"]
-    assert at.selectbox(key="diagnostico_dmd_campana").options == [
+    root = Path(datos_sinteticos["root"]) / "training"
+    esperadas = [
         training["dmd"],
         training["dmd_base96"],
         training["dmd_cal"],
         training["dmd_meteo_cal"],
+    ]
+    assert at.selectbox(key="diagnostico_dmd_campana").options == [
+        campaigns.opcion(nombre, root / nombre) for nombre in esperadas
     ]
 
 

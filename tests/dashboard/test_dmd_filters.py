@@ -26,6 +26,7 @@ def _dmd_fixture(datos_sinteticos) -> list[str]:
         training["dmd_base96"],
         training["dmd_cal"],
         training["dmd_meteo_cal"],
+        training["dmd_log"],
     ]
 
 
@@ -44,6 +45,32 @@ def _run() -> AppTest:
 
 def _labels(at: AppTest) -> list[str]:
     return [item.label for item in at.selectbox]
+
+
+def test_fuera_de_esta_seccion_lista_los_motivos(datos_sinteticos, monkeypatch):
+    monkeypatch.setenv("DASH_PAGE", "dmd_resumen")
+
+    at = _run()
+
+    assert not at.exception
+    assert any(item.label.startswith("Fuera de esta sección") for item in at.expander)
+    captions = [item.value for item in at.caption]
+    assert any("sin modos DMD: modelo ae_dmd" in texto for texto in captions)
+
+
+def test_campana_log_muestra_el_aviso(datos_sinteticos, monkeypatch):
+    monkeypatch.setenv("DASH_PAGE", "dmd_resumen")
+
+    at = _run()
+    at.selectbox(key="dmd_campana").set_value(
+        datos_sinteticos["training"]["dmd_log"]
+    ).run()
+
+    assert not at.exception
+    assert any(
+        "espacio log1p" in item.value and "no se comparan" in item.value
+        for item in at.warning
+    )
 
 
 def _campana_sin_zona(root: Path, nombre: str = "lightgbm-x-20260101-0000") -> Path:
@@ -76,7 +103,11 @@ def test_selector_solo_ofrece_campanas_dmd(monkeypatch, datos_sinteticos):
 
     assert not at.exception
     selector = at.selectbox(key="dmd_campana")
-    assert selector.options == _dmd_fixture(datos_sinteticos)
+    root = Path(datos_sinteticos["root"]) / "training"
+    assert selector.options == [
+        campaigns.opcion(nombre, root / nombre)
+        for nombre in _dmd_fixture(datos_sinteticos)
+    ]
 
 
 def test_selector_filtra_por_grupo(monkeypatch, datos_sinteticos):
@@ -85,12 +116,17 @@ def test_selector_filtra_por_grupo(monkeypatch, datos_sinteticos):
     at = _run()
 
     grupo = at.selectbox(key="dmd_grupo")
-    assert grupo.options == [campaigns.TODOS, "2026-01-01"]
+    assert grupo.options[0] == campaigns.TODOS
+    assert grupo.options[1].startswith("2026-01-01 · ")
 
     grupo.set_value("2026-01-01").run()
 
     assert not at.exception
-    assert at.selectbox(key="dmd_campana").options == _dmd_fixture(datos_sinteticos)
+    root = Path(datos_sinteticos["root"]) / "training"
+    assert at.selectbox(key="dmd_campana").options == [
+        campaigns.opcion(nombre, root / nombre)
+        for nombre in _dmd_fixture(datos_sinteticos)
+    ]
 
 
 def test_banda_y_modo_en_la_barra(monkeypatch):
