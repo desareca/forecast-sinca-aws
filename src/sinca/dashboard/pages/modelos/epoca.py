@@ -134,7 +134,7 @@ def _nivel(por_campana: dict[str, pd.DataFrame], unidad: str) -> None:
         st.dataframe(display, use_container_width=True)
     st.caption(
         "`valid` junta las 36 ventanas; `ref` recorta el test al período de "
-        "referencia (2023-01 a 2026-09)."
+        "referencia (2026-07-01 a 2026-10-04)."
     )
 
 
