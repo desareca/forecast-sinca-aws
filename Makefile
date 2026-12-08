@@ -1,4 +1,4 @@
-.PHONY: build test test-real shell up down dashboard train-smoke
+.PHONY: build test test-real shell up down dashboard train-smoke precalc-dmd
 
 GIT_SHA := $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo desconocido)
 TRAIN_SMOKE := data/training/smoke
@@ -23,6 +23,10 @@ down:
 
 dashboard:
 	docker compose up dashboard
+
+# Precálculo de las páginas DMD sobre las campañas de la sección DMD.
+precalc-dmd:
+	docker compose run --rm dev python scripts/precalc_dmd.py
 
 # Imagen train sobre data/ con una campana de prueba y salida local.
 train-smoke:

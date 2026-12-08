@@ -399,8 +399,17 @@ def _validar_calce(
         raise ValueError("validated/ cambió desde el entrenamiento")
 
 
-def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
-    """Lee `validated/` y `operadores.npz` y arma el SHAP del test."""
+def cargar(
+    store: Store,
+    zona_dir: str | Path,
+    campana: str = "",
+    frame: zona_frame.ZonaFrame | None = None,
+) -> Shap:
+    """Lee `validated/` y `operadores.npz` y arma el SHAP del test.
+
+    Con `frame`, usa ese `ZonaFrame` ya leído (el script de precálculo lo
+    comparte con el empuje y la meteo imputada se calcula una vez por ventana).
+    """
     zona_dir = Path(zona_dir)
     info = zona_info(zona_dir.parent)
     no_soportadas = [
@@ -436,7 +445,8 @@ def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
         entradas_frame = [e for e in info.entradas if e != "meteo"]
     else:
         entradas_frame = list(info.entradas)
-    frame = zona_frame.load(store, entradas=entradas_frame)
+    if frame is None:
+        frame = zona_frame.load(store, entradas=entradas_frame)
     ventana = zona_frame.ventana_data(frame, nombre, meteo=meteo_test)
     series = len(media)
     if frame.values.shape[1] != series:
@@ -509,3 +519,63 @@ def cargar(store: Store, zona_dir: str | Path, campana: str = "") -> Shap:
         salidas=salidas,
         target=target,
     )
+
+
+# --- Guardado y lectura del precálculo (design 8) -----------------------------
+def _cadenas(valores) -> np.ndarray:
+    """Array de strings sin objetos (npz sin pickle)."""
+    return np.array([str(valor) for valor in valores], dtype=str)
+
+
+def guardar(shap: Shap, destino) -> None:
+    """Guarda el `Shap` en un `.npz` sin pickle (lo escribe el precálculo).
+
+    `destino` es una ruta o un archivo abierto; `target` solo va si existe.
+    """
+    arrays: dict[str, np.ndarray] = {
+        "campana": _cadenas([shap.campana]),
+        "horas": np.asarray(shap.horas.asi8, dtype=np.int64),
+        "tz": _cadenas(["" if shap.horas.tz is None else str(shap.horas.tz)]),
+        "shap": np.asarray(shap.shap, dtype=float),
+        "media": np.asarray(shap.media, dtype=float),
+        "desv": np.asarray(shap.desv, dtype=float),
+        "predicho": np.asarray(shap.predicho, dtype=float),
+        "salidas": _cadenas(shap.salidas),
+        "grupos_serie": _cadenas([grupo.serie for grupo in shap.grupos]),
+        "grupos_ini": np.array([grupo.ini for grupo in shap.grupos], dtype=np.int64),
+        "grupos_fin": np.array([grupo.fin for grupo in shap.grupos], dtype=np.int64),
+        "grupos_tipo": _cadenas([grupo.tipo for grupo in shap.grupos]),
+    }
+    if shap.target is not None:
+        arrays["target"] = np.asarray(shap.target, dtype=float)
+    np.savez(destino, **arrays)
+
+
+def leer(origen) -> Shap:
+    """Reconstruye el `Shap` guardado por `guardar`."""
+    with np.load(origen) as data:
+        tz = str(data["tz"][0]) or None
+        horas = pd.DatetimeIndex(pd.to_datetime(data["horas"], utc=True))
+        if tz is not None:
+            horas = horas.tz_convert(tz)
+        grupos = tuple(
+            Grupo(
+                serie=str(data["grupos_serie"][i]),
+                ini=int(data["grupos_ini"][i]),
+                fin=int(data["grupos_fin"][i]),
+                tipo=str(data["grupos_tipo"][i]),
+            )
+            for i in range(len(data["grupos_serie"]))
+        )
+        target = np.asarray(data["target"], dtype=float) if "target" in data.files else None
+        return Shap(
+            campana=str(data["campana"][0]),
+            horas=horas,
+            shap=np.asarray(data["shap"], dtype=float),
+            media=np.asarray(data["media"], dtype=float),
+            desv=np.asarray(data["desv"], dtype=float),
+            predicho=np.asarray(data["predicho"], dtype=float),
+            grupos=grupos,
+            salidas=tuple(str(valor) for valor in data["salidas"]),
+            target=target,
+        )

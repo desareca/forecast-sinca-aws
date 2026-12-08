@@ -81,16 +81,20 @@ def calcular(
     store: Store,
     zona_dir: str | Path,
     ventanas_seleccion: tuple[str, ...] | None = None,
+    frame: zona_frame.ZonaFrame | None = None,
 ) -> pd.DataFrame:
     """Mediana y p5-p95 de la razón por ventana; sin `_B`, tabla vacía.
 
     Si `zona/meteo_test.parquet` existe, la ventana `test` usa esa meteo (la
     del job) y no la reimputa; las demás ventanas siguen imputando (design 8).
+    Con `frame`, usa ese `ZonaFrame` ya leído (lo comparte el precálculo con el
+    SHAP, así la meteo se imputa una vez por ventana).
     """
     zona_dir = Path(zona_dir)
     info = zona_info(zona_dir.parent)
     nombres = tuple(ventanas_seleccion or ventanas())
-    frame = zona_frame.load(store, entradas=info.entradas)
+    if frame is None:
+        frame = zona_frame.load(store, entradas=info.entradas)
     meteo_test = None
     path_meteo = zona_dir / METEO_TEST_FILE
     if "meteo" in info.entradas and path_meteo.is_file():
