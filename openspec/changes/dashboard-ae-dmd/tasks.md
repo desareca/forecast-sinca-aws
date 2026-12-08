@@ -16,15 +16,14 @@ Campañas reales de referencia: 26 visibles en Modelos (persistencia, LightGBM A
 
 ## Tramo 2 — Variantes `@bc` como campañas
 
-- [ ] 2.1 `calc/campaigns.py` (design 3): `listar` suma `<c>@bc` si `predictions_bc.parquet` y `metrics_bc.json` están en todos los runs; estado de la base; descriptivo de la base más `corrección σ²/2`. Tests: aparece, no aparece sin salida alterna, estado heredado.
-- [ ] 2.2 `models.py`: `cache_key`, `_todas` y `_predictions` aceptan `<c>@bc` (en "todas" se calcula con `compare.campaign_rows` sobre las predicciones alternas; `cache_key` suma el `mtime` de `predictions_bc.parquet`). Tests: `@bc` sola en "todas", `@bc` con su base en "comunes", el resto igual.
-- [ ] 2.3 Revisar Resumen, Ventanas, Test y Episodios con `@bc` en la selección (estados, descartes, `sd`, picos) y la preselección por defecto sin cambios. Smoke de las 4 páginas con el fixture.
-- [ ] 2.4 Cobertura: la sección Modelos incluye las `@bc` y la partición completa sigue valiendo. `make test` en verde.
+- [x] 2.1 `calc/campaigns.py` (design 3): `listar` suma `<c>@bc` si `predictions_bc.parquet` y `metrics_bc.json` están en todos los runs; estado de la base; descriptivo de la base más `corrección σ²/2`. Tests: aparece, no aparece sin salida alterna, estado heredado. (9efd165)
+- [x] 2.2 `models.py`: `cache_key`, `_todas` y `_predictions` aceptan `<c>@bc` (en "todas" se calcula con `compare.campaign_rows` sobre las predicciones alternas; `cache_key` suma el `mtime` de `predictions_bc.parquet`). Tests: `@bc` sola en "todas", `@bc` con su base en "comunes", el resto igual. (a360b36)
+- [x] 2.3 Revisar Resumen, Ventanas, Test y Episodios con `@bc` en la selección (estados, descartes, `sd`, picos) y la preselección por defecto sin cambios. Smoke de las 4 páginas con el fixture. (b8e6aac)
+- [x] 2.4 Cobertura: la sección Modelos incluye las `@bc` y la partición completa sigue valiendo. `make test` en verde. (91722ec)
 
-> Traspaso:
+> Traspaso: Tramo 2 hecho: `@bc` se lista como campaña (estado de la base), `cache_key`/`_todas`/`_predictions` la aceptan, Modelos la incluye y las demás secciones la excluyen con motivo propio. `make test` 966 passed. Sigue: Tramo 3 (cálculos de Época y nivel, y Test por mes).
 
 ## Tramo 3 — Cálculos de Época y nivel, y de mes
-
 - [ ] 3.1 `models.load_gec(campanas)` con caché sobre `gec.build` (design 4). Test: los valores igualan a `gec.build` con las mismas campañas y a una sola campaña usa todas sus horas.
 - [ ] 3.2 `calc/nivel.py` (design 5): niveles, `n`, `sesgo` en µg/m³, `sesgo_pct` y media `x (k/6)`. Tests: los 5 niveles con MP2.5 y MP10, sesgo −25 µg/m³ y −16,7 %, nivel sin horas.
 - [ ] 3.3 `calc/combinacion.py` (design 6): combinada, A sola y B sola sobre las horas comunes de A y B, con `gec.zone_mask`, y métricas con `compare.campaign_rows` y `gec.campaign_rows`. Tests: julio toma A y octubre B, horas distintas, A = B igual a la campaña sola, par con `@bc`.
@@ -110,3 +109,5 @@ Cada ítem: `- [ ] I<n> [<página o módulo>] <qué>`. El implementador toma 1 a
 > Traspaso:
 
 ## Notas de implementación
+
+- Tramo 2: `design.md` no fija el motivo de exclusión de `<c>@bc` en DMD, Diagnóstico → DMD y AE; se agregó `MOTIVO_ALTERNA = "variante @bc: entra solo en Modelos"` en `calc/cobertura.py` para que la partición completa (criterio 1) siga valiendo.
