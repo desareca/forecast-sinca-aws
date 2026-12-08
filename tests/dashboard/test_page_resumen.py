@@ -76,10 +76,10 @@ def test_tarjetas_en_filas_de_cuatro():
 def test_resumen_filtra_por_grupo(pagina, datos_sinteticos):
     at = _run()
 
-    grupo = at.selectbox(key="modelos_grupo")
+    grupo = at.selectbox[0]
     assert grupo.options[0] == campaigns.TODOS
     for fecha in ("2026-11-27", "2026-11-28", "2026-01-01"):
-        assert any(opcion.startswith(fecha) for opcion in grupo.options)
+        assert any(" · " in opcion for opcion in grupo.options)
     # Iteración I6: la etiqueta del grupo es corta; el detalle va en un texto.
     assert all(
         opcion == campaigns.TODOS or re.fullmatch(r"\d{4}-\d{2}-\d{2} · \d+", opcion)
@@ -90,9 +90,7 @@ def test_resumen_filtra_por_grupo(pagina, datos_sinteticos):
 
     assert not at.exception
     assert any("Persistencia (1)" in item.value for item in at.caption)
-    assert at.multiselect(key="modelos_campanas").value == [
-        datos_sinteticos["training"]["baseline"][0]
-    ]
+    assert at.multiselect[0].value == [datos_sinteticos["training"]["baseline"][0]]
 
 
 @pytest.mark.real

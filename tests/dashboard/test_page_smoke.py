@@ -162,9 +162,8 @@ def test_paginas_modelos_con_la_alterna(page, monkeypatch, datos_sinteticos):
     monkeypatch.setenv("DASH_PAGE", page)
 
     at = AppTest.from_file(str(RUNNER), default_timeout=120)
-    at.session_state["modelos_grupo"] = "Todos"
-    at.session_state["modelos_grupo_previo"] = "Todos"
-    at.session_state["modelos_campanas"] = [base, f"{base}@bc"]
+    at.session_state["modelos_grupo_memoria"] = "Todos"
+    at.session_state["modelos_campanas_memoria"] = [base, f"{base}@bc"]
     at.run()
 
     assert not at.exception, f"{page} falló con @bc: {at.exception}"
@@ -182,6 +181,31 @@ def test_test_con_la_serie_zona(monkeypatch, datos_sinteticos):
     assert not any("Sin horas del tramo test" in item.value for item in at.info)
 
 
+def test_la_seleccion_del_grupo_sobrevive_al_cambio_de_pagina(monkeypatch, datos_sinteticos):
+    """Iteración I4: el grupo y sus campañas vuelven en la página siguiente."""
+    monkeypatch.setenv("DASH_PAGE", "modelos_resumen")
+    at = AppTest.from_file(str(RUNNER), default_timeout=180)
+    at.run()
+    at.selectbox[0].set_value("2026-11-27").run()
+    grupo = at.selectbox[0].value
+    campanas = at.multiselect[0].value
+    assert campanas
+    memoria = {
+        "modelos_grupo_memoria": at.session_state["modelos_grupo_memoria"],
+        "modelos_campanas_memoria": at.session_state["modelos_campanas_memoria"],
+    }
+
+    monkeypatch.setenv("DASH_PAGE", "modelos_ventanas")
+    otra = AppTest.from_file(str(RUNNER), default_timeout=180)
+    for clave, valor in memoria.items():
+        otra.session_state[clave] = valor
+    otra.run()
+
+    assert not otra.exception
+    assert otra.selectbox[0].value == grupo
+    assert otra.multiselect[0].value == campanas
+
+
 def test_epoca_y_nivel_con_un_par_de_combinacion(monkeypatch, datos_sinteticos):
     """La combinación usa A y B de la selección (design 6)."""
     a = datos_sinteticos["training"]["dmd"]
@@ -189,9 +213,8 @@ def test_epoca_y_nivel_con_un_par_de_combinacion(monkeypatch, datos_sinteticos):
     monkeypatch.setenv("DASH_PAGE", "modelos_epoca")
 
     at = AppTest.from_file(str(RUNNER), default_timeout=120)
-    at.session_state["modelos_grupo"] = "Todos"
-    at.session_state["modelos_grupo_previo"] = "Todos"
-    at.session_state["modelos_campanas"] = [a, b]
+    at.session_state["modelos_grupo_memoria"] = "Todos"
+    at.session_state["modelos_campanas_memoria"] = [a, b]
     at.session_state["epoca_combinacion_a"] = a
     at.session_state["epoca_combinacion_b"] = b
     at.run()

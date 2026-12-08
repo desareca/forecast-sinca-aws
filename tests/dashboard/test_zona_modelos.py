@@ -58,7 +58,7 @@ def test_paginas_de_modelos_con_zona(page, zona_campaign, monkeypatch):
 
     at = AppTest.from_file(str(RUNNER), default_timeout=180)
     at.run()
-    at.multiselect(key="modelos_campanas").set_value([zona_campaign]).run()
+    at.multiselect[0].set_value([zona_campaign]).run()
 
     assert not at.exception, f"{page} falló: {at.exception}"
     if page == "modelos_resumen":
