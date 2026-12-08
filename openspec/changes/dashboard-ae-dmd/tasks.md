@@ -33,12 +33,12 @@ Campañas reales de referencia: 26 visibles en Modelos (persistencia, LightGBM A
 
 ## Tramo 4 — Páginas de Modelos
 
-- [ ] 4.1 Página "Época y nivel" en `pages/modelos/` y en `registry.py`, con tres pestañas: GEC y fuera de GEC (por campaña, zona y tramo), Nivel de concentración (µg/m³ por defecto, % alternativo, advertencia escrita) y Combinación (A en GEC y B fuera, cualquier par, aviso de contaminación por el test).
-- [ ] 4.2 Test: vista por mes (serie o `zona`, métrica, tabla campañas × mes y barras, días de episodio junto al F1, marca de época).
-- [ ] 4.3 Smoke de las dos páginas con el fixture, incluida una `@bc` y un par de combinación.
+- [x] 4.1 Página "Época y nivel" en `pages/modelos/` y en `registry.py`, con tres pestañas: GEC y fuera de GEC (por campaña, zona y tramo), Nivel de concentración (µg/m³ por defecto, % alternativo, advertencia escrita) y Combinación (A en GEC y B fuera, cualquier par, aviso de contaminación por el test). (7bdb166)
+- [x] 4.2 Test: vista por mes (serie o `zona`, métrica, tabla campañas × mes y barras, días de episodio junto al F1, marca de época). (b972287)
+- [x] 4.3 Smoke de las dos páginas con el fixture, incluida una `@bc` y un par de combinación. (9b6ed5e)
 - [ ] 4.4 [OPERADOR] Revisión visual de Modelos con datos reales: `docker compose up dashboard`; recorrer Época y nivel (con las `@bc` y una combinación) y Test por mes. Confirmar o listar ajustes como ítems de `## Iteraciones`.
 
-> Traspaso:
+> Traspaso: Tramo 4 con 4.1–4.3 hechos: página Época y nivel (GEC por zona y tramo, sesgo por nivel en µg/m³ o %, combinación A/B con aviso) registrada; Test con vista por mes (serie o zona, 4 métricas, tabla, barras, episodios y época); smoke con `@bc` y par de combinación. `make test` 986 passed. Falta 4.4 [OPERADOR]: revisión visual y ajustes como ítems.
 
 ## Tramo 5 — Precálculo DMD: base, SHAP, empuje y condición
 
