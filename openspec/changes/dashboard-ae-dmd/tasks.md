@@ -42,12 +42,12 @@ Campañas reales de referencia: 26 visibles en Modelos (persistencia, LightGBM A
 
 ## Tramo 5 — Precálculo DMD: base, SHAP, empuje y condición
 
-- [ ] 5.1 `calc/precalc.py` (design 8): rutas de `data/precalc/<campaña>/`, escritura a temporal con renombrado, `faltantes`, `fuentes` / `cambiadas` (`mtime_ns` y tamaño), `PrecalcFaltante`. Tests: escritura atómica, cambio de `mtime`, archivo faltante.
-- [ ] 5.2 `scripts/precalc_dmd.py` y `make precalc-dmd`: campañas por argumento o todas las de la sección DMD, `--forzar`, cada artefacto solo si falta, informa el total de `data/precalc/` y los tiempos por artefacto. Tests con el fixture: segunda corrida sin recalcular y sin cambiar `mtime`, retomar tras un corte, `--forzar`, sin escribir fuera de `data/precalc/`.
-- [ ] 5.3 Artefactos `shap.npz` (no log1p) y `empuje.parquet` (con calendario): mismo código que hoy (`dmd_shap.cargar`, `empuje.calcular`), meteo reimputada compartida por ventana, guardia de calce que impide escribir. Tests: Σ SHAP + media = `predicho`, igual al cálculo directo (atol 1e-6), log1p sin SHAP, calce roto no escribe.
-- [ ] 5.4 `condicion.json` (misma `modes.condicion` por ventana). Test de equivalencia con el cálculo directo. `make test` en verde.
+- [x] 5.1 `calc/precalc.py` (design 8): rutas de `data/precalc/<campaña>/`, escritura a temporal con renombrado, `faltantes`, `fuentes` / `cambiadas` (`mtime_ns` y tamaño), `PrecalcFaltante`. Tests: escritura atómica, cambio de `mtime`, archivo faltante. (45d3e99)
+- [x] 5.2 `scripts/precalc_dmd.py` y `make precalc-dmd`: campañas por argumento o todas las de la sección DMD, `--forzar`, cada artefacto solo si falta, informa el total de `data/precalc/` y los tiempos por artefacto. Tests con el fixture: segunda corrida sin recalcular y sin cambiar `mtime`, retomar tras un corte, `--forzar`, sin escribir fuera de `data/precalc/`. (92d3f52)
+- [x] 5.3 Artefactos `shap.npz` (no log1p) y `empuje.parquet` (con calendario): mismo código que hoy (`dmd_shap.cargar`, `empuje.calcular`), meteo reimputada compartida por ventana, guardia de calce que impide escribir. Tests: Σ SHAP + media = `predicho`, igual al cálculo directo (atol 1e-6), log1p sin SHAP, calce roto no escribe. (6b488fb)
+- [x] 5.4 `condicion.json` (misma `modes.condicion` por ventana). Test de equivalencia con el cálculo directo. `make test` en verde. (eb90dac)
 
-> Traspaso:
+> Traspaso: Tramo 5 hecho: `calc/precalc.py` (rutas, escritura atómica, `fuentes`/`cambiadas`), script + target idempotente con `--forzar`, `shap.npz` (sin log1p) y `empuje.parquet` compartiendo un `ZonaFrame` por campaña, y `condicion.json`; el calce roto no escribe. `fuentes.json` queda para 6.4. `make test` 1019 passed. Sigue: Tramo 6 (familias, formas, espectro y `fuentes.json`).
 
 ## Tramo 6 — Precálculo DMD: familias, formas y resúmenes
 
