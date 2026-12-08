@@ -1,4 +1,4 @@
-"""Página Test de Modelos: real contra predicho y error por mes (design 5).
+"""Página Test de Modelos: real contra predicho y error por mes (design 5 y 7).
 
 Solo grafica: los cálculos están en `dashboard/calc/test_series.py`.
 """
@@ -22,12 +22,16 @@ SERIE_LABEL = {
     serie: f"{estacion} {filters.POLLUTANT_LABELS.get(pollutant, pollutant)}"
     for serie, (estacion, pollutant) in config.SERIES.items()
 }
+SERIE_LABEL[test_series.ZONA] = "Zona (media de las 6)"
 SERIE_DE = {label: serie for serie, label in SERIE_LABEL.items()}
 
 
-def _filtros() -> str:
+def _filtros() -> tuple[str, str]:
     etiqueta = st.sidebar.selectbox("Serie", list(SERIE_DE), key="test_serie")
-    return SERIE_DE[etiqueta]
+    metrica = st.sidebar.selectbox(
+        "Métrica", list(test_series.METRICAS), key="test_metrica"
+    )
+    return SERIE_DE[etiqueta], metrica
 
 
 def _horario(data: pd.DataFrame, serie: str) -> None:
@@ -74,10 +78,46 @@ def _horario(data: pd.DataFrame, serie: str) -> None:
     )
 
 
-def _mensual(out: pd.DataFrame, metrica: str) -> None:
+def _celda_mensual(fila: pd.Series, metrica: str, serie: str) -> str:
+    valor = fila["valor"]
+    if metrica == "f1":
+        texto = "–" if pd.isna(valor) else f"{valor:.2f}"
+        return f"{texto} ({int(fila['episodios'])}/{int(fila['dias'])})"
+    if pd.isna(valor):
+        return "–"
+    texto = f"{valor:.2f}"
+    if serie == test_series.ZONA and int(fila["series"]) > 0:
+        texto += f" ({int(fila['series'])}/6)"
+    return texto
+
+
+def _tabla_mensual(out: pd.DataFrame, metrica: str, serie: str) -> None:
+    meses = sorted(out["mes"].unique())
+    campanas = list(dict.fromkeys(out["campana"]))
+    celdas = {}
+    for campana in campanas:
+        part = out[out["campana"] == campana].set_index("mes")
+        celdas[campana] = [
+            _celda_mensual(part.loc[mes], metrica, serie)
+            if mes in part.index
+            else "–"
+            for mes in meses
+        ]
+    display = pd.DataFrame(celdas, index=meses).T
+    display.index.name = "Modelo"
+    display.columns.name = "Mes"
+    epocas = pd.DataFrame(
+        [[out[out["mes"] == mes]["epoca"].iloc[0] for mes in meses]],
+        index=pd.Index(["época"], name="Modelo"),
+        columns=display.columns,
+    )
+    st.dataframe(pd.concat([display, epocas]), use_container_width=True)
+
+
+def _mensual(out: pd.DataFrame, metrica: str, serie: str) -> None:
     data = out.dropna(subset=["valor"])
     if data.empty:
-        st.info("Sin meses del test para comparar.")
+        st.info("Sin meses del test con valor para comparar.")
         return
     fig = px.bar(
         data,
@@ -85,10 +125,17 @@ def _mensual(out: pd.DataFrame, metrica: str) -> None:
         y="valor",
         color="campana",
         barmode="group",
+        hover_data=["epoca"],
         labels={"mes": "Mes", "valor": metrica, "campana": "Modelo"},
     )
     fig.update_layout(height=320, margin=dict(l=0, r=0, t=10, b=0))
     st.plotly_chart(fig, use_container_width=True)
+    epocas = out[["mes", "epoca"]].drop_duplicates().sort_values("mes")
+    st.caption(
+        "Época: "
+        + ", ".join(f"{row.mes} {row.epoca}" for row in epocas.itertuples())
+        + ". GEC = 1 abr a 15 sep; el resto queda fuera."
+    )
 
 
 def render() -> None:
@@ -109,15 +156,21 @@ def render() -> None:
     if seleccion.base == compare.COMUNES and len(seleccion.campanas) > 1:
         st.caption("Horas comunes: solo las horas presentes en todas las campañas.")
 
-    serie = _filtros()
+    serie, metrica = _filtros()
 
     st.subheader("Real contra predicho")
     data = test_series.hourly(predicciones.por_campana, serie)
     _horario(data, serie)
 
-    st.subheader(f"{test_series.METRICA} por mes")
+    st.subheader(f"{metrica} por mes")
     st.caption(
-        "`rmse_pond` sobre las horas del tramo test de cada mes local, con la misma "
-        "métrica y umbral que `compare`."
+        "Por mes local del tramo test, con la métrica y el umbral de `compare`. "
+        "`zona` promedia las series con valor y muestra (k/6); con `f1`, junto al "
+        "valor van los días de episodio y los días totales."
     )
-    _mensual(test_series.monthly_error(predicciones.por_campana, serie), test_series.METRICA)
+    out = test_series.mensual(predicciones.por_campana, serie, metrica)
+    if out.empty:
+        st.info("Sin horas del tramo test para la selección.")
+        return
+    _tabla_mensual(out, metrica, serie)
+    _mensual(out, metrica, serie)
