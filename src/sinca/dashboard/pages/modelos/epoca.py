@@ -9,6 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from ... import filters, models
+from ...calc import campaigns as calc_campaigns
 from ...calc import combinacion, nivel
 from ....train import aggregate, compare, config, gec
 
@@ -48,7 +49,7 @@ def _tabla_zonas(tabla: pd.DataFrame, tramo: str) -> pd.DataFrame:
     return display
 
 
-def _gec(cargada: models.Gec) -> None:
+def _gec(cargada: models.Gec, cortos: dict[str, str]) -> None:
     st.subheader("GEC y fuera de GEC")
     st.caption(
         "Por campaña, zona y tramo: métricas de las series (media de las 6 con "
@@ -64,8 +65,9 @@ def _gec(cargada: models.Gec) -> None:
     if cargada.tabla.empty:
         st.info("Sin horas para repartir entre GEC y fuera de GEC.")
         return
+    tabla = calc_campaigns.renombrar(cargada.tabla, cortos)
     for tramo in gec.TRAMOS:
-        display = _tabla_zonas(cargada.tabla, tramo)
+        display = _tabla_zonas(tabla, tramo)
         if display.empty:
             continue
         st.subheader(tramo, divider=True)
@@ -236,11 +238,17 @@ def render() -> None:
     if seleccion.base == compare.COMUNES and len(seleccion.campanas) > 1:
         st.caption("Horas comunes: solo las horas presentes en todas las campañas.")
 
+    cortos = calc_campaigns.etiquetas_tabla(seleccion.campanas)
+    por_campana = {
+        cortos.get(str(nombre), str(nombre)): frame
+        for nombre, frame in cargadas.por_campana.items()
+    }
+
     tab_gec, tab_nivel, tab_combinacion = st.tabs(
         ["GEC y fuera de GEC", "Nivel de concentración", "Combinación"]
     )
     with tab_gec:
-        _gec(models.load_gec(seleccion.campanas))
+        _gec(models.load_gec(seleccion.campanas), cortos)
     with tab_nivel:
         unidad = st.radio(
             "Sesgo",
@@ -249,6 +257,6 @@ def render() -> None:
             key="epoca_nivel_unidad",
             help="En µg/m³ por defecto; el % es Σ(ŷ − y) / Σy × 100.",
         )
-        _nivel(cargadas.por_campana, unidad)
+        _nivel(por_campana, unidad)
     with tab_combinacion:
         _combinacion(seleccion)

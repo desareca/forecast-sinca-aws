@@ -96,13 +96,13 @@ def _fila(resumen: pd.DataFrame, campana: str, serie: str = model_summary.PROMED
     return rows.iloc[0]
 
 
-def _referencia(campanas) -> str | None:
-    persistencia = calc_campaigns.BASELINE[0]
+def _referencia(campanas, cortos) -> str | None:
+    persistencia = cortos.get(calc_campaigns.BASELINE[0], calc_campaigns.BASELINE[0])
     return persistencia if persistencia in set(campanas) else None
 
 
-def _tarjetas(resumen: pd.DataFrame, campanas, estados: dict[str, str]) -> None:
-    referencia = _referencia(campanas)
+def _tarjetas(resumen: pd.DataFrame, campanas, estados: dict[str, str], cortos) -> None:
+    referencia = _referencia(campanas, cortos)
     columnas = st.columns(len(campanas))
     for columna, campana in zip(columnas, campanas):
         fila = _fila(resumen, campana)
@@ -171,12 +171,17 @@ def render() -> None:
     if cargada.error:
         st.error(cargada.error)
         return
-    tabla = cargada.tabla
-    estados = {item.nombre: item.estado for item in calc_campaigns.listar(data_dir()).campanas}
+    cortos = calc_campaigns.etiquetas_tabla(seleccion.campanas)
+    tabla = calc_campaigns.renombrar(cargada.tabla, cortos)
+    campanas = [cortos.get(nombre, nombre) for nombre in seleccion.campanas]
+    estados = {
+        cortos.get(item.nombre, item.nombre): item.estado
+        for item in calc_campaigns.listar(data_dir()).campanas
+    }
 
     st.subheader("Campañas")
     resumen_pond = model_summary.resumen(tabla, "rmse_pond")
-    _tarjetas(resumen_pond, seleccion.campanas, estados)
+    _tarjetas(resumen_pond, campanas, estados, cortos)
 
     st.subheader("rmse_pond")
     st.caption(

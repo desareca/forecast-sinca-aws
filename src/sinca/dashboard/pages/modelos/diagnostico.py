@@ -82,6 +82,11 @@ def _lightgbm() -> None:
         return
 
     por_campana = models.load_diagnostics(seleccion.campanas)
+    cortos = calc_campaigns.etiquetas_tabla(seleccion.campanas)
+    por_campana = {
+        cortos.get(str(nombre), str(nombre)): runs
+        for nombre, runs in por_campana.items()
+    }
     campanas = diagnostics.campanas_con_diagnostico(por_campana)
     if not campanas:
         st.info(

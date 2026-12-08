@@ -31,14 +31,17 @@ def _run() -> AppTest:
 def test_resumen_con_el_fixture(pagina, datos_sinteticos):
     at = _run()
 
+    baseline = list(datos_sinteticos["training"]["baseline"])
+    cortas = [campaigns.nombre_corto(nombre) for nombre in baseline]
     assert not at.exception
-    assert [item.label for item in at.metric] == list(datos_sinteticos["training"]["baseline"])
+    # Iteración I5: los nombres de campaña van en corto.
+    assert [item.label for item in at.metric] == cortas
     assert {item.value for item in at.subheader} >= SUBHEADERS
     assert len(at.dataframe) == 7  # rmse_pond, 5 métricas de la grilla e ICAP_zona
     # Iteración I3: campañas en las filas; (tramo, serie) en las columnas.
     tabla = at.dataframe[0].value
     assert list(tabla.index.names) == ["Campaña"]
-    assert set(tabla.index) == set(datos_sinteticos["training"]["baseline"])
+    assert set(tabla.index) == set(cortas)
     assert list(tabla.columns.names) == ["Tramo", "Serie"]
     assert {tramo for tramo, _ in tabla.columns} == {"test", "valid"}
     assert [serie for tramo, serie in tabla.columns if tramo == "test"] == [
@@ -83,9 +86,9 @@ def test_resumen_con_datos_reales(pagina, monkeypatch):
 
     assert not at.exception
     valores = {item.label: item.value for item in at.metric}
-    assert valores[campaigns.BASELINE[0]] == "25.11"
-    assert valores[campaigns.BASELINE[1]] == "23.58"
-    assert valores[campaigns.BASELINE[2]] == "23.26"
+    assert valores[campaigns.nombre_corto(campaigns.BASELINE[0])] == "25.11"
+    assert valores[campaigns.nombre_corto(campaigns.BASELINE[1])] == "23.58"
+    assert valores[campaigns.nombre_corto(campaigns.BASELINE[2])] == "23.26"
     assert any(
         opcion.startswith("2026-12-02")
         for opcion in at.selectbox(key="modelos_grupo").options

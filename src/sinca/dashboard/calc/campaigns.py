@@ -13,8 +13,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+
+import pandas as pd
 
 from ...train import config, descartes
 
@@ -440,6 +443,28 @@ def opcion(nombre: str, folder: str | Path) -> str:
     if descripcion:
         partes.append(descripcion)
     return " — ".join(partes)
+
+
+def etiquetas_tabla(nombres) -> dict[str, str]:
+    """Nombre corto por campaña para tablas y gráficos (iteración I5).
+
+    Conserva `@bc` para distinguir la variante de su base. Si dos campañas
+    quedan con el mismo nombre corto, las dos vuelven al nombre completo.
+    """
+    nombres = [str(nombre) for nombre in nombres]
+    cortos = {nombre: nombre_corto(nombre) for nombre in nombres}
+    cuenta = Counter(cortos.values())
+    return {
+        nombre: (nombre if cuenta[corto] > 1 else corto)
+        for nombre, corto in cortos.items()
+    }
+
+
+def renombrar(frame: pd.DataFrame, cortos: dict[str, str]) -> pd.DataFrame:
+    """Copia del frame con la columna `campana` en nombre corto."""
+    return frame.assign(
+        campana=frame["campana"].map(lambda nombre: cortos.get(str(nombre), str(nombre)))
+    )
 
 
 def listar_dmd(directory: str | Path, archivo: str = MODOS_FILE) -> Inventario:

@@ -62,4 +62,6 @@ def test_paginas_de_modelos_con_zona(page, zona_campaign, monkeypatch):
 
     assert not at.exception, f"{page} falló: {at.exception}"
     if page == "modelos_resumen":
-        assert [item.label for item in at.metric] == [zona_campaign]
+        assert [item.label for item in at.metric] == [
+            campaigns.nombre_corto(zona_campaign)
+        ]

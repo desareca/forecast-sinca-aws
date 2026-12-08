@@ -10,6 +10,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from ... import filters, models
+from ...calc import campaigns as calc_campaigns
 from ...calc import test_series
 from ....train import compare, config, metrics
 
@@ -156,10 +157,16 @@ def render() -> None:
     if seleccion.base == compare.COMUNES and len(seleccion.campanas) > 1:
         st.caption("Horas comunes: solo las horas presentes en todas las campañas.")
 
+    cortos = calc_campaigns.etiquetas_tabla(seleccion.campanas)
+    por_campana = {
+        cortos.get(str(nombre), str(nombre)): frame
+        for nombre, frame in predicciones.por_campana.items()
+    }
+
     serie, metrica = _filtros()
 
     st.subheader("Real contra predicho")
-    data = test_series.hourly(predicciones.por_campana, serie)
+    data = test_series.hourly(por_campana, serie)
     _horario(data, serie)
 
     st.subheader(f"{metrica} por mes")
@@ -168,7 +175,7 @@ def render() -> None:
         "`zona` promedia las series con valor y muestra (k/6); con `f1`, junto al "
         "valor van los días de episodio y los días totales."
     )
-    out = test_series.mensual(predicciones.por_campana, serie, metrica)
+    out = test_series.mensual(por_campana, serie, metrica)
     if out.empty:
         st.info("Sin horas del tramo test para la selección.")
         return

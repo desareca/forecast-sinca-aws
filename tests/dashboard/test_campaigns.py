@@ -289,6 +289,33 @@ def test_opcion_usa_nombre_corto_y_descriptivo(tmp_path):
     assert campaigns.nombre_corto("smoke") == "smoke"
 
 
+def test_etiquetas_tabla_usa_el_nombre_corto(tmp_path):
+    nombres = ["dmd-log-20261207-1643", "dmd-log-20261207-1643@bc", "smoke"]
+
+    etiquetas = campaigns.etiquetas_tabla(nombres)
+
+    assert etiquetas["dmd-log-20261207-1643"] == "dmd-log"
+    assert etiquetas["dmd-log-20261207-1643@bc"] == "dmd-log@bc"
+    assert etiquetas["smoke"] == "smoke"
+
+
+def test_etiquetas_tabla_repite_el_nombre_completo_si_choca():
+    nombres = ["dmd-20261207-0001", "dmd-20261208-0002"]
+
+    etiquetas = campaigns.etiquetas_tabla(nombres)
+
+    assert etiquetas == {nombre: nombre for nombre in nombres}
+
+
+def test_renombrar_la_columna_campana():
+    frame = pd.DataFrame({"campana": ["a-20261207-0001", "otra"], "valor": [1.0, 2.0]})
+
+    out = campaigns.renombrar(frame, {"a-20261207-0001": "a"})
+
+    assert list(out["campana"]) == ["a", "otra"]
+    assert list(frame["campana"]) == ["a-20261207-0001", "otra"]
+
+
 def test_etiqueta_grupo_cuenta_familias(tmp_path):
     nombres = [
         "aedmdg-mlp-b05-20261207-0239",

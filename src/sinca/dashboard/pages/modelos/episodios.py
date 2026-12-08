@@ -9,6 +9,7 @@ import plotly.express as px
 import streamlit as st
 
 from ... import filters, models
+from ...calc import campaigns as calc_campaigns
 from ...calc import model_episodes
 from ....train import compare
 
@@ -127,7 +128,12 @@ def render() -> None:
     if seleccion.base == compare.COMUNES and len(seleccion.campanas) > 1:
         st.caption("Horas comunes: solo las horas presentes en todas las campañas.")
 
-    zonas = model_episodes.zonas(predicciones.por_campana)
+    cortos = calc_campaigns.etiquetas_tabla(seleccion.campanas)
+    por_campana = {
+        cortos.get(str(nombre), str(nombre)): frame
+        for nombre, frame in predicciones.por_campana.items()
+    }
+    zonas = model_episodes.zonas(por_campana)
     if zonas.sin_icap:
         st.warning(
             "Sin `icap_zona` (les falta alguna de las 6 series): "

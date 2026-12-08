@@ -9,6 +9,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from ... import filters, models
+from ...calc import campaigns as calc_campaigns
 from ...calc import windows
 from ....train import compare, config
 
@@ -103,15 +104,18 @@ def render() -> None:
     if cargada.error:
         st.error(cargada.error)
         return
+    tabla = calc_campaigns.renombrar(
+        cargada.tabla, calc_campaigns.etiquetas_tabla(seleccion.campanas)
+    )
 
     serie, metrica = _filtros()
 
     st.subheader("Error por ventana")
-    _grafico(windows.serie_por_ventana(cargada.tabla, metrica, serie), metrica)
+    _grafico(windows.serie_por_ventana(tabla, metrica, serie), metrica)
 
     st.subheader("5 ventanas de mayor error")
     st.caption(
         "Por modelo y de mayor a menor. En los sesgos se ordena por valor absoluto, "
         "así que el signo del valor indica el sentido del error."
     )
-    _mayores(cargada.tabla, metrica, serie)
+    _mayores(tabla, metrica, serie)
