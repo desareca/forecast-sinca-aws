@@ -1,4 +1,4 @@
-"""Test de Modelos: real contra predicho y error por mes (design 5).
+"""Test de Modelos: real contra predicho y error por mes (design 5 y 7).
 
 Puro y sin streamlit: recibe las predicciones por campaña de
 `dashboard/models.py` (`serie, ventana, tramo, timestamp, y_true, y_pred`).
@@ -6,18 +6,35 @@ Puro y sin streamlit: recibe las predicciones por campaña de
 - `hourly`: filas del tramo test de una serie, una por campaña.
 - `monthly_error`: `rmse_pond` por mes local del test y campaña, con
   `sinca.train.metrics` (misma métrica y umbral que `compare`).
+- `mensual`: vista por mes de `rmse_pond`, `rmse`, `sesgo` o el `f1` del
+  `ICAP_zona`, con los días de episodio y la marca de época (design 7).
 """
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
+from ...features.build import GEC_END, GEC_START
 from ...ingest.config import TIMEZONE
-from ...train import config, metrics, partition
+from ...train import aggregate, config, metrics, partition
 
 TEST = partition.TEST_WINDOW
 METRICA = "rmse_pond"
+ZONA = "zona"
+METRICAS: tuple[str, ...] = ("rmse_pond", "rmse", "sesgo", "f1")
 HOURLY_COLUMNS: tuple[str, ...] = ("campana", "timestamp", "y_true", "y_pred")
 MONTHLY_COLUMNS: tuple[str, ...] = ("campana", "mes", "valor", "n")
+MENSUAL_COLUMNS: tuple[str, ...] = (
+    "campana",
+    "mes",
+    "metrica",
+    "valor",
+    "n",
+    "series",
+    "episodios",
+    "dias",
+    "epoca",
+)
 
 
 def _local(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
@@ -75,3 +92,113 @@ def monthly_error(
                 }
             )
     return pd.DataFrame(rows, columns=list(MONTHLY_COLUMNS))
+
+
+def epoca(mes: str) -> str:
+    """`GEC`, `parcial` o `fuera` según cuántos días del mes caen en GEC."""
+    inicio = pd.Timestamp(f"{mes}-01")
+    dias = pd.date_range(inicio, inicio + pd.offsets.MonthEnd(0), freq="D")
+    month_day = dias.month * 100 + dias.day
+    ini = GEC_START[0] * 100 + GEC_START[1]
+    fin = GEC_END[0] * 100 + GEC_END[1]
+    dentro = (month_day >= ini) & (month_day <= fin)
+    if dentro.all():
+        return "GEC"
+    if dentro.any():
+        return "parcial"
+    return "fuera"
+
+
+def _metrica_serie(
+    block: pd.DataFrame, serie: str, metrica: str
+) -> tuple[float, int, int]:
+    """`(valor, n, series)`: una serie o la media de las 6 con valor (`zona`)."""
+    if serie == ZONA:
+        valores: list[float] = []
+        horas = 0
+        for nombre in config.ALL_SERIES:
+            sub = block[block["serie"] == nombre]
+            if sub.empty:
+                continue
+            value, n = metrics.evaluate(
+                sub["y_true"], sub["y_pred"], config.SERIES[nombre][1]
+            )[metrica]
+            if not pd.isna(value):
+                valores.append(float(value))
+                horas += int(n)
+        if not valores:
+            return float("nan"), 0, 0
+        return float(np.mean(valores)), horas, len(valores)
+
+    sub = block[block["serie"] == serie]
+    if sub.empty:
+        return float("nan"), 0, 0
+    value, n = metrics.evaluate(
+        sub["y_true"], sub["y_pred"], config.SERIES[serie][1]
+    )[metrica]
+    return float(value), int(n), 0 if pd.isna(value) else 1
+
+
+def _f1(block: pd.DataFrame) -> tuple[float, int, int, int, int]:
+    """`(f1, n, series, episodios, dias)` del `ICAP_zona` de un mes."""
+    per_serie = {
+        serie: (
+            block[block["serie"] == serie][
+                ["ventana", "tramo", "timestamp", "y_true", "y_pred"]
+            ],
+            config.SERIES[serie][1],
+        )
+        for serie in config.ALL_SERIES
+        if serie in set(block["serie"])
+    }
+    zonas = (
+        aggregate.zone_frame(per_serie)
+        if len(per_serie) == len(config.ALL_SERIES)
+        else pd.DataFrame()
+    )
+    tp, fp, fn, tn = aggregate.episode_counts(zonas)
+    total = tp + fp + fn + tn
+    episodios = tp + fn
+    denominador = 2 * tp + fp + fn
+    valor = 2 * tp / denominador if episodios else float("nan")
+    return float(valor), total, len(per_serie), episodios, total
+
+
+def mensual(
+    por_campana: dict[str, pd.DataFrame], serie: str, metrica: str = METRICA
+) -> pd.DataFrame:
+    """Vista por mes del test, por campaña: métrica, episodios y época."""
+    if metrica not in METRICAS:
+        raise ValueError(f"métrica desconocida: {metrica!r}")
+    rows: list[dict] = []
+    for campana, frame in por_campana.items():
+        test = frame[frame["tramo"] == TEST]
+        if test.empty:
+            continue
+        test = test.assign(
+            mes=_local(pd.DatetimeIndex(test["timestamp"])).strftime("%Y-%m")
+        )
+        for mes in sorted(test["mes"].unique()):
+            block = test[test["mes"] == mes]
+            if metrica == "f1":
+                valor, n, series, episodios, dias = _f1(block)
+            else:
+                valor, n, series = _metrica_serie(block, serie, metrica)
+                episodios, dias = 0, 0
+            rows.append(
+                {
+                    "campana": str(campana),
+                    "mes": str(mes),
+                    "metrica": metrica,
+                    "valor": valor,
+                    "n": int(n),
+                    "series": int(series),
+                    "episodios": int(episodios),
+                    "dias": int(dias),
+                    "epoca": epoca(mes),
+                }
+            )
+    frame = pd.DataFrame(rows, columns=list(MENSUAL_COLUMNS))
+    if frame.empty:
+        frame = frame.astype({"valor": float, "n": int, "series": int})
+    return frame
