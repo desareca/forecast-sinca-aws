@@ -78,18 +78,16 @@ def test_resumen_filtra_por_grupo(pagina, datos_sinteticos):
 
     grupo = at.selectbox[0]
     assert grupo.options[0] == campaigns.TODOS
-    for fecha in ("2026-11-27", "2026-11-28", "2026-01-01"):
-        assert any(" · " in opcion for opcion in grupo.options)
-    # Iteración I6: la etiqueta del grupo es corta; el detalle va en un texto.
+    # Iteración I6: cada opción es solo el contenido del grupo, sin fecha ni cuenta.
     assert all(
-        opcion == campaigns.TODOS or re.fullmatch(r"\d{4}-\d{2}-\d{2} · \d+", opcion)
+        opcion == campaigns.TODOS or not re.search(r"\d{4}-\d{2}-\d{2}|\(\d+\)", opcion)
         for opcion in grupo.options
     )
+    assert any("Persistencia" in opcion for opcion in grupo.options)
 
     grupo.set_value("2026-11-27").run()
 
     assert not at.exception
-    assert any("Persistencia (1)" in item.value for item in at.caption)
     assert at.multiselect[0].value == [datos_sinteticos["training"]["baseline"][0]]
 
 

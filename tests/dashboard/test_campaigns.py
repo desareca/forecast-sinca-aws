@@ -332,13 +332,13 @@ def test_etiqueta_grupo_cuenta_familias(tmp_path):
 
     etiqueta = campaigns.etiqueta_grupo(tmp_path, nombres, "2026-12-07")
 
-    assert etiqueta == "2026-12-07 · AE · búsqueda GEC (2) · AE · log1p (1)"
+    assert etiqueta == "2026-12-07 · AE búsqueda GEC · AE log1p"
     assert campaigns.etiqueta_grupo(tmp_path, nombres, campaigns.TODOS) == (
         campaigns.TODOS
     )
-    # Iteración I6: las familias van aparte, para el texto bajo el selector.
+    # Iteración I6: el contenido del grupo, sin fecha ni cantidades.
     assert campaigns.familias(tmp_path, nombres, "2026-12-07") == (
-        "AE · búsqueda GEC (2) · AE · log1p (1)"
+        "AE búsqueda GEC · AE log1p"
     )
     assert campaigns.familias(tmp_path, nombres, campaigns.TODOS) == ""
 

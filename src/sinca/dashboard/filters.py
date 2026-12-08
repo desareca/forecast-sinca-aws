@@ -130,16 +130,13 @@ def correlation_select(key: str = "correlacion") -> str:
 
 
 def _etiquetas_grupo(directory, nombres) -> dict[str, str]:
-    """Opción corta de cada grupo: la fecha y cuántas campañas trae (I6).
+    """Opción de cada grupo: su contenido, sin fecha ni cantidades (I6).
 
-    El detalle por familia va en un texto bajo el selector.
+    `Todos` va con su nombre; las fechas, con las familias que traen.
     """
     return {
-        grupo: (
-            grupo
-            if grupo == calc_campaigns.TODOS
-            else f"{grupo} · {len(calc_campaigns.en_grupo(nombres, grupo))}"
-        )
+        grupo: grupo if grupo == calc_campaigns.TODOS
+        else calc_campaigns.familias(directory, nombres, grupo) or grupo
         for grupo in calc_campaigns.grupos(nombres)
     }
 
@@ -224,9 +221,6 @@ def models_sidebar() -> Seleccion | None:
             format_func=etiquetas.get,
             help="Fecha de creación de la campaña; hoy coincide con el change.",
         )
-        detalle = calc_campaigns.familias(data_dir(), nombres, grupo)
-        if detalle:
-            st.caption(detalle)
         visibles = calc_campaigns.en_grupo(nombres, grupo)
         campanas = st.multiselect(
             "Campañas",

@@ -523,19 +523,20 @@ def en_grupo(nombres, seleccion: str) -> list[str]:
 
 
 def familias(directory: str | Path, nombres, seleccion: str) -> str:
-    """Familias del grupo con su cantidad: `AE · búsqueda GEC (2) · …`.
+    """Qué contiene el grupo: la familia de cada campaña, sin fecha ni cuenta (I6).
 
-    Las familias son modelo + variante gruesa y van ordenadas por cantidad.
+    Ejemplo: `AE búsqueda GEC · AE log1p`. `Todos` no tiene contenido propio.
     """
     if seleccion == TODOS:
         return ""
     root = Path(directory) / TRAINING_DIR
-    cuenta: dict[str, int] = {}
+    vistas: list[str] = []
     for nombre in en_grupo(nombres, seleccion):
         familia = familia_corta(root / base_campana(nombre), es_alterna(nombre))
-        cuenta[familia] = cuenta.get(familia, 0) + 1
-    ordenadas = sorted(cuenta.items(), key=lambda item: (-item[1], item[0]))
-    return " · ".join(f"{familia} ({n})" for familia, n in ordenadas)
+        familia = familia.replace(" · ", " ")
+        if familia not in vistas:
+            vistas.append(familia)
+    return " · ".join(vistas)
 
 
 def etiqueta_grupo(directory: str | Path, nombres, seleccion: str) -> str:

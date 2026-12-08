@@ -117,7 +117,8 @@ def test_selector_filtra_por_grupo(monkeypatch, datos_sinteticos):
 
     grupo = at.selectbox(key="dmd_grupo")
     assert grupo.options[0] == campaigns.TODOS
-    assert grupo.options[1].startswith("2026-01-01 · ")
+    # Iteración I6: la opción es el contenido del grupo, sin fecha.
+    assert all("2026-01-01" not in opcion for opcion in grupo.options)
 
     grupo.set_value("2026-01-01").run()
 
