@@ -101,26 +101,42 @@ def _referencia(campanas, cortos) -> str | None:
     return persistencia if persistencia in set(campanas) else None
 
 
+# Ancho máximo de una tarjeta: las que no caben pasan a la fila siguiente (I11).
+TARJETAS_POR_FILA = 4
+
+
+def _bloques(items, tamano: int = TARJETAS_POR_FILA) -> list[list]:
+    """Parte `items` en filas de hasta `tamano` elementos."""
+    return [list(items[pos : pos + tamano]) for pos in range(0, len(items), tamano)]
+
+
+def _tarjeta(
+    columna, resumen: pd.DataFrame, campana: str, referencia: str | None, estados: dict[str, str]
+) -> None:
+    fila = _fila(resumen, campana)
+    delta = (
+        None
+        if referencia is None or referencia == campana
+        else model_summary.diferencia(resumen, campana, referencia)
+    )
+    columna.metric(
+        campana,
+        _num(fila["test"]),
+        delta=None if delta is None else f"{delta:+.2f}",
+        delta_color="inverse",
+        help="`rmse_pond` del test (promedio de las series). La diferencia es contra la persistencia; negativo es mejor.",
+    )
+    columna.caption(
+        f"{estados.get(campana, '-')} · valid {_num(fila['valid'])} ± {_num(fila['sd'])}"
+    )
+
+
 def _tarjetas(resumen: pd.DataFrame, campanas, estados: dict[str, str], cortos) -> None:
     referencia = _referencia(campanas, cortos)
-    columnas = st.columns(len(campanas))
-    for columna, campana in zip(columnas, campanas):
-        fila = _fila(resumen, campana)
-        delta = (
-            None
-            if referencia is None or referencia == campana
-            else model_summary.diferencia(resumen, campana, referencia)
-        )
-        columna.metric(
-            campana,
-            _num(fila["test"]),
-            delta=None if delta is None else f"{delta:+.2f}",
-            delta_color="inverse",
-            help="`rmse_pond` del test (promedio de las series). La diferencia es contra la persistencia; negativo es mejor.",
-        )
-        columna.caption(
-            f"{estados.get(campana, '-')} · valid {_num(fila['valid'])} ± {_num(fila['sd'])}"
-        )
+    for bloque in _bloques(campanas):
+        columnas = st.columns(len(bloque))
+        for columna, campana in zip(columnas, bloque):
+            _tarjeta(columna, resumen, campana, referencia, estados)
 
 
 def _grilla(tabla: pd.DataFrame) -> None:

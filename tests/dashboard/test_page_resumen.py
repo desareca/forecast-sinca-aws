@@ -9,6 +9,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from sinca.dashboard.calc import campaigns, model_summary
+from sinca.dashboard.pages.modelos import resumen
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
 REAL = Path("data/training")
@@ -60,6 +61,16 @@ def test_resumen_con_el_fixture(pagina, datos_sinteticos):
         "rmse_picos",
         "sesgo_picos",
     ]
+
+
+def test_tarjetas_en_filas_de_cuatro():
+    """Iteración I11: las tarjetas que no caben pasan a la fila siguiente."""
+    assert resumen._bloques(list("abcdefgh")) == [
+        list("abcd"),
+        list("efgh"),
+    ]
+    assert resumen._bloques(list("abc")) == [list("abc")]
+    assert resumen._bloques([]) == []
 
 
 def test_resumen_filtra_por_grupo(pagina, datos_sinteticos):
