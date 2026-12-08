@@ -139,7 +139,7 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 | O7 | Verificar Conv1D β0,5 con d 64 / ridge 1e-5 (pendiente de `ae-dmd-gec`) | En `control_test` dio 21,79 en test frente a 26,87 de la elegida, visto solo en test (un ajuste). Verificarla sin elegir por test (p. ej. otra regla de selección o partición de valid) | Operador, tras `ae-dmd-gec` |
 | O8 | Combinar modelos por época (pendiente de `ae-dmd-gec`) | Usar un modelo en GEC (abr–sep) y otro fuera de GEC, según el corte de `split_gec.py`; fuera de GEC las β0,5 son las mejores de las 11 campañas | Operador, tras `ae-dmd-gec` |
 | O9 | Dinámica por régimen (de `log-target`) | El error depende de la época y del nivel de concentración. Opciones: (a) varias A con un selector (régimen GEC / fuera, o por nivel); (b) DMDc por régimen fijo como control simple de (a) | Operador |
-| O10 | Revisar por qué se descartó la corrección de residuo con árboles (de `log-target`) | El log no corrige los picos y el sesgo en picos sigue grande; confirmar si el motivo del descarte sigue valiendo | Arquitecto revisa, el operador decide |
+| O10 | Corrección de residuo con árboles (de `log-target`; **no está descartada**, corregido 2026-12-08) | El log no corrige los picos y el sesgo en picos sigue grande; decidir si se prueba (y con qué residuos: fuera de muestra) | Arquitecto propone, el operador decide |
 | O11 | Entender por qué LightGBM subestima poco los picos (de `log-target`) | En horas comunes de test casi no tiene sesgo en picos (>150 %: −6,8 frente a −30,2 del DMDc). Ver qué lo explica (rezagos, no linealidad, variables) antes de diseñar el siguiente modelo | Operador |
 
 ## 8. Plan de changes
@@ -164,6 +164,6 @@ Fuente de verdad de arquitectura. Lo que está acá no se vuelve a discutir salv
 16b. `ae-dmd-gec` (hecho, tag `ae-dmd-gec`, D49–D50): **parada y búsqueda GEC no mejoran el test; la red y A no se entrenan juntas.** AE + DMDc con búsqueda GEC (9 configs, 18 ventanas), early stopping sobre el mes de valid y test con la mediana de épocas; 4 campañas con meteo (encoder {MLP, Conv1D} × β {0, 0,5}). Comparativo; contra campañas anteriores se concluye con test.
 16c. `log-target` (hecho, tag `log-target`, D51–D52): **el log mejora concentraciones bajas y fuera de GEC; no corrige los picos.** `log1p` en MP con vuelta por `expm1` y corrección de sesgo `σ²/2` (sin reentrenar), en DMDc ampliado y AE β0 (MLP y Conv1D), cada uno contra su homólogo; 3 campañas, comparación por horas comunes con GEC / fuera de GEC, sesgo y picos. Comparativo, no exige ganar. Cifras en `EXPERIMENT-LOG`.
 17. `dashboard-ae-dmd`: dashboard de AE + DMD. Exploratorio.
-18. Después: más hiperparámetros según resultados; Koopman con A entrenable; producción a futuro (bloqueada por O1). Corrección de residuo: descartada.
+18. Después: más hiperparámetros según resultados; Koopman con A entrenable; producción a futuro (bloqueada por O1). Corrección de residuo con árboles: no está descartada; decisión abierta (O10).
 
 Las decisiones de cada change nuevo (D47 en adelante) se escriben al proponerlo.
