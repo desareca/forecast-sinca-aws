@@ -71,7 +71,7 @@ Campañas reales de referencia: 26 visibles en Modelos (persistencia, LightGBM A
 ## Tramo 8 — Precálculo con datos reales
 
 - [ ] 8.1 Correr `docker compose run --rm dev python scripts/precalc_dmd.py` sobre las campañas de la sección DMD (11, con `dmda-meteo-log`). Es local y el implementador lo lanza. Si una campaña pasa de 2 min por artefacto, correr en segundo plano; el script es idempotente y retoma. Anotar en el traspaso el tiempo por campaña y por artefacto y el tamaño de `data/precalc/`. **Si el total pasa de 2 GB, detenerse y consultar (caso 2).**
-- [x] 8.2 Test `real` por campaña (sin log1p): Σ SHAP + media leídos de `data/precalc/` = `y_pred` del `predictions.parquet` del job (atol 1e-4) y el precálculo igual al cálculo directo en 2 campañas de referencia (una 009 y una ampliada con calendario). Se salta si no están en `data/`. (73772ba)
+- [x] 8.2 Test `real` por campaña (sin log1p): Σ SHAP + media leídos de `data/precalc/` = `y_pred` del `predictions.parquet` del job (atol 1e-4) y el precálculo igual al cálculo directo en 2 campañas de referencia (una 009 y una ampliada con calendario). Se salta si no están en `data/`. (70224d9)
 - [ ] 8.3 Smoke `real` de las 5 páginas DMD y Diagnóstico → DMD con las 11 campañas (lectura sola) y de la lista de excluidas. Anotar el tiempo de apertura de Familias, Energía y Diagnóstico con una ampliada.
 - [ ] 8.4 Si algo no calza (campaña real distinta del cálculo directo, `fuentes.json` avisando sin motivo), anotar en `## Notas de implementación` con cifras y detenerse (caso 2). `make test` en verde.
 
