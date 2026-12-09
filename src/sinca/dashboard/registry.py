@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from typing import Callable
 
 from .pages.datos import calidad, episodios, meteo, relaciones, series
+from .pages.ae import configs as ae_configs
+from .pages.ae import entrenamiento as ae_entrenamiento
+from .pages.ae import reconstruccion as ae_reconstruccion
 from .pages.dmd import energia, espectro, estabilidad, familias
 from .pages.dmd import resumen as dmd_resumen
 from .pages.modelos import diagnostico, episodios as modelos_episodios
@@ -77,6 +80,29 @@ def sections() -> tuple[Section, ...]:
                 ),
                 Page("dmd_familias", familias.TITLE, familias.RANGO, familias.render),
                 Page("dmd_energia", energia.TITLE, energia.RANGO, energia.render),
+            ),
+        ),
+        Section(
+            "AE",
+            (
+                Page(
+                    "ae_reconstruccion",
+                    ae_reconstruccion.TITLE,
+                    ae_reconstruccion.RANGO,
+                    ae_reconstruccion.render,
+                ),
+                Page(
+                    "ae_entrenamiento",
+                    ae_entrenamiento.TITLE,
+                    ae_entrenamiento.RANGO,
+                    ae_entrenamiento.render,
+                ),
+                Page(
+                    "ae_configs",
+                    ae_configs.TITLE,
+                    ae_configs.RANGO,
+                    ae_configs.render,
+                ),
             ),
         ),
     )

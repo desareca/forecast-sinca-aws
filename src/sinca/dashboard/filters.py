@@ -63,6 +63,13 @@ BANDAS_DMD: tuple[str, ...] = (modes.DIARIO, modes.SEMIDIARIO, modes.LENTO)
 
 
 @dataclass(frozen=True)
+class AeSeleccion:
+    """Campañas AE elegidas en la barra lateral (design 9)."""
+
+    campanas: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class DmdSeleccion:
     """Campaña, banda y modo elegidos en la barra lateral de DMD.
 
@@ -347,6 +354,59 @@ def dmd_sidebar(
                 st.session_state.setdefault("dmd_ventana", ventanas[defecto])
                 ventana = st.selectbox("Ventana", ventanas, key="dmd_ventana")
     return DmdSeleccion(campana, banda, int(modo), familia, semilla, ventana)
+
+
+def ae_sidebar(multiple: bool = False) -> AeSeleccion | None:
+    """Selector de AE: grupo y campaña(s) con su descriptivo (design 9).
+
+    Reconstrucción pide varias (`multiple=True`); Entrenamiento y Configs, una.
+    Las campañas que no son AE quedan en "Fuera de esta sección" con su motivo.
+    """
+    incluidas, fuera = calc_cobertura.seccion(calc_cobertura.AE, data_dir())
+    nombres = [item.nombre for item in incluidas]
+    with st.sidebar:
+        st.subheader("AE")
+        if not nombres:
+            st.info(
+                "Sin campañas AE en `data/training/`: falta `zona/reconstruccion.parquet`."
+            )
+            fuera_sidebar(fuera)
+            return None
+        etiquetas = _etiquetas_grupo(data_dir(), nombres)
+        grupo = st.selectbox(
+            "Grupo",
+            list(etiquetas),
+            format_func=etiquetas.get,
+            key="ae_grupo",
+            help="Fecha de creación de la campaña; hoy coincide con el change.",
+        )
+        visibles = calc_campaigns.en_grupo(nombres, grupo)
+        if multiple:
+            _opcionvalida("ae_campanas", visibles)
+            previas = [
+                nombre
+                for nombre in st.session_state.get("ae_campanas", [])
+                if nombre in visibles
+            ]
+            campanas = st.multiselect(
+                "Campañas",
+                visibles,
+                default=previas or visibles[:1],
+                key="ae_campanas",
+                format_func=lambda nombre: opcion_campana(data_dir(), nombre),
+            )
+        else:
+            _opcionvalida("ae_campana", visibles)
+            campanas = [
+                st.selectbox(
+                    "Campaña",
+                    visibles,
+                    key="ae_campana",
+                    format_func=lambda nombre: opcion_campana(data_dir(), nombre),
+                )
+            ]
+        fuera_sidebar(fuera)
+    return AeSeleccion(tuple(campanas))
 
 
 def date_range(timestamps: pd.Series, key: str = "fechas"):
