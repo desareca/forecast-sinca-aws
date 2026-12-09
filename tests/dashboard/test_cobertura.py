@@ -107,6 +107,16 @@ def test_motivo_log_en_diagnostico_y_dmd_adentro(tmp_path):
     assert cobertura.motivo(cobertura.DIAGNOSTICO, folder) == cobertura.MOTIVO_LOG
 
 
+def test_motivo_ae_log_es_sin_operadores(tmp_path):
+    """Iteración I9: un AE log no tiene operadores y no es un log con SHAP."""
+    folder = _campana(tmp_path, "aedmd-meteo-log-20260101-0000", "ae_dmd")
+    _log(folder)
+
+    assert cobertura.motivo(cobertura.DIAGNOSTICO, folder) == (
+        cobertura.MOTIVO_SIN_OPERADORES
+    )
+
+
 def test_motivo_sin_operadores(tmp_path):
     folder = _campana(tmp_path, "dmd-20260101-0000", "dmd")
     _archivo(folder, "modos.parquet")

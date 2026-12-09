@@ -44,10 +44,10 @@ def motivo(seccion: str, folder: str | Path, alterna: bool | None = None) -> str
             return None
         return MOTIVO_SIN_MODOS.format(modelo=modelo)
     if seccion == DIAGNOSTICO:
-        if calc_campaigns.es_log(folder):
-            return MOTIVO_LOG
         if not (zona / calc_campaigns.OPERADORES_FILE).is_file():
             return MOTIVO_SIN_OPERADORES
+        if calc_campaigns.es_log(folder):
+            return MOTIVO_LOG
         return None
     # AE
     if modelo == "ae_dmd" and (zona / "reconstruccion.parquet").is_file():
