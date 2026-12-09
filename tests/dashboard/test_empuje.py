@@ -11,7 +11,7 @@ import pytest
 from sinca.dashboard.calc import campaigns, empuje
 from sinca.dashboard.data import data_dir
 from sinca.ingest.store import Store
-from sinca.train import zona_frame
+from sinca.train import dmdc, zona_frame
 
 
 @pytest.fixture(autouse=True)
@@ -95,6 +95,23 @@ def test_calcular_con_el_fixture(datos_sinteticos):
     vacias = tabla[tabla["ventana"] != "test"]
     assert (vacias["horas"] == 0).all()
     assert vacias["mediana"].isna().all()
+
+
+def test_razones_usa_los_retardos_de_meteo_dados(datos_sinteticos):
+    """Regresión: con `m` = 48 los estados deben calzar con `U` (6·h + 48·5)."""
+    campana = datos_sinteticos["training"]["dmd_meteo_cal"]
+    info = campaigns.zona_info(_zona(campana).parent)
+    frame = zona_frame.load(Store(str(datos_sinteticos["root"])), entradas=info.entradas)
+    ventana = zona_frame.ventana_data(frame, "test")
+    m, h = 48, 2
+    dim = dmdc.state_dim(ventana, h, m)
+    control = 0 if ventana.c is None else ventana.c.shape[1]
+
+    serie = empuje.razones(
+        ventana, h, np.eye(dim), np.eye(dim), np.ones((dim, control)), m=m
+    )
+
+    assert not serie.empty
 
 
 def test_calcular_sin_calendario_queda_vacio(datos_sinteticos):

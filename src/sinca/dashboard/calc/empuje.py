@@ -48,7 +48,7 @@ def razones(
     lo = max(ini, int(h) - 1, meteo_lo)
     if lo > fin:
         return pd.Series(dtype=float)
-    estados = dmdc.states_in(ventana, int(h), lo, fin)
+    estados = dmdc.states_in(ventana, int(h), lo, fin, m)
     mask = dmd.state_mask(estados, ventana.observado[lo : fin + 1])
     if not mask.any():
         return pd.Series(dtype=float)
