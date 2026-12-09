@@ -8,6 +8,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from sinca.dashboard.registry import all_pages
+from sinca.dashboard.calc import cobertura
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
 PAGES = all_pages()
@@ -72,8 +73,8 @@ def test_meteo_con_datos_reales(monkeypatch):
     assert not at.exception, f"Meteo falló con datos reales: {at.exception}"
 
 
-# Las 8 campañas DMD de la sección (tramo 5, tarea 5.4).
-OCHO = (
+# Las 11 campañas DMD de la sección (tramo 8, tarea 8.3).
+TODAS = (
     "dmd-sin-pesos-20261129-0125",
     "dmd-con-pesos-20261129-0127",
     "dmd-base-sin-pesos-20261202-0014",
@@ -82,19 +83,26 @@ OCHO = (
     "dmd-cal-sin-pesos-20261202-0027",
     "dmd-cal-con-pesos-20261202-0031",
     "dmd-meteo-cal-sin-pesos-20261202-0002",
+    "dmda-meteo-sin-pesos-20261205-1958",
+    "dmda-meteo-cal-sin-pesos-20261205-1959",
+    "dmda-meteo-log-20261207-1643",
 )
-HAY_OCHO = all(
+HAY_TODAS = all(
     (DATA / "training" / nombre / "zona" / "operadores.npz").is_file()
-    for nombre in OCHO
+    for nombre in TODAS
+)
+# Diagnóstico → DMD excluye las log1p (sin SHAP comparable).
+CON_SHAP = tuple(
+    item.nombre for item in cobertura.seccion(cobertura.DIAGNOSTICO, DATA)[0]
 )
 
 
 @pytest.mark.real
-@pytest.mark.skipif(not HAY_OCHO, reason="sin las 8 campañas DMD en data/training")
+@pytest.mark.skipif(not HAY_TODAS, reason="sin las 11 campañas DMD en data/training")
 @pytest.mark.parametrize(
     "page", ("dmd_espectro", "dmd_estabilidad", "dmd_familias", "dmd_energia")
 )
-def test_paginas_dmd_con_las_ocho(page, monkeypatch):
+def test_paginas_dmd_con_todas(page, monkeypatch):
     monkeypatch.setenv("SINCA_DATA_DIR", str(DATA))
     monkeypatch.setenv("DASH_PAGE", page)
 
@@ -102,14 +110,14 @@ def test_paginas_dmd_con_las_ocho(page, monkeypatch):
     at.run()
     assert not at.exception, f"{page} falló: {at.exception}"
 
-    for campana in OCHO:
+    for campana in TODAS:
         at.selectbox(key="dmd_campana").set_value(campana).run()
         assert not at.exception, f"{page} falló con {campana}: {at.exception}"
 
 
 @pytest.mark.real
-@pytest.mark.skipif(not HAY_OCHO, reason="sin las 8 campañas DMD en data/training")
-def test_resumen_dmd_con_las_ocho(monkeypatch):
+@pytest.mark.skipif(not HAY_TODAS, reason="sin las 11 campañas DMD en data/training")
+def test_resumen_dmd_con_todas(monkeypatch):
     monkeypatch.setenv("SINCA_DATA_DIR", str(DATA))
     monkeypatch.setenv("DASH_PAGE", "dmd_resumen")
 
@@ -118,20 +126,26 @@ def test_resumen_dmd_con_las_ocho(monkeypatch):
 
     assert not at.exception, f"Resumen falló: {at.exception}"
     tabla = at.dataframe[0].value
-    assert set(OCHO) <= set(tabla.index)
+    assert set(TODAS) <= set(tabla.index)
 
 
 @pytest.mark.real
-@pytest.mark.skipif(not HAY_OCHO, reason="sin las 8 campañas DMD en data/training")
-def test_diagnostico_dmd_con_las_ocho(monkeypatch):
+@pytest.mark.skipif(not HAY_TODAS, reason="sin las 11 campañas DMD en data/training")
+def test_diagnostico_dmd_con_todas(monkeypatch):
     monkeypatch.setenv("SINCA_DATA_DIR", str(DATA))
     monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
 
     at = AppTest.from_file(str(RUNNER), default_timeout=900)
     at.run()
     assert not at.exception, f"Diagnóstico falló: {at.exception}"
+    assert any(
+        item.label.startswith("Fuera de esta sección") for item in at.expander
+    )
+    captions = [item.value for item in at.caption]
+    assert any("sin operadores" in texto for texto in captions)
+    assert any("log1p" in texto for texto in captions)
 
-    for campana in OCHO:
+    for campana in CON_SHAP:
         at.selectbox(key="diagnostico_dmd_campana").set_value(campana).run()
         assert not at.exception, f"Diagnóstico falló con {campana}: {at.exception}"
 
