@@ -105,7 +105,11 @@ def test_resumen_con_datos_reales(pagina, monkeypatch):
     assert valores[etiquetas[campaigns.BASELINE[0]]] == "25.11"
     assert valores[etiquetas[campaigns.BASELINE[1]]] == "23.58"
     assert valores[etiquetas[campaigns.BASELINE[2]]] == "23.26"
-    assert any(
-        opcion.startswith("2026-12-02")
-        for opcion in at.selectbox(key="modelos_grupo").options
+    # Iteraciones I4 e I6: el grupo no lleva `key` y la opción muestra solo su
+    # contenido; el valor sigue siendo la fecha del grupo.
+    grupos = campaigns.grupos(
+        [item.nombre for item in campaigns.listar(REAL.parent).campanas]
     )
+    assert at.selectbox[0].value == campaigns.TODOS
+    assert "2026-12-02" in grupos
+    assert len(at.selectbox[0].options) == len(grupos)

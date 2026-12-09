@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from sinca.dashboard.calc import campaigns
 from sinca.dashboard.calc import cobertura
 from sinca.dashboard.data import data_dir
+
+RAIZ = Path(__file__).resolve().parents[2]
+DATA = RAIZ / "data"
+HAY_TRAINING = (DATA / "training").is_dir()
 
 
 def _campana(tmp_path, nombre: str, modelo: str, *, resumen=None):
@@ -161,3 +167,40 @@ def test_fixture_alterna_en_modelos_y_fuera_del_resto(datos_sinteticos):
         motivos = {item.nombre: motivo for item, motivo in excluidas}
         assert alternas <= set(motivos)
         assert all(motivos[nombre] == cobertura.MOTIVO_ALTERNA for nombre in alternas)
+
+
+@pytest.mark.real
+@pytest.mark.skipif(not HAY_TRAINING, reason="sin data/training real")
+def test_particion_completa_con_datos_reales(monkeypatch):
+    """Criterio de cierre (1): toda campaña real está incluida o excluida.
+
+    Se enumeran las carpetas de `data/training/` por fuera de `listar` y se
+    verifica que cada una que no está descartada ni `FALLIDA` aparece en cada
+    sección, ya sea entre las incluidas o en las excluidas con su motivo.
+    """
+    monkeypatch.setenv("SINCA_DATA_DIR", str(DATA))
+
+    training = DATA / campaigns.TRAINING_DIR
+    esperadas = []
+    for folder in sorted(path for path in training.iterdir() if path.is_dir()):
+        if not (folder / campaigns.METRICAS_FILE).is_file():
+            continue
+        if not (folder / campaigns.RESUMEN_FILE).is_file():
+            continue
+        doc = campaigns.resumen_doc(folder)
+        if doc is None or campaigns._descartada(folder):
+            continue
+        if campaigns.estado(doc) == campaigns.FALLIDA:
+            continue
+        esperadas.append(folder.name)
+    assert esperadas, "sin campañas reales que verificar"
+
+    for seccion in cobertura.SECCIONES:
+        incluidas, excluidas = cobertura.seccion(seccion, DATA)
+        vistos = [item.nombre for item in incluidas] + [
+            item.nombre for item, _ in excluidas
+        ]
+        assert len(vistos) == len(set(vistos)), f"{seccion}: repetidas"
+        faltan = sorted(set(esperadas) - set(vistos))
+        assert not faltan, f"{seccion}: campañas sin lugar: {faltan}"
+        assert all(motivo for _, motivo in excluidas), f"{seccion}: motivo vacío"
