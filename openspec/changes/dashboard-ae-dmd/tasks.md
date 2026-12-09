@@ -79,12 +79,12 @@ Campañas reales de referencia: 26 visibles en Modelos (persistencia, LightGBM A
 
 ## Tramo 9 — AE: cálculos
 
-- [ ] 9.1 `calc/ae.py` (design 9): `listar_ae` por la regla de cobertura y lectores tolerantes de `configs.json`, `entrenamiento.json` y `curvas.json`. Tests con los fixtures AE fijo, AE GEC y log1p (sin `curvas.json`, `pred` con nulos).
-- [ ] 9.2 Reconstrucción: índice desde el inicio del test con `periods = filas`, verificación contra `predictions.parquet`, valor real de `validated/`, `rmse` y sesgo por mes y serie. Tests: 7800 filas desde el 2026-01-01 00:00 en pasos de 1 h, cubre el test, índice que no calza da error, error constante de 2 µg/m³.
-- [ ] 9.3 Curvas: tablas de `entrenamiento.json`, curva de un (d, ventana, semilla) con mejor época, bajadas de lr y parada, histogramas de mejores épocas y de épocas totales (búsqueda y reajuste), E y bajada de lr del test. Tests con `epocas = 20`, `mejor_epoca = 15`, `baja_lr = [8]`.
-- [ ] 9.4 Configs: tabla de `configs.json` con la elegida marcada, `mejor_epoca_mediana` solo si existe y `control_test`. Tests de 9 configs (GEC) y 12 (fijas). `make test` en verde.
+- [x] 9.1 `calc/ae.py` (design 9): `listar_ae` por la regla de cobertura y lectores tolerantes de `configs.json`, `entrenamiento.json` y `curvas.json`. Tests con los fixtures AE fijo, AE GEC y log1p (sin `curvas.json`, `pred` con nulos). (886cd64)
+- [x] 9.2 Reconstrucción: índice desde el inicio del test con `periods = filas`, verificación contra `predictions.parquet`, valor real de `validated/`, `rmse` y sesgo por mes y serie. Tests: 7800 filas desde el 2026-01-01 00:00 en pasos de 1 h, cubre el test, índice que no calza da error, error constante de 2 µg/m³. (f959719)
+- [x] 9.3 Curvas: tablas de `entrenamiento.json`, curva de un (d, ventana, semilla) con mejor época, bajadas de lr y parada, histogramas de mejores épocas y de épocas totales (búsqueda y reajuste), E y bajada de lr del test. Tests con `epocas = 20`, `mejor_epoca = 15`, `baja_lr = [8]`. (3fe0b28)
+- [x] 9.4 Configs: tabla de `configs.json` con la elegida marcada, `mejor_epoca_mediana` solo si existe y `control_test`. Tests de 9 configs (GEC) y 12 (fijas). `make test` en verde. (60b366d)
 
-> Traspaso:
+> Traspaso: Tramo 9 hecho: `calc/ae.py` con `listar_ae`, lectores tolerantes, reconstrucción verificada contra `predictions.parquet` y `mensual` (rmse/sesgo), curvas de entrenamiento y búsqueda con marcas e histogramas, y tablas de configs y `control_test`. El fixture `_ae_curvas` pasó `rmse_pond` a dict por ridge para calzar con los datos reales. `make test` 1051 passed. Sigue: Tramo 10 (páginas AE).
 
 ## Tramo 10 — AE: páginas y revisión
 
