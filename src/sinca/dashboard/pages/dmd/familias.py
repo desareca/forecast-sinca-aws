@@ -217,13 +217,14 @@ def _forma(
     for serie in config.ALL_SERIES:
         de_serie = tabla[tabla["serie"] == serie]
         fig.add_scatter(
-            x=de_serie["retardo"],
+            x=-de_serie["retardo"],
             y=de_serie["valor"],
             mode="lines",
             name=_etiqueta_serie(serie),
             line=dict(color=COLORES.get(serie)),
+            customdata=de_serie["retardo"],
             hovertemplate=(
-                "hace %{x} h<br>%{y:.2f}<extra>"
+                "hace %{customdata} h<br>%{y:.2f}<extra>"
                 + _etiqueta_serie(serie)
                 + "</extra>"
             ),
@@ -237,19 +238,22 @@ def _forma(
             else clave
         )
         fig.add_scatter(
-            x=de_meteo["retardo"],
+            x=-de_meteo["retardo"],
             y=de_meteo["valor"],
             mode="lines",
             name=etiqueta,
             line=dict(
                 color=COLORES_METEO[k % len(COLORES_METEO)], dash="dot"
             ),
-            hovertemplate="hace %{x} h<br>%{y:.2f}<extra>" + etiqueta + "</extra>",
+            customdata=de_meteo["retardo"],
+            hovertemplate=(
+                "hace %{customdata} h<br>%{y:.2f}<extra>" + etiqueta + "</extra>"
+            ),
         )
     fig.update_layout(
         height=380,
         margin=dict(l=0, r=0, t=10, b=0),
-        xaxis_title="Horas atrás (0 = t)",
+        xaxis_title="Horas antes de t (0 = t, a la derecha)",
         yaxis_title="Parte real de Φ (escala relativa)",
         legend=dict(orientation="h", yanchor="bottom", y=1.02),
     )
@@ -257,7 +261,8 @@ def _forma(
     st.caption(
         "Forma del modo en la ventana elegida: parte real de Φ con la fase "
         "alineada a su mayor componente, dividida por el máximo absoluto común. "
-        "MP de 0 a h−1 h atrás; meteo (punteada) de 0 a 23 h atrás."
+        "MP de h−1 a 0 h atrás; meteo (punteada) de 23 a 0 h atrás. 0 = t, "
+        "a la derecha."
     )
 
 
@@ -272,6 +277,7 @@ def render() -> None:
     seleccion = filters.dmd_sidebar(con_modo=False)
     if seleccion is None:
         return
+    filters.aviso_log_dmd(seleccion.campana)
 
     if not models.avisar_precalc(
         seleccion.campana, (precalc.VENTANAS_FILE, precalc.PARES_FILE)
