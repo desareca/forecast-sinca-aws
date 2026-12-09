@@ -334,13 +334,17 @@ def test_familias_forma_con_meteo_y_fixture(datos_sinteticos):
     ventana = preparado.ventanas[-1].nombre
 
     tabla = calc_familias.forma(
-        models.load_forma(campana, ventana), 0, info.h, len(info.meteo)
+        models.load_forma(campana, ventana),
+        0,
+        info.h,
+        len(info.meteo),
+        m=info.retardos_meteo,
     )
 
     mp = tabla[~tabla["serie"].str.startswith("meteo")]
     meteo = tabla[tabla["serie"].str.startswith("meteo")]
     assert mp.groupby("serie").size().eq(info.h).all()
-    assert meteo.groupby("serie").size().eq(24).all()
+    assert meteo.groupby("serie").size().eq(info.retardos_meteo).all()
     assert meteo["serie"].nunique() == len(info.meteo) == 5
 
 

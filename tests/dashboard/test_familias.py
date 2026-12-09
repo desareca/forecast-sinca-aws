@@ -329,6 +329,20 @@ def test_forma_separa_mp_y_meteo():
     assert meteo["valor"].iloc[0] == pytest.approx(-0.5)
 
 
+def test_forma_usa_los_retardos_de_meteo_dados():
+    """Campañas con `retardos_meteo` = 48 (ampliadas): el bloque mide 48."""
+    h, n_meteo = 96, 5
+    mp = h * len(SERIES)
+    ventana = _ventana_forma(mp + 48 * n_meteo, {0: 1.0, mp: -0.5})
+
+    salida = familias.forma(ventana, 0, h, n_meteo, m=48, series=SERIES)
+
+    meteo = salida[salida["serie"] == "meteo1"]
+    assert len(meteo) == 48
+    assert meteo["valor"].iloc[0] == pytest.approx(-0.5)
+    assert len(salida[salida["serie"] == SERIES[0]]) == h
+
+
 def test_forma_rechaza_dim_que_no_calza():
     ventana = _ventana_forma(6 * 72)
 

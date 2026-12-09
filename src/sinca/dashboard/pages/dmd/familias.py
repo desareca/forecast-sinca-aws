@@ -206,7 +206,13 @@ def _forma(
     indice = ventanas.index(nombre)
     formas = models.load_forma(campana, nombre)
     n_meteo = len(info.meteo) if "meteo" in info.entradas else 0
-    tabla = calc.forma(formas, cadena.miembros[indice].j, info.h, n_meteo)
+    tabla = calc.forma(
+        formas,
+        cadena.miembros[indice].j,
+        info.h,
+        n_meteo,
+        m=info.retardos_meteo,
+    )
     fig = go.Figure()
     for serie in config.ALL_SERIES:
         de_serie = tabla[tabla["serie"] == serie]

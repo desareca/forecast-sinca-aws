@@ -340,6 +340,7 @@ def forma(
     j: int,
     h: int,
     n_meteo: int = 0,
+    m: int = METEO_RETARDOS,
     series: tuple[str, ...] = config.ALL_SERIES,
 ) -> pd.DataFrame:
     """Parte real de `Phi` con la fase alineada, `(horas, series)`, escala relativa.
@@ -347,16 +348,17 @@ def forma(
     Acepta una `Ventana` o directamente su `Phi` (`(filas, m)` complejo), como
     se lee de `formas.npz`. Alinea la fase a la mayor componente (`Re(Phi *
     e^-i arg Phi[j*])`), separa el bloque de MP (`h × series`, bloque de `t`
-    primero) y, si `n_meteo` > 0, el de meteo (`24 × n_meteo`); dentro de cada
-    bloque rehace la matriz con el bloque de `t` primero y divide todo por el
-    máximo absoluto común. Una fila por retardo (0 = `t`). Las series de meteo
-    salen como `meteo1`, `meteo2`…
+    primero) y, si `n_meteo` > 0, el de meteo (`m × n_meteo`, con `m` =
+    `retardos_meteo` de la campaña); dentro de cada bloque rehace la matriz con
+    el bloque de `t` primero y divide todo por el máximo absoluto común. Una
+    fila por retardo (0 = `t`). Las series de meteo salen como `meteo1`,
+    `meteo2`…
     """
     columna = np.asarray(_formas_de(ventana)[:, j], dtype=complex)
     pico = int(np.argmax(np.abs(columna))) if columna.size else 0
     alineada = columna * np.exp(-1j * np.angle(columna[pico]))
     mp = int(h) * len(series)
-    meteo = METEO_RETARDOS * int(n_meteo)
+    meteo = int(m) * int(n_meteo)
     if len(alineada) != mp + meteo:
         raise ValueError(
             f"dim_estado {len(alineada)} no calza con h={h}, {len(series)} series "
@@ -368,7 +370,7 @@ def forma(
     if meteo:
         bloques.append(
             (
-                alineada.real[mp:].reshape((METEO_RETARDOS, int(n_meteo))),
+                alineada.real[mp:].reshape((int(m), int(n_meteo))),
                 _nombres_meteo(n_meteo),
             )
         )
