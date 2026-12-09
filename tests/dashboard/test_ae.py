@@ -89,3 +89,69 @@ def test_mensual_serie_sin_columna_se_salta():
     rec = pd.DataFrame({"pm25-plc2": [2.0, 3.0, 4.0]}, index=index)
 
     assert ae.mensual(rec, real).empty
+
+
+# --- 9.3 Curvas ---------------------------------------------------------------
+def test_entrenamiento_tolera_pred_nula(datos_sinteticos):
+    log = _folder(datos_sinteticos, "ae_log")
+
+    curvas = ae.curvas_entrenamiento(ae.leer_entrenamiento(log))
+
+    assert len(curvas) == 20
+    assert curvas["rec"].notna().all()
+    assert curvas["pred"].isna().all()
+
+
+def test_curvas_entrenamiento_por_semilla(datos_sinteticos):
+    fija = _folder(datos_sinteticos, "ae_fija")
+
+    curvas = ae.curvas_entrenamiento(ae.leer_entrenamiento(fija))
+
+    assert list(curvas.columns) == list(ae.CURVAS_COLUMNS)
+    assert list(curvas["epoca"]) == list(range(1, 21))
+    assert curvas["pred"].notna().all()
+
+
+def test_curva_busqueda_marca_mejor_epoca_baja_lr_y_parada(datos_sinteticos):
+    gec = _folder(datos_sinteticos, "ae_gec")
+
+    curva = ae.curva_busqueda(ae.leer_curvas(gec))
+
+    assert curva is not None
+    assert curva["epocas"] == 20
+    assert curva["mejor_epoca"] == 15
+    assert curva["baja_lr"] == (8,)
+    assert sorted(set(curva["curvas"]["epoca"])) == list(range(1, 21))
+    assert set(curva["curvas"]["ridge"]) == {"0.001", "0.0001"}
+    assert len(curva["curvas"]) == 40
+
+
+def test_curva_busqueda_sin_coincidencia():
+    assert ae.curva_busqueda({}, d=16) is None
+    assert ae.curva_busqueda({"busqueda": []}) is None
+
+
+def test_histogramas_de_busqueda_y_reajuste(datos_sinteticos):
+    gec = _folder(datos_sinteticos, "ae_gec")
+
+    hist = ae.histogramas(ae.leer_curvas(gec))
+
+    assert list(hist.columns) == list(ae.HISTOGRAMA_COLUMNS)
+    assert len(hist) == 4
+    pares = set(zip(hist["origen"], hist["tipo"]))
+    assert pares == {
+        (origen, tipo)
+        for origen in ae.HISTOGRAMA_ORIGENES
+        for tipo in ae.HISTOGRAMA_TIPOS
+    }
+    mejor = hist[(hist["origen"] == "busqueda") & (hist["tipo"] == "mejor_epoca")]
+    assert mejor.iloc[0]["epoca"] == 15
+    assert mejor.iloc[0]["n"] == 1
+
+
+def test_epocas_del_test(datos_sinteticos):
+    gec = _folder(datos_sinteticos, "ae_gec")
+    fija = _folder(datos_sinteticos, "ae_fija")
+
+    assert ae.epocas_test(ae.leer_curvas(gec)) == {"epocas": 9, "baja_lr_en": 6}
+    assert ae.epocas_test(ae.leer_curvas(fija)) == {"epocas": None, "baja_lr_en": None}

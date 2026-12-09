@@ -788,7 +788,10 @@ def _ae_curvas() -> dict:
             "epoca": epoca,
             "rec": 1.0 - 0.03 * epoca,
             "pred": 1.1 - 0.03 * epoca,
-            "rmse_pond": 27.0 - 0.1 * epoca,
+            "rmse_pond": {
+                "0.001": 27.0 - 0.1 * epoca,
+                "0.0001": 27.5 - 0.1 * epoca,
+            },
         }
         for epoca in range(1, 21)
     ]

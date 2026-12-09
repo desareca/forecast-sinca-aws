@@ -213,3 +213,144 @@ def mensual(reconstruido: pd.DataFrame, reales: pd.DataFrame) -> pd.DataFrame:
                 }
             )
     return pd.DataFrame(rows, columns=list(MENSUAL_COLUMNS))
+
+
+# --- Entrenamiento (design 9) -------------------------------------------------
+def curvas_entrenamiento(doc: dict) -> pd.DataFrame:
+    """Curvas del test por semilla: `rec` y `pred` por época.
+
+    `pred` puede traer nulos (β = 0) y queda vacío en esas épocas.
+    """
+    rows: list[dict] = []
+    semillas = doc.get("semillas") if isinstance(doc, dict) else None
+    for item in semillas or []:
+        if not isinstance(item, dict):
+            continue
+        rec = item.get("rec") or []
+        pred = item.get("pred") or []
+        semilla = item.get("semilla")
+        for posicion, valor in enumerate(rec):
+            rows.append(
+                {
+                    "semilla": semilla,
+                    "epoca": posicion + 1,
+                    "rec": valor,
+                    "pred": pred[posicion] if posicion < len(pred) else None,
+                }
+            )
+    frame = pd.DataFrame(rows, columns=list(CURVAS_COLUMNS))
+    return frame.astype({"rec": float, "pred": float}) if not frame.empty else frame
+
+
+def opciones_busqueda(doc: dict) -> pd.DataFrame:
+    """(d, ventana, semilla) disponibles en `curvas["busqueda"]`, en su orden."""
+    rows: list[dict] = []
+    busqueda = doc.get("busqueda") if isinstance(doc, dict) else None
+    for item in busqueda or []:
+        if not isinstance(item, dict):
+            continue
+        clave = {campo: item.get(campo) for campo in OPCIONES_COLUMNS}
+        if clave not in rows:
+            rows.append(clave)
+    return pd.DataFrame(rows, columns=list(OPCIONES_COLUMNS))
+
+
+def _rmse_pond(entrada: dict) -> dict:
+    """`rmse_pond` por ridge; un escalar (fixture viejo) cuenta como un ridge."""
+    valor = entrada.get("rmse_pond")
+    if isinstance(valor, dict):
+        return {str(clave): dato for clave, dato in valor.items()}
+    if valor is None:
+        return {}
+    return {"ridge": valor}
+
+
+def curva_busqueda(
+    doc: dict,
+    d: int | None = None,
+    ventana: str | None = None,
+    semilla: int | None = None,
+) -> dict | None:
+    """Curva de un (d, ventana, semilla) de la búsqueda, con sus marcas.
+
+    Devuelve `d`, `ventana`, `semilla`, `mejor_epoca`, `epocas`, `baja_lr` y
+    `curvas` (largo: época, `rec`, `pred`, `ridge` y `rmse_pond`). Sin
+    coincidencia, `None`.
+    """
+    busqueda = doc.get("busqueda") if isinstance(doc, dict) else None
+    for item in busqueda or []:
+        if not isinstance(item, dict):
+            continue
+        if d is not None and item.get("d") != d:
+            continue
+        if ventana is not None and item.get("ventana") != ventana:
+            continue
+        if semilla is not None and item.get("semilla") != semilla:
+            continue
+        return _curva(item)
+    return None
+
+
+def _curva(item: dict) -> dict:
+    rows: list[dict] = []
+    for entrada in item.get("curvas") or []:
+        if not isinstance(entrada, dict):
+            continue
+        valores = _rmse_pond(entrada)
+        if not valores:
+            valores = {None: None}
+        for ridge, rmse in valores.items():
+            rows.append(
+                {
+                    "epoca": entrada.get("epoca"),
+                    "rec": entrada.get("rec"),
+                    "pred": entrada.get("pred"),
+                    "ridge": ridge,
+                    "rmse_pond": rmse,
+                }
+            )
+    curvas = pd.DataFrame(rows, columns=list(CURVA_COLUMNS))
+    return {
+        "d": item.get("d"),
+        "ventana": item.get("ventana"),
+        "semilla": item.get("semilla"),
+        "mejor_epoca": item.get("mejor_epoca"),
+        "epocas": item.get("epocas"),
+        "baja_lr": tuple(item.get("baja_lr") or ()),
+        "curvas": curvas,
+    }
+
+
+def epocas_test(doc: dict) -> dict:
+    """Épocas del test (E) y época de su bajada de lr; `None` si no están."""
+    test = doc.get("test") if isinstance(doc, dict) else None
+    test = test if isinstance(test, dict) else {}
+
+    def _entero(valor):
+        try:
+            return int(valor)
+        except (TypeError, ValueError):
+            return None
+
+    return {
+        "epocas": _entero(test.get("epocas")),
+        "baja_lr_en": _entero(test.get("baja_lr_en")),
+    }
+
+
+def histogramas(doc: dict) -> pd.DataFrame:
+    """Conteo de mejores épocas y épocas totales, de la búsqueda y del reajuste."""
+    rows: list[dict] = []
+    for origen in HISTOGRAMA_ORIGENES:
+        entradas = doc.get(origen) if isinstance(doc, dict) else None
+        for tipo in HISTOGRAMA_TIPOS:
+            valores = [
+                int(item[tipo])
+                for item in entradas or []
+                if isinstance(item, dict) and isinstance(item.get(tipo), (int, float))
+            ]
+            for epoca, n in pd.Series(valores, dtype="int64").value_counts().sort_index().items():
+                rows.append(
+                    {"origen": origen, "tipo": tipo, "epoca": int(epoca), "n": int(n)}
+                )
+    return pd.DataFrame(rows, columns=list(HISTOGRAMA_COLUMNS))
