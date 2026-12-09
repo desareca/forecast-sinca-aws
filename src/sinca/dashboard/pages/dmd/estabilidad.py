@@ -98,6 +98,7 @@ def render() -> None:
     seleccion = filters.dmd_sidebar()
     if seleccion is None:
         return
+    filters.aviso_log_dmd(seleccion.campana)
 
     if not models.avisar_precalc(seleccion.campana, (precalc.ESTABILIDAD_FILE,)):
         return

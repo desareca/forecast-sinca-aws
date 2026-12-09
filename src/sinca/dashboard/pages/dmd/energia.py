@@ -159,6 +159,7 @@ def render() -> None:
     seleccion = filters.dmd_sidebar()
     if seleccion is None:
         return
+    filters.aviso_log_dmd(seleccion.campana)
 
     info = calc_campaigns.zona_info(
         data_dir() / calc_campaigns.TRAINING_DIR / seleccion.campana

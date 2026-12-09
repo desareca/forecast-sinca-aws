@@ -140,6 +140,7 @@ def render() -> None:
     seleccion = filters.dmd_sidebar(con_ventana=True)
     if seleccion is None:
         return
+    filters.aviso_log_dmd(seleccion.campana)
     if seleccion.ventana is None:
         st.info("Sin ventanas en `zona/modos.parquet`.")
         return

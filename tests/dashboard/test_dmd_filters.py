@@ -77,6 +77,10 @@ def test_campana_log_muestra_el_aviso(datos_sinteticos, monkeypatch):
         "espacio log1p" in item.value and "no se comparan" in item.value
         for item in at.warning
     )
+    # Iteración I14: el aviso va en la página, no en la barra lateral.
+    assert not any(
+        "espacio log1p" in item.value for item in at.sidebar.warning
+    )
 
 
 def _campana_sin_zona(root: Path, nombre: str = "lightgbm-x-20260101-0000") -> Path:

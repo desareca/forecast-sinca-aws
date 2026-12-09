@@ -25,7 +25,9 @@ def render() -> None:
         "36 ventanas valid."
     )
 
-    filters.dmd_sidebar()
+    seleccion = filters.dmd_sidebar()
+    if seleccion is not None:
+        filters.aviso_log_dmd(seleccion.campana)
 
     incluidas, _ = calc_cobertura.seccion(calc_cobertura.DMD, data_dir())
     aptas = [item.nombre for item in incluidas]
