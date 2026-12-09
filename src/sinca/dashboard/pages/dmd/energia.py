@@ -76,7 +76,12 @@ def _condicion(condicion: dict[str, float], nombres: list[str]) -> None:
         hovertemplate="%{customdata}<br>%{y:.3g}<extra></extra>",
     )
     fig.update_layout(
-        yaxis=dict(title="Número de condición", type="log"),
+        yaxis=dict(
+            title="Número de condición",
+            type="log",
+            tickformat="~s",
+            hoverformat=",.0f",
+        ),
     )
     _eje_ventanas(fig, nombres)
     st.plotly_chart(fig, use_container_width=True)
