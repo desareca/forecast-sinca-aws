@@ -1,17 +1,116 @@
 # forecast-sinca-aws
 
-Pronóstico a 24 h de MP2.5 y MP10 (y del `ICAP_zona`) en la zona saturada de Temuco y Padre Las Casas, a partir de los datos públicos de SINCA.
+Pronóstico a 24 h de material particulado (MP2.5 y MP10) y del índice de calidad del aire (`ICAP_zona`) en la zona saturada de Temuco y Padre Las Casas, con datos públicos de SINCA. Ingesta local, entrenamiento en AWS (SageMaker + Step Functions) y análisis en un dashboard local.
 
-**Estado:** en desarrollo. Hechos: bootstrap, infra de datos (`002`), ingesta (`003`), dashboard de datos (`004`), entrenamiento en AWS (`005`), baseline LightGBM (`006`), descartes (`007`), dashboard de modelos (`008`), DMD (`009`), dashboard DMD (`010`), DMD con entradas (`011`), dashboard DMD con entradas (`012`), lotes de campañas (`lote-campanas`) y dashboard AE + DMD (`dashboard-ae-dmd`). Sigue producción.
+**Estado:** en desarrollo. La etapa de modelado comparativo está cerrada (persistencia, LightGBM, DMD/DMDc y autoencoder + DMD). Lo siguiente es Koopman con dinámica entrenable y GRU. La puesta en producción está pendiente.
 
-## Cómo está armado
+## El problema
 
-- **Local:** ingesta manual (SINCA bloquea las IPs de AWS), desarrollo, tests, análisis y MLflow, todo en Docker.
-- **AWS:** datos en S3 y entrenamiento (SageMaker Training Jobs). La ingesta de producción está por decidir.
+En invierno, Temuco y Padre Las Casas tienen episodios críticos de contaminación por leña. Se activa la Gestión de Episodios Críticos (GEC, abril a septiembre) y se decretan alertas según el ICAP del día siguiente. Por eso el proyecto apunta a anticipar los **picos**, no solo a acertar en promedio.
 
-El detalle está en [`decisions.md`](decisions.md). La forma de trabajar con agentes está en [`AGENTS.md`](AGENTS.md).
+- **6 series objetivo:** MP2.5 y MP10 en las estaciones Ñielol, Las Encinas y Padre Las Casas II.
+- **Target:** promedio móvil de 24 h a `t+24h` por serie. El `ICAP_zona` se deriva después con la fórmula oficial: el peor de las 3 estaciones y los 2 contaminantes.
+- **Métrica de búsqueda:** RMSE ponderado (`w = 1 + max(0, y − umbral)`, con umbral en ICAP 100), que castiga el error en los picos.
+- **Métrica de decisión:** F1 de la clasificación diaria del `ICAP_zona > 100` (día de episodio o no).
+- **Validación:** 36 ventanas deslizantes mensuales (2023–2025; train de 2 años y valid de 1 mes) y un test fijo (2026-01-01 → 2026-11-22) que no se usa para elegir nada.
 
-## Uso local
+## Arquitectura
+
+```mermaid
+flowchart LR
+    A[SINCA / Open-Meteo / feriados] --> B[Ingesta local<br/>Docker]
+    B --> C[(S3<br/>raw / validated / quarantine)]
+    C --> D[Step Functions<br/>lote → campaña]
+    D --> E[SageMaker<br/>Training Jobs]
+    E --> F[(S3<br/>training/)]
+    F --> G[import_run.py]
+    G --> H[MLflow local]
+    G --> I[Dashboard Streamlit]
+```
+
+- **Local (Docker):** ingesta (SINCA bloquea las IPs de AWS), desarrollo, tests, MLflow y dashboard.
+- **AWS (Terraform):** S3, ECR, IAM de mínimo privilegio, SageMaker solo para entrenar y dos Step Functions sin Lambda. `sinca-campaign` lanza los jobs de una campaña y `sinca-lote` encadena campañas respetando la cuota de SageMaker. Los experimentos largos corren solos en la nube, sin el PC encendido.
+- **Resultados:** S3 es la fuente de verdad. MLflow se reconstruye desde ahí, y las campañas no se borran: se descartan.
+
+## Modelos probados
+
+| Familia | Qué se probó |
+|---|---|
+| Persistencia | Media de las últimas 24 h. Referencia mínima |
+| LightGBM | Por serie, con lags, meteo y calendario; dos conjuntos de features |
+| DMD / DMDc | Las 6 series como un solo sistema con retardos (Hankel). Meteo en el estado y calendario como control. Búsqueda de 72 configuraciones (rango, retardos, ridge) |
+| AE + DMD | Encoder MLP o Conv1D con dinámica lineal en el espacio latente (A por ridge). Pérdida de reconstrucción + β × predicción, con early stopping por ventana (PyTorch) |
+| `log1p` del target | Sobre DMDc y AE, con corrección de sesgo `σ²/2` |
+
+## Resultados (test 2026, 126 396 horas comunes a todos los modelos)
+
+| Modelo | RMSE pond. | RMSE | F1 `ICAP_zona` |
+|---|---|---|---|
+| Persistencia | 24.90 | 18.03 | 0.65 |
+| LightGBM | **23.58** | 17.67 | 0.69 |
+| DMDc (meteo en el estado) | 24.72 | **14.94** | 0.69 |
+| AE MLP + DMD (β = 0) | 26.19 | 15.60 | **0.72** |
+| AE Conv1D + DMD (β = 0) | 26.41 | 15.29 | 0.68 |
+
+Lo aprendido:
+
+- **DMDc** reduce el RMSE horario en un 17 % frente a la persistencia, y lo hace con un modelo lineal e interpretable (modos, espectro, aporte SHAP exacto).
+- **Todos los modelos dinámicos subestiman los picos.** Sobre 150 % del umbral de episodio, el sesgo del DMDc es −30 % y el de LightGBM, −7 %. Por eso LightGBM gana en RMSE ponderado.
+- **El autoencoder** clasifica mejor los días de episodio (F1 0.72), pero no supera al DMDc dentro de GEC; fuera de GEC sí.
+- **`log1p`** mejora las concentraciones bajas y el período fuera de GEC, pero no corrige los picos.
+- Entrenar la red y la dinámica juntas (β > 0), el early stopping y una búsqueda centrada en GEC no mejoraron el test.
+
+El detalle de cada experimento está en [`EXPERIMENT-LOG.md`](EXPERIMENT-LOG.md); el EDA, en [`docs/eda.md`](docs/eda.md).
+
+## Dashboard
+
+Un solo dashboard local (Streamlit + Plotly) que fue creciendo con el proyecto:
+
+- **Datos:** calidad, series, episodios, relaciones y meteo.
+- **Modelos:** resumen, ventanas, test por mes, episodios, error por época y nivel, y diagnóstico (SHAP).
+- **DMD:** espectro, estabilidad, familias de modos y energía, a partir de un precálculo.
+- **AE:** reconstrucción, curvas de entrenamiento y configuraciones.
+
+## Forma de trabajo: desarrollo con agentes
+
+El proyecto se desarrolla con agentes de IA (opencode) sobre [OpenSpec](https://github.com/Fission-AI/OpenSpec), con roles separados:
+
+- **Operador (yo):** decide, aprueba propuestas y cierres, y es el único que corre `terraform apply` y los despliegues iniciales.
+- **Arquitecto:** propone cada *change* (`proposal.md`, `design.md`, `tasks.md`), lo corta en tramos y mantiene [`decisions.md`](decisions.md) como fuente de verdad. No implementa.
+- **Implementador:** ejecuta los tramos de forma autónoma, con commits atómicos, y se detiene solo ante infraestructura, despliegues o dudas mayores.
+
+Cada tramo (3 a 6 tareas) cabe en una sesión y termina con los tests en verde. Un plugin propio de opencode ([`.opencode/plugins/tramos`](.opencode/plugins/tramos)) abre una sesión nueva al terminar cada tramo, para limitar el contexto. Llevo **19 changes cerrados**, cada uno con su tag. Las reglas completas están en [`AGENTS.md`](AGENTS.md).
+
+## Stack
+
+Python 3.12 · pandas · pandera · LightGBM · PyTorch · MLflow · Streamlit · Plotly · Docker · Terraform · AWS (S3, ECR, IAM, SageMaker, Step Functions) · OpenSpec · opencode · pytest (1 069 tests sintéticos + 106 con datos reales)
+
+## Estructura
+
+```
+src/sinca/
+├── ingest/      # scraping SINCA, Open-Meteo, feriados, validación pandera
+├── features/    # features, target e imputación de meteo
+├── train/       # partición, métricas, persistencia, LightGBM, DMD/DMDc, AE+DMD, runner SageMaker
+└── dashboard/   # app Streamlit y cálculos
+infra/           # Terraform (S3, ECR, IAM, Step Functions)
+scripts/         # campañas, importación a MLflow, comparación, precálculo
+campaigns/       # definición de cada campaña (JSON)
+openspec/        # changes propuestos y archivados
+```
+
+## Próximos pasos
+
+- Koopman con dinámica (A) entrenable junto a la red; GRU, también como autoencoder.
+- Dinámica por régimen (GEC / fuera de GEC o por nivel) y corrección del residuo con árboles para los picos.
+- Producción (inferencia diaria): pendiente de resolver la ingesta automática, ya que SINCA bloquea las IPs de nube.
+
+---
+
+<details>
+<summary><b>Operación (uso local, ingesta, campañas)</b></summary>
+
+### Uso local
 
 ```bash
 cp .env.example .env   # completar las llaves
@@ -21,19 +120,16 @@ make up                # MLflow en http://localhost:5000
 make down
 ```
 
-## Dashboard
+### Dashboard
 
-Lee `data/`: una copia local de `validated/` y `quarantine/`, y las campañas importadas en `data/training/`. Las conclusiones del EDA están en [`docs/eda.md`](docs/eda.md).
+Lee `data/`: una copia local de `validated/` y `quarantine/`, y las campañas importadas en `data/training/`.
 
 ```bash
 docker compose run --rm dev python scripts/pull_data.py   # solo lectura de S3
 make dashboard                                            # http://localhost:8501
 ```
 
-- **Datos:** Calidad, Series, Episodios, Relaciones y Meteo.
-- **Modelos:** Resumen, Ventanas, Test, Episodios, Época y nivel y Diagnóstico. Se eligen campañas en la barra lateral (las descartadas no aparecen) y se compara por horas comunes (D23) o con todas las horas. Incluye las variantes `<campaña>@bc` y el aviso de las campañas `log1p`.
-- **DMD:** Resumen, Espectro, Estabilidad, Familias y Energía. Solo leen el precálculo; no calculan al abrirse.
-- **AE:** Reconstrucción, Entrenamiento y Configs.
+- En Modelos, las campañas se eligen en la barra lateral (las descartadas no aparecen) y se comparan por horas comunes (D23) o con todas las horas. Incluye las variantes `<campaña>@bc` y el aviso de las campañas `log1p`.
 - Las campañas que no pertenecen a una sección quedan en `Fuera de esta sección`, con el motivo en una línea.
 
 Antes de abrir las páginas DMD y Diagnóstico → DMD hay que generar el precálculo (`data/precalc/`, fuera de git y de S3; ~823 MB con las 11 DMD). Solo calcula lo que falta:
@@ -44,7 +140,7 @@ docker compose run --rm dev python scripts/precalc_dmd.py [campaña …] [--forz
 
 Si falta un artefacto, la página muestra el `st.error` con el comando; si cambió una fuente (`fuentes.json`), avisa y se recalcula con `--forzar`.
 
-## Ingesta (manual)
+### Ingesta (manual)
 
 Se corre desde local porque SINCA bloquea las IPs de AWS. Escribe en `s3://sinca-data` con las llaves de `.env`.
 
@@ -64,16 +160,18 @@ docker compose run --rm dev python scripts/estado_datos.py --out s3://sinca-data
   - `2`: rango inválido o `validated/` vacío.
 - **Cuarentena:** `quarantine/` guarda las filas rechazadas, con un `reason.json` por motivo. Los datos de SINCA tienen huecos y picos reales; `estado_datos.py` muestra primera y última fecha, filas, duplicados y cuarentenas por serie.
 
-## Datos en S3
+### Datos en S3
 
 ```
 s3://sinca-data/
 ├── raw/          # tal como llega
 ├── validated/    # pasó pandera (6 series MP desde 2021-01-01)
-└── quarantine/   # rechazadas, con reason.json
+├── quarantine/   # rechazadas, con reason.json
+├── training/     # una carpeta por campaña
+└── lotes/        # lote.json y resumen.json por lote
 ```
 
-## Lotes de campañas
+### Lotes de campañas
 
 Un lote deja varias campañas en AWS y corren solas, sin ocupar el PC (Step Functions `sinca-lote`, D44). Si la cuota de SageMaker está llena, la corrida espera y reintenta (hasta ~8,5 h) en vez de fallar.
 
@@ -87,7 +185,7 @@ docker compose run --rm dev python scripts/campaign.py lote-status <lote>
 - **En S3:** `lotes/<lote>/lote.json` y, al terminar, `lotes/<lote>/resumen.json` (estado de cada campaña y del lote: `COMPLETA`, `PARCIAL` o `FALLIDA`). Los lotes no se descartan: se descartan sus campañas.
 - Lanzar un lote es una acción del operador (D4).
 
-## Descartar campañas
+### Descartar campañas
 
 Las campañas en `s3://sinca-data/training/` nunca se borran: se descartan (D24). Lo descartado no aparece en MLflow ni en `compare.py`, salvo con `--incluir-descartes`.
 
@@ -95,3 +193,5 @@ Las campañas en `s3://sinca-data/training/` nunca se borran: se descartan (D24)
 docker compose run --rm dev python scripts/campaign.py descartar <campaña> [--run <slug>] --motivo "..."
 docker compose run --rm dev python scripts/import_run.py <campaña>   # reconcilia data/ y MLflow
 ```
+
+</details>
