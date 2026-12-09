@@ -354,3 +354,75 @@ def histogramas(doc: dict) -> pd.DataFrame:
                     {"origen": origen, "tipo": tipo, "epoca": int(epoca), "n": int(n)}
                 )
     return pd.DataFrame(rows, columns=list(HISTOGRAMA_COLUMNS))
+
+
+# --- Configs (design 9) -------------------------------------------------------
+def _numero(valor):
+    try:
+        return float(valor)
+    except (TypeError, ValueError):
+        return float("nan")
+
+
+def configs(doc: dict) -> pd.DataFrame:
+    """Tabla de `configs.json` con la elegida marcada y `mejor_epoca_mediana`.
+
+    La columna `mejor_epoca_mediana` solo aparece si alguna config la trae
+    (campañas GEC).
+    """
+    entradas = doc.get("configs") if isinstance(doc, dict) else None
+    elegida = doc.get("elegida") if isinstance(doc, dict) else None
+    rows: list[dict] = []
+    tiene_mediana = False
+    for item in entradas or []:
+        if not isinstance(item, dict):
+            continue
+        cfg = item.get("config") if isinstance(item.get("config"), dict) else {}
+        mediana = item.get("mejor_epoca_mediana")
+        tiene_mediana = tiene_mediana or mediana is not None
+        rows.append(
+            {
+                "d": _numero(cfg.get("d")),
+                "ridge": _numero(cfg.get("ridge")),
+                "puntaje": _numero(item.get("puntaje")),
+                "f1": _numero(item.get("f1")),
+                "tp": _numero(item.get("tp")),
+                "fp": _numero(item.get("fp")),
+                "fn": _numero(item.get("fn")),
+                "dias": _numero(item.get("dias")),
+                "rmse_rec": _numero(item.get("rmse_rec")),
+                "lambda_max": _numero(item.get("lambda_max")),
+                "mejor_epoca_mediana": _numero(mediana),
+                "en_tolerancia": bool(item.get("en_tolerancia")),
+                "elegida": bool(item.get("elegida") or cfg == elegida),
+            }
+        )
+    columnas = [
+        campo
+        for campo in CONFIGS_COLUMNS
+        if campo != "mejor_epoca_mediana" or tiene_mediana
+    ]
+    return pd.DataFrame(rows, columns=columnas)
+
+
+def control_test(doc: dict) -> pd.DataFrame:
+    """La mejor por `rmse_pond` frente a la elegida, del test."""
+    control = doc.get("control_test") if isinstance(doc, dict) else None
+    control = control if isinstance(control, dict) else {}
+    rows: list[dict] = []
+    for clave, etiqueta in CONTROL_ETIQUETAS.items():
+        item = control.get(clave)
+        if not isinstance(item, dict):
+            continue
+        cfg = item.get("config") if isinstance(item.get("config"), dict) else {}
+        rows.append(
+            {
+                "criterio": etiqueta,
+                "d": _numero(cfg.get("d")),
+                "ridge": _numero(cfg.get("ridge")),
+                "rmse_pond": _numero(item.get("rmse_pond")),
+                "f1": _numero(item.get("f1")),
+                "dias": _numero(item.get("dias")),
+            }
+        )
+    return pd.DataFrame(rows, columns=list(CONTROL_COLUMNS))

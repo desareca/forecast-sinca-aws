@@ -155,3 +155,37 @@ def test_epocas_del_test(datos_sinteticos):
 
     assert ae.epocas_test(ae.leer_curvas(gec)) == {"epocas": 9, "baja_lr_en": 6}
     assert ae.epocas_test(ae.leer_curvas(fija)) == {"epocas": None, "baja_lr_en": None}
+
+
+# --- 9.4 Configs --------------------------------------------------------------
+def test_configs_gec_con_mejor_epoca_mediana(datos_sinteticos):
+    gec = _folder(datos_sinteticos, "ae_gec")
+
+    tabla = ae.configs(ae.leer_configs(gec))
+
+    assert len(tabla) == 9
+    assert "mejor_epoca_mediana" in tabla.columns
+    assert tabla["elegida"].sum() == 1
+    assert tabla.loc[tabla["elegida"], "ridge"].iloc[0] == pytest.approx(0.0001)
+    assert set(ae.CONFIGS_COLUMNS) <= set(tabla.columns)
+
+
+def test_configs_fijas_sin_mejor_epoca_mediana(datos_sinteticos):
+    fija = _folder(datos_sinteticos, "ae_fija")
+
+    tabla = ae.configs(ae.leer_configs(fija))
+
+    assert len(tabla) == 12
+    assert "mejor_epoca_mediana" not in tabla.columns
+    assert tabla["elegida"].sum() == 1
+
+
+def test_control_test_dos_filas(datos_sinteticos):
+    fija = _folder(datos_sinteticos, "ae_fija")
+
+    control = ae.control_test(ae.leer_configs(fija))
+
+    assert list(control.columns) == list(ae.CONTROL_COLUMNS)
+    assert list(control["criterio"]) == ["mejor rmse_pond", "elegida"]
+    assert control.loc[0, "rmse_pond"] == pytest.approx(27.0)
+    assert control.loc[1, "rmse_pond"] == pytest.approx(27.5)
