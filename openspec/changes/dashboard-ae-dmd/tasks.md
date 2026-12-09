@@ -92,9 +92,9 @@ Campañas reales de referencia: 26 visibles en Modelos (persistencia, LightGBM A
 - [x] 10.2 Página Reconstrucción: real contra reconstruido por serie (rango deslizable), `rmse` y sesgo por mes, nota de que valid no está guardada y rotulado de las log (z-log). Smoke con el fixture. (b7482af)
 - [x] 10.3 Página Entrenamiento: curvas del test por semilla y, en las GEC, curva elegida con marcas, histogramas y E. Smoke con AE fija, AE GEC y log1p. (b7482af)
 - [x] 10.4 Página Configs: tabla y `control_test`. Smoke `real` de las 3 páginas con las 12 campañas AE (se salta si no están) y `make test` en verde. (7682b65)
-- [ ] 10.5 [OPERADOR] Revisión visual: `docker compose up dashboard`; recorrer las páginas DMD (Familias, Energía y Diagnóstico con una ampliada; una campaña log1p) y AE (una fija, una GEC y una log1p). Confirmar o listar ajustes como ítems de `## Iteraciones`.
+- [x] 10.5 [OPERADOR] Revisión visual: `docker compose up dashboard`; recorrer las páginas DMD (Familias, Energía y Diagnóstico con una ampliada; una campaña log1p) y AE (una fija, una GEC y una log1p). Confirmar o listar ajustes como ítems de `## Iteraciones`.
 
-> Traspaso: Tramo 10 hecho salvo 10.5: sección AE con selector (varias en Reconstrucción, una en Entrenamiento y Configs, "Fuera de esta sección" con `no es AE`); Reconstrucción (real de `validated/` contra reconstruido, rango deslizable, RMSE y sesgo por mes, aviso de valid no guardada y de z-log), Entrenamiento (curvas del test, búsqueda GEC con marcas, histogramas y E) y Configs (tabla con la elegida y `control_test`). `make test` 1064 passed y smoke `real` de las 3 páginas con las 12 AE en verde. Sigue: 10.5, revisión visual del operador.
+> Traspaso: Tramo 10 cerrado: sección AE con selector (varias en Reconstrucción, una en Entrenamiento y Configs, "Fuera de esta sección" con `no es AE`); Reconstrucción (real de `validated/` contra reconstruido, rango deslizable, RMSE y sesgo por mes, avisos de valid y z-log), Entrenamiento (curvas del test, búsqueda GEC con marcas, histogramas y E) y Configs (tabla con la elegida y `control_test`). `make test` 1064 passed y smoke `real` de las 3 páginas con las 12 AE en verde. 10.5 hecho y 5 ajustes pasados a `## Iteraciones` (I12–I16). Sigue: iteraciones.
 
 ## Iteraciones
 
@@ -111,6 +111,11 @@ Cada ítem: `- [ ] I<n> [<página o módulo>] <qué>`. El implementador toma 1 a
 - [ ] I9 [Diagnóstico DMD] Los AE log deben salir como "sin operadores", igual que el resto de los AE.
 - [x] I10 [Ventanas] Colores de línea poco distinguibles. (6832d70)
 - [x] I11 [Resumen] Tarjetas KPI: ancho máximo por tarjeta; las que no caben pasan a la fila siguiente. (29254d6)
+- [x] I12 [AE → Reconstrucción] El multiselect y lo mostrado se desincronizan (al agregar o quitar campañas sigue la primera; al cambiar de grupo la página cambia y el selector no). Corregir key/default/`_opcionvalida` y test de selección. (4356245)
+- [x] I13 [DMD → Familias → Forma] Invertir el eje x (de −(h−1) a 0, con 0 = t a la derecha). (f4845e7)
+- [x] I14 [DMD] Aviso log1p en la página, no solo en la barra lateral. (b5b34a8)
+- [ ] I15 [Energía → Condición] Etiquetas del eje log legibles (1k, 2k, … o notación completa).
+- [x] I16 [AE] Mantener el grupo entre Reconstrucción, Entrenamiento y Configs. (4356245)
 
 ## Tramo 11 — Cierre
 
