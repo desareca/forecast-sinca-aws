@@ -307,6 +307,21 @@ def test_etiquetas_tabla_repite_el_nombre_completo_si_choca():
     assert etiquetas == {nombre: nombre for nombre in nombres}
 
 
+def test_etiquetas_tabla_con_directorio_usa_el_descriptivo(tmp_path):
+    """Iteración I7: con la carpeta, las tablas usan el descriptivo."""
+    nombre = "dmd-meteo-20261207-1643"
+    alterna = f"{nombre}@bc"
+    folder = _campana(tmp_path, nombre)
+    _campaign_json(folder, "dmd", {"entradas": ["meteo"], "pesos": False})
+
+    etiquetas = campaigns.etiquetas_tabla([nombre, alterna], tmp_path)
+
+    assert etiquetas[nombre] == "DMD · meteo · sin pesos"
+    assert etiquetas[alterna] == (
+        "DMD · meteo · sin pesos · corrección σ²/2"
+    )
+
+
 def test_renombrar_la_columna_campana():
     frame = pd.DataFrame({"campana": ["a-20261207-0001", "otra"], "valor": [1.0, 2.0]})
 

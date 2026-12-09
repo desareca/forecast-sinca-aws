@@ -34,9 +34,10 @@ def test_resumen_con_el_fixture(pagina, datos_sinteticos):
     at = _run()
 
     baseline = list(datos_sinteticos["training"]["baseline"])
-    cortas = [campaigns.nombre_corto(nombre) for nombre in baseline]
+    etiquetas = campaigns.etiquetas_tabla(baseline, Path(datos_sinteticos["root"]))
+    cortas = [etiquetas[nombre] for nombre in baseline]
     assert not at.exception
-    # Iteración I5: los nombres de campaña van en corto.
+    # Iteración I7: los nombres de campaña van con el descriptivo.
     assert [item.label for item in at.metric] == cortas
     assert {item.value for item in at.subheader} >= SUBHEADERS
     assert len(at.dataframe) == 7  # rmse_pond, 5 métricas de la grilla e ICAP_zona
@@ -99,10 +100,11 @@ def test_resumen_con_datos_reales(pagina, monkeypatch):
     at = _run()
 
     assert not at.exception
+    etiquetas = campaigns.etiquetas_tabla(campaigns.BASELINE, REAL.parent)
     valores = {item.label: item.value for item in at.metric}
-    assert valores[campaigns.nombre_corto(campaigns.BASELINE[0])] == "25.11"
-    assert valores[campaigns.nombre_corto(campaigns.BASELINE[1])] == "23.58"
-    assert valores[campaigns.nombre_corto(campaigns.BASELINE[2])] == "23.26"
+    assert valores[etiquetas[campaigns.BASELINE[0]]] == "25.11"
+    assert valores[etiquetas[campaigns.BASELINE[1]]] == "23.58"
+    assert valores[etiquetas[campaigns.BASELINE[2]]] == "23.26"
     assert any(
         opcion.startswith("2026-12-02")
         for opcion in at.selectbox(key="modelos_grupo").options

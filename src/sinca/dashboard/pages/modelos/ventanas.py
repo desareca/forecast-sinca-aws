@@ -121,7 +121,7 @@ def render() -> None:
         st.error(cargada.error)
         return
     tabla = calc_campaigns.renombrar(
-        cargada.tabla, calc_campaigns.etiquetas_tabla(seleccion.campanas)
+        cargada.tabla, calc_campaigns.etiquetas_tabla(seleccion.campanas, models.data_dir())
     )
 
     serie, metrica = _filtros()

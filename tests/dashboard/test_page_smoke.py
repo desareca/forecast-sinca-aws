@@ -8,7 +8,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from sinca.dashboard.registry import all_pages
-from sinca.dashboard.calc import cobertura
+from sinca.dashboard.calc import campaigns, cobertura
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
 PAGES = all_pages()
@@ -126,7 +126,8 @@ def test_resumen_dmd_con_todas(monkeypatch):
 
     assert not at.exception, f"Resumen falló: {at.exception}"
     tabla = at.dataframe[0].value
-    assert set(TODAS) <= set(tabla.index)
+    etiquetas = campaigns.etiquetas_tabla(TODAS, DATA)
+    assert set(etiquetas.values()) <= set(tabla.index)
 
 
 @pytest.mark.real

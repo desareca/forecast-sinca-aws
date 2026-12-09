@@ -188,7 +188,7 @@ def render() -> None:
     if cargada.error:
         st.error(cargada.error)
         return
-    cortos = calc_campaigns.etiquetas_tabla(seleccion.campanas)
+    cortos = calc_campaigns.etiquetas_tabla(seleccion.campanas, models.data_dir())
     tabla = calc_campaigns.renombrar(cargada.tabla, cortos)
     campanas = [cortos.get(nombre, nombre) for nombre in seleccion.campanas]
     estados = {

@@ -445,19 +445,41 @@ def opcion(nombre: str, folder: str | Path) -> str:
     return " — ".join(partes)
 
 
-def etiquetas_tabla(nombres) -> dict[str, str]:
-    """Nombre corto por campaña para tablas y gráficos (iteración I5).
+def etiquetas_tabla(
+    nombres, directory: str | Path | None = None
+) -> dict[str, str]:
+    """Etiqueta por campaña para tablas y gráficos (iteraciones I5 e I7).
 
-    Conserva `@bc` para distinguir la variante de su base. Si dos campañas
-    quedan con el mismo nombre corto, las dos vuelven al nombre completo.
+    Con `directory`, la etiqueta es el descriptivo de la campaña (I7); sin él,
+    el nombre corto. Los choques caen al nombre corto y, si también choca, al
+    completo. `@bc` conserva la marca para distinguirse de su base.
     """
     nombres = [str(nombre) for nombre in nombres]
     cortos = {nombre: nombre_corto(nombre) for nombre in nombres}
-    cuenta = Counter(cortos.values())
-    return {
-        nombre: (nombre if cuenta[corto] > 1 else corto)
-        for nombre, corto in cortos.items()
-    }
+    if directory is None:
+        etiquetas = dict(cortos)
+    else:
+        root = Path(directory) / TRAINING_DIR
+        etiquetas = {}
+        for nombre in nombres:
+            etiqueta = descriptivo(root / base_campana(nombre))
+            if es_alterna(nombre):
+                etiqueta = " · ".join(
+                    parte
+                    for parte in (etiqueta, "corrección σ²/2")
+                    if parte
+                )
+            etiquetas[nombre] = etiqueta or cortos[nombre]
+    cuenta = Counter(etiquetas.values())
+    cuenta_corta = Counter(cortos.values())
+    salida: dict[str, str] = {}
+    for nombre, etiqueta in etiquetas.items():
+        if cuenta[etiqueta] > 1:
+            etiqueta = cortos[nombre]
+            if cuenta_corta[etiqueta] > 1:
+                etiqueta = nombre
+        salida[nombre] = etiqueta
+    return salida
 
 
 def renombrar(frame: pd.DataFrame, cortos: dict[str, str]) -> pd.DataFrame:

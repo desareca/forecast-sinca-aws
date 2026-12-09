@@ -238,7 +238,7 @@ def render() -> None:
     if seleccion.base == compare.COMUNES and len(seleccion.campanas) > 1:
         st.caption("Horas comunes: solo las horas presentes en todas las campañas.")
 
-    cortos = calc_campaigns.etiquetas_tabla(seleccion.campanas)
+    cortos = calc_campaigns.etiquetas_tabla(seleccion.campanas, models.data_dir())
     por_campana = {
         cortos.get(str(nombre), str(nombre)): frame
         for nombre, frame in cargadas.por_campana.items()

@@ -8,6 +8,7 @@ from __future__ import annotations
 import streamlit as st
 
 from ... import filters, models
+from ...calc import campaigns as calc_campaigns
 from ...calc import cobertura as calc_cobertura
 from ...calc import dmd_summary, precalc
 from ...data import data_dir
@@ -42,6 +43,10 @@ def render() -> None:
         aptas,
         default=aptas,
         key=CLAVE_CAMPANAS,
+        format_func=lambda nombre: calc_campaigns.descriptivo(
+            data_dir() / calc_campaigns.TRAINING_DIR / nombre
+        )
+        or calc_campaigns.nombre_corto(nombre),
     )
     if not elegidas:
         st.info("Elige al menos una campaña para comparar.")
@@ -54,4 +59,7 @@ def render() -> None:
         filas[nombre] = models.load_resumen(nombre)
     if not filas:
         return
-    st.dataframe(dmd_summary.frame(filas), use_container_width=True)
+    etiquetas = calc_campaigns.etiquetas_tabla(list(filas), data_dir())
+    tabla = dmd_summary.frame(filas)
+    tabla.index = [etiquetas.get(str(nombre), str(nombre)) for nombre in tabla.index]
+    st.dataframe(tabla, use_container_width=True)

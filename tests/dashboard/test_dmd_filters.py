@@ -271,13 +271,14 @@ def test_resumen_compara_campanas(datos_sinteticos, monkeypatch):
     assert not at.exception
     selector = at.multiselect(key="dmd_resumen_campanas")
     assert selector.value == _dmd_fixture(datos_sinteticos)
-    tabla = at.dataframe[0].value
-    assert list(tabla.index) == _dmd_fixture(datos_sinteticos)
-    assert "|λ| modo 1 diario (test)" in tabla.columns
-    assert "Entradas" in tabla.columns
-    assert tabla.loc[datos_sinteticos["training"]["dmd_meteo_cal"], "Entradas"] == (
-        "meteo + calendario"
-    )
+    etapa = at.dataframe[0].value
+    root = Path(datos_sinteticos["root"])
+    etiquetas = campaigns.etiquetas_tabla(selector.value, root)
+    assert list(etapa.index) == [etiquetas[nombre] for nombre in selector.value]
+    assert "|λ| modo 1 diario (test)" in etapa.columns
+    assert "Entradas" in etapa.columns
+    meteo_cal = etiquetas[datos_sinteticos["training"]["dmd_meteo_cal"]]
+    assert etapa.loc[meteo_cal, "Entradas"] == "meteo + calendario"
 
 
 def test_resumen_sin_campanas_elegidas_avisa(datos_sinteticos, monkeypatch):
