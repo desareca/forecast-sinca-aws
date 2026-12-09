@@ -94,7 +94,7 @@ Campañas reales de referencia: 26 visibles en Modelos (persistencia, LightGBM A
 - [x] 10.4 Página Configs: tabla y `control_test`. Smoke `real` de las 3 páginas con las 12 campañas AE (se salta si no están) y `make test` en verde. (7682b65)
 - [x] 10.5 [OPERADOR] Revisión visual: `docker compose up dashboard`; recorrer las páginas DMD (Familias, Energía y Diagnóstico con una ampliada; una campaña log1p) y AE (una fija, una GEC y una log1p). Confirmar o listar ajustes como ítems de `## Iteraciones`.
 
-> Traspaso: Tramo 10 cerrado: sección AE con selector (varias en Reconstrucción, una en Entrenamiento y Configs, "Fuera de esta sección" con `no es AE`); Reconstrucción (real de `validated/` contra reconstruido, rango deslizable, RMSE y sesgo por mes, avisos de valid y z-log), Entrenamiento (curvas del test, búsqueda GEC con marcas, histogramas y E) y Configs (tabla con la elegida y `control_test`). `make test` 1064 passed y smoke `real` de las 3 páginas con las 12 AE en verde. 10.5 hecho y ajustes I12–I16 hechos (selector y memoria de AE, eje de la Forma, aviso log1p en la página y eje log de Condición); `make test` 1067 passed. Sigue: revisión del operador y Tramo 11 (cierre).
+> Traspaso: Tramo 10 cerrado: sección AE con selector (varias en Reconstrucción, una en Entrenamiento y Configs, "Fuera de esta sección" con `no es AE`); Reconstrucción (real de `validated/` contra reconstruido, rango deslizable, RMSE y sesgo por mes, avisos de valid y z-log), Entrenamiento (curvas del test, búsqueda GEC con marcas, histogramas y E) y Configs (tabla con la elegida y `control_test`). 10.5 hecho y todas las iteraciones cerradas (I7, I9 y I12–I16: descriptivo en tablas y selector DMD, AE log como "sin operadores", selector y memoria de AE, eje de la Forma, aviso log1p en la página y eje log de Condición). `make test` 1069 passed. Sigue: revisión del operador y Tramo 11 (cierre).
 
 ## Iteraciones
 
@@ -106,9 +106,9 @@ Cada ítem: `- [ ] I<n> [<página o módulo>] <qué>`. El implementador toma 1 a
 - [x] I4 [Modelos] La selección de campañas se pierde al cambiar de página; mantenerla. (9c20441)
 - [x] I5 [Modelos] Tablas: el nombre de campaña se corta y la `@bc` no se distingue de su base; usar el nombre corto con `@bc` o el descriptivo. (1c82fc2)
 - [x] I6 [Modelos] Etiqueta de grupo del 2026-12-07 demasiado larga; agrupar por change o acortar. (ee6d041)
-- [ ] I7 [Modelos/DMD] Usar el descriptivo en vez del nombre técnico en las tablas y en "Campañas a comparar" de DMD Resumen.
+- [x] I7 [Modelos/DMD] Usar el descriptivo en vez del nombre técnico en las tablas y en "Campañas a comparar" de DMD Resumen. (fd530c7)
 - [x] I8 [Test] Con "Zona (media de las 6)", "Real contra predicho" dice sin horas; graficar `ICAP_zona` u ocultar la vista. (b00d08f)
-- [ ] I9 [Diagnóstico DMD] Los AE log deben salir como "sin operadores", igual que el resto de los AE.
+- [x] I9 [Diagnóstico DMD] Los AE log deben salir como "sin operadores", igual que el resto de los AE. (24c7d99)
 - [x] I10 [Ventanas] Colores de línea poco distinguibles. (6832d70)
 - [x] I11 [Resumen] Tarjetas KPI: ancho máximo por tarjeta; las que no caben pasan a la fila siguiente. (29254d6)
 - [x] I12 [AE → Reconstrucción] El multiselect y lo mostrado se desincronizan (al agregar o quitar campañas sigue la primera; al cambiar de grupo la página cambia y el selector no). Corregir key/default/`_opcionvalida` y test de selección. (4356245)
