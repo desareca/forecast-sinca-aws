@@ -105,3 +105,111 @@ def leer_reconstruccion(folder: str | Path) -> pd.DataFrame:
         return pd.read_parquet(path)
     except (OSError, ValueError):
         return pd.DataFrame()
+
+
+# --- Reconstrucción (design 9) ------------------------------------------------
+def indice_reconstruccion(
+    filas: int, ini: str | pd.Timestamp = partition.TEST_INI
+) -> pd.DatetimeIndex:
+    """Grilla horaria del test: `periods = filas` desde el inicio del test."""
+    inicio = pd.Timestamp(ini)
+    if inicio.tz is None:
+        inicio = inicio.tz_localize(TIMEZONE)
+    return pd.date_range(inicio, periods=int(filas), freq="h")
+
+
+def predicciones_test(folder: str | Path) -> pd.DataFrame:
+    """`predictions.parquet` del tramo test del primer run; vacío si no hay."""
+    doc = campaigns.campaign_doc(folder)
+    for item in config.series_runs(doc):
+        path = Path(folder) / str(item.get("run")) / PREDICCIONES_FILE
+        if not path.is_file():
+            continue
+        frame = pd.read_parquet(path)
+        if "tramo" not in frame.columns:
+            return frame
+        return frame[frame["tramo"] == partition.TEST_WINDOW].reset_index(drop=True)
+    return pd.DataFrame(columns=["timestamp", "tramo"])
+
+
+def _stamps(frame: pd.DataFrame) -> pd.DatetimeIndex:
+    if frame is None or frame.empty or "timestamp" not in frame.columns:
+        return pd.DatetimeIndex([])
+    return pd.DatetimeIndex(pd.to_datetime(frame["timestamp"]))
+
+
+def verificar_indice(indice: pd.DatetimeIndex, predicciones: pd.DataFrame) -> None:
+    """`IndiceNoCalza` si las horas del test no caen dentro de `indice`."""
+    stamps = _stamps(predicciones)
+    if stamps.empty:
+        return
+    if stamps.min() < indice[0] or stamps.max() > indice[-1]:
+        raise IndiceNoCalza(
+            "el índice de la reconstrucción no cubre las horas del test: "
+            f"{stamps.min()} a {stamps.max()} fuera de "
+            f"{indice[0]} a {indice[-1]}"
+        )
+
+
+def reconstruccion(
+    folder: str | Path, predicciones: pd.DataFrame | None = None
+) -> pd.DataFrame:
+    """Reconstrucción del test con su índice, verificada contra las predicciones.
+
+    Una fila por hora desde el inicio del test, con una columna por serie. Si
+    no se pasan las predicciones, se leen del primer run de la campaña.
+    """
+    rec = leer_reconstruccion(folder)
+    if rec.empty:
+        return rec
+    indice = indice_reconstruccion(len(rec))
+    if predicciones is None:
+        predicciones = predicciones_test(folder)
+    verificar_indice(indice, predicciones)
+    rec = rec.copy()
+    rec.index = indice
+    rec.index.name = "timestamp"
+    return rec
+
+
+def _local(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    if index.tz is None:
+        return index.tz_localize(TIMEZONE)
+    return index.tz_convert(TIMEZONE)
+
+
+def mensual(reconstruido: pd.DataFrame, reales: pd.DataFrame) -> pd.DataFrame:
+    """`rmse` y sesgo mensual en µg/m³ por serie, sobre las horas comunes.
+
+    `reconstruido` y `reales` son anchos, con timestamp en el índice y una
+    columna por serie. Las horas sin alguno de los dos valores quedan fuera.
+    """
+    if reconstruido is None or reconstruido.empty or reales is None or reales.empty:
+        return pd.DataFrame(columns=list(MENSUAL_COLUMNS))
+    index = reconstruido.index.intersection(reales.index)
+    if index.empty:
+        return pd.DataFrame(columns=list(MENSUAL_COLUMNS))
+    rec = reconstruido.loc[index]
+    real = reales.loc[index]
+    rows: list[dict] = []
+    for serie in rec.columns:
+        if serie not in real.columns:
+            continue
+        pair = pd.DataFrame({"rec": rec[serie], "real": real[serie]}).dropna()
+        if pair.empty:
+            continue
+        pair = pair.assign(
+            mes=_local(pd.DatetimeIndex(pair.index)).strftime("%Y-%m")
+        )
+        for mes, block in pair.groupby("mes", sort=True):
+            error = block["rec"] - block["real"]
+            rows.append(
+                {
+                    "serie": str(serie),
+                    "mes": str(mes),
+                    "rmse": float(np.sqrt(np.mean(error**2))),
+                    "sesgo": float(np.mean(error)),
+                    "n": int(len(error)),
+                }
+            )
+    return pd.DataFrame(rows, columns=list(MENSUAL_COLUMNS))

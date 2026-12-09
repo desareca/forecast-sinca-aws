@@ -35,3 +35,57 @@ def test_lectores_tolerantes(datos_sinteticos):
     assert ae.leer_curvas(fija) == {}
     assert ae.leer_curvas(gec)["busqueda"]
     assert ae.leer_configs(data_dir() / "training" / "no-existe") == {}
+
+
+# --- 9.2 Reconstrucción -------------------------------------------------------
+def test_indice_7800_horas_desde_el_test():
+    indice = ae.indice_reconstruccion(7800)
+
+    assert len(indice) == 7800
+    assert indice[0] == pd.Timestamp(partition.TEST_INI, tz=TIMEZONE)
+    assert indice[-1] == pd.Timestamp("2026-11-21 23:00", tz=TIMEZONE)
+    assert (indice[1] - indice[0]) == pd.Timedelta("1h")
+
+
+def test_reconstruccion_cubre_el_test_del_fixture(datos_sinteticos):
+    fija = _folder(datos_sinteticos, "ae_fija")
+
+    rec = ae.reconstruccion(fija)
+
+    assert rec.shape == (7800, len(config.ALL_SERIES))
+    assert rec.index[0] == pd.Timestamp(partition.TEST_INI, tz=TIMEZONE)
+    assert list(rec.columns) == list(config.ALL_SERIES)
+
+
+def test_indice_que_no_calza_da_error():
+    indice = ae.indice_reconstruccion(24)
+    predicciones = pd.DataFrame(
+        {"tramo": ["test"], "timestamp": [indice[-1] + pd.Timedelta("1h")]}
+    )
+
+    with pytest.raises(ae.IndiceNoCalza):
+        ae.verificar_indice(indice, predicciones)
+
+
+def test_mensual_error_constante_de_2():
+    index = pd.date_range("2026-02-01", periods=24 * 10, freq="h", tz=TIMEZONE)
+    h = np.arange(len(index), dtype=float)
+    real = pd.DataFrame({"pm25-plc2": 20.0 + np.sin(2 * np.pi * h / 24.0)}, index=index)
+    rec = real + 2.0
+
+    out = ae.mensual(rec, real)
+
+    assert len(out) == 1
+    assert out.loc[0, "serie"] == "pm25-plc2"
+    assert out.loc[0, "mes"] == "2026-02"
+    assert out.loc[0, "rmse"] == pytest.approx(2.0)
+    assert out.loc[0, "sesgo"] == pytest.approx(2.0)
+    assert out.loc[0, "n"] == len(index)
+
+
+def test_mensual_serie_sin_columna_se_salta():
+    index = pd.date_range("2026-02-01", periods=3, freq="h", tz=TIMEZONE)
+    real = pd.DataFrame({"otra": [1.0, 2.0, 3.0]}, index=index)
+    rec = pd.DataFrame({"pm25-plc2": [2.0, 3.0, 4.0]}, index=index)
+
+    assert ae.mensual(rec, real).empty
