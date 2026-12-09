@@ -120,8 +120,8 @@ Cada ítem: `- [ ] I<n> [<página o módulo>] <qué>`. El implementador toma 1 a
 ## Tramo 11 — Cierre
 
 - [x] 11.1 Verificar el criterio de cierre y anotarlo en el traspaso: (1) test `real` de cobertura: en cada sección (Modelos, DMD, Diagnóstico → DMD, AE), toda campaña de `data/training/` no descartada y no `FALLIDA` está incluida o en la lista de excluidas con motivo; (2) las páginas DMD no calculan al abrirse y Σ SHAP + media = `y_pred` del test con el SHAP leído; (3) `make test` y `make test-real` en verde. Las iteraciones no cambian el criterio. (8d51a30)
-- [ ] 11.2 [OPERADOR] Confirma el cierre tras las iteraciones.
-- [ ] 11.3 `/opsx-archive` y tag `dashboard-ae-dmd`. El arquitecto revisa las notas y actualiza `decisions.md` (`HALLAZGO:`) y `README.md`.
+- [x] 11.2 [OPERADOR] Confirma el cierre tras las iteraciones. (confirmado 2026-12-09)
+- [x] 11.3 `/opsx-archive` y tag `dashboard-ae-dmd`. El arquitecto revisa las notas y actualiza `decisions.md` (`HALLAZGO:`) y `README.md`.
 
 > Traspaso: criterio de cierre verificado: (1) test `real` nuevo en `test_cobertura.py` confirma la partición completa en Modelos, DMD, Diagnóstico → DMD y AE sobre `data/training/` real; (2) las páginas DMD leen el precálculo sin calcular y Σ SHAP + media = `y_pred` real (`test_precalc_real`); (3) `make test` 1069 passed y `make test-real` 106 passed. Se corrigió el test `real` de Resumen, que aún pedía la `key` del selector quitada en I4/I6. Sigue: 11.2, confirmación del operador; 11.3, archivo y tag.
 

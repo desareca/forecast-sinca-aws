@@ -2,7 +2,7 @@
 
 Pronóstico a 24 h de MP2.5 y MP10 (y del `ICAP_zona`) en la zona saturada de Temuco y Padre Las Casas, a partir de los datos públicos de SINCA.
 
-**Estado:** en desarrollo. Hechos: bootstrap, infra de datos (`002`), ingesta (`003`), dashboard de datos (`004`), entrenamiento en AWS (`005`), baseline LightGBM (`006`), descartes (`007`), dashboard de modelos (`008`), DMD (`009`), dashboard DMD (`010`), DMD con entradas (`011`), dashboard DMD con entradas (`012`) y lotes de campañas (`lote-campanas`). Sigue AE + DMD y luego producción.
+**Estado:** en desarrollo. Hechos: bootstrap, infra de datos (`002`), ingesta (`003`), dashboard de datos (`004`), entrenamiento en AWS (`005`), baseline LightGBM (`006`), descartes (`007`), dashboard de modelos (`008`), DMD (`009`), dashboard DMD (`010`), DMD con entradas (`011`), dashboard DMD con entradas (`012`), lotes de campañas (`lote-campanas`) y dashboard AE + DMD (`dashboard-ae-dmd`). Sigue producción.
 
 ## Cómo está armado
 
@@ -30,8 +30,19 @@ docker compose run --rm dev python scripts/pull_data.py   # solo lectura de S3
 make dashboard                                            # http://localhost:8501
 ```
 
-- **Datos:** Calidad, Series, Episodios y Relaciones.
-- **Modelos:** Resumen, Ventanas, Test, Episodios y Diagnóstico. Se eligen campañas en la barra lateral (las descartadas no aparecen) y se compara por horas comunes (D23) o con todas las horas.
+- **Datos:** Calidad, Series, Episodios, Relaciones y Meteo.
+- **Modelos:** Resumen, Ventanas, Test, Episodios, Época y nivel y Diagnóstico. Se eligen campañas en la barra lateral (las descartadas no aparecen) y se compara por horas comunes (D23) o con todas las horas. Incluye las variantes `<campaña>@bc` y el aviso de las campañas `log1p`.
+- **DMD:** Resumen, Espectro, Estabilidad, Familias y Energía. Solo leen el precálculo; no calculan al abrirse.
+- **AE:** Reconstrucción, Entrenamiento y Configs.
+- Las campañas que no pertenecen a una sección quedan en `Fuera de esta sección`, con el motivo en una línea.
+
+Antes de abrir las páginas DMD y Diagnóstico → DMD hay que generar el precálculo (`data/precalc/`, fuera de git y de S3; ~823 MB con las 11 DMD). Solo calcula lo que falta:
+
+```bash
+docker compose run --rm dev python scripts/precalc_dmd.py [campaña …] [--forzar]
+```
+
+Si falta un artefacto, la página muestra el `st.error` con el comando; si cambió una fuente (`fuentes.json`), avisa y se recalcula con `--forzar`.
 
 ## Ingesta (manual)
 

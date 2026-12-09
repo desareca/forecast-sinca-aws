@@ -915,3 +915,17 @@ Sesgo (%) por nivel de concentración de MP, relativo al umbral de episodio:
   - `HALLAZGO:` los errores del DMDc `@bc` frente al DMDc tienen correlación 0.92.
   - `HALLAZGO:` combinaciones con regla por época fijada antes (no elegida por `test`): DMDc en GEC + DMDc `@bc` fuera da `valid` 17.78 / `test` 24.65 (`rmse` `test` 14.74); LightGBM en GEC + DMDc `@bc` fuera, `test` 23.54 (`rmse` `test` 17.61); media DMDc + `@bc`, `rmse` `test` 14.51.
 - **Decisión / siguiente paso:** el change cierra como comparativo. Con `test`: el log sin corrección no alcanza a su homóloga en ninguna de las 3 parejas; la corrección de sesgo recupera la mayor parte (queda 1.4–4.1 peor en `rmse_pond`, con mejor `rmse` y sesgo casi nulo) y en GEC sigue por detrás, mientras que fuera de GEC el log gana. El DMDc y el AE sin transformación siguen siendo la referencia; las 3 campañas log quedan como línea probada, en Modelos y fuera de DMD. Criterio de cierre verificado: lote `COMPLETA` dentro de `max_runtime_s`; `predictions_bc.parquet`, `metrics_bc.json`, `log.json` (37 × 6 × 24), `configs.json` con `control_test` e `icap_zona` con clasificación; las campañas anteriores iguales; `make test` y `make test-real` en verde.
+
+---
+
+## 2026-12-09 — dashboard-ae-dmd: descriptivos, cobertura, precálculo y sección AE
+
+- **Hipótesis:** el dashboard puede mostrar todas las campañas (con descriptivo y motivo de exclusión), dejar de calcular DMD al abrirse y sumar una sección AE, sin tocar el job ni los modelos.
+- **Qué se probó:** 26 campañas visibles (persistencia, LightGBM A/B, 11 DMD/DMDc con `modos.parquet`, 12 AE de `ae-dmd`, `ae-dmd-gec` y `log-target`, y 3 `@bc`); precálculo de las 11 DMD en `data/precalc/`; páginas de Modelos, DMD, Diagnóstico → DMD y AE. `make test` 1069 passed y `make test-real` 106 passed.
+- **Resultado:**
+  - `HALLAZGO:` la cobertura real queda completa en las 4 secciones: toda campaña no descartada y no `FALLIDA` está incluida o excluida con motivo (test `real` nuevo sobre `data/training/`).
+  - `HALLAZGO:` el precálculo de las 11 campañas DMD ocupa 822,8 MB; 1 a 20 min por campaña (~56 min en total). Lo más lento es `estabilidad.parquet` de las ampliadas (733 s la con calendario y 563 s la sin pesos).
+  - `HALLAZGO:` con el precálculo, las páginas DMD no calculan al abrirse. Con una ampliada, Familias abre en 6,2 s, Energía en 4,6 s y Diagnóstico → DMD en 5,0 s; Σ SHAP + media = `y_pred` del job (atol 1e-4).
+  - `HALLAZGO (corregido):` `empuje.razones` armaba los estados con `dmdc.states_in` sin `m` y usaba 24 retardos de meteo en vez de 48, así que `dmda-meteo-cal-sin-pesos-20261205-1959` (la única DMD con 48) no escribía `empuje.parquet` y la página Energía ya fallaba con esa campaña antes del precálculo; `familias.forma` tenía el mismo problema. Con `m` pasado, su empuje se escribe (47,3 s) y su cálculo directo iguala al guardado.
+  - `HALLAZGO:` `@bc` entra solo en Modelos (su base aporta modos, reconstrucción y curvas), con el motivo `variante @bc: entra solo en Modelos`; lo aprobó el operador para que la partición completa siga valiendo.
+- **Decisión / siguiente paso:** el change cierra (tag `dashboard-ae-dmd`). El dashboard queda con Modelos (descriptivos, `@bc`, Época y nivel, Test por mes), DMD leyendo `data/precalc/`, Diagnóstico → DMD y sección AE. Regenerar el precálculo es `scripts/precalc_dmd.py` (`--forzar` si `fuentes.json` avisa); `data/precalc/` no va a git ni a S3.
