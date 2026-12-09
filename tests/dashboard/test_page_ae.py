@@ -7,6 +7,7 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
+from sinca.dashboard import filters
 from sinca.dashboard.calc import campaigns as calc_campaigns
 from sinca.dashboard.calc import cobertura
 
@@ -92,6 +93,75 @@ def test_reconstruccion_avisa_las_log(monkeypatch, datos_sinteticos):
 
     assert not at.exception
     assert any("z-log" in item.value for item in at.info)
+
+
+# --- I12: la página sigue a la selección y al grupo --------------------------
+def _filas(at: AppTest) -> list[str]:
+    return list(at.dataframe[0].value.index)
+
+
+def test_reconstruccion_sigue_la_seleccion(monkeypatch, datos_sinteticos):
+    fija = datos_sinteticos["training"]["ae_fija"]
+    gec = datos_sinteticos["training"]["ae_gec"]
+    monkeypatch.setenv("DASH_PAGE", "ae_reconstruccion")
+    at = _app("ae_reconstruccion")
+    at.run()
+
+    at.multiselect(key="ae_campanas").set_value([fija, gec]).run()
+
+    assert not at.exception
+    filas = _filas(at)
+    for nombre in (fija, gec):
+        corto = calc_campaigns.nombre_corto(nombre)
+        assert any(fila.startswith(corto) for fila in filas), filas
+
+    at.multiselect(key="ae_campanas").set_value([gec]).run()
+
+    assert not at.exception
+    filas = _filas(at)
+    assert any(fila.startswith(calc_campaigns.nombre_corto(gec)) for fila in filas)
+    assert all(
+        not fila.startswith(calc_campaigns.nombre_corto(fija)) for fila in filas
+    )
+
+
+def test_reconstruccion_reset_al_cambiar_de_grupo(monkeypatch, datos_sinteticos):
+    training = datos_sinteticos["training"]
+    monkeypatch.setenv("DASH_PAGE", "ae_reconstruccion")
+    at = _app("ae_reconstruccion")
+    at.run()
+    at.multiselect(key="ae_campanas").set_value([training["ae_fija"], training["ae_gec"]]).run()
+
+    grupo = at.sidebar.selectbox[0]
+    grupo.set_value("2026-01-01").run()
+
+    assert not at.exception
+    assert at.multiselect(key="ae_campanas").value == [training["ae_log"]]
+
+
+def test_grupo_y_campana_de_ae_se_mantienen(monkeypatch, datos_sinteticos):
+    """I16: el grupo y la campaña siguen al cambiar entre páginas de AE."""
+    gec = datos_sinteticos["training"]["ae_gec"]
+    monkeypatch.setenv("DASH_PAGE", "ae_entrenamiento")
+    at = _app("ae_entrenamiento")
+    at.run()
+    at.sidebar.selectbox[0].set_value("2026-01-01").run()
+    at.selectbox(key="ae_campana").set_value(gec).run()
+    memoria = {
+        filters.MEMORIA_GRUPO_AE: "2026-01-01",
+        filters.MEMORIA_CAMPANA_AE: gec,
+    }
+    assert at.session_state[filters.MEMORIA_GRUPO_AE] == "2026-01-01"
+
+    monkeypatch.setenv("DASH_PAGE", "ae_configs")
+    otra = _app("ae_configs", timeout=180)
+    for clave, valor in memoria.items():
+        otra.session_state[clave] = valor
+    otra.run()
+
+    assert not otra.exception
+    assert otra.session_state[filters.MEMORIA_GRUPO_AE] == "2026-01-01"
+    assert otra.selectbox(key="ae_campana").value == gec
 
 
 # --- 10.3 Entrenamiento -------------------------------------------------------

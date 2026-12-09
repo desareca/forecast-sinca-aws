@@ -49,6 +49,12 @@ HORAS = {"Comunes (horas comunes)": "comunes", "Todas las horas": "todas"}
 MEMORIA_GRUPO = "modelos_grupo_memoria"
 MEMORIA_CAMPANAS = "modelos_campanas_memoria"
 
+# Memoria de la sección AE (iteración I16): el grupo y la campaña se recuerdan
+# entre páginas; la Reconstrucción recuerda además sus campañas (I12).
+MEMORIA_GRUPO_AE = "ae_grupo_memoria"
+MEMORIA_CAMPANAS_AE = "ae_campanas_memoria"
+MEMORIA_CAMPANA_AE = "ae_campana_memoria"
+
 
 @dataclass(frozen=True)
 class Seleccion:
@@ -162,6 +168,18 @@ def fuera_sidebar(fuera) -> None:
     with st.sidebar.expander(f"Fuera de esta sección ({len(fuera)})"):
         for campana, motivo in fuera:
             st.caption(f"{calc_campaigns.nombre_corto(campana.nombre)} — {motivo}")
+
+
+AVISO_LOG_DMD = (
+    "Campaña log1p: los modos y operadores están en espacio log1p y no se "
+    "comparan con los de su homóloga."
+)
+
+
+def aviso_log_dmd(campana: str) -> None:
+    """Aviso en la página (no solo en la barra) si la campaña es log1p (I14)."""
+    if calc_campaigns.es_log(calc_campaigns.carpeta(data_dir(), campana)):
+        st.warning(AVISO_LOG_DMD)
 
 
 def _estado(state=None):
@@ -306,13 +324,6 @@ def dmd_sidebar(
             format_func=lambda nombre: opcion_campana(data_dir(), nombre),
         )
         fuera_sidebar(fuera)
-        if calc_campaigns.es_log(
-            data_dir() / calc_campaigns.TRAINING_DIR / campana
-        ):
-            st.warning(
-                "Campaña log1p: los modos y operadores están en espacio log1p "
-                "y no se comparan con los de su homóloga."
-            )
         frame = models.load_modos(campana)
         if not con_modo:
             return DmdSeleccion(campana, BANDAS_DMD[0], 1)
@@ -373,30 +384,44 @@ def ae_sidebar(multiple: bool = False) -> AeSeleccion | None:
             fuera_sidebar(fuera)
             return None
         etiquetas = _etiquetas_grupo(data_dir(), nombres)
+        opciones = list(etiquetas)
+        anterior = st.session_state.get(MEMORIA_GRUPO_AE)
+        indice = opciones.index(anterior) if anterior in opciones else 0
         grupo = st.selectbox(
             "Grupo",
-            list(etiquetas),
+            opciones,
+            index=indice,
             format_func=etiquetas.get,
-            key="ae_grupo",
             help="Fecha de creación de la campaña; hoy coincide con el change.",
         )
+        cambio = st.session_state.get(MEMORIA_GRUPO_AE) != grupo
+        st.session_state[MEMORIA_GRUPO_AE] = grupo
         visibles = calc_campaigns.en_grupo(nombres, grupo)
         if multiple:
-            _opcionvalida("ae_campanas", visibles)
-            previas = [
-                nombre
-                for nombre in st.session_state.get("ae_campanas", [])
-                if nombre in visibles
-            ]
+            if cambio or st.session_state.get("ae_campanas") is None:
+                previas = (
+                    []
+                    if cambio
+                    else [
+                        nombre
+                        for nombre in st.session_state.get(MEMORIA_CAMPANAS_AE, [])
+                        if nombre in visibles
+                    ]
+                )
+                st.session_state["ae_campanas"] = previas or visibles[:1]
             campanas = st.multiselect(
                 "Campañas",
                 visibles,
-                default=previas or visibles[:1],
                 key="ae_campanas",
                 format_func=lambda nombre: opcion_campana(data_dir(), nombre),
             )
+            st.session_state[MEMORIA_CAMPANAS_AE] = list(campanas)
         else:
-            _opcionvalida("ae_campana", visibles)
+            if st.session_state.get("ae_campana") not in visibles:
+                anterior_campana = st.session_state.get(MEMORIA_CAMPANA_AE)
+                if anterior_campana not in visibles:
+                    anterior_campana = visibles[0]
+                st.session_state["ae_campana"] = anterior_campana
             campanas = [
                 st.selectbox(
                     "Campaña",
@@ -405,6 +430,7 @@ def ae_sidebar(multiple: bool = False) -> AeSeleccion | None:
                     format_func=lambda nombre: opcion_campana(data_dir(), nombre),
                 )
             ]
+            st.session_state[MEMORIA_CAMPANA_AE] = campanas[0]
         fuera_sidebar(fuera)
     return AeSeleccion(tuple(campanas))
 
