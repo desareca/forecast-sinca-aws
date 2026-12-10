@@ -54,6 +54,15 @@ data "aws_iam_policy_document" "local" {
   }
 
   statement {
+    sid     = "DetenerEjecuciones"
+    actions = ["states:StopExecution"]
+    resources = [
+      "arn:aws:states:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:execution:sinca-campaign:*",
+      "arn:aws:states:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:execution:sinca-lote:*",
+    ]
+  }
+
+  statement {
     sid = "LeerLogsTraining"
 
     actions = [
