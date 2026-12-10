@@ -26,7 +26,7 @@ Los AE de `ae-dmd` y `ae-dmd-gec` aprenden la red y sacan A por ridge, fuera del
 
 ## Impact
 
-`src/sinca/train/` (`koopman.py` nuevo, `config.py`, `zona.py`, `compare.py`, `gec.py`), `src/sinca/dashboard/calc/campaigns.py` (solo el descriptivo), `scripts/` (ayuda de `compare.py` y `split_gec.py`), `campaigns/` (`koop-prueba` y 4 JSON), `EXPERIMENT-LOG.md`. Sin dependencias ni infraestructura nuevas (`torch` ya está). Gasto: prueba ≤ ~2,8 USD; las 4 campañas, máximo ~18 USD (el esperado se informa tras la prueba).
+`src/sinca/train/` (`koopman.py` nuevo, `config.py`, `zona.py`, `compare.py`, `gec.py`), `src/sinca/dashboard/calc/campaigns.py` (solo el descriptivo), `scripts/` (ayuda de `compare.py` y `split_gec.py`), `campaigns/` (`koop-prueba` y 4 JSON), `EXPERIMENT-LOG.md`. Sin dependencias ni infraestructura nuevas (`torch` ya está). Gasto: prueba, máximo total ~2,8 USD (1 corrida × 6 h). Las 4 campañas: esperado = Σ cotas × ~0,46 USD/h y máximo total = Σ `max_runtime_s` × ~0,46 USD/h; ambos se informan tras la prueba.
 
 ## Criterio de cierre
 

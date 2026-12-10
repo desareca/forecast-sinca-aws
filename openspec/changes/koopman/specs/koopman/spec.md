@@ -141,6 +141,16 @@ Con `params.prueba = true`, el modelo SHALL correr, por encoder (MLP y GRU), con
 - **WHEN** el caso libre trae \|λ\| máximo 1,08
 - **THEN** el chequeo de libre marca parada; con 1,03 no
 
+#### Scenario: Modal contra libre
+- **GIVEN** dos ventanas de libre, una con \|λ\| 1,3 y otra finita con `rmse_pond` 10,0 en la época `E`
+- **WHEN** el modal tiene 10,6 en esa ventana
+- **THEN** solo cuenta la segunda y el chequeo marca parada (6 % > 5 %); con 10,4 no
+
+#### Scenario: Neutro por encoder
+- **GIVEN** que en el MLP el neutro da 10,05 y el precalentado 10,00, y en el GRU 10,30 y 10,00
+- **WHEN** se evalúa `usar_neutro`
+- **THEN** el MLP usa `inicio = "neutro"` en sus dos campañas, el GRU `precalentado`, y ninguno marca parada
+
 #### Scenario: Cota
 - **GIVEN** tiempos medidos de un encoder y `E0`, `E`
 - **WHEN** se calcula la cota
