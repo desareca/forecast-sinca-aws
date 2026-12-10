@@ -116,17 +116,17 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
   python scripts/campaign.py build
   pwsh -File scripts/push_image.ps1 <sha>
   ```
-- [ ] 10.3 Lanzar la prueba como un lote de las 2 campañas en paralelo (la guardia de D54 verifica que no haya otro lote `RUNNING`); anotar el id del lote y la hora de lanzamiento:
+- [x] 10.3 Lanzar la prueba como un lote de las 2 campañas en paralelo (la guardia de D54 verifica que no haya otro lote `RUNNING`); anotar el id del lote y la hora de lanzamiento:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/koop-prueba-gru.json campaigns/koop-prueba-mlp.json --image-tag <sha> --concurrencia 2
   ```
-- [ ] 10.4 Unos 2 min después, **una sola** consulta (no repetir ni esperar):
+- [x] 10.4 Unos 2 min después, **una sola** consulta (no repetir ni esperar):
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
   Verificar madre `RUNNING` y las 2 campañas con su job creado (si la cuota de `ml.m5.2xlarge` no alcanza para 2, el Retry de D44 espera y eso no es falla). Informar el id del lote, los ids de las 2 campañas, el gasto máximo total (2 corridas × 21600 s × ~0,46 USD/h ≈ 5,6 USD) y la **hora estimada de término** (tope: lanzamiento + 6 h, en paralelo). Dejar el traspaso y terminar el tramo.
 
-> Traspaso:
+> Traspaso: Smoke ok en `sinca-train:smoke` (`--cpus 8`: MLP ~7 s/época, GRU ~26 s/época; 1 ventana, d 64, E0 2 / E 3; 6 series × 3 predicciones y los 4 `koopman_*`, sin inf/NaN). Imagen `sinca-train:ab73f7ccc4c6` empujada (digest `sha256:ddc3c23a0755ad7b6522b9345f3874e9ba1cc1b4b07bad89888713019526e1b3`). Lote `lote-20261210-1535` lanzado 15:35 (gru-1535 y mlp-1537 `RUNNING` con job `InProgress`); tope 6 h → término estimado ~21:35; gasto máximo ~5,6 USD. Tramo cerrado por lote lanzado (caso 5); el operador abre el Tramo 11 al terminar.
 
 ## Tramo 11 - Resultados de la prueba y campañas (el operador abre la sesión cuando el lote terminó)
 
