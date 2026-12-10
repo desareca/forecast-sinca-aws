@@ -428,6 +428,74 @@ def iniciar_libre(A_r, B_r=None):
     }
 
 
+def medir_w_lin(net, A_r, B_r, pares, ventana, config: dict) -> float:
+    """`w_lin = L_rec^0 / L_lin^0` sobre los pares del train (design 4).
+
+    Sin gradiente, con la `A` (y `B`) del ridge sin recortar. `L_rec^0` es el MSE
+    de la reconstruccion del instante `t`; `L_lin^0` la media sobre `K_PASOS` de
+    `||zhat_{t+k} - enc(x_{t+k})||^2 / ||enc(x_{t+k})||^2`. Solo entran celdas con
+    `t+k` dentro del train, estado finito y control finito.
+    """
+    import torch
+
+    h, m = int(config["h"]), int(config["m"])
+    if len(pares) == 0:
+        return float("nan")
+    _, fin_train = ventana.tramos["train"]
+    x0 = torch.tensor(np.asarray(pares.x0, dtype=float), dtype=torch.float32)
+    t = np.asarray(pares.pos, dtype=int) - 1
+    A_t = torch.tensor(np.asarray(A_r, dtype=float), dtype=torch.float32)
+    B_t = (
+        None
+        if B_r is None
+        else torch.tensor(np.asarray(B_r, dtype=float), dtype=torch.float32)
+    )
+
+    if B_t is not None:
+        c_np = np.asarray(ventana.c, dtype=float)
+        pos_c = t[:, None] + np.arange(aedmd.HORIZONTE)[None, :]
+        ok_c = pos_c < len(c_np)
+        cseq = np.full((len(t), aedmd.HORIZONTE, c_np.shape[1]), np.nan)
+        cseq[ok_c] = c_np[pos_c[ok_c]]
+        c_t = torch.tensor(np.nan_to_num(cseq), dtype=torch.float32)
+    else:
+        cseq = np.zeros((len(t), aedmd.HORIZONTE, 0))
+        c_t = None
+
+    with torch.no_grad():
+        z = net.encode(x0)
+        rec = net.decode(z).reshape(len(x0), h, SERIES_MP)[:, 0, :]
+        l_rec = float(torch.mean((rec - x0[:, :SERIES_MP]) ** 2))
+        zs = aedmd.rollout_latente(z, A_t, B_t, c_t, aedmd.HORIZONTE)
+
+        num = 0.0
+        den = 0.0
+        for k in K_PASOS:
+            destino = t + k
+            fila_ok = destino <= fin_train
+            if not fila_ok.any():
+                continue
+            primero = int(destino.min())
+            estados = dmdc.states_in(ventana, h, primero, int(destino.max()), m)
+            xk = estados[destino - primero]
+            finito = np.isfinite(xk).all(axis=1) & fila_ok
+            if B_t is not None:
+                finito &= np.isfinite(cseq[:, :k]).all(axis=(1, 2))
+            if not finito.any():
+                continue
+            objetivo = net.encode(
+                torch.tensor(np.nan_to_num(xk[finito]), dtype=torch.float32)
+            )
+            zhat = zs[finito, k - 1]
+            num += float(((zhat - objetivo) ** 2).sum())
+            den += float((objetivo**2).sum())
+
+    if den <= 0:
+        return float("nan")
+    l_lin = num / den
+    return l_rec / l_lin if l_lin > 0 else float("nan")
+
+
 def model(frame, params: dict):
     """Run multiserie `zona` de `koopman`."""
     raise NotImplementedError("koopman: pendiente de implementar")

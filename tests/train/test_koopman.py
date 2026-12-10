@@ -364,4 +364,32 @@ def test_inicio_libre_usa_a_y_b_del_ridge():
     assert koopman.iniciar_libre(A)["B"] is None
 
 
+class _NetFalso:
+    """Red de juguete: latente = primeras 2 series; `decode` rellena con 0."""
+
+    def encode(self, x):
+        return x[:, :2]
+
+    def decode(self, z):
+        import torch
+
+        return torch.cat([z, torch.zeros(len(z), 4)], dim=1)
+
+
+def test_medir_w_lin_valores_a_mano():
+    pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    v = _ventana(con_meteo=False)
+    config = _config(d=2, h=1, m=2)
+    pares = dmdc.train_pairs(v, 1, m=2)
+    # Con A = 0 el rollout da 0 y `L_lin` = 1; `L_rec` promedia las 6 series.
+    esperado = float(np.mean(np.asarray(pares.x0)[:, 2:6] ** 2)) * 4.0 / 6.0
+    w = koopman.medir_w_lin(
+        _NetFalso(), np.zeros((2, 2)), None, pares, v, config
+    )
+    assert w == pytest.approx(esperado, rel=1e-5)
+
+
+
 
