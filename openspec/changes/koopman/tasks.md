@@ -27,13 +27,13 @@ Fin del tramo: **pase** al Tramo 3.
 
 Fin del tramo: **pase** al Tramo 4.
 
-- [ ] 3.1 `calentar_ae` (design 4): AE β0 de `E0` épocas, Adam 1e-3, batch 256, y la curva de `L_rec` de valid cada 5 épocas (con época 0) cuando se pide. Tests: `L_rec` baja en datos sintéticos de bajo rango; determinismo; la curva trae los puntos esperados.
-- [ ] 3.2 `iniciar_modal(A_r)`: `eig`, bloques 2×2 y 1×1, P con columnas [Re v, −Im v], \|λ\| ≥ 1 → 0,999, reales ≤ 0 → 1e-3 (con conteo y \|λ\| máximo), orden por \|λ\|, `cond(P)`. Tests: `A P = P M` (1e-8) con A de autovalores conocidos; los recortes y el conteo de los escenarios del spec.
-- [ ] 3.3 `absorber(net, P)` y `iniciar_neutro(d)` (con `B` en 0 con calendario) y el inicio libre. Tests: la función de la red no cambia (1e-4); neutro con θ parejo en (0, π) y `r` = 0,9.
-- [ ] 3.4 `medir_w_lin(...)`: `L_rec⁰ / L_lin⁰` sobre los pares del train con la A del ridge, sin gradiente. Test con valores a mano.
-- [ ] 3.5 Correr `make test`.
+- [x] 3.1 `calentar_ae` (design 4): AE β0 de `E0` épocas, Adam 1e-3, batch 256, y la curva de `L_rec` de valid cada 5 épocas (con época 0) cuando se pide. Tests: `L_rec` baja en datos sintéticos de bajo rango; determinismo; la curva trae los puntos esperados.
+- [x] 3.2 `iniciar_modal(A_r)`: `eig`, bloques 2×2 y 1×1, P con columnas [Re v, −Im v], \|λ\| ≥ 1 → 0,999, reales ≤ 0 → 1e-3 (con conteo y \|λ\| máximo), orden por \|λ\|, `cond(P)`. Tests: `A P = P M` (1e-8) con A de autovalores conocidos; los recortes y el conteo de los escenarios del spec.
+- [x] 3.3 `absorber(net, P)` y `iniciar_neutro(d)` (con `B` en 0 con calendario) y el inicio libre. Tests: la función de la red no cambia (1e-4); neutro con θ parejo en (0, π) y `r` = 0,9.
+- [x] 3.4 `medir_w_lin(...)`: `L_rec⁰ / L_lin⁰` sobre los pares del train con la A del ridge, sin gradiente. Test con valores a mano.
+- [x] 3.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 3 listo: `calentar_ae` (L_rec, curva de valid con época 0), `iniciar_modal` (P/M, recortes y `cond(P)`), `absorber`/`iniciar_neutro`/`iniciar_libre` y `medir_w_lin`; `make test` en verde (1138). Sigue el Tramo 4 (pérdidas y `fit_koopman`). Sin desvíos.
 
 ## Tramo 4 - Pérdida y entrenamiento
 
