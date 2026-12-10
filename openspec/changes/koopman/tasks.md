@@ -73,12 +73,12 @@ Fin del tramo: **pase** al Tramo 7.
 
 Fin del tramo: **pase** al Tramo 8.
 
-- [ ] 7.1 `koopman.model(frame, params)` (design 8): arma `predicciones`, `variantes`, `archivos` (`koopman_linealidad`, `koopman_error`, `koopman_modos`, `koopman_curvas`) y `diagnostic` (`elegida`, `configs`, `control_test`, `extra` con `koopman`, `entradas`, `dim_estado`, `meteo`, `control`, `imputacion`).
-- [ ] 7.2 `zona.py`: escribir cada variante en `<slug>/predictions_<sfx>.parquet` y `metrics_<sfx>.json`, y los `archivos` de `diagnostic` en `zona/` (`DataFrame` a parquet, `dict` a json). Sin cambiar la salida `bc`.
-- [ ] 7.3 Test de integración sintético de `zona.run` (espacio y ventanas reducidos): 6 carpetas con las 3 predicciones y sus métricas, `zona/` con `params.json` (`koopman`), `configs.json` con `control_test` y los 4 archivos `koopman_*`, sin `modos.parquet`, `operadores.npz` ni `reconstruccion.parquet`. Test de regresión de `bc` (el de `log-target` existente sigue verde).
-- [ ] 7.4 Test de que `import_run` acepta la salida sintética de 7.3 y que `listar` la incluye. Correr `make test`.
+- [x] 7.1 `koopman.model(frame, params)` (design 8): arma `predicciones`, `variantes`, `archivos` (`koopman_linealidad`, `koopman_error`, `koopman_modos`, `koopman_curvas`) y `diagnostic` (`elegida`, `configs`, `control_test`, `extra` con `koopman`, `entradas`, `dim_estado`, `meteo`, `control`, `imputacion`).
+- [x] 7.2 `zona.py`: escribir cada variante en `<slug>/predictions_<sfx>.parquet` y `metrics_<sfx>.json`, y los `archivos` de `diagnostic` en `zona/` (`DataFrame` a parquet, `dict` a json). Sin cambiar la salida `bc`.
+- [x] 7.3 Test de integración sintético de `zona.run` (espacio y ventanas reducidos): 6 carpetas con las 3 predicciones y sus métricas, `zona/` con `params.json` (`koopman`), `configs.json` con `control_test` y los 4 archivos `koopman_*`, sin `modos.parquet`, `operadores.npz` ni `reconstruccion.parquet`. Test de regresión de `bc` (el de `log-target` existente sigue verde).
+- [x] 7.4 Test de que `import_run` acepta la salida sintética de 7.3 y que `listar` la incluye. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 7 listo: `koopman.model` (búsqueda, reajuste, control, variantes `@ridge`/`@pre` y 4 archivos), `zona` escribe variantes y `archivos` sin tocar `bc`; tests de integración (3 predicciones, 6 carpetas, `zona/`) e `import_run`+`listar`; `make test` en verde (1161). Sigue el Tramo 8 (compare, gec y dashboard). Sin desvíos.
 
 ## Tramo 8 - Comparación y dashboard
 
