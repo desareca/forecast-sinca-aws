@@ -370,6 +370,7 @@ def lote(
     image_tag: str,
     concurrencia: int = 1,
     nombre: str = "lote",
+    forzar: bool = False,
     store=None,
     sfn_client=None,
     sts_client=None,
@@ -404,6 +405,20 @@ def lote(
             raise CampaignError(
                 f"el prefijo {TRAINING_PREFIX}/{campana}/ ya existe:"
                 " espera un minuto antes de reintentar"
+            )
+
+    if not forzar:
+        en_curso = lotes_en_curso(
+            store=store,
+            sfn_client=sfn_client,
+            sts_client=sts_client,
+            region=region,
+        )
+        if en_curso:
+            raise CampaignError(
+                f"hay lotes en curso: {', '.join(en_curso)}."
+                " Espera a que terminen, detenlos con"
+                " `aws stepfunctions stop-execution` o usa --forzar"
             )
 
     campanas = []
@@ -516,6 +531,51 @@ def lote_status(
         "campanas": campanas,
         "resumen": store.read_json(f"{LOTE_PREFIX}/{lote_id}/{SUMMARY_FILE}"),
     }
+
+
+def lotes_en_curso(
+    store=None,
+    sfn_client=None,
+    sts_client=None,
+    region: str | None = None,
+) -> list[str]:
+    """Ids de lotes sin `resumen.json` cuya ejecucion sigue `RUNNING` (D54)."""
+    store = store or default_store()
+    prefijo = f"{LOTE_PREFIX}/"
+    con_lote: set[str] = set()
+    con_resumen: set[str] = set()
+    for clave in store.list(prefijo):
+        partes = clave[len(prefijo):].split("/", 1)
+        if len(partes) != 2:
+            continue
+        lote_id, nombre = partes
+        if nombre == LOTE_FILE:
+            con_lote.add(lote_id)
+        elif nombre == SUMMARY_FILE:
+            con_resumen.add(lote_id)
+    pendientes = sorted(con_lote - con_resumen)
+    if not pendientes:
+        return []
+
+    arn = state_machine_arn(
+        sts_client or client("sts", region), region, name=LOTE_STATE_MACHINE
+    )
+    sfn = sfn_client or client("stepfunctions", region)
+    en_curso = []
+    for lote_id in pendientes:
+        try:
+            execution = sfn.describe_execution(executionArn=execution_arn(arn, lote_id))
+        except Exception as exc:  # noqa: BLE001 - un error raro no deja verificar
+            code = getattr(exc, "response", {}).get("Error", {}).get("Code")
+            if code == "ExecutionDoesNotExist":
+                continue
+            raise CampaignError(
+                f"no se pudo verificar el lote {lote_id}: {code or exc}"
+                " (espera un minuto o usa --forzar)"
+            ) from None
+        if execution.get("status") == "RUNNING":
+            en_curso.append(lote_id)
+    return en_curso
 
 
 # --- Status ------------------------------------------------------------------
@@ -643,6 +703,9 @@ def main(argv: list[str] | None = None) -> int:
         "--concurrencia", type=int, default=1, help="campanas a la vez (defecto 1)"
     )
     lote_parser.add_argument("--nombre", default="lote", help="nombre del lote")
+    lote_parser.add_argument(
+        "--forzar", action="store_true", help="lanza aunque haya lotes en curso"
+    )
     lote_status_parser = sub.add_parser("lote-status", help="estado de un lote")
     lote_status_parser.add_argument("lote", help="id del lote")
     discard_parser = sub.add_parser(
@@ -671,6 +734,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.image_tag,
                 concurrencia=args.concurrencia,
                 nombre=args.nombre,
+                forzar=args.forzar,
             )
             print(f"lote {result['lote']}")
             print(f"concurrencia {result['concurrencia']}")

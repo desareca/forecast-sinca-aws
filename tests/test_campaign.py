@@ -650,6 +650,164 @@ def test_lote_repetido_falla_sin_preparar(tmp_path):
     assert sfn.calls == []
 
 
+class _FakeSfnGuardia:
+    """`start_execution` y `describe_execution` de `sinca-lote` por id."""
+
+    def __init__(self, estados=None, errores=None):
+        self.estados = dict(estados or {})
+        self.errores = dict(errores or {})
+        self.calls = []
+
+    def start_execution(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"executionArn": kwargs["stateMachineArn"].replace(
+            ":stateMachine:", ":execution:"
+        ) + f":{kwargs['name']}"}
+
+    def describe_execution(self, **kwargs):
+        self.calls.append(kwargs)
+        lote_id = kwargs["executionArn"].rsplit(":execution:sinca-lote:", 1)[-1]
+        if lote_id in self.errores:
+            raise _AwsError(self.errores[lote_id])
+        return {"status": self.estados.get(lote_id, "RUNNING")}
+
+    def inicios(self):
+        return [call for call in self.calls if "stateMachineArn" in call]
+
+
+def _con_lote(store, lote_id: str, resumen: bool = False) -> None:
+    store.write_json(f"lotes/{lote_id}/lote.json", {"lote": lote_id})
+    if resumen:
+        store.write_json(f"lotes/{lote_id}/resumen.json", {"lote": lote_id})
+
+
+def _en_curso(script, store, sfn):
+    return script.lotes_en_curso(
+        store=store,
+        sfn_client=sfn,
+        sts_client=_FakeSts(),
+        region="us-east-1",
+    )
+
+
+# --- guardia contra lotes simultaneos (D54) ----------------------------------
+def test_lotes_en_curso_sin_lotes_no_consulta(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    sfn = _FakeSfnGuardia()
+
+    assert _en_curso(script, store, sfn) == []
+    assert sfn.calls == []
+
+
+def test_lotes_en_curso_ignora_los_que_tienen_resumen(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _con_lote(store, "lote-anterior-20261204-2351", resumen=True)
+    sfn = _FakeSfnGuardia({"lote-anterior-20261204-2351": "RUNNING"})
+
+    assert _en_curso(script, store, sfn) == []
+    assert sfn.calls == []
+
+
+def test_lotes_en_curso_devuelve_los_running(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _con_lote(store, "lote-a-20261210-0900")
+    _con_lote(store, "lote-b-20261210-1000")
+    sfn = _FakeSfnGuardia(
+        {
+            "lote-a-20261210-0900": "RUNNING",
+            "lote-b-20261210-1000": "SUCCEEDED",
+        }
+    )
+
+    assert _en_curso(script, store, sfn) == ["lote-a-20261210-0900"]
+
+
+def test_lotes_en_curso_terminados_no_bloquean(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _con_lote(store, "lote-fallido-20261210-0900")
+    _con_lote(store, "lote-abortado-20261210-1000")
+    sfn = _FakeSfnGuardia(
+        {
+            "lote-fallido-20261210-0900": "FAILED",
+            "lote-abortado-20261210-1000": "ABORTED",
+        }
+    )
+
+    assert _en_curso(script, store, sfn) == []
+
+
+def test_lotes_en_curso_sin_ejecucion_no_bloquea(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _con_lote(store, "lote-sin-iniciar-20261210-0900")
+    sfn = _FakeSfnGuardia(
+        errores={"lote-sin-iniciar-20261210-0900": "ExecutionDoesNotExist"}
+    )
+
+    assert _en_curso(script, store, sfn) == []
+
+
+def test_lotes_en_curso_error_de_consulta_bloquea(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _con_lote(store, "lote-a-20261210-0900")
+    sfn = _FakeSfnGuardia(errores={"lote-a-20261210-0900": "AccessDenied"})
+
+    with pytest.raises(script.CampaignError, match="AccessDenied"):
+        _en_curso(script, store, sfn)
+
+
+def test_lote_con_otro_running_no_sube_nada(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    viejo = "lote-viejo-20261210-0900"
+    _con_lote(store, viejo)
+    sfn = _FakeSfnGuardia({viejo: "RUNNING"})
+    spec = _spec(tmp_path, name="lote-a", series=["pm25-plc2"])
+
+    with pytest.raises(script.CampaignError, match=viejo):
+        _lote(script, [spec], store, datetime(2026, 12, 10, 10, 0), sfn)
+
+    assert store.list("training/") == []
+    assert sfn.inicios() == []
+
+
+def test_lote_con_forzar_lanza_encima(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    write_sinca(store, "validated", _sinca("Padre Las Casas II", "2024-09-01", days=1))
+    viejo = "lote-viejo-20261210-0900"
+    _con_lote(store, viejo)
+    sfn = _FakeSfnGuardia({viejo: "RUNNING"})
+    spec = _spec(tmp_path, name="lote-a", series=["pm25-plc2"])
+
+    result = _lote(
+        script, [spec], store, datetime(2026, 12, 10, 10, 0), sfn, forzar=True
+    )
+
+    assert result["lote"] == "lote-20261210-1000"
+    assert len(sfn.inicios()) == 1
+
+
+def test_lote_terminado_no_bloquea(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    write_sinca(store, "validated", _sinca("Padre Las Casas II", "2024-09-01", days=1))
+    viejo = "lote-viejo-20261210-0900"
+    _con_lote(store, viejo)
+    sfn = _FakeSfnGuardia({viejo: "SUCCEEDED"})
+    spec = _spec(tmp_path, name="lote-a", series=["pm25-plc2"])
+
+    result = _lote(script, [spec], store, datetime(2026, 12, 10, 10, 0), sfn)
+
+    assert result["lote"] == "lote-20261210-1000"
+    assert len(sfn.inicios()) == 1
+
+
 def test_lote_status_marca_en_espera_la_campana_en_cola(tmp_path):
     script = _load_script()
     store = Store(str(tmp_path / "data"))
@@ -701,7 +859,7 @@ def test_lote_status_marca_en_espera_la_campana_en_cola(tmp_path):
 def test_cli_lote_imprime_lote_campanas_y_ejecucion(monkeypatch, capsys):
     script = _load_script()
 
-    def fake(specs, image_tag, concurrencia=1, nombre="lote"):
+    def fake(specs, image_tag, concurrencia=1, nombre="lote", forzar=False):
         return {
             "lote": "lote-20261127-2130",
             "concurrencia": concurrencia,
