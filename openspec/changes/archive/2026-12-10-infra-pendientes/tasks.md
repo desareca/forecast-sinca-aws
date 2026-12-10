@@ -27,8 +27,8 @@ Change `infra-pendientes`: `StopExecution` para `sinca-local` (O3) y guardia con
   ```
   Si responde `AccessDenied` u otro error, parada (caso 2) con el mensaje.
 - [x] 2.4 Verificar el criterio de cierre completo y anotarlo en el traspaso: (1) plan de 1.2 y apply; (2) simulación de 2.2; (3) tests de la guardia (RUNNING bloquea, `--forzar` lanza, terminado no bloquea); (4) 2.3; (5) `make test` en verde. Sin `*FullAccess` en `infra/`.
-- [ ] 2.5 [OPERADOR] Confirmar el cierre.
-- [ ] 2.6 `/opsx-archive` y tag `infra-pendientes`. El arquitecto revisa las notas y actualiza `decisions.md` y `README.md` (sección Lotes: la guardia y `--forzar`).
+- [x] 2.5 [OPERADOR] Confirmar el cierre.
+- [x] 2.6 `/opsx-archive` y tag `infra-pendientes`. El arquitecto revisa las notas y actualiza `decisions.md` y `README.md` (sección Lotes: la guardia y `--forzar`).
 
 > Traspaso: Tramo 2 verificado. Apply hecho (`terraform plan` ahora: no changes). Simulación por ARN: `StopExecution` allowed en `sinca-lote` y `sinca-campaign`, implicitDeny en `otra` (la corrida con 3 ARNs de una vez agrega todo en un solo renglón con placeholder e implicitDeny por el deny de `otra`; ver notas). Guardia real: `[]`. `pytest -q`: 1079 passed, 106 deselected. Criterio de cierre 1-5 cumplido, sin `*FullAccess` en `infra/`. Siguiente: 2.5 [OPERADOR] confirmar cierre; luego 2.6 archive y tag.
 

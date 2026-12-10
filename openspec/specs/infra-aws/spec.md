@@ -26,7 +26,7 @@ Los repos `sinca-scraper` y `sinca-train` SHALL existir con escaneo al subir y c
 - **THEN** aparecen `sinca-scraper` y `sinca-train`
 
 ### Requirement: Usuario `sinca-local` de mínimo privilegio
-El usuario `sinca-local` SHALL tener solo acceso de lectura, escritura y listado en `sinca-data`; `Describe`, `Stop` y listado de Training Jobs `sinca-*`; `StartExecution` y `DescribeExecution` únicamente de las state machines `sinca-campaign` y `sinca-lote`; y lectura de logs de Training Jobs. No SHALL crear Training Jobs, ni tener `iam:PassRole`, `StopExecution`, `DeleteObject`, políticas `*FullAccess` ni `AdministratorAccess`. Sus llaves SHALL crearse fuera de Terraform.
+El usuario `sinca-local` SHALL tener solo acceso de lectura, escritura y listado en `sinca-data`; `Describe`, `Stop` y listado de Training Jobs `sinca-*`; `StartExecution` y `DescribeExecution` únicamente de las state machines `sinca-campaign` y `sinca-lote`; `StopExecution` únicamente de las ejecuciones de `sinca-campaign` y `sinca-lote`; y lectura de logs de Training Jobs. No SHALL crear Training Jobs, ni tener `iam:PassRole`, `states:ListExecutions`, `DeleteObject`, políticas `*FullAccess` ni `AdministratorAccess`. Sus llaves SHALL crearse fuera de Terraform.
 
 #### Scenario: Identidad correcta
 - **WHEN** el contenedor dev corre `aws sts get-caller-identity` con las llaves de `.env`
@@ -39,6 +39,10 @@ El usuario `sinca-local` SHALL tener solo acceso de lectura, escritura y listado
 #### Scenario: Sin crear jobs
 - **WHEN** se revisa el plan de Terraform del usuario
 - **THEN** no hay `sagemaker:CreateTrainingJob` ni `iam:PassRole`, y `states:*` apunta solo a `sinca-campaign` y `sinca-lote`
+
+#### Scenario: Detener solo lo acotado
+- **WHEN** se simula `states:StopExecution` de `sinca-local` sobre una ejecución de `sinca-lote`, una de `sinca-campaign` y una de otra state machine
+- **THEN** las dos primeras quedan permitidas y la tercera denegada
 
 ### Requirement: Rol de Training Job acotado
 El rol `sinca-training` SHALL ser asumible solo por SageMaker, leer únicamente `validated/*`, leer y escribir únicamente `training/*` en `sinca-data`, bajar imágenes solo de `sinca-train`, escribir logs en `/aws/sagemaker/*` y publicar métricas en CloudWatch.
