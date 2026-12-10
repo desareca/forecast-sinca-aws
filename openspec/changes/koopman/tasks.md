@@ -61,13 +61,13 @@ Fin del tramo: **pase** al Tramo 6.
 
 Fin del tramo: **pase** al Tramo 7.
 
-- [ ] 6.1 `search_koopman` (design 7): `ventanas_busqueda(3)` × `D_KOOP` × 3 semillas con `ajustar_ventana`; filas por config (`puntaje`, `f1`, `tp`, `fp`, `fn`, `dias`, `en_tolerancia`, `rmse_rec`, `lambda_max`) como `search_ae`; `choose_elegida` con 0,02 y `selection_summary`.
-- [ ] 6.2 `repass_koopman`: la d elegida reutiliza las 12 ventanas de la búsqueda; el resto de las valid y el test corren `ajustar_ventana` (test: todo su train, `E` épocas); arreglos por `(ventana, tramo)` para las 3 variantes y las tablas de diagnóstico concatenadas.
-- [ ] 6.3 `control_test_koopman`: como `control_test_ae` (misma d no reentrena; otra d, 3 semillas en test).
-- [ ] 6.4 Tests con espacio y ventanas reducidos: elección dentro del 2 % (borde 1,02 incluido) y fuera; empate; sin F1; las 2 configs puntúan las mismas filas; conteo de entrenamientos con la reutilización (con 12 ventanas y 3 semillas: 72 + 75 + 0 si el control es la misma d, +3 si no); `control_test` en los dos casos.
-- [ ] 6.5 Correr `make test`.
+- [x] 6.1 `search_koopman` (design 7): `ventanas_busqueda(3)` × `D_KOOP` × 3 semillas con `ajustar_ventana`; filas por config (`puntaje`, `f1`, `tp`, `fp`, `fn`, `dias`, `en_tolerancia`, `rmse_rec`, `lambda_max`) como `search_ae`; `choose_elegida` con 0,02 y `selection_summary`.
+- [x] 6.2 `repass_koopman`: la d elegida reutiliza las 12 ventanas de la búsqueda; el resto de las valid y el test corren `ajustar_ventana` (test: todo su train, `E` épocas); arreglos por `(ventana, tramo)` para las 3 variantes y las tablas de diagnóstico concatenadas.
+- [x] 6.3 `control_test_koopman`: como `control_test_ae` (misma d no reentrena; otra d, 3 semillas en test).
+- [x] 6.4 Tests con espacio y ventanas reducidos: elección dentro del 2 % (borde 1,02 incluido) y fuera; empate; sin F1; las 2 configs puntúan las mismas filas; conteo de entrenamientos con la reutilización (con 12 ventanas y 3 semillas: 72 + 75 + 0 si el control es la misma d, +3 si no); `control_test` en los dos casos.
+- [x] 6.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 6 listo: `search_koopman` (72 corridas, filas como `search_ae` y artefactos por semilla), `repass_koopman` (12 ventanas reutilizadas; 75 corridas nuevas) y `control_test_koopman`; tests de selección, reutilización y control; `make test` en verde (1159). Sigue el Tramo 7 (`model` y salidas del job). Sin desvíos.
 
 ## Tramo 7 - `model` y salidas del job
 
