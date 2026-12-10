@@ -4,6 +4,8 @@ from __future__ import annotations
 import subprocess
 import sys
 
+import pytest
+
 
 def test_koopman_no_importa_torch():
     codigo = (
@@ -63,3 +65,46 @@ def test_regla_epocas_ignora_antes_del_minimo():
     # La epoca 5 se aplana, pero no cuenta antes de `minimo`.
     curva = [(0, 100.0), (5, 99.5), (10, 98.0)]
     assert koopman.regla_epocas(curva) is None
+
+
+# --- Redes (design 2) ---------------------------------------------------------
+@pytest.mark.parametrize("encoder", ["mlp", "gru"])
+@pytest.mark.parametrize("d", [64, 128])
+def test_formas_del_encoder_y_decoder(encoder, d):
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    net = koopman.build_net_koopman(encoder, h=144, m=24, d=d)
+    x = torch.zeros(3, 984)
+    z = net.encode(x)
+    assert z.shape == (3, d)
+    assert net.decode(z).shape == (3, 864)
+
+
+def test_gru_lee_la_hora_t_al_final():
+    torch = pytest.importorskip("torch")
+    from sinca.train import aedmd, koopman
+
+    torch.manual_seed(0)
+    h, m, d = 6, 2, 4
+    net = koopman.build_net_koopman("gru", h, m, d)
+    x = torch.randn(2, 6 * h + 5 * m)
+    mp, met = aedmd._canales(x, h, m)
+    # El estado trae `t` en el indice 0; la secuencia va de la hora mas vieja a `t`.
+    mp_lag = mp.transpose(1, 2)  # (n, h, 6), indice 0 = t
+    secuencia = torch.stack([mp_lag[:, i] for i in range(h - 1, -1, -1)], dim=1)
+    salida, _ = net.gru(net.mp_hora(secuencia))
+    esperado = net.enc(
+        torch.cat([salida[:, -1], net.met(met.reshape(len(x), -1))], dim=1)
+    )
+    assert torch.allclose(net.encode(x), esperado, atol=1e-6)
+
+
+def test_meteo_no_entra_al_decoder():
+    pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    for encoder in ("mlp", "gru"):
+        net = koopman.build_net_koopman(encoder, h=12, m=4, d=8)
+        assert net.dec[0].in_features == 8
+        assert net.dec[-1].out_features == 6 * 12
