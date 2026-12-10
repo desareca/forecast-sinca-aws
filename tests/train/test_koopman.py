@@ -108,3 +108,58 @@ def test_meteo_no_entra_al_decoder():
         net = koopman.build_net_koopman(encoder, h=12, m=4, d=8)
         assert net.dec[0].in_features == 8
         assert net.dec[-1].out_features == 6 * 12
+
+
+# --- Dinamica modal y libre (design 3) ----------------------------------------
+def test_modal_modulo_menor_que_1():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    din = koopman.DinamicaModal(8)
+    with torch.no_grad():
+        din.p.copy_(torch.tensor([30.0, -30.0, 5.0, -5.0]))
+        din.theta.copy_(torch.linspace(-3.0, 3.0, 4))
+    assert din.lambda_max() < 1.0
+
+
+def test_modal_gradiente_a_p_y_theta():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    din = koopman.DinamicaModal(6)
+    with torch.no_grad():
+        din.p.copy_(torch.randn(3))
+        din.theta.copy_(torch.linspace(-1.0, 1.5, 3))
+    z = torch.randn(4, 6)
+    din.rollout(z, None, 1).pow(2).sum().backward()
+    assert din.p.grad is not None and din.p.grad.abs().sum() > 0
+    assert din.theta.grad is not None and din.theta.grad.abs().sum() > 0
+
+
+def test_sin_calendario_no_hay_b():
+    pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    assert koopman.DinamicaModal(8).B is None
+    assert koopman.DinamicaLibre(8).B is None
+
+
+def test_calendario_crea_b():
+    pytest.importorskip("torch")
+    from sinca.features.build import CALENDARIO_COLS
+    from sinca.train import koopman
+
+    din = koopman.DinamicaModal(8, con_calendario=True)
+    assert din.B is not None and din.B.shape == (8, len(CALENDARIO_COLS))
+
+
+def test_rollout_igual_a_la_potencia():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    A = torch.diag(torch.tensor([0.5, 0.8, -0.3, 0.1]))
+    din = koopman.DinamicaLibre(4, A_init=A)
+    z = torch.randn(5, 4)
+    out = din.rollout(z, None, 3)
+    esperado = z @ torch.linalg.matrix_power(din.A, 3).T
+    assert torch.allclose(out[:, -1], esperado, atol=1e-6)

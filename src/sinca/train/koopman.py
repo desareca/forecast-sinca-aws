@@ -96,6 +96,132 @@ def build_net_koopman(encoder: str, h: int, m: int, d: int):
     return NetGRU()
 
 
+# --- Dinamica latente (design 3) ---------------------------------------------
+def _lambda_max(A) -> float:
+    """Modulo maximo de los autovalores de `A` (tensor de torch)."""
+    import torch
+
+    with torch.no_grad():
+        valores = torch.linalg.eigvals(A.double())
+    return float(valores.abs().max())
+
+
+class DinamicaModal:
+    """`A` diagonal por bloques 2x2 `r_i·R(theta_i)` y 1x1 `r_i`, con `r = sigmoid(p)`.
+
+    Latente ordenado `[2x2 | 1x1]`, `d = 2*n2 + n1`. `B` (`d x q`) existe solo con
+    calendario. `matriz()` arma la `A` densa en float64 (para inspeccion); el
+    rollout la castea al dtype del latente.
+    """
+
+    def __init__(
+        self,
+        d: int,
+        n2: int | None = None,
+        n1: int | None = None,
+        con_calendario: bool = False,
+        B_init=None,
+    ) -> None:
+        import torch
+        from torch import nn
+
+        if n2 is None and n1 is None:
+            n2, n1 = d // 2, d % 2
+        d, n2, n1 = int(d), int(n2), int(n1)
+        if 2 * n2 + n1 != d:
+            raise ValueError(f"DinamicaModal: 2*{n2} + {n1} != {d}")
+        self.d, self.n2, self.n1 = d, n2, n1
+        self.p = nn.Parameter(torch.zeros(n2 + n1))
+        self.theta = nn.Parameter(torch.zeros(n2))
+        if con_calendario:
+            from ..features.build import CALENDARIO_COLS
+
+            inicial = (
+                torch.zeros(d, len(CALENDARIO_COLS))
+                if B_init is None
+                else torch.as_tensor(B_init, dtype=torch.float32)
+            )
+            self.B = nn.Parameter(inicial)
+        else:
+            self.B = None
+
+    def parametros(self):
+        return [self.p, self.theta] if self.B is None else [self.p, self.theta, self.B]
+
+    def matriz(self):
+        import torch
+
+        r = torch.sigmoid(self.p.double())
+        bloques = []
+        for i in range(self.n2):
+            ri, ti = r[i], self.theta[i].double()
+            cos, sin = torch.cos(ti), torch.sin(ti)
+            bloques.append(
+                torch.stack(
+                    [
+                        torch.stack([ri * cos, -ri * sin]),
+                        torch.stack([ri * sin, ri * cos]),
+                    ]
+                )
+            )
+        for i in range(self.n1):
+            bloques.append(r[self.n2 + i].reshape(1, 1))
+        return torch.block_diag(*bloques)
+
+    def lambda_max(self) -> float:
+        return _lambda_max(self.matriz())
+
+    def rollout(self, z, c, pasos: int):
+        A = self.matriz().to(z.dtype)
+        return aedmd.rollout_latente(z, A, self.B, c, pasos)
+
+
+class DinamicaLibre:
+    """`A` (`d x d`) entrenable y `B` (`d x q`) solo con calendario."""
+
+    def __init__(
+        self,
+        d: int,
+        con_calendario: bool = False,
+        A_init=None,
+        B_init=None,
+    ) -> None:
+        import torch
+        from torch import nn
+
+        self.d = int(d)
+        inicial = (
+            torch.zeros(self.d, self.d)
+            if A_init is None
+            else torch.as_tensor(A_init, dtype=torch.float32)
+        )
+        self.A = nn.Parameter(inicial)
+        if con_calendario:
+            from ..features.build import CALENDARIO_COLS
+
+            q = len(CALENDARIO_COLS)
+            b = (
+                torch.zeros(self.d, q)
+                if B_init is None
+                else torch.as_tensor(B_init, dtype=torch.float32)
+            )
+            self.B = nn.Parameter(b)
+        else:
+            self.B = None
+
+    def parametros(self):
+        return [self.A] if self.B is None else [self.A, self.B]
+
+    def matriz(self):
+        return self.A
+
+    def lambda_max(self) -> float:
+        return _lambda_max(self.A)
+
+    def rollout(self, z, c, pasos: int):
+        return aedmd.rollout_latente(z, self.A, self.B, c, pasos)
+
+
 def model(frame, params: dict):
     """Run multiserie `zona` de `koopman`."""
     raise NotImplementedError("koopman: pendiente de implementar")
