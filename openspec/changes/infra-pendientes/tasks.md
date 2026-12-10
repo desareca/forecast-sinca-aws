@@ -2,13 +2,13 @@ Change `infra-pendientes`: `StopExecution` para `sinca-local` (O3) y guardia con
 
 ## Tramo 1 — IAM y guardia (solo escritura, sin aplicar)
 
-- [ ] 1.1 `infra/iam-local.tf` (design 1): sentencia `DetenerEjecuciones` con `states:StopExecution` sobre `execution:sinca-campaign:*` y `execution:sinca-lote:*` (mismo patrón que `ConsultarCampana`). Nada más cambia. Test estático en `tests/test_infra_iam.py` (como el de ECR): la acción es solo esa y los recursos son solo esos dos; no aparecen `states:*` ni `states:ListExecutions`.
-- [ ] 1.2 `terraform fmt -check` y `validate` y `plan` (host, `infra/`). Revisar: 1 a cambiar (política de `sinca-local`), 0 altas, 0 bajas. Pegar el resumen del plan en el traspaso. No aplicar.
-- [ ] 1.3 `lotes_en_curso(store, sfn_client, sts_client, region)` en `scripts/campaign.py` (design 2): lotes con `lote.json` y sin `resumen.json`, `describe_execution` de cada uno, devuelve los `RUNNING`; `ExecutionDoesNotExist` no bloquea; otro error → `CampaignError`. Tests con fakes en `tests/test_campaign.py`: sin lotes; con `resumen.json` (no consulta); `RUNNING`; `FAILED` y `ABORTED`; `ExecutionDoesNotExist`; `AccessDenied` bloquea.
-- [ ] 1.4 Integrar en `lote()` y la CLI (design 3): parámetro `forzar` y bandera `--forzar`; la guardia corre tras validar las specs y antes de subir nada. Tests: con un lote `RUNNING` no sube nada ni inicia ejecución y el error nombra el lote; con `forzar` lanza; sin lotes en curso, los tests actuales de `lote` siguen en verde sin tocarlos (el fake de `sfn` y de `store` debe tolerar la revisión).
-- [ ] 1.5 `make test` en verde.
+- [x] 1.1 `infra/iam-local.tf` (design 1): sentencia `DetenerEjecuciones` con `states:StopExecution` sobre `execution:sinca-campaign:*` y `execution:sinca-lote:*` (mismo patrón que `ConsultarCampana`). Nada más cambia. Test estático en `tests/test_infra_iam.py` (como el de ECR): la acción es solo esa y los recursos son solo esos dos; no aparecen `states:*` ni `states:ListExecutions`.
+- [x] 1.2 `terraform fmt -check` y `validate` y `plan` (host, `infra/`). Revisar: 1 a cambiar (política de `sinca-local`), 0 altas, 0 bajas. Pegar el resumen del plan en el traspaso. No aplicar.
+- [x] 1.3 `lotes_en_curso(store, sfn_client, sts_client, region)` en `scripts/campaign.py` (design 2): lotes con `lote.json` y sin `resumen.json`, `describe_execution` de cada uno, devuelve los `RUNNING`; `ExecutionDoesNotExist` no bloquea; otro error → `CampaignError`. Tests con fakes en `tests/test_campaign.py`: sin lotes; con `resumen.json` (no consulta); `RUNNING`; `FAILED` y `ABORTED`; `ExecutionDoesNotExist`; `AccessDenied` bloquea.
+- [x] 1.4 Integrar en `lote()` y la CLI (design 3): parámetro `forzar` y bandera `--forzar`; la guardia corre tras validar las specs y antes de subir nada. Tests: con un lote `RUNNING` no sube nada ni inicia ejecución y el error nombra el lote; con `forzar` lanza; sin lotes en curso, los tests actuales de `lote` siguen en verde sin tocarlos (el fake de `sfn` y de `store` debe tolerar la revisión).
+- [x] 1.5 `make test` en verde.
 
-> Traspaso:
+> Traspaso: Tramo 1 hecho. IAM: sentencia `DetenerEjecuciones` (solo `states:StopExecution`, solo las dos ejecuciones) y test estático. Plan del host: 0 altas, 1 a cambiar (política de `sinca-local`, solo la sentencia nueva), 0 bajas; sin aplicar. `lotes_en_curso()` con fakes (sin lotes, resumen, RUNNING, FAILED/ABORTED, ExecutionDoesNotExist, AccessDenied) y guardia en `lote()` + `--forzar`. `pytest -q` en el contenedor dev: 1079 passed, 106 deselected. Siguiente: 2.1 [OPERADOR] aplicar el plan.
 
 ## Tramo 2 — Aplicar y verificar
 
