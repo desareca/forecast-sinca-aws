@@ -117,6 +117,15 @@ def _frames(drop=()) -> dict[str, pd.DataFrame]:
     return {serie: _frame(rows) for serie in ALL_SERIES}
 
 
+def _write_alterna(folder: Path, sufijo: str, delta: float) -> None:
+    """Escribe `predictions_<sufijo>.parquet` con `y_pred` sumado `delta`."""
+    for item in config.series_runs(json.loads((folder / "campaign.json").read_text("utf-8"))):
+        run = folder / str(item.get("run"))
+        frame = pd.read_parquet(run / "predictions.parquet")
+        frame["y_pred"] = frame["y_pred"] + delta
+        frame.to_parquet(run / compare.ALTERNAS[sufijo], index=False)
+
+
 def _write_descartes(folder: Path, campana: bool = False, runs=()) -> Path:
     fecha = "2026-11-28T12:00:00"
     (folder / "descartes.json").write_text(
@@ -592,6 +601,38 @@ def test_alterna_bc_lee_predictions_bc_y_comparte_las_comunes(tmp_path):
     assert alterna["valor"] == pytest.approx(2 * np.sqrt(2))
 
 
+def test_alterna_ridge_y_pre_leen_su_archivo(tmp_path):
+    folder = _write_campaign(tmp_path, "cmp-a", _frames())
+    _write_alterna(folder, "ridge", 2.0)
+    _write_alterna(folder, "pre", 1.0)
+    _write_campaign(tmp_path, "cmp-b", _frames())
+
+    comparison = compare.build(
+        ["cmp-a", "cmp-a@ridge", "cmp-a@pre", "cmp-b"],
+        data_dir=tmp_path,
+        nombre="variantes",
+    )
+    table = comparison.tabla
+
+    assert comparison.campanas == ("cmp-a", "cmp-a@ridge", "cmp-a@pre", "cmp-b")
+    assert comparison.comunes == len(BASE_ROWS) * len(ALL_SERIES)
+
+    def valor(nombre: str) -> float:
+        row = table[
+            (table["campana"] == nombre)
+            & (table["base"] == compare.TODAS)
+            & (table["serie"] == "pm25-plc2")
+            & (table["ventana"] == "2023-01")
+            & (table["tramo"] == "valid")
+            & (table["metrica"] == "rmse")
+        ].iloc[0]
+        return float(row["valor"])
+
+    assert valor("cmp-a") == pytest.approx(2.0)
+    assert valor("cmp-a@ridge") == pytest.approx(2 * np.sqrt(2))
+    assert valor("cmp-a@pre") == pytest.approx(np.sqrt(5.0))
+
+
 def test_alterna_bc_no_usa_metricas_parquet(tmp_path):
     """`@bc` no corre `check_metricas`: sin `metricas.parquet` no falla."""
     folder = _write_campaign(tmp_path, "cmp-a", _frames(), alterna=0.0)
@@ -619,6 +660,33 @@ def test_alterna_bc_sin_archivo_falla(tmp_path):
 
     with pytest.raises(compare.CompareError, match="predictions_bc"):
         compare.build(["cmp-a@bc", "cmp-b"], data_dir=tmp_path, nombre="prueba")
+
+
+def test_alterna_pre_sin_archivo_falla(tmp_path):
+    _write_campaign(tmp_path, "cmp-a", _frames())
+    _write_campaign(tmp_path, "cmp-b", _frames())
+
+    with pytest.raises(compare.CompareError, match="predictions_pre"):
+        compare.build(["cmp-a@pre", "cmp-b"], data_dir=tmp_path, nombre="prueba")
+
+
+def test_alterna_ridge_descarta_por_nombre_base(tmp_path):
+    folder = _write_campaign(tmp_path, "cmp-a", _frames())
+    _write_alterna(folder, "ridge", 0.0)
+    _write_descartes(folder, campana=True)
+    _write_campaign(tmp_path, "cmp-b", _frames())
+    _write_campaign(tmp_path, "cmp-c", _frames())
+
+    comparison = compare.build(
+        ["cmp-a@ridge", "cmp-b", "cmp-c"], data_dir=tmp_path, nombre="prueba"
+    )
+
+    assert "cmp-a@ridge" not in comparison.campanas
+    assert any(
+        "cmp-a@ridge" in aviso and "descartada" in aviso
+        for aviso in comparison.avisos
+    )
+    assert comparison.campanas == ("cmp-b", "cmp-c")
 
 
 def test_alterna_bc_descarta_por_nombre_base(tmp_path):

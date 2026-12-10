@@ -282,6 +282,20 @@ def test_alterna_bc_lee_predictions_bc(tmp_path):
     assert _get(table, "cmp-a@bc", gec.ZONA_GEC, "test", "rmse")["valor"] == pytest.approx(7.0)
 
 
+def test_alterna_pre_lee_predictions_pre(tmp_path):
+    frame = _frame([("test", "test", "2026-09-15 12:00", 10.0, 12.0)])
+    folder = _write_campaign(tmp_path, "cmp-a", frame)
+    for serie in ALL_SERIES:
+        pre = frame[["ventana", "tramo", "timestamp", "y_true", "y_pred"]].copy()
+        pre["y_pred"] = pre["y_pred"] + 5.0
+        pre.to_parquet(folder / serie / "predictions_pre.parquet", index=False)
+
+    split = gec.build(["cmp-a@pre"], data_dir=tmp_path, nombre="pre")
+
+    assert split.campanas == ("cmp-a@pre",)
+    assert _get(split.tabla, "cmp-a@pre", gec.ZONA_GEC, "test", "sesgo")["valor"] == pytest.approx(7.0)
+
+
 def test_alterna_bc_sufijo_invalido_falla(tmp_path):
     _write_campaign(tmp_path, "cmp-a", _frame(_episode_rows()), alterna=0.0)
 
