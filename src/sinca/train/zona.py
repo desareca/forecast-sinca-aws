@@ -50,6 +50,7 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
 
     resumen: dict[str, dict] = {}
     alternativa = diagnostic.get("alternativa")
+    variantes = diagnostic.get("variantes") or {}
     for slug in frame.slugs:
         estacion, pollutant = config.SERIES[slug]
         serie_frame = pd.DataFrame(
@@ -101,6 +102,22 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
                 f"{prefix}/{slug}/{PREDICTIONS_BC_FILE}", predictions_bc
             )
             out.write_json(f"{prefix}/{slug}/{METRICS_BC_FILE}", metrics_bc_doc)
+        for sufijo, valores in variantes.items():
+            metric_rows_v, count_rows_v, predictions_v = runner.evaluate_predictions(
+                serie_frame, table, valores[slug], pollutant
+            )
+            metrics_v_doc = {
+                "campana": cfg["campana"],
+                "serie": slug,
+                "modelo": cfg["modelo"],
+                "sha": sha,
+                "filas": count_rows_v,
+                "metricas": metric_rows_v,
+            }
+            out.write_parquet(
+                f"{prefix}/{slug}/predictions_{sufijo}.parquet", predictions_v
+            )
+            out.write_json(f"{prefix}/{slug}/metrics_{sufijo}.json", metrics_v_doc)
         resumen[slug] = {"metricas": metric_rows, "filas": count_rows}
 
     zona_params = {
@@ -144,6 +161,12 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
     curvas = diagnostic.get("curvas")
     if curvas is not None:
         out.write_json(f"{prefix}/{config.ZONA}/{CURVAS_FILE}", curvas)
+    for nombre, contenido in (diagnostic.get("archivos") or {}).items():
+        clave = f"{prefix}/{config.ZONA}/{nombre}"
+        if isinstance(contenido, pd.DataFrame):
+            out.write_parquet(f"{clave}.parquet", contenido)
+        else:
+            out.write_json(f"{clave}.json", contenido)
     meteo_test = diagnostic.get("meteo_test")
     if meteo_test is not None:
         buffer = io.BytesIO()
