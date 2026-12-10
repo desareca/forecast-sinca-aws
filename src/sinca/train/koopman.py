@@ -10,8 +10,9 @@ meteo por el encoder.
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 
-from . import aedmd, dmd, dmdc, metrics
+from . import aedmd, dmd, dmdc, metrics, partition
 
 SERIES_MP = aedmd.SERIES_MP  # 6
 SERIES_METEO = aedmd.SERIES_METEO  # 5
@@ -1259,6 +1260,90 @@ def control_test_koopman(
     }
 
 
+def _config_extra(params: dict, elegida: dict) -> dict:
+    """Seccion `koopman` de `zona/params.json` (design 8)."""
+    return {
+        "encoder": params["encoder"],
+        "entradas": list(params["entradas"]),
+        "d": int(elegida["d"]),
+        "epocas": int(params["epocas"]),
+        "epocas_pre": int(params["epocas_pre"]),
+        "w_lin": {str(clave): float(valor) for clave, valor in params["w_lin"].items()},
+        "K": list(K_PASOS),
+        "dinamica": params["dinamica"],
+        "inicio": params["inicio"],
+    }
+
+
 def model(frame, params: dict):
-    """Run multiserie `zona` de `koopman`."""
-    raise NotImplementedError("koopman: pendiente de implementar")
+    """Run multiserie `zona` de `koopman` (D55, design 8).
+
+    Busqueda en las 12 ventanas `valid` de `ventanas_busqueda`, reajuste con la
+    `d` elegida (valid y test) y control de test. Devuelve `(predicciones,
+    diagnostic)`: `diagnostic` trae las variantes `@ridge` y `@pre` como
+    `predicciones` y los `archivos` que `zona` escribe en `zona/`.
+    """
+    from .zona_frame import ventana_data
+
+    nombres = [*partition.windows(), partition.TEST_WINDOW]
+    ventanas = [ventana_data(frame, nombre) for nombre in nombres]
+    busqueda_nombres = set(aedmd.ventanas_busqueda(params["paso_ventanas"]))
+    busqueda = [v for v in ventanas[:-1] if v.nombre in busqueda_nombres]
+
+    elegida, rows, _seleccion, artefactos = search_koopman(
+        busqueda,
+        CONFIGS_KOOP,
+        params,
+        tolerancia=float(params.get("tolerancia", 0.02)),
+    )
+    mejor = min(
+        (row for row in rows if row.get("puntaje") is not None),
+        key=lambda row: row["puntaje"],
+    )["config"]
+
+    cfg_elegida = _config_koop(params, elegida)
+    repaso = repass_koopman(ventanas, cfg_elegida, params, artefactos)
+    arrays = repaso["arrays"]
+
+    test_ventana = ventanas[-1]
+    control = control_test_koopman(
+        test_ventana,
+        elegida,
+        mejor,
+        arrays["aprendida"][(test_ventana.nombre, "test")],
+        params,
+    )
+
+    predicciones = dmdc._series_predict(arrays["aprendida"], ventanas, frame.slugs)
+    variantes = {
+        "ridge": dmdc._series_predict(arrays["ridge"], ventanas, frame.slugs),
+        "pre": dmdc._series_predict(arrays["pre"], ventanas, frame.slugs),
+    }
+    archivos = {
+        "koopman_linealidad": pd.DataFrame(repaso["linealidad"]),
+        "koopman_error": pd.DataFrame(repaso["error"]),
+        "koopman_modos": pd.DataFrame(repaso["modos"]),
+        "koopman_curvas": {"curvas": repaso["curvas"]},
+    }
+    extra = {
+        "entradas": list(params["entradas"]),
+        "dim_estado": dmdc.state_dim(ventanas[0], cfg_elegida["h"], cfg_elegida["m"]),
+        "meteo": list(frame.meteo_series),
+        "control": [] if frame.calendario is None else list(frame.calendario.columns),
+        "koopman": _config_extra(params, elegida),
+    }
+    if "meteo" in params["entradas"]:
+        extra["imputacion"] = {
+            "metodo": "vecina",
+            "causal": True,
+            "fit": "train de cada ventana",
+        }
+    diagnostic = {
+        "configs": rows,
+        "elegida": elegida,
+        "control_test": control,
+        "variantes": variantes,
+        "archivos": archivos,
+        "extra": extra,
+    }
+    return predicciones, diagnostic
