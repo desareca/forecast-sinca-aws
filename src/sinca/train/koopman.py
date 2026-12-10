@@ -27,6 +27,15 @@ D_KOOP: tuple[int, ...] = (64, 128)
 CONFIGS_KOOP: list[dict] = [{"d": d} for d in D_KOOP]
 # Ventanas de la prueba corta (design 11): todas dentro de la busqueda de 12.
 VENTANAS_PRUEBA: tuple[str, ...] = ("2023-07", "2024-01", "2024-10", "2025-04")
+# Prueba corta (design 11): d de los casos, epocas fijas y minimo de la regla.
+PRUEBA_EPOCAS = 60
+PRUEBA_D = 128
+PRUEBA_SEMILLA = 0
+PRUEBA_MINIMO = 10
+PRUEBA_DIMS_LIN: tuple[int, ...] = (64, 128)
+# Cotas de D57: 150 entrenamientos y 111 posteriores por campana.
+PRUEBA_N_PRE = 150
+PRUEBA_N_POST = 111
 
 
 def regla_epocas(curva, minimo: int = 10, umbral: float = 0.01):
@@ -1260,6 +1269,453 @@ def control_test_koopman(
     }
 
 
+# --- Prueba corta (design 11, D57) -------------------------------------------
+def _valor_epoca(curva, epoca, clave: str = "rmse_pond") -> float | None:
+    """Valor de `clave` en la epoca pedida; `None` si no esta."""
+    for punto in curva:
+        if int(punto["epoca"]) == int(epoca):
+            valor = punto.get(clave)
+            if valor is None or not np.isfinite(valor):
+                return None
+            return float(valor)
+    return None
+
+
+def _curva_media(curvas, clave: str = "rmse_pond") -> dict[int, float]:
+    """Media por epoca de varias curvas; omite las epocas sin valor finito."""
+    acumulado: dict[int, list[float]] = {}
+    for curva in curvas:
+        for punto in curva:
+            valor = punto.get(clave)
+            if valor is None or not np.isfinite(valor):
+                continue
+            acumulado.setdefault(int(punto["epoca"]), []).append(float(valor))
+    return {epoca: float(np.mean(valores)) for epoca, valores in sorted(acumulado.items())}
+
+
+def _config_prueba(params: dict, d: int) -> dict:
+    """Config de red de la prueba con el encoder de la campana."""
+    return {
+        "encoder": params["encoder"],
+        "h": int(params["h"]),
+        "m": int(params["m"]),
+        "d": int(d),
+    }
+
+
+def _calentar_prueba(ventanas, config: dict, epocas: int, seed: int):
+    """AE beta 0 de `epocas` en cada ventana; devuelve redes y segundos por epoca."""
+    import time
+
+    redes: dict[str, object] = {}
+    inicio = time.perf_counter()
+    for ventana in ventanas:
+        pares = dmdc.train_pairs(ventana, int(config["h"]), m=int(config["m"]))
+        net, _hist, _curvas = calentar_ae(pares, ventana, config, epocas, seed)
+        redes[ventana.nombre] = net
+    total = time.perf_counter() - inicio
+    por_epoca = total / max(len(ventanas) * int(epocas), 1)
+    return redes, float(por_epoca)
+
+
+def _prueba_caso(
+    ventanas,
+    redes,
+    config: dict,
+    dinamica: str,
+    inicio: str,
+    con_calendario: bool,
+    epocas: int,
+    seed: int,
+    con_epoca_0: bool = False,
+):
+    """Corre un caso de la prueba y devuelve sus filas, s/epoca y s/posterior.
+
+    Cada ventana parte de su AE beta 0 (`redes`) y se entrena sola. `con_epoca_0`
+    agrega el `rmse_pond` de valid antes de entrenar (la regla de `E` lo pide).
+    """
+    import copy
+    import time
+
+    h, m = int(config["h"]), int(config["m"])
+    casos: dict[str, dict] = {}
+    ent_total = 0.0
+    post_total = 0.0
+    for ventana in ventanas:
+        pares = dmdc.train_pairs(ventana, h, m=m)
+        net = copy.deepcopy(redes[ventana.nombre])
+        din, info = _dinamica_inicial(
+            net,
+            pares,
+            config,
+            {"dinamica": dinamica, "inicio": inicio},
+            con_calendario,
+        )
+        curva: list[dict] = []
+        if con_epoca_0 and "valid" in ventana.tramos:
+            A, B = _matriz_y_b(din)
+            ini, fin = ventana.tramos["valid"]
+            valor = aedmd._rmse_valid(
+                ventana, net, {0.0: A}, {0.0: B}, h, m, (0.0,), ini, fin
+            )[0.0]
+            if np.isfinite(valor):
+                curva.append({"epoca": 0, "rmse_pond": float(valor)})
+
+        inicio_ent = time.perf_counter()
+        ajuste = fit_koopman(net, din, pares, ventana, config, epocas, seed)
+        ent_total += time.perf_counter() - inicio_ent
+
+        inicio_post = time.perf_counter()
+        z0, z1 = _latentes_pares(net, pares)
+        c = np.asarray(pares.c, dtype=float) if con_calendario else None
+        A_fin, B_fin = aedmd.ridge_latente(z0, c, z1, RIDGE_KOOP)
+        _pred_tramo(
+            ventana,
+            net,
+            A_fin,
+            B_fin,
+            config,
+            "valid" if "valid" in ventana.tramos else "train",
+        )
+        post_total += time.perf_counter() - inicio_post
+
+        casos[ventana.nombre] = {
+            "curva": curva + ajuste["curva"],
+            "lambda_max": float(ajuste["lambda_max"]),
+            "cond": info["cond"],
+            "negativos": int(info["negativos"]),
+            "max_negativo": float(info["max_negativo"]),
+            "modos_inicio": ajuste["modos_inicio"],
+            "modos_final": ajuste["modos_final"],
+        }
+    por_epoca = ent_total / max(len(ventanas) * int(epocas), 1)
+    por_post = post_total / max(len(ventanas), 1)
+    return casos, float(por_epoca), float(por_post)
+
+
+def _mediana_w_lin(ventanas, redes, config: dict) -> float | None:
+    """Mediana de `w_lin` de las ventanas con el AE de `redes` y su ridge."""
+    h, m = int(config["h"]), int(config["m"])
+    valores: list[float] = []
+    for ventana in ventanas:
+        pares = dmdc.train_pairs(ventana, h, m=m)
+        net = redes[ventana.nombre]
+        z0, z1 = _latentes_pares(net, pares)
+        A_r, B_r = aedmd.ridge_latente(z0, None, z1, RIDGE_KOOP)
+        valor = medir_w_lin(net, A_r, B_r, pares, ventana, config)
+        if np.isfinite(valor):
+            valores.append(float(valor))
+    return float(np.median(valores)) if valores else None
+
+
+def cota_horas(tiempos, E0, E) -> float:
+    """Cota en horas de una campana (D57): `150 (E0 t_pre + E t_ent) + 111 t_post`.
+
+    `tiempos` trae segundos por epoca (`pre`, `ent`) y segundos por corrida
+    (`post`); el resultado se pasa a horas.
+    """
+    pre = float(tiempos.get("pre", 0.0)) * float(E0 or 0)
+    ent = float(tiempos.get("ent", 0.0)) * float(E or 0)
+    post = float(tiempos.get("post", 0.0))
+    return (PRUEBA_N_PRE * (pre + ent) + PRUEBA_N_POST * post) / 3600.0
+
+
+def _r_max(modos) -> float | None:
+    """`r` maximo de unos modos (`r` puede venir como lista)."""
+    valores = [float(v) for v in (modos or {}).get("r", []) if np.isfinite(v)]
+    return max(valores) if valores else None
+
+
+def chequear_prueba(doc: dict) -> list[dict]:
+    """Chequeos de parada e informativos de la prueba corta (D57).
+
+    Paradas: libre con `|lambda|` > 1,05 o no finito, curva sin aplanar (`E`
+    nula), modal peor que libre > 5 % (en la epoca `E`, media de las ventanas
+    validas) y reales negativos recortados con `|lambda|` > 0,3. Informativos:
+    `r` final, `cond(P)` y negativos recortados. `usar_neutro` es por encoder y
+    no es parada (neutro <= 1,01x el precalentado en las mismas 2 ventanas).
+    """
+    casos = doc.get("casos") or {}
+    epocas = doc.get("epocas")
+    E = doc.get("E")
+    E_uso = int(E) if E is not None else int(epocas or 0)
+    chequeos: list[dict] = []
+
+    libre = casos.get("libre") or {}
+    lambdas = [c.get("lambda_max") for c in libre.values()]
+    valor = None
+    parada = False
+    if lambdas:
+        finitos = [float(v) for v in lambdas if v is not None and np.isfinite(v)]
+        if len(finitos) != len(lambdas):
+            valor, parada = float("nan"), True
+        else:
+            valor = max(finitos)
+            parada = bool(valor > 1.05)
+    chequeos.append(
+        {"nombre": "libre", "valor": valor, "umbral": 1.05, "parada": parada}
+    )
+
+    modal = casos.get("modal") or {}
+    if modal:
+        chequeos.append(
+            {
+                "nombre": "curva",
+                "valor": None if E is None else int(E),
+                "umbral": epocas,
+                "parada": E is None,
+            }
+        )
+    else:
+        chequeos.append(
+            {"nombre": "curva", "valor": None, "umbral": epocas, "parada": False}
+        )
+
+    validos = [
+        nombre
+        for nombre, caso in libre.items()
+        if np.isfinite(caso.get("lambda_max", np.nan))
+        and float(caso["lambda_max"]) <= 1.05
+    ]
+    razon = None
+    if validos:
+        libres: list[float] = []
+        modales: list[float] = []
+        for nombre in validos:
+            l_val = _valor_epoca(libre[nombre].get("curva", []), E_uso)
+            m_val = _valor_epoca(
+                (modal.get(nombre) or {}).get("curva", []), E_uso
+            )
+            if l_val is None or m_val is None or l_val == 0:
+                continue
+            libres.append(l_val)
+            modales.append(m_val)
+        if libres:
+            razon = (float(np.mean(modales)) - float(np.mean(libres))) / float(
+                np.mean(libres)
+            )
+    chequeos.append(
+        {
+            "nombre": "modal_vs_libre",
+            "valor": razon,
+            "umbral": 0.05,
+            "parada": bool(razon is not None and razon > 0.05),
+        }
+    )
+
+    max_negativo = None
+    if modal:
+        valores = [float(c.get("max_negativo", 0.0)) for c in modal.values()]
+        max_negativo = max(valores) if valores else None
+    chequeos.append(
+        {
+            "nombre": "real_negativo",
+            "valor": max_negativo,
+            "umbral": 0.3,
+            "parada": bool(max_negativo is not None and max_negativo > 0.3),
+        }
+    )
+
+    rs = [_r_max(c.get("modos_final")) for c in modal.values()]
+    rs = [v for v in rs if v is not None]
+    chequeos.append(
+        {
+            "nombre": "r",
+            "valor": max(rs) if rs else None,
+            "umbral": 0.995,
+            "parada": False,
+        }
+    )
+    conds = [
+        float(c["cond"])
+        for c in modal.values()
+        if c.get("cond") is not None and np.isfinite(c.get("cond"))
+    ]
+    chequeos.append(
+        {
+            "nombre": "cond_P",
+            "valor": max(conds) if conds else None,
+            "umbral": None,
+            "parada": False,
+        }
+    )
+    negativos = [int(c.get("negativos", 0)) for c in modal.values()]
+    chequeos.append(
+        {
+            "nombre": "negativos",
+            "valor": {
+                "cantidad": int(sum(negativos)),
+                "max": max_negativo,
+            },
+            "umbral": None,
+            "parada": False,
+        }
+    )
+
+    neutro = casos.get("neutro") or {}
+    comunes = [nombre for nombre in neutro if nombre in modal]
+    razon_neutro = None
+    if comunes:
+        n_vals = [
+            _valor_epoca(neutro[n].get("curva", []), E_uso) for n in comunes
+        ]
+        p_vals = [
+            _valor_epoca(modal[n].get("curva", []), E_uso) for n in comunes
+        ]
+        if all(v is not None for v in n_vals + p_vals) and np.mean(p_vals) > 0:
+            razon_neutro = float(np.mean(n_vals)) / float(np.mean(p_vals))
+    chequeos.append(
+        {
+            "nombre": "usar_neutro",
+            "valor": bool(razon_neutro is not None and razon_neutro <= 1.01),
+            "umbral": 1.01,
+            "parada": False,
+            "razon": razon_neutro,
+        }
+    )
+    return chequeos
+
+
+def _model_prueba(
+    ventanas,
+    params: dict,
+    escritor=None,
+    epocas: int = PRUEBA_EPOCAS,
+    d: int = PRUEBA_D,
+    dims_lin=PRUEBA_DIMS_LIN,
+    minimo: int = PRUEBA_MINIMO,
+) -> dict:
+    """Prueba corta de un encoder (design 11, D57): mide `E0`, `E` y `w_lin`.
+
+    Etapa 1: AE beta 0 de `epocas` en cada ventana con la curva de `L_rec` de
+    valid -> `E0`. Etapa 2: AE beta 0 de `E0` (base de todos los casos) y los 4
+    casos (modal, libre, neutro sin calendario y modal con calendario). La curva
+    de `rmse_pond` del modal (media de las ventanas, con la epoca 0) da `E`;
+    `w_lin` es la mediana de las ventanas en `dims_lin`. `escritor(doc)` se llama
+    tras cada caso (en AWS reescribe `zona/prueba.json`).
+    """
+    h, m = int(params["h"]), int(params["m"])
+    seed = int(params.get("seed", PRUEBA_SEMILLA))
+    encoder = params["encoder"]
+    doc: dict = {
+        "encoder": encoder,
+        "epocas": int(epocas),
+        "d": int(d),
+        "ventanas": [ventana.nombre for ventana in ventanas],
+        "E0": None,
+        "E": None,
+        "w_lin": {},
+        "tiempos": {},
+        "casos": {},
+        "chequeos": [],
+    }
+
+    def publicar() -> None:
+        doc["chequeos"] = chequear_prueba(doc)
+        if escritor is not None:
+            escritor(doc)
+
+    publicar()
+
+    config = _config_prueba(params, d)
+    curvas_rec: list[list[dict]] = []
+    import time
+
+    inicio = time.perf_counter()
+    for ventana in ventanas:
+        pares = dmdc.train_pairs(ventana, h, m=m)
+        _net, _hist, curva = calentar_ae(
+            pares, ventana, config, epocas, seed, curva=True
+        )
+        curvas_rec.append(curva)
+    doc["tiempos"]["etapa1_s"] = float(time.perf_counter() - inicio)
+    curva_pre = _curva_media(curvas_rec, "rec")
+    doc["curva_pre"] = curva_pre
+    E0 = regla_epocas(curva_pre, minimo=minimo)
+    doc["E0"] = None if E0 is None else int(E0)
+    publicar()
+
+    E0_uso = int(E0) if E0 is not None else int(epocas)
+    redes, t_pre = _calentar_prueba(ventanas, config, E0_uso, seed)
+    doc["tiempos"]["pre"] = t_pre
+    publicar()
+
+    caso, t_ent, t_post = _prueba_caso(
+        ventanas,
+        redes,
+        config,
+        "modal",
+        "precalentado",
+        False,
+        epocas,
+        seed,
+        con_epoca_0=True,
+    )
+    doc["casos"]["modal"] = caso
+    doc["tiempos"]["ent"] = t_ent
+    doc["tiempos"]["post"] = t_post
+    curva_modal = _curva_media(
+        [c.get("curva", []) for c in caso.values()], "rmse_pond"
+    )
+    doc["curva"] = curva_modal
+    E = regla_epocas(curva_modal, minimo=minimo)
+    doc["E"] = None if E is None else int(E)
+    publicar()
+
+    doc["casos"]["libre"], _t, _p = _prueba_caso(
+        ventanas[:2],
+        redes,
+        config,
+        "libre",
+        "precalentado",
+        False,
+        epocas,
+        seed,
+    )
+    publicar()
+
+    doc["casos"]["neutro"], _t, _p = _prueba_caso(
+        ventanas[:2],
+        redes,
+        config,
+        "modal",
+        "neutro",
+        False,
+        epocas,
+        seed,
+    )
+    publicar()
+
+    caso_cal, t_ent_cal, _p = _prueba_caso(
+        ventanas[:1],
+        redes,
+        config,
+        "modal",
+        "precalentado",
+        True,
+        epocas,
+        seed,
+    )
+    doc["casos"]["calendario"] = caso_cal
+    doc["tiempos"]["calendario_s"] = t_ent_cal
+    publicar()
+
+    for dim in dims_lin:
+        redes_dim = (
+            redes
+            if int(dim) == int(d)
+            else _calentar_prueba(
+                ventanas, _config_prueba(params, int(dim)), E0_uso, seed
+            )[0]
+        )
+        valor = _mediana_w_lin(ventanas, redes_dim, _config_prueba(params, int(dim)))
+        doc["w_lin"][str(int(dim))] = valor
+    E_uso = int(E) if E is not None else int(epocas)
+    doc["cota_horas"] = float(cota_horas(doc["tiempos"], E0_uso, E_uso))
+    publicar()
+    return doc
+
+
 def _config_extra(params: dict, elegida: dict) -> dict:
     """Seccion `koopman` de `zona/params.json` (design 8)."""
     return {
@@ -1275,15 +1731,50 @@ def _config_extra(params: dict, elegida: dict) -> dict:
     }
 
 
-def model(frame, params: dict):
+def model(frame, params: dict, escritor=None):
     """Run multiserie `zona` de `koopman` (D55, design 8).
 
     Busqueda en las 12 ventanas `valid` de `ventanas_busqueda`, reajuste con la
     `d` elegida (valid y test) y control de test. Devuelve `(predicciones,
     diagnostic)`: `diagnostic` trae las variantes `@ridge` y `@pre` como
-    `predicciones` y los `archivos` que `zona` escribe en `zona/`.
+    `predicciones` y los `archivos` que `zona` escribe en `zona/`. Con
+    `params.prueba` corre la prueba corta (design 11) y devuelve predicciones
+    vacias; `escritor(doc)` reescribe `zona/prueba.json` tras cada caso.
     """
     from .zona_frame import ventana_data
+
+    if params.get("prueba"):
+        ventanas = [ventana_data(frame, nombre) for nombre in VENTANAS_PRUEBA]
+        doc = _model_prueba(ventanas, params, escritor=escritor)
+        extra = {
+            "entradas": list(params["entradas"]),
+            "dim_estado": dmdc.state_dim(
+                ventanas[0], int(params["h"]), int(params["m"])
+            ),
+            "meteo": list(frame.meteo_series),
+            "control": []
+            if frame.calendario is None
+            else list(frame.calendario.columns),
+            "koopman": {
+                "encoder": params["encoder"],
+                "entradas": list(params["entradas"]),
+                "d": int(PRUEBA_D),
+                "prueba": True,
+                "epocas": int(PRUEBA_EPOCAS),
+                "epocas_pre": doc.get("E0"),
+                "w_lin": doc.get("w_lin", {}),
+                "K": list(K_PASOS),
+            },
+        }
+        diagnostic = {
+            "elegida": {"d": int(PRUEBA_D)},
+            "configs": [],
+            "control_test": None,
+            "variantes": {},
+            "archivos": {},
+            "extra": extra,
+        }
+        return {slug: {} for slug in frame.slugs}, diagnostic
 
     nombres = [*partition.windows(), partition.TEST_WINDOW]
     ventanas = [ventana_data(frame, nombre) for nombre in nombres]

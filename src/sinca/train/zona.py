@@ -40,10 +40,18 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
     frame = zona_frame.load(
         Store(data_target), entradas=cfg["params"].get("entradas", ())
     )
-    predicciones, diagnostic = config.ZONE_MODELS[cfg["modelo"]](frame, cfg["params"])
-
     out = Store(out_target)
     prefix = f"training/{cfg['campana']}"
+    modelo = config.ZONE_MODELS[cfg["modelo"]]
+    if cfg["params"].get("prueba"):
+        clave_prueba = f"{prefix}/{config.ZONA}/prueba.json"
+        predicciones, diagnostic = modelo(
+            frame,
+            cfg["params"],
+            escritor=lambda doc: out.write_json(clave_prueba, doc),
+        )
+    else:
+        predicciones, diagnostic = modelo(frame, cfg["params"])
     sha = runner.git_sha()
     creado = datetime.now(timezone.utc).isoformat(timespec="seconds")
     particion = {"origen": origen, "filas": int(len(table))}
