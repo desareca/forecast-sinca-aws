@@ -1,0 +1,201 @@
+Tag al cierre: `koopman`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test` y `docker compose run --rm dev pytest -q -m real` como `make test-real`. Detalle en `design.md` (numeración de las decisiones) y en D55–D57 de `decisions.md`. `ae_dmd`, la salida `bc`, DMD, DMDc y LightGBM no cambian de resultado: todo cambio a código compartido (`config`, `zona`, `compare`, `gec`, `campaigns`) lleva test de regresión. Durante un tramo, correr solo los tests de lo que se tocó y `make test` completo al final (D45). Los tests nuevos que leen `data/` son `real` (design 15). Un commit por tarea. El build, el push, los lotes, el import y el descarte son del implementador (D4); las paradas con `[OPERADOR]` son consultas, no infraestructura.
+
+**Pase automático.** Cada tramo termina con `make test` en verde y su `> Traspaso:`, y pasa al siguiente con `siguiente_tramo` si se cumplen las condiciones de AGENTS. Cada tramo dice cómo termina: **pase** o **parada**. Paradas previstas: Tramo 10 (lote de la prueba lanzado, caso 5), Tramo 11 (lo abre el operador con el lote terminado; parada si algún chequeo de D57 marca parada), Tramo 12 (lote lanzado, caso 5), Tramo 13 (lo abre el operador con el lote terminado) y Tramo 14 (cierre). Cualquier otra duda es el caso 2 (anotar en `## Notas de implementación` y consultar).
+
+## Tramo 1 - Params y constantes
+
+Fin del tramo: **pase** al Tramo 2.
+
+- [ ] 1.1 `config.py` (design 1): validación de `koopman` (campos, defectos, obligatorios, rechazos con `prueba`, `libre` con `neutro`), `ZONE_MODELS["koopman"]` y `KOOPMAN_MODELS`. Error con `params.<campo>` antes de leer datos. Tests: los escenarios de "Params del modelo `koopman`"; importar `config` no importa `torch`; `transformacion` rechazada.
+- [ ] 1.2 `koopman.py` nuevo con las constantes (`K_PASOS`, `D_KOOP`, `CONFIGS_KOOP`, `VENTANAS_PRUEBA`) y un `model(frame, params)` que por ahora levanta `NotImplementedError`; `torch` solo dentro de funciones. Test de importación sin `torch`.
+- [ ] 1.3 `regla_epocas(curva, minimo=10, umbral=0.01)` pura (design 11). Tests: el escenario del spec (30), mejora justo en el borde de 1 %, curva que no se aplana (`None`), curva con la época 0.
+- [ ] 1.4 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 2 - Redes y dinámica
+
+Fin del tramo: **pase** al Tramo 3.
+
+- [ ] 2.1 `build_net_koopman` (design 2): MLP vía `aedmd.build_net` y GRU, con `encode`, `decode`, `net.enc[-1]` y `net.dec[0]`. Tests: formas (984 → d → 864) con `d` 64 y 128; el GRU lee la hora `t` al final; la rama de meteo no entra al decoder.
+- [ ] 2.2 `DinamicaModal` y `DinamicaLibre` (design 3): A densa por forward con `torch.block_diag`, `B` solo con calendario, `lambda_max`, uso de `aedmd.rollout_latente`. Tests: \|λ\| < 1 con `p` y `θ` arbitrarios (incluidos `p` = ±30); gradiente a `p` y `θ`; sin calendario no hay `B`; rollout igual a la potencia de la matriz.
+- [ ] 2.3 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 3 - Precalentado
+
+Fin del tramo: **pase** al Tramo 4.
+
+- [ ] 3.1 `calentar_ae` (design 4): AE β0 de `E0` épocas, Adam 1e-3, batch 256, y la curva de `L_rec` de valid cada 5 épocas (con época 0) cuando se pide. Tests: `L_rec` baja en datos sintéticos de bajo rango; determinismo; la curva trae los puntos esperados.
+- [ ] 3.2 `iniciar_modal(A_r)`: `eig`, bloques 2×2 y 1×1, P con columnas [Re v, −Im v], \|λ\| ≥ 1 → 0,999, reales ≤ 0 → 1e-3 (con conteo y \|λ\| máximo), orden por \|λ\|, `cond(P)`. Tests: `A P = P M` (1e-8) con A de autovalores conocidos; los recortes y el conteo de los escenarios del spec.
+- [ ] 3.3 `absorber(net, P)` y `iniciar_neutro(d)` (con `B` en 0 con calendario) y el inicio libre. Tests: la función de la red no cambia (1e-4); neutro con θ parejo en (0, π) y `r` = 0,9.
+- [ ] 3.4 `medir_w_lin(...)`: `L_rec⁰ / L_lin⁰` sobre los pares del train con la A del ridge, sin gradiente. Test con valores a mano.
+- [ ] 3.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 4 - Pérdida y entrenamiento
+
+Fin del tramo: **pase** al Tramo 5.
+
+- [ ] 4.1 Pérdidas (design 5): `L_rec`, `L_pred` por paso y `L_lin` con el denominador con gradiente, con la máscara de filas (`t+24` en el train, `x_{t+k}` y MP real finitos, calendario finito). Tests con valores a mano: `L_pred` por paso (no del promedio); `L_lin` = 0 con dinámica exacta; el gradiente llega por el numerador, el objetivo y el denominador.
+- [ ] 4.2 `fit_koopman`: Adam 1e-3 sobre red, dinámica y `B`, `E` épocas fijas, historial `rec`/`pred`/`lin`, curva de `rmse_pond` de valid cada 5 épocas (sin curva si no hay filas), modos al inicio y al final y `lambda_max`; modal, libre y con calendario.
+- [ ] 4.3 Tests de 4.2 sobre una serie sintética con dinámica lineal: las tres pérdidas bajan; determinismo por semilla (1e-6); el historial trae `E` valores y la curva los puntos 5, 10, …; modal conserva \|λ\| < 1 al terminar; libre y calendario corren; `B` cambia con calendario.
+- [ ] 4.4 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 5 - Una ventana: variantes y diagnósticos
+
+Fin del tramo: **pase** al Tramo 6.
+
+- [ ] 5.1 `ajustar_ventana` (design 6): calentar, ridge, copia para `@pre`, modal y absorción, `fit_koopman`, ridge final; predicciones de `train` y del tramo evaluado para las 3 variantes; ensamble de 3 semillas por variante.
+- [ ] 5.2 Diagnósticos por semilla (design 6): tabla de linealidad, tabla de error de red y de dinámica (SSE en µg/m³ por serie) y filas de modos inicio y final, con la zona por `gec.zone_mask` de la hora de `t`.
+- [ ] 5.3 Tests: `ρ(k)` = 0 con dinámica exacta; corte de zona 15–16 de septiembre; `@ridge` igual al ridge calculado a mano sobre el latente final; `@pre` igual a AE β0 + ridge sin entrenar; ventana sin filas de valid (2023-01) devuelve solo `train` con valid NaN; sin fuga (cambiar datos posteriores a `t` no cambia la predicción en `t`).
+- [ ] 5.4 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 6 - Búsqueda, reajuste y control
+
+Fin del tramo: **pase** al Tramo 7.
+
+- [ ] 6.1 `search_koopman` (design 7): `ventanas_busqueda(3)` × `D_KOOP` × 3 semillas con `ajustar_ventana`; filas por config (`puntaje`, `f1`, `tp`, `fp`, `fn`, `dias`, `en_tolerancia`, `rmse_rec`, `lambda_max`) como `search_ae`; `choose_elegida` con 0,02 y `selection_summary`.
+- [ ] 6.2 `repass_koopman`: la d elegida reutiliza las 12 ventanas de la búsqueda; el resto de las valid y el test corren `ajustar_ventana` (test: todo su train, `E` épocas); arreglos por `(ventana, tramo)` para las 3 variantes y las tablas de diagnóstico concatenadas.
+- [ ] 6.3 `control_test_koopman`: como `control_test_ae` (misma d no reentrena; otra d, 3 semillas en test).
+- [ ] 6.4 Tests con espacio y ventanas reducidos: elección dentro del 2 % (borde 1,02 incluido) y fuera; empate; sin F1; las 2 configs puntúan las mismas filas; conteo de entrenamientos con la reutilización (con 12 ventanas y 3 semillas: 72 + 75 + 0 si el control es la misma d, +3 si no); `control_test` en los dos casos.
+- [ ] 6.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 7 - `model` y salidas del job
+
+Fin del tramo: **pase** al Tramo 8.
+
+- [ ] 7.1 `koopman.model(frame, params)` (design 8): arma `predicciones`, `variantes`, `archivos` (`koopman_linealidad`, `koopman_error`, `koopman_modos`, `koopman_curvas`) y `diagnostic` (`elegida`, `configs`, `control_test`, `extra` con `koopman`, `entradas`, `dim_estado`, `meteo`, `control`, `imputacion`).
+- [ ] 7.2 `zona.py`: escribir cada variante en `<slug>/predictions_<sfx>.parquet` y `metrics_<sfx>.json`, y los `archivos` de `diagnostic` en `zona/` (`DataFrame` a parquet, `dict` a json). Sin cambiar la salida `bc`.
+- [ ] 7.3 Test de integración sintético de `zona.run` (espacio y ventanas reducidos): 6 carpetas con las 3 predicciones y sus métricas, `zona/` con `params.json` (`koopman`), `configs.json` con `control_test` y los 4 archivos `koopman_*`, sin `modos.parquet`, `operadores.npz` ni `reconstruccion.parquet`. Test de regresión de `bc` (el de `log-target` existente sigue verde).
+- [ ] 7.4 Test de que `import_run` acepta la salida sintética de 7.3 y que `listar` la incluye. Correr `make test`.
+
+> Traspaso:
+
+## Tramo 8 - Comparación y dashboard
+
+Fin del tramo: **pase** al Tramo 9.
+
+- [ ] 8.1 `compare.py` y `gec.py` (design 9): `ALTERNAS` con `bc`, `ridge` y `pre`; archivo deducido del sufijo; error con el sufijo y la lista; `check_metricas` solo para las no alternas. Ayuda de `scripts/compare.py` y `scripts/split_gec.py`. Tests de los escenarios de `comparacion` (leer `@ridge` y `@pre`, sufijo inválido, sin archivo, descarte por nombre base) y de `split_gec` con `@pre`.
+- [ ] 8.2 `dashboard/calc/campaigns.py` (design 10): `MODELOS["koopman"]`, `ENCODERS["gru"]`, descriptivo, `familia_corta` y `_parte_entradas`. Tests: el descriptivo del spec; la cobertura excluye la campaña de DMD, Diagnóstico y AE con su motivo y la deja en Modelos; las campañas de `ae_dmd` y `dmd_entradas` siguen con el mismo descriptivo.
+- [ ] 8.3 Regresión: `ae_dmd` con y sin `busqueda` y la salida `bc` de `dmdc` y `aedmd` no cambian (los tests existentes siguen verdes; agregar uno si falta).
+- [ ] 8.4 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 9 - Modo prueba
+
+Fin del tramo: **pase** al Tramo 10.
+
+- [ ] 9.1 `_model_prueba` (design 11): etapa 1 (`E0`), etapa 2 (casos modal + precalentado, libre, neutro y calendario), `E` con la regla, `w_lin` con d 64 y 128, tiempos y reescritura de `zona/prueba.json` tras cada caso; predicciones vacías.
+- [ ] 9.2 `chequear_prueba(doc)` (un chequeo por parada de D57: libre \|λ\| > 1,05 o NaN, curva sin aplanar, modal peor que libre > 5 %, neutro ≤ 1,01× con modos distintos, real negativo > 0,3, más los informativos `r` ≥ 0,995, `cond(P)` y negativos recortados) y `cota_horas(tiempos, E0, E)`. Tests con documentos armados a mano: cada parada en su borde (1,05 sí/no; 5 %; 0,3; 1,01×; 0,1 rad y 0,05), y la cota con tiempos conocidos.
+- [ ] 9.3 `campaigns/koop-prueba.json` (design 12) y test que lo valida con `campaign.py`.
+- [ ] 9.4 Test sintético de `_model_prueba` con ventanas, épocas y d reducidos (por ejemplo 2 ventanas, 5 épocas, d 8 y 16): `prueba.json` con los dos encoders, `E0`, `E`, `w_lin` por d, tiempos, chequeos y las 4 etapas escritas de a una. Correr `make test`.
+
+> Traspaso:
+
+## Tramo 10 - Smoke local y lanzamiento de la prueba (implementador, con las llaves de `sinca-local`)
+
+Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene, sin seguimiento. Si `lote` se niega por un lote `RUNNING` (D54) o hay `AccessDenied` / tag existente, **parada (caso 2)** y consulta; no usa `--forzar`, no cambia IAM ni tags. Si el smoke falla (error, NaN, más de 15 min por caso), **parada (caso 2)** antes del push.
+
+- [ ] 10.1 Smoke local mínimo (design 11, D57): imagen `sinca-train:smoke`, `--cpus 8`, `data/` montado, script desechable en `data/tmp` (no se commitea). Por encoder, modal + precalentado, 1 ventana (2023-07), 1 semilla, d 64, `E0` y `E` de 2–3 épocas, con y sin calendario: corre, sin `inf`/NaN, escribe las 3 predicciones y los 4 archivos `koopman_*`. Anotar tiempos por época de cada encoder.
+  ```powershell
+  docker build -f docker/train.Dockerfile --build-arg GIT_SHA=smoke -t sinca-train:smoke .
+  docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_koopman.py
+  ```
+- [ ] 10.2 Con el árbol limpio, construir la imagen, anotar el tag y empujarla (la contraseña no se imprime); anotar el digest:
+  ```powershell
+  python scripts/campaign.py build
+  pwsh -File scripts/push_image.ps1 <sha>
+  ```
+- [ ] 10.3 Lanzar la prueba como lote de una sola campaña (la guardia de D54 verifica que no haya otro lote `RUNNING`); anotar el id del lote y la hora de lanzamiento:
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py lote campaigns/koop-prueba.json --image-tag <sha> --concurrencia 1
+  ```
+- [ ] 10.4 Unos 2 min después, **una sola** consulta (no repetir ni esperar):
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py lote-status <lote>
+  ```
+  Verificar madre `RUNNING` y el job creado. Informar el id del lote, el id de la campaña y la **hora estimada de término** (tope: lanzamiento + 6 h). Dejar el traspaso y terminar el tramo.
+
+> Traspaso:
+
+## Tramo 11 - Resultados de la prueba y campañas (el operador abre la sesión cuando el lote terminó)
+
+Fin del tramo: **pase** al Tramo 12 solo si ningún chequeo marca parada y las 4 cotas son ≤ 10 h. **Parada (caso 2)** si alguno de los chequeos de D57 marca parada (libre, curva, modal peor, neutro, real negativo > 0,3) o si alguna cota pasa de 10 h; en ese caso el implementador deja la tabla en `## Notas de implementación` y no cambia nada por su cuenta. Si solo las GRU pasan de 10 h, deja los 4 JSON listos y la parada es para que el operador decida sobre la GRU (achicar la búsqueda, más CPU o GPU); el Tramo 12 lanzaría solo las MLP. Si el lote aún corre o falló (`FAILED`, `Stopped` por tiempo), no esperar ni relanzar: anotar y consultar.
+
+- [ ] 11.1 Verificar el lote (`lote-status` y `status` de la campaña) y leer `zona/prueba.json` del store (no se importa a MLflow). Anotar `tiempo_s` y `facturable_s` frente al tope de 21600.
+- [ ] 11.2 Tabla de casos por encoder (design 11): `rmse_pond` de valid por caso y ventana, `lambda_max`, `cond(P)`, reales negativos recortados (cantidad y \|λ\| máximo), `r` pegado (≥ 0,995), tiempos y los `chequeos`. Si alguno marca parada: **[OPERADOR]** decide (opciones del operador en D57); no seguir sin respuesta.
+- [ ] 11.3 Informar en el traspaso, **antes de crear los JSON**: `E0` y `E` por encoder, `w_lin` por encoder y d, la cota por campaña (`cota_horas`, con calendario usando su caso) y el gasto esperado frente al tope de D57. `max_runtime_s` = cota × 3, a múltiplo de 600, mínimo 3600.
+- [ ] 11.4 Descartar la campaña de prueba (D24, solo S3):
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py descartar <campaña de prueba> --motivo "prueba corta de koopman"
+  ```
+- [ ] 11.5 Crear los 4 JSON (design 12: `koop-mlp`, `koop-mlp-cal`, `koop-gru`, `koop-gru-cal`) con `epocas`, `epocas_pre`, `w_lin` y `max_runtime_s` medidos, y un test que los valida con `campaign.py` (nombres con fecha ≤ 40 caracteres, `params` de 1.1, `w_lin` con las claves "64" y "128"; con calendario el mismo valor que sin calendario). Correr `make test`.
+
+> Traspaso:
+
+## Tramo 12 - Build, push y lanzamiento del lote (implementador, con las llaves de `sinca-local`)
+
+Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene, sin seguimiento. Si `lote` se niega por un lote `RUNNING` (D54) o hay `AccessDenied` / tag existente: **parada (caso 2)**; no usa `--forzar`. El lote es el de este `tasks.md`: las 4 campañas en ese orden (o solo las 2 MLP si el operador así lo decidió en el Tramo 11), `ml.m5.2xlarge` on-demand, concurrencia 2 y el `max_runtime_s` del 11.3; otro valor lo decide el operador (D4). Si el lote falla al iniciar, no relanzar ni detener: anotar y consultar.
+
+- [ ] 12.1 Con el árbol limpio (commitear lo pendiente), construir la imagen y anotar el tag:
+  ```powershell
+  python scripts/campaign.py build
+  ```
+- [ ] 12.2 Empujar la imagen (`<sha>` = el de 12.1) y anotar el digest:
+  ```powershell
+  pwsh -File scripts/push_image.ps1 <sha>
+  ```
+- [ ] 12.3 Lanzar el lote en el orden de D57 (anotar el id del lote y la hora de lanzamiento):
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py lote campaigns/koop-gru-cal.json campaigns/koop-gru.json campaigns/koop-mlp-cal.json campaigns/koop-mlp.json --image-tag <sha> --concurrencia 2
+  ```
+- [ ] 12.4 Unos 2 min después, **una sola** consulta (no repetir ni esperar):
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py lote-status <lote>
+  ```
+  Verificar madre `RUNNING`, 2 campañas iniciadas con sus jobs creados y las otras 2 `en_espera`. Informar el id del lote, los ids de las campañas y la **hora estimada de término** = lanzamiento + (suma de las cotas de 11.3) / 2. Dejar el traspaso y terminar el tramo.
+
+> Traspaso:
+
+## Tramo 13 - Resultados de AWS (el operador abre la sesión cuando el lote terminó)
+
+Fin del tramo: **pase** al Tramo 14. Parte leyendo el traspaso del Tramo 12. Si el lote aún corre, no esperar: anotar el estado y consultar. Si una campaña falló (`FAILED`, `FALLIDA`, `PARCIAL`), se pasó de su cota sin terminar o una corrida quedó `Stopped` por tiempo: no relanzar ni subir `max_runtime_s`; anotar y consultar (caso 2).
+
+- [ ] 13.1 Verificar el lote (`lote-status` y `status` de cada campaña): lote y campañas `COMPLETA`; anotar `tiempo_s` y `facturable_s` de cada una y confirmar que caben en su `max_runtime_s`.
+- [ ] 13.2 Importar las campañas (`docker compose up -d mlflow` antes si hace falta). Verificar por campaña: 7 runs por experimento, `icap_zona` con clasificación, `configs.json` de 2 con `control_test`, `params.json` con `koopman`, los 4 archivos `koopman_*`, las 3 predicciones por serie y sin `modos.parquet`:
+  ```powershell
+  docker compose run --rm dev python scripts/import_run.py <campaña>
+  ```
+- [ ] 13.3 Comparar (design 14, D23, D32), una corrida por nivel: (1) las campañas con sus `@pre` (`--nombre koopman-pre`); (2) las campañas más `persistencia-20261127-2352`, `lightgbm-b-20261128-1128`, `dmda-meteo-sin-pesos-20261205-1958`, `dmda-meteo-cal-sin-pesos-20261205-1959` y `aedmd-meteo-mlp-b0-20261206-0213` (`--nombre koopman`):
+  ```powershell
+  docker compose run --rm dev python scripts/compare.py <campañas> --nombre <nombre>
+  ```
+- [ ] 13.4 Partir en GEC y fuera de GEC con las mismas dos listas:
+  ```powershell
+  docker compose run --rm dev python scripts/split_gec.py <campañas> --nombre <nombre>
+  ```
+- [ ] 13.5 Resumir en el traspaso: las horas comunes que quedan; por campaña la elegida (d), `lambda_max`, `w_lin`, `rmse_pond` y F1 de test, y `rmse_pond` y F1 de `@pre`; los tiempos reales frente a la cota. Agregar ρ(k) (k = 1, 6, 12, 24; test; GEC y fuera) y los modos al inicio y al final, resumidos con pandas desde `koopman_linealidad` y `koopman_modos`. Correr `make test`.
+
+> Traspaso:
+
+## Tramo 14 - Registro y cierre
+
+Fin del tramo: **parada de cierre** (caso 6: el último tramo no pasa; `/opsx-archive`, tag y push solo con la orden del operador).
+
+- [ ] 14.1 Escribir la entrada de `EXPERIMENT-LOG.md` (plantilla): hipótesis y qué se probó; `E0`, `E`, `w_lin` y la tabla de la prueba corta (D57); tabla por horas comunes de `rmse_pond` en test y ref y de `rmse_pond`, `rmse` y F1 en GEC y fuera de GEC (valid, test, ref) para las 4 campañas, sus `@pre` y las referencias; clasificación del `ICAP_zona` (matriz, `accuracy`, `recall`, `precision`, `f1`; test); sesgo y `rmse_picos` en picos contra DMDc y LightGBM B; ρ(k) y modos; la elegida de cada campaña, `control_test`, tiempos reales y la cota. Aplicar la regla de mejora de D57 por nivel y concluir con test (valid solo se reporta). Anotar que el espacio latente no se compara con los modos del DMDc y que el MLflow del baseline no trae la clasificación (fuente: `metricas.parquet`). `HALLAZGO:` solo con cifras que afecten features, partición, modelado o decisiones, sin recomendaciones.
+- [ ] 14.2 Tests `real` nuevos (design 15) en `tests/dashboard/test_koopman_real.py` y correr `make test-real` (D45: el change toca el job y el dashboard): las 4 cargan en Modelos y quedan fuera de DMD, Diagnóstico y AE; `configs.json` de 2 con `control_test`; `koopman_linealidad` cubre las 36 valid y el test; `@ridge` y `@pre` por serie; `compare` acepta las variantes; las campañas de `ae-dmd`, `ae-dmd-gec`, `dmd-ampliado` y 011 siguen cargando.
+- [ ] 14.3 Verificar el criterio de cierre de `proposal.md` y anotarlo en el traspaso: (1) prueba hecha, `E`, `E0`, `w_lin` y cotas informados, prueba descartada; (2) lote de las campañas acordadas `COMPLETA`, tiempos dentro de `max_runtime_s`; (3) `configs.json`, archivos `koopman_*`, variantes e `icap_zona` con clasificación; (4) cargan en Modelos y fuera de DMD, Diagnóstico y AE, las anteriores iguales; (5) `EXPERIMENT-LOG` con los 3 niveles y la regla de mejora; (6) `make test` y `make test-real` en verde. Correr `make test`.
+
+> Traspaso:
+
+## Notas de implementación
