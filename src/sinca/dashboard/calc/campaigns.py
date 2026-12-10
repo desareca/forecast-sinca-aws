@@ -63,8 +63,9 @@ MODELOS: dict[str, str] = {
     "dmd": "DMD",
     "dmd_entradas": "DMDc",
     "ae_dmd": "AE",
+    "koopman": "Koopman",
 }
-ENCODERS = {"mlp": "MLP", "conv1d": "Conv1D"}
+ENCODERS = {"mlp": "MLP", "conv1d": "Conv1D", "gru": "GRU"}
 
 # Campañas del baseline (D8), preseleccionadas si existen.
 BASELINE: tuple[str, ...] = (
@@ -338,8 +339,11 @@ def _parte_modelo(modelo: str, params: dict) -> str | None:
     """Primera parte del descriptivo: modelo y sus rasgos propios."""
     if modelo == "dmd_entradas":
         return "DMDc" + (" ampliado" if params.get("espacio") == "ampliado" else "")
-    if modelo == "ae_dmd":
+    if modelo in ("ae_dmd", "koopman"):
         encoder = ENCODERS.get(str(params.get("encoder") or "").lower())
+        if modelo == "koopman":
+            partes = ["Koopman"] + ([encoder] if encoder else [])
+            return " · ".join(partes)
         partes = ["AE" + (f" {encoder}" if encoder else "")]
         beta = _beta(params.get("beta"))
         if beta is not None:
@@ -349,8 +353,8 @@ def _parte_modelo(modelo: str, params: dict) -> str | None:
 
 
 def _parte_entradas(modelo: str, params: dict) -> str | None:
-    """Entradas del estado, solo para DMD, DMDc y AE."""
-    if modelo not in ("dmd", "dmd_entradas", "ae_dmd"):
+    """Entradas del estado, solo para DMD, DMDc, AE y Koopman."""
+    if modelo not in ("dmd", "dmd_entradas", "ae_dmd", "koopman"):
         return None
     entradas = params.get("entradas")
     if not isinstance(entradas, (list, tuple)) or not entradas:
