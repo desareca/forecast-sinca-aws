@@ -84,12 +84,12 @@ Fin del tramo: **pase** al Tramo 8.
 
 Fin del tramo: **pase** al Tramo 9.
 
-- [ ] 8.1 `compare.py` y `gec.py` (design 9): `ALTERNAS` con `bc`, `ridge` y `pre`; archivo deducido del sufijo; error con el sufijo y la lista; `check_metricas` solo para las no alternas. Ayuda de `scripts/compare.py` y `scripts/split_gec.py`. Tests de los escenarios de `comparacion` (leer `@ridge` y `@pre`, sufijo inválido, sin archivo, descarte por nombre base) y de `split_gec` con `@pre`.
-- [ ] 8.2 `dashboard/calc/campaigns.py` (design 10): `MODELOS["koopman"]`, `ENCODERS["gru"]`, descriptivo, `familia_corta` y `_parte_entradas`. Tests: el descriptivo del spec; la cobertura excluye la campaña de DMD, Diagnóstico y AE con su motivo y la deja en Modelos; las campañas de `ae_dmd` y `dmd_entradas` siguen con el mismo descriptivo.
-- [ ] 8.3 Regresión: `ae_dmd` con y sin `busqueda` y la salida `bc` de `dmdc` y `aedmd` no cambian (los tests existentes siguen verdes; agregar uno si falta).
-- [ ] 8.4 Correr `make test`.
+- [x] 8.1 `compare.py` y `gec.py` (design 9): `ALTERNAS` con `bc`, `ridge` y `pre`; archivo deducido del sufijo; error con el sufijo y la lista; `check_metricas` solo para las no alternas. Ayuda de `scripts/compare.py` y `scripts/split_gec.py`. Tests de los escenarios de `comparacion` (leer `@ridge` y `@pre`, sufijo inválido, sin archivo, descarte por nombre base) y de `split_gec` con `@pre`.
+- [x] 8.2 `dashboard/calc/campaigns.py` (design 10): `MODELOS["koopman"]`, `ENCODERS["gru"]`, descriptivo, `familia_corta` y `_parte_entradas`. Tests: el descriptivo del spec; la cobertura excluye la campaña de DMD, Diagnóstico y AE con su motivo y la deja en Modelos; las campañas de `ae_dmd` y `dmd_entradas` siguen con el mismo descriptivo.
+- [x] 8.3 Regresión: `ae_dmd` con y sin `busqueda` y la salida `bc` de `dmdc` y `aedmd` no cambian (los tests existentes siguen verdes; agregar uno si falta).
+- [x] 8.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 8 listo: `compare`/`gec` aceptan `@bc`, `@ridge` y `@pre` (archivo por sufijo, error con la lista) y el dashboard describe `Koopman · GRU · meteo + calendario`, con cobertura en Modelos y fuera de DMD/Diagnóstico/AE; regresión de `ae_dmd` y `bc` verde; `make test` en verde (1166). Sigue el Tramo 9 (modo prueba). Sin desvíos.
 
 ## Tramo 9 - Modo prueba
 
