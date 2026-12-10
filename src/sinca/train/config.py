@@ -22,7 +22,7 @@ from pathlib import Path
 import pandas as pd
 
 from ..ingest.store import Store, is_s3
-from . import aedmd, dmd, dmdc, lgbm, persistence
+from . import aedmd, dmd, dmdc, koopman, lgbm, persistence
 
 # --- Series (D18) ------------------------------------------------------------
 SERIES: dict[str, tuple[str, str]] = {
@@ -45,6 +45,7 @@ ZONE_MODELS: dict = {
     "dmd": dmd.model,
     "dmd_entradas": dmdc.model,
     "ae_dmd": aedmd.model,
+    "koopman": koopman.model,
 }
 
 
@@ -108,6 +109,24 @@ GEC_DEFAULTS: dict = {
     "lr": 1e-3,
     "tolerancia": 0.05,
 }
+
+
+# `koopman` (D55): A modal entrenable con encoder MLP o GRU y `B` solo para el
+# calendario. Con `prueba = true` los casos y sus medidas son fijos en el codigo.
+KOOPMAN_MODELS: tuple[str, ...] = ("koopman",)
+KOOPMAN_DEFAULTS: dict = {
+    "h": 144,
+    "m": 24,
+    "semillas": 3,
+    "seed": 0,
+    "paso_ventanas": 3,
+    "tolerancia": 0.02,
+    "dinamica": "modal",
+    "inicio": "precalentado",
+}
+KOOPMAN_ENCODERS: tuple[str, ...] = ("mlp", "gru")
+KOOPMAN_DINAMICAS: tuple[str, ...] = ("modal", "libre")
+KOOPMAN_INICIOS: tuple[str, ...] = ("precalentado", "neutro")
 
 
 def _int_param(params: dict, name: str, minimo: int, default: int) -> int:
@@ -336,6 +355,135 @@ def _ae_params(params: dict) -> dict:
     return validated
 
 
+def _req_int(params: dict, name: str) -> int:
+    """Entero obligatorio (`>= 1`); su ausencia nombra el campo."""
+    if name not in params:
+        raise ConfigError(f"campo 'params.{name}': es obligatorio")
+    return _int_param(params, name, 1, 1)
+
+
+def _w_lin(params: dict) -> dict:
+    """`params.w_lin` obligatorio: `{"64": x, "128": y}` con valores positivos."""
+    valor = params.get("w_lin")
+    if not isinstance(valor, dict):
+        raise ConfigError(
+            "campo 'params.w_lin': debe ser {'64': x, '128': y} (vino "
+            f"{valor!r})"
+        )
+    salida: dict[str, float] = {}
+    for clave in ("64", "128"):
+        if clave not in valor:
+            raise ConfigError(
+                f"campo 'params.w_lin': falta la clave {clave!r} (vino {valor!r})"
+            )
+        numero = valor[clave]
+        if (
+            isinstance(numero, bool)
+            or not isinstance(numero, (int, float))
+            or float(numero) <= 0
+        ):
+            raise ConfigError(
+                f"campo 'params.w_lin': {clave!r} debe ser un numero positivo "
+                f"(vino {numero!r})"
+            )
+        salida[clave] = float(numero)
+    return salida
+
+
+def _koopman_params(params: dict) -> dict:
+    """Params de `koopman` (D55): red, dinamica, inicio y los tres medidos.
+
+    `prueba = true` deja solo `encoder` y `entradas` (con calendario): los casos
+    y sus medidas son fijos en el codigo, asi que rechaza `epocas`, `epocas_pre`,
+    `w_lin`, `dinamica` e `inicio`. `libre` con `neutro` se rechaza.
+    """
+    validated = dict(params)
+
+    prueba = params.get("prueba", False)
+    if not isinstance(prueba, bool):
+        raise ConfigError(
+            f"campo 'params.prueba': debe ser booleano (vino {prueba!r})"
+        )
+
+    encoder = params.get("encoder")
+    if encoder not in KOOPMAN_ENCODERS:
+        raise ConfigError(
+            f"campo 'params.encoder': debe ser 'mlp' o 'gru' (vino {encoder!r})"
+        )
+    validated["encoder"] = encoder
+
+    entradas = params.get("entradas", ["meteo"])
+    if not isinstance(entradas, list):
+        raise ConfigError(
+            f"campo 'params.entradas': debe ser una lista (vino {entradas!r})"
+        )
+    fuera = [e for e in entradas if e not in ENTRADAS]
+    if fuera:
+        raise ConfigError(
+            f"campo 'params.entradas': {fuera!r} no esta en {', '.join(ENTRADAS)}"
+        )
+    if len(set(entradas)) != len(entradas):
+        raise ConfigError("campo 'params.entradas': no admite valores repetidos")
+    if "meteo" not in entradas:
+        raise ConfigError("campo 'params.entradas': 'meteo' es obligatoria")
+    validated["entradas"] = list(entradas)
+
+    validated["h"] = _int_param(params, "h", 1, KOOPMAN_DEFAULTS["h"])
+    if validated["h"] != 144:
+        raise ConfigError(f"campo 'params.h': debe ser 144 (vino {validated['h']!r})")
+    validated["m"] = _int_param(params, "m", 1, KOOPMAN_DEFAULTS["m"])
+    if validated["m"] != 24:
+        raise ConfigError(f"campo 'params.m': debe ser 24 (vino {validated['m']!r})")
+    validated["semillas"] = _int_param(
+        params, "semillas", 1, KOOPMAN_DEFAULTS["semillas"]
+    )
+    validated["seed"] = _int_param(params, "seed", 0, KOOPMAN_DEFAULTS["seed"])
+    validated["paso_ventanas"] = _int_param(
+        params, "paso_ventanas", 1, KOOPMAN_DEFAULTS["paso_ventanas"]
+    )
+    validated["tolerancia"] = _num_param(
+        params, "tolerancia", 0.0, KOOPMAN_DEFAULTS["tolerancia"], maximo=1.0
+    )
+
+    dinamica = params.get("dinamica", KOOPMAN_DEFAULTS["dinamica"])
+    if dinamica not in KOOPMAN_DINAMICAS:
+        raise ConfigError(
+            f"campo 'params.dinamica': debe ser 'modal' o 'libre' (vino {dinamica!r})"
+        )
+    validated["dinamica"] = dinamica
+
+    inicio = params.get("inicio", KOOPMAN_DEFAULTS["inicio"])
+    if inicio not in KOOPMAN_INICIOS:
+        raise ConfigError(
+            "campo 'params.inicio': debe ser 'precalentado' o 'neutro' "
+            f"(vino {inicio!r})"
+        )
+    validated["inicio"] = inicio
+    if dinamica == "libre" and inicio == "neutro":
+        raise ConfigError(
+            "campos 'params.dinamica' y 'params.inicio': 'libre' no acepta 'neutro'"
+        )
+
+    if prueba:
+        for name in ("epocas", "epocas_pre", "w_lin", "dinamica", "inicio"):
+            if name in params:
+                raise ConfigError(
+                    f"campo 'params.{name}': no aplica con prueba = true"
+                )
+        if entradas != ["meteo", "calendario"]:
+            raise ConfigError(
+                "campo 'params.entradas': con prueba = true debe ser "
+                f"['meteo', 'calendario'] (vino {entradas!r})"
+            )
+        validated["prueba"] = True
+        return validated
+
+    validated["epocas"] = _req_int(params, "epocas")
+    validated["epocas_pre"] = _req_int(params, "epocas_pre")
+    validated["w_lin"] = _w_lin(params)
+    return validated
+
+
 def validate_params(modelo: str, params: dict) -> dict:
     """Params validados del modelo, con los defaults aplicados (D22, D29, D38).
 
@@ -351,6 +499,8 @@ def validate_params(modelo: str, params: dict) -> dict:
         raise ConfigError(
             "campo 'params.transformacion': solo lo aceptan dmd_entradas y ae_dmd"
         )
+    if modelo in KOOPMAN_MODELS:
+        return _koopman_params(params)
     if modelo in ENTRADAS_MODELS:
         return _entradas_params(params)
     if modelo in AE_MODELS:

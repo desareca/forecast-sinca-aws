@@ -415,6 +415,130 @@ def test_config_no_importa_torch():
     subprocess.run([sys.executable, "-c", codigo], check=True)
 
 
+# --- `koopman` (D55) ----------------------------------------------------------
+KOOP = {
+    "encoder": "gru",
+    "entradas": ["meteo"],
+    "epocas": 30,
+    "epocas_pre": 15,
+    "w_lin": {"64": 1.2, "128": 0.9},
+}
+KOOP_PRUEBA = {"encoder": "mlp", "entradas": ["meteo", "calendario"], "prueba": True}
+
+
+def test_koopman_registrado_y_defaults():
+    from sinca.train import koopman
+
+    assert config.ZONE_MODELS["koopman"] is koopman.model
+    assert config.validate_params("koopman", KOOP) == {
+        "encoder": "gru",
+        "entradas": ["meteo"],
+        "epocas": 30,
+        "epocas_pre": 15,
+        "w_lin": {"64": 1.2, "128": 0.9},
+        "h": 144,
+        "m": 24,
+        "semillas": 3,
+        "seed": 0,
+        "paso_ventanas": 3,
+        "tolerancia": 0.02,
+        "dinamica": "modal",
+        "inicio": "precalentado",
+    }
+
+
+def test_koopman_acepta_libre_y_neutro_por_separado():
+    libre = config.validate_params("koopman", {**KOOP, "dinamica": "libre"})
+    assert libre["dinamica"] == "libre"
+    neutro = config.validate_params("koopman", {**KOOP, "inicio": "neutro"})
+    assert neutro["inicio"] == "neutro"
+
+
+@pytest.mark.parametrize(
+    "cambio,campo",
+    [
+        ({"encoder": "conv1d"}, "params.encoder"),
+        ({"h": 96}, "params.h"),
+        ({"m": 48}, "params.m"),
+        ({"entradas": ["calendario"]}, "params.entradas"),
+        ({"entradas": ["meteo", "calendario", "otra"]}, "params.entradas"),
+        ({"entradas": ["meteo", "meteo"]}, "params.entradas"),
+        ({"dinamica": "otra"}, "params.dinamica"),
+        ({"inicio": "otro"}, "params.inicio"),
+        ({"dinamica": "libre", "inicio": "neutro"}, "params.inicio"),
+        ({"w_lin": {"64": 1.0}}, "params.w_lin"),
+        ({"w_lin": {"64": 1.0, "128": 0}}, "params.w_lin"),
+        ({"w_lin": 1.0}, "params.w_lin"),
+        ({"tolerancia": 2}, "params.tolerancia"),
+    ],
+)
+def test_koopman_invalidos_nombran_el_campo(cambio, campo):
+    with pytest.raises(ConfigError, match=campo):
+        config.validate_params("koopman", {**KOOP, **cambio})
+
+
+@pytest.mark.parametrize("campo", ["encoder", "epocas", "epocas_pre", "w_lin"])
+def test_koopman_obligatorios(campo):
+    params = {k: v for k, v in KOOP.items() if k != campo}
+    with pytest.raises(ConfigError, match=f"params.{campo}"):
+        config.validate_params("koopman", params)
+
+
+def test_koopman_prueba_no_pide_las_medidas():
+    params = config.validate_params("koopman", KOOP_PRUEBA)
+    assert params["prueba"] is True
+    assert params["encoder"] == "mlp"
+    assert params["entradas"] == ["meteo", "calendario"]
+    assert "epocas" not in params
+    assert "epocas_pre" not in params
+    assert "w_lin" not in params
+
+
+@pytest.mark.parametrize(
+    "cambio,campo",
+    [
+        ({"epocas": 60}, "params.epocas"),
+        ({"epocas_pre": 10}, "params.epocas_pre"),
+        ({"w_lin": {"64": 1.0, "128": 1.0}}, "params.w_lin"),
+        ({"dinamica": "libre"}, "params.dinamica"),
+        ({"inicio": "neutro"}, "params.inicio"),
+    ],
+)
+def test_koopman_prueba_rechaza_las_medidas(cambio, campo):
+    with pytest.raises(ConfigError, match=campo):
+        config.validate_params("koopman", {**KOOP_PRUEBA, **cambio})
+
+
+def test_koopman_prueba_exige_encoder():
+    params = {k: v for k, v in KOOP_PRUEBA.items() if k != "encoder"}
+    with pytest.raises(ConfigError, match="params.encoder"):
+        config.validate_params("koopman", params)
+
+
+def test_koopman_prueba_exige_calendario():
+    with pytest.raises(ConfigError, match="params.entradas"):
+        config.validate_params("koopman", {**KOOP_PRUEBA, "entradas": ["meteo"]})
+
+
+def test_koopman_rechaza_transformacion():
+    with pytest.raises(ConfigError, match="params.transformacion"):
+        config.validate_params("koopman", {**KOOP, "transformacion": "log1p"})
+
+
+def test_koopman_solo_corre_en_zona():
+    doc = _doc(modelo="koopman", series=["pm25-enc"], params=KOOP)
+    with pytest.raises(ConfigError, match="run"):
+        run_config(doc, "pm25-enc")
+
+
+def test_koopman_en_zona_valida_sin_serie():
+    doc = _doc(modelo="koopman", series="zona", params=KOOP)
+    cfg = run_config(doc, config.ZONA)
+    assert cfg["params"]["encoder"] == "gru"
+    assert cfg["params"]["w_lin"] == {"64": 1.2, "128": 0.9}
+    assert "serie" not in cfg
+
+
 # --- `transformacion` (D51) ---------------------------------------------------
 LOG_DMD = {
     "transformacion": "log1p",
