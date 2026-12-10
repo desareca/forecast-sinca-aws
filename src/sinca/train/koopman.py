@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import aedmd, dmd, dmdc
+from . import aedmd, dmd, dmdc, metrics
 
 SERIES_MP = aedmd.SERIES_MP  # 6
 SERIES_METEO = aedmd.SERIES_METEO  # 5
@@ -1012,21 +1012,10 @@ def _media_finita(valores) -> float:
     return float(np.mean(finitos)) if finitos else float("nan")
 
 
-def ajustar_ventana(ventana, config: dict, params: dict, tramo: str = "valid") -> dict:
-    """Una ventana y sus semillas: predicciones de las 3 variantes y diagnósticos.
-
-    Orden de `design 6`: calentar → ridge → copia de la red β0 (`@pre`) →
-    modal/absorción (o libre/neutro) → `fit_koopman` → ridge final (`@ridge`).
-    Las predicciones son el ensamble (media) de las semillas; los diagnósticos
-    de la aprendida y la ridge quedan por `(ventana, d, semilla)`. No devuelve
-    redes.
-    """
-    semillas = int(params.get("semillas", 3))
-    seed = int(params.get("seed", 0))
-    resultados = [
-        _ajustar_semilla(ventana, config, params, tramo, seed + k)
-        for k in range(semillas)
-    ]
+def _ensamblar(
+    ventana, config: dict, params: dict, tramo: str, seed: int, resultados: list[dict]
+) -> dict:
+    """Resumen de una ventana a partir de los resultados por semilla."""
     tramos = ["train"] if tramo == "train" else ["train", tramo]
     predicciones = {
         nombre: {
@@ -1058,6 +1047,215 @@ def ajustar_ventana(ventana, config: dict, params: dict, tramo: str = "valid") -
         "lambda_max": _media_finita([r["lambda_max"] for r in resultados]),
         "rmse_rec": _media_finita([r["rmse_rec"] for r in resultados]),
         "precalentado": [r["precalentado"] for r in resultados],
+    }
+
+
+def ajustar_ventana(ventana, config: dict, params: dict, tramo: str = "valid") -> dict:
+    """Una ventana y sus semillas: predicciones de las 3 variantes y diagnósticos.
+
+    Orden de `design 6`: calentar → ridge → copia de la red β0 (`@pre`) →
+    modal/absorción (o libre/neutro) → `fit_koopman` → ridge final (`@ridge`).
+    Las predicciones son el ensamble (media) de las semillas; los diagnósticos
+    de la aprendida y la ridge quedan por `(ventana, d, semilla)`. No devuelve
+    redes.
+    """
+    semillas = int(params.get("semillas", 3))
+    seed = int(params.get("seed", 0))
+    resultados = [
+        _ajustar_semilla(ventana, config, params, tramo, seed + k)
+        for k in range(semillas)
+    ]
+    return _ensamblar(ventana, config, params, tramo, seed, resultados)
+
+
+# --- Busqueda, reajuste y control (design 7) ----------------------------------
+def _config_koop(params: dict, c: dict) -> dict:
+    """Config de la red y la dimension de `_ajustar_semilla`."""
+    return {
+        "encoder": params["encoder"],
+        "h": int(params["h"]),
+        "m": int(params["m"]),
+        "d": int(c["d"]),
+    }
+
+
+def _sin_redes(resultado: dict) -> dict:
+    """Resultado por semilla sin las redes (solo predicciones y tablas)."""
+    return {
+        clave: valor
+        for clave, valor in resultado.items()
+        if clave not in ("net", "pre_net", "dinamica")
+    }
+
+
+def _media_o_none(valores) -> float | None:
+    """Media de los valores finitos; `None` si no hay ninguno."""
+    finitos = [float(v) for v in valores if np.isfinite(v)]
+    return float(np.mean(finitos)) if finitos else None
+
+
+def search_koopman(
+    ventanas: list,
+    configs: list[dict],
+    params: dict,
+    tolerancia: float = 0.02,
+) -> tuple[dict, list[dict], dict, dict]:
+    """Busqueda por ventana `valid` con `D_KOOP` y 3 semillas (design 7).
+
+    Cada config se ajusta con las semillas de `params` y se predice `valid`
+    (media de semillas). Con las filas comunes de las configs de la ventana se
+    acumula el `rmse_pond` por serie y el tp/fp/fn del `ICAP_zona`. `rmse_rec` y
+    `lambda_max` son medias de ventanas y semillas. La elegida es la de
+    `dmdc.choose_elegida`. Devuelve `(elegida, rows, seleccion, artefactos)`;
+    `artefactos[(ventana, d, semilla)]` guarda las predicciones y tablas para
+    reutilizarlas en el reajuste (sin redes).
+    """
+    configs = list(configs)
+    semillas = int(params.get("semillas", 3))
+    seed = int(params.get("seed", 0))
+    total = len(configs)
+    valores: list[list[float]] = [[] for _ in range(total)]
+    conteos = [[0, 0, 0, 0] for _ in range(total)]  # tp, fp, fn, tn
+    rmses: list[list[float]] = [[] for _ in range(total)]
+    lambdas: list[list[float]] = [[] for _ in range(total)]
+    artefactos: dict[tuple[str, int, int], dict] = {}
+
+    for ventana in ventanas:
+        datos: list[dict] = []
+        for c in configs:
+            config = _config_koop(params, c)
+            resultados = [
+                _ajustar_semilla(ventana, config, params, "valid", seed + k)
+                for k in range(semillas)
+            ]
+            for r in resultados:
+                artefactos[(ventana.nombre, int(c["d"]), int(r["semilla"]))] = (
+                    _sin_redes(r)
+                )
+            datos.append(_ensamblar(ventana, config, params, "valid", seed, resultados))
+        for i, dato in enumerate(datos):
+            rmses[i].append(dato["rmse_rec"])
+            lambdas[i].append(dato["lambda_max"])
+        preds = [dato["predicciones"]["aprendida"]["valid"] for dato in datos]
+        filas = dmd.common_rows(preds)
+        if not filas.size or not filas.any():
+            continue
+        ini, fin = ventana.tramos["valid"]
+        target = ventana.target[ini : fin + 1][filas]
+        for i, pred in enumerate(preds):
+            for s in range(target.shape[1]):
+                valor = metrics.rmse_pond(
+                    target[:, s], pred[filas][:, s], ventana.umbrales[s]
+                )
+                if not np.isnan(valor):
+                    valores[i].append(float(valor))
+            tp, fp, fn, tn, _dias = dmdc._icap_counts(
+                ventana, pred, "valid", filas=filas
+            )
+            conteos[i][0] += tp
+            conteos[i][1] += fp
+            conteos[i][2] += fn
+            conteos[i][3] += tn
+
+    rows: list[dict] = []
+    for i, c in enumerate(configs):
+        tp, fp, fn, tn = conteos[i]
+        vals = valores[i]
+        rows.append(
+            {
+                "config": dict(c),
+                "puntaje": float(np.mean(vals)) if vals else None,
+                "celdas": len(vals),
+                "f1": dmdc._f1_from_counts(tp, fp, fn),
+                "tp": tp,
+                "fp": fp,
+                "fn": fn,
+                "dias": tp + fp + fn + tn,
+                "rmse_rec": _media_o_none(rmses[i]),
+                "lambda_max": _media_o_none(lambdas[i]),
+                "en_tolerancia": False,
+                "elegida": False,
+            }
+        )
+    indice = dmdc.choose_elegida(rows, tolerancia)
+    rows[indice]["elegida"] = True
+    elegida = dict(rows[indice]["config"])
+    seleccion = dmdc.selection_summary(rows, tolerancia)
+    seleccion["ventanas"] = [ventana.nombre for ventana in ventanas]
+    return elegida, rows, seleccion, artefactos
+
+
+def repass_koopman(
+    ventanas: list, config: dict, params: dict, artefactos: dict
+) -> dict:
+    """Reajuste con la d elegida: reutiliza la busqueda y completa valid y test.
+
+    Las 12 ventanas de la busqueda reutilizan sus resultados `(ventana, d,
+    semilla)`. El resto de las valid y el test corren `_ajustar_semilla` (test:
+    todo su train, `E` epocas). Devuelve `arrays[variante][(ventana, tramo)]`
+    (µg/m³) y las tablas de diagnostico concatenadas.
+    """
+    semillas = int(params.get("semillas", 3))
+    seed = int(params.get("seed", 0))
+    d = int(config["d"])
+    arrays: dict[str, dict[tuple[str, str], np.ndarray]] = {
+        variante: {} for variante in ("aprendida", "ridge", "pre")
+    }
+    linealidad: list[dict] = []
+    error: list[dict] = []
+    modos: list[dict] = []
+    curvas: list[dict] = []
+
+    for ventana in ventanas:
+        tramo = "test" if "test" in ventana.tramos else "valid"
+        resultados: list[dict] = []
+        for k in range(semillas):
+            semilla = seed + k
+            clave = (ventana.nombre, d, semilla)
+            if clave in artefactos:
+                resultados.append(artefactos[clave])
+            else:
+                resultados.append(
+                    _sin_redes(
+                        _ajustar_semilla(ventana, config, params, tramo, semilla)
+                    )
+                )
+        dato = _ensamblar(ventana, config, params, tramo, seed, resultados)
+        for variante, tramos in dato["predicciones"].items():
+            for nombre_tramo, valores in tramos.items():
+                arrays[variante][(ventana.nombre, nombre_tramo)] = valores
+        linealidad += dato["linealidad"]
+        error += dato["error"]
+        modos += dato["modos"]
+        curvas += dato["curvas"]
+    return {
+        "arrays": arrays,
+        "linealidad": linealidad,
+        "error": error,
+        "modos": modos,
+        "curvas": curvas,
+    }
+
+
+def control_test_koopman(
+    ventana_test, elegida: dict, mejor: dict, test_pred, params: dict
+) -> dict:
+    """Metricas de test de la elegida y de la mejor por `puntaje` (design 7).
+
+    La elegida usa la prediccion de `test` ya hecha; la mejor se reajusta una vez
+    mas solo si es otra config. `rmse_pond` y F1 con `dmdc._tramo_metrics`.
+    """
+    elegida_metrics = dmdc._tramo_metrics(ventana_test, test_pred, "test")
+    if dict(mejor) == dict(elegida):
+        mejor_metrics = dict(elegida_metrics)
+    else:
+        pred = ajustar_ventana(
+            ventana_test, _config_koop(params, mejor), params, tramo="test"
+        )["predicciones"]["aprendida"]["test"]
+        mejor_metrics = dmdc._tramo_metrics(ventana_test, pred, "test")
+    return {
+        "mejor_rmse": {"config": dict(mejor), **mejor_metrics},
+        "elegida": {"config": dict(elegida), **elegida_metrics},
     }
 
 
