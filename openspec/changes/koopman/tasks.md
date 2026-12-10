@@ -106,7 +106,7 @@ Fin del tramo: **pase** al Tramo 10.
 
 Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene, sin seguimiento. Si `lote` se niega por un lote `RUNNING` (D54) o hay `AccessDenied` / tag existente, **parada (caso 2)** y consulta; no usa `--forzar`, no cambia IAM ni tags. Si el smoke falla (error, NaN, más de 15 min por caso), **parada (caso 2)** antes del push.
 
-- [ ] 10.1 Smoke local mínimo (design 11, D57): imagen `sinca-train:smoke`, `--cpus 8`, `data/` montado, script desechable en `data/tmp` (no se commitea). Por encoder, modal + precalentado, 1 ventana (2023-07), 1 semilla, d 64, `E0` y `E` de 2–3 épocas, con y sin calendario: corre, sin `inf`/NaN, escribe las 3 predicciones y los 4 archivos `koopman_*`. Anotar tiempos por época de cada encoder.
+- [x] 10.1 Smoke local mínimo (design 11, D57): imagen `sinca-train:smoke`, `--cpus 8`, `data/` montado, script desechable en `data/tmp` (no se commitea). Por encoder, modal + precalentado, 1 ventana (2023-07), 1 semilla, d 64, `E0` y `E` de 2–3 épocas, con y sin calendario: corre, sin `inf`/NaN, escribe las 3 predicciones y los 4 archivos `koopman_*`. Anotar tiempos por época de cada encoder.
   ```powershell
   docker build -f docker/train.Dockerfile --build-arg GIT_SHA=smoke -t sinca-train:smoke .
   docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_koopman.py
