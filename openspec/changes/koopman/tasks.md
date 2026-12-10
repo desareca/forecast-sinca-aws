@@ -17,11 +17,11 @@ Fin del tramo: **pase** al Tramo 2.
 
 Fin del tramo: **pase** al Tramo 3.
 
-- [ ] 2.1 `build_net_koopman` (design 2): MLP vía `aedmd.build_net` y GRU, con `encode`, `decode`, `net.enc[-1]` y `net.dec[0]`. Tests: formas (984 → d → 864) con `d` 64 y 128; el GRU lee la hora `t` al final; la rama de meteo no entra al decoder.
-- [ ] 2.2 `DinamicaModal` y `DinamicaLibre` (design 3): A densa por forward con `torch.block_diag`, `B` solo con calendario, `lambda_max`, uso de `aedmd.rollout_latente`. Tests: \|λ\| < 1 con `p` y `θ` arbitrarios (incluidos `p` = ±30); gradiente a `p` y `θ`; sin calendario no hay `B`; rollout igual a la potencia de la matriz.
-- [ ] 2.3 Correr `make test`.
+- [x] 2.1 `build_net_koopman` (design 2): MLP vía `aedmd.build_net` y GRU, con `encode`, `decode`, `net.enc[-1]` y `net.dec[0]`. Tests: formas (984 → d → 864) con `d` 64 y 128; el GRU lee la hora `t` al final; la rama de meteo no entra al decoder.
+- [x] 2.2 `DinamicaModal` y `DinamicaLibre` (design 3): A densa por forward con `torch.block_diag`, `B` solo con calendario, `lambda_max`, uso de `aedmd.rollout_latente`. Tests: \|λ\| < 1 con `p` y `θ` arbitrarios (incluidos `p` = ±30); gradiente a `p` y `θ`; sin calendario no hay `B`; rollout igual a la potencia de la matriz.
+- [x] 2.3 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 listo: `build_net_koopman` (MLP/GRU, GRU lee `t` al final) y `DinamicaModal`/`DinamicaLibre` (A densa float64 inspeccionable, `B` solo con calendario, `lambda_max`, `parametros()`), `make test` en verde (1126). Sigue el Tramo 3 (precalentado). Sin desvíos.
 
 ## Tramo 3 - Precalentado
 
