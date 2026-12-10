@@ -946,3 +946,41 @@ def test_zona_koopman_tres_variantes_y_archivos(koop_out):
     curvas = json.loads((zona_dir / "koopman_curvas.json").read_text(encoding="utf-8"))
     assert "curvas" in curvas
     assert not (base / config.ALL_SERIES[0] / "predictions_bc.parquet").exists()
+
+
+def test_import_run_acepta_y_listar_incluye_koopman(koop_out):
+    """`import_run` lee la salida sintetica y Modelos lista la campana (7.4)."""
+    import importlib.util
+
+    from sinca.dashboard.calc import campaigns
+    from sinca.train import aggregate
+
+    out, campaign = koop_out
+    dest = out / "training" / CAMPANA
+    (dest / "resumen.json").write_text(
+        json.dumps(
+            {
+                "estado": "COMPLETA",
+                "corridas": [{"run": config.ZONA, "estado": "SUCCEEDED"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    doc = json.loads(Path(campaign).read_text(encoding="utf-8"))
+
+    spec = importlib.util.spec_from_file_location(
+        "import_run_koop", ROOT / "scripts" / "import_run.py"
+    )
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+
+    runs, fallos = script.load_runs(CAMPANA, dest, doc)
+    assert not fallos
+    assert set(runs) == set(config.ALL_SERIES)
+
+    tabla = aggregate.build(CAMPANA, runs).tabla
+    assert len(tabla)
+    script.save_metricas(dest, tabla)
+
+    nombres = {item.nombre for item in campaigns.listar(str(out)).campanas}
+    assert CAMPANA in nombres
