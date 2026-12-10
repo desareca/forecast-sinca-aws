@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Params del modelo `koopman`
-El modelo `koopman` SHALL correr solo con el run `zona` y aceptar `params.encoder` (`mlp` o `gru`), `params.entradas` (`["meteo"]` o `["meteo","calendario"]`), `params.h` (solo 144), `params.m` (solo 24), `params.semillas` (3), `params.seed` (0), `params.paso_ventanas` (3), `params.tolerancia` (0,02), `params.dinamica` (`modal` por defecto o `libre`), `params.inicio` (`precalentado` por defecto o `neutro`), `params.epocas` (`E`), `params.epocas_pre` (`E0`) y `params.w_lin` (`{"64": x, "128": y}` con valores positivos). `encoder`, `epocas`, `epocas_pre` y `w_lin` SHALL ser obligatorios, salvo con `params.prueba = true`, caso en que SHALL rechazarse `encoder`, `epocas`, `epocas_pre`, `w_lin`, `dinamica` e `inicio`, y `entradas` SHALL ser `["meteo","calendario"]`. `dinamica = "libre"` con `inicio = "neutro"` SHALL rechazarse. Un valor inválido o un campo obligatorio ausente SHALL rechazarse antes de leer datos, con un error que nombre `params.<campo>`. Importar `sinca.train.config` NO SHALL importar `torch`.
+El modelo `koopman` SHALL correr solo con el run `zona` y aceptar `params.encoder` (`mlp` o `gru`), `params.entradas` (`["meteo"]` o `["meteo","calendario"]`), `params.h` (solo 144), `params.m` (solo 24), `params.semillas` (3), `params.seed` (0), `params.paso_ventanas` (3), `params.tolerancia` (0,02), `params.dinamica` (`modal` por defecto o `libre`), `params.inicio` (`precalentado` por defecto o `neutro`), `params.epocas` (`E`), `params.epocas_pre` (`E0`) y `params.w_lin` (`{"64": x, "128": y}` con valores positivos). `encoder`, `epocas`, `epocas_pre` y `w_lin` SHALL ser obligatorios, salvo con `params.prueba = true`, caso en que `encoder` SHALL seguir siendo obligatorio, SHALL rechazarse `epocas`, `epocas_pre`, `w_lin`, `dinamica` e `inicio`, y `entradas` SHALL ser `["meteo","calendario"]`. `dinamica = "libre"` con `inicio = "neutro"` SHALL rechazarse. Un valor inválido o un campo obligatorio ausente SHALL rechazarse antes de leer datos, con un error que nombre `params.<campo>`. Importar `sinca.train.config` NO SHALL importar `torch`.
 
 #### Scenario: Config válida
 - **WHEN** la campaña trae `encoder = "gru"`, `entradas = ["meteo"]`, `epocas = 30`, `epocas_pre = 15` y `w_lin = {"64": 1.2, "128": 0.9}`
@@ -126,7 +126,7 @@ La salida principal SHALL ser la predicción con la A aprendida. El run SHALL es
 - **THEN** la primera va a GEC y la segunda a fuera
 
 ### Requirement: Prueba corta
-Con `params.prueba = true`, el modelo SHALL correr, por encoder (MLP y GRU), con d = 128, 1 semilla y 60 épocas, en las ventanas 2023-07, 2024-01, 2024-10 y 2025-04: modal + precalentado (4 ventanas), libre + precalentado (2023-07 y 2024-01), modal + neutro sin calendario (2023-07 y 2024-01) y modal + precalentado + calendario (2023-07). SHALL medir `E0` con la curva de `L_rec` de valid del AE β0 y `E` con la de `rmse_pond` de valid del caso modal + precalentado, ambas sobre la media de las 4 ventanas, con la regla: primer múltiplo de 5 ≥ 10 donde la curva mejora menos de 1 % frente a 10 épocas antes (en la prueba la curva incluye la época 0, antes de entrenar). SHALL medir `w_lin` (mediana de las 4 ventanas) con d = 64 y d = 128, y escribir `zona/prueba.json` tras cada caso con curvas, tiempos, `lambda_max`, `cond(P)`, reales negativos recortados, `r` y `θ` al inicio y al final y los chequeos de parada.
+Con `params.prueba = true`, el modelo SHALL correr, con el encoder de la campaña (una campaña de prueba por encoder), con d = 128, 1 semilla y 60 épocas, en las ventanas 2023-07, 2024-01, 2024-10 y 2025-04: modal + precalentado (4 ventanas), libre + precalentado (2023-07 y 2024-01), modal + neutro sin calendario (2023-07 y 2024-01) y modal + precalentado + calendario (2023-07). SHALL medir `E0` con la curva de `L_rec` de valid del AE β0 y `E` con la de `rmse_pond` de valid del caso modal + precalentado, ambas sobre la media de las 4 ventanas, con la regla: primer múltiplo de 5 ≥ 10 donde la curva mejora menos de 1 % frente a 10 épocas antes (en la prueba la curva incluye la época 0, antes de entrenar). SHALL medir `w_lin` (mediana de las 4 ventanas) con d = 64 y d = 128, y escribir `zona/prueba.json` tras cada caso con curvas, tiempos, `lambda_max`, `cond(P)`, reales negativos recortados, `r` y `θ` al inicio y al final y los chequeos de parada.
 
 #### Scenario: Regla de épocas
 - **GIVEN** una curva con valores 100, 90, 85, 83,5, 83, 82,5 y 82,4 en las épocas 0, 5, 10, 15, 20, 25 y 30
@@ -157,7 +157,7 @@ Con `params.prueba = true`, el modelo SHALL correr, por encoder (MLP y GRU), con
 - **THEN** es `150·(t_pre + t_ent) + 111·t_post` en horas
 
 ### Requirement: Campañas y Modelos
-Las campañas Koopman SHALL ser 4: `koop-mlp`, `koop-mlp-cal`, `koop-gru` y `koop-gru-cal` (D18), con `ml.m5.2xlarge` on-demand y `max_runtime_s` = cota × 3 a múltiplo de 600 (mínimo 3600). La campaña `koop-prueba` SHALL lanzarse con `lote`. El dashboard SHALL listar la campaña Koopman en Modelos con un descriptivo que nombre el modelo, el encoder y las entradas, y SHALL dejarla fuera de las secciones DMD, Diagnóstico y AE con su motivo.
+Las campañas Koopman SHALL ser 4: `koop-mlp`, `koop-mlp-cal`, `koop-gru` y `koop-gru-cal` (D18), con `ml.m5.2xlarge` on-demand y `max_runtime_s` = cota × 3 a múltiplo de 600 (mínimo 3600). Las campañas `koop-prueba-mlp` y `koop-prueba-gru` (`max_runtime_s` 21600 cada una) SHALL lanzarse juntas con `lote`, concurrencia 2. El dashboard SHALL listar la campaña Koopman en Modelos con un descriptivo que nombre el modelo, el encoder y las entradas, y SHALL dejarla fuera de las secciones DMD, Diagnóstico y AE con su motivo.
 
 #### Scenario: Descriptivo
 - **WHEN** la campaña es `koopman`, `encoder = "gru"` y `entradas = ["meteo","calendario"]`
@@ -168,5 +168,5 @@ Las campañas Koopman SHALL ser 4: `koop-mlp`, `koop-mlp-cal`, `koop-gru` y `koo
 - **THEN** entra en Modelos y queda excluida de DMD, Diagnóstico y AE, cada una con su motivo
 
 #### Scenario: Los JSON validan
-- **WHEN** se validan los 5 JSON de `campaigns/koop-*.json` con `campaign.py`
+- **WHEN** se validan los 6 JSON de `campaigns/koop-*.json` con `campaign.py`
 - **THEN** pasan (nombres con la fecha ≤ 40 caracteres y `params` válidos)

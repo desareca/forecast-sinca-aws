@@ -95,10 +95,10 @@ Fin del tramo: **pase** al Tramo 9.
 
 Fin del tramo: **pase** al Tramo 10.
 
-- [ ] 9.1 `_model_prueba` (design 11): etapa 1 (`E0`), etapa 2 (casos modal + precalentado, libre, neutro y calendario), `E` con la regla, `w_lin` con d 64 y 128, tiempos y reescritura de `zona/prueba.json` tras cada caso; predicciones vacías.
+- [ ] 9.1 `_model_prueba` (design 11), con el encoder de la campaña: etapa 1 (`E0`), etapa 2 (casos modal + precalentado, libre, neutro y calendario), `E` con la regla, `w_lin` con d 64 y 128, tiempos y reescritura de `zona/prueba.json` tras cada caso; predicciones vacías.
 - [ ] 9.2 `chequear_prueba(doc)` (un chequeo por parada de D57: libre \|λ\| > 1,05 o NaN, curva sin aplanar, modal peor que libre > 5 %, real negativo > 0,3; más los informativos `r` ≥ 0,995, `cond(P)` y negativos recortados; y por encoder `usar_neutro` = neutro ≤ 1,01× el precalentado, que no es parada) y `cota_horas(tiempos, E0, E)`. Tests con documentos armados a mano: cada parada en su borde (1,05 sí/no; 5 %; 0,3; 1,01×); «modal peor que libre» medido en la época `E`, con la media de las 2 ventanas y sin contar las ventanas donde la libre diverge (una sola ventana válida, ninguna: no se evalúa); `usar_neutro` por encoder con resultados distintos; y la cota con tiempos conocidos.
-- [ ] 9.3 `campaigns/koop-prueba.json` (design 12) y test que lo valida con `campaign.py`.
-- [ ] 9.4 Test sintético de `_model_prueba` con ventanas, épocas y d reducidos (por ejemplo 2 ventanas, 5 épocas, d 8 y 16): `prueba.json` con los dos encoders, `E0`, `E`, `w_lin` por d, tiempos, chequeos y las 4 etapas escritas de a una. Correr `make test`.
+- [ ] 9.3 `campaigns/koop-prueba-mlp.json` y `campaigns/koop-prueba-gru.json` (design 12, `max_runtime_s` 21600 cada una) y test que los valida con `campaign.py` (`encoder` obligatorio con `prueba`).
+- [ ] 9.4 Test sintético de `_model_prueba` con ventanas, épocas y d reducidos (por ejemplo 2 ventanas, 5 épocas, d 8 y 16): `prueba.json` de cada encoder (se corre con `mlp` y con `gru`) con `E0`, `E`, `w_lin` por d, tiempos, chequeos y las etapas escritas de a una (un documento parcial es legible). Correr `make test`.
 
 > Traspaso:
 
@@ -116,26 +116,26 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
   python scripts/campaign.py build
   pwsh -File scripts/push_image.ps1 <sha>
   ```
-- [ ] 10.3 Lanzar la prueba como lote de una sola campaña (la guardia de D54 verifica que no haya otro lote `RUNNING`); anotar el id del lote y la hora de lanzamiento:
+- [ ] 10.3 Lanzar la prueba como un lote de las 2 campañas en paralelo (la guardia de D54 verifica que no haya otro lote `RUNNING`); anotar el id del lote y la hora de lanzamiento:
   ```powershell
-  docker compose run --rm dev python scripts/campaign.py lote campaigns/koop-prueba.json --image-tag <sha> --concurrencia 1
+  docker compose run --rm dev python scripts/campaign.py lote campaigns/koop-prueba-gru.json campaigns/koop-prueba-mlp.json --image-tag <sha> --concurrencia 2
   ```
 - [ ] 10.4 Unos 2 min después, **una sola** consulta (no repetir ni esperar):
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
-  Verificar madre `RUNNING` y el job creado. Informar el id del lote, el id de la campaña, el gasto máximo total (1 corrida × 21600 s × ~0,46 USD/h ≈ 2,8 USD) y la **hora estimada de término** (tope: lanzamiento + 6 h). Dejar el traspaso y terminar el tramo.
+  Verificar madre `RUNNING` y las 2 campañas con su job creado (si la cuota de `ml.m5.2xlarge` no alcanza para 2, el Retry de D44 espera y eso no es falla). Informar el id del lote, los ids de las 2 campañas, el gasto máximo total (2 corridas × 21600 s × ~0,46 USD/h ≈ 5,6 USD) y la **hora estimada de término** (tope: lanzamiento + 6 h, en paralelo). Dejar el traspaso y terminar el tramo.
 
 > Traspaso:
 
 ## Tramo 11 - Resultados de la prueba y campañas (el operador abre la sesión cuando el lote terminó)
 
-Fin del tramo: **pase** al Tramo 12 solo si ningún chequeo marca parada y las 4 cotas son ≤ 10 h. **Parada (caso 2)** si alguno de los chequeos de D57 marca parada (libre, curva, modal peor, real negativo > 0,3); el neutro no es parada: se aplica su regla por encoder o si alguna cota pasa de 10 h; en ese caso el implementador deja la tabla en `## Notas de implementación` y no cambia nada por su cuenta. Si solo las GRU pasan de 10 h, deja los 4 JSON listos y la parada es para que el operador decida sobre la GRU (achicar la búsqueda, más CPU o GPU); el Tramo 12 lanzaría solo las MLP. Si el lote aún corre o falló (`FAILED`, `Stopped` por tiempo), no esperar ni relanzar: anotar y consultar.
+Fin del tramo: **pase** al Tramo 12 solo si ningún chequeo marca parada y las 4 cotas son ≤ 10 h. **Parada (caso 2)** si alguno de los chequeos de D57 marca parada (libre, curva, modal peor, real negativo > 0,3) o si alguna cota pasa de 10 h; el neutro no es parada: se aplica su regla por encoder. En ese caso el implementador deja la tabla en `## Notas de implementación` y no cambia nada por su cuenta. Si solo las GRU pasan de 10 h, deja los 4 JSON listos y la parada es para que el operador decida sobre la GRU (achicar la búsqueda, más CPU o GPU); el Tramo 12 lanzaría solo las MLP. Si la campaña GRU llegó a su tope (`Stopped` por tiempo) y la MLP terminó, conserva lo de la MLP, lee el `prueba.json` parcial de la GRU, no relanza y consulta (caso 2). Si el lote aún corre o una campaña `FAILED`, no esperar ni relanzar: anotar y consultar.
 
-- [ ] 11.1 Verificar el lote (`lote-status` y `status` de la campaña) y leer `zona/prueba.json` del store (no se importa a MLflow). Anotar `tiempo_s` y `facturable_s` frente al tope de 21600.
+- [ ] 11.1 Verificar el lote (`lote-status` y `status` de cada campaña de prueba) y leer el `zona/prueba.json` de cada una del store (no se importan a MLflow). Anotar `tiempo_s` y `facturable_s` de cada una frente al tope de 21600.
 - [ ] 11.2 Tabla de casos por encoder (design 11): `rmse_pond` de valid por caso y ventana, `lambda_max`, `cond(P)`, reales negativos recortados (cantidad y \|λ\| máximo), `r` pegado (≥ 0,995), tiempos y los `chequeos`. Si alguno marca parada: **[OPERADOR]** decide (opciones del operador en D57); no seguir sin respuesta.
 - [ ] 11.3 Informar en el traspaso, **antes de crear los JSON**: `E0` y `E` por encoder, `w_lin` por encoder y d, el `inicio` por encoder (`usar_neutro`), la cota por campaña (`cota_horas`, con calendario usando su caso), el gasto esperado (Σ cotas × ~0,46 USD/h) y el **máximo total** (Σ `max_runtime_s` × ~0,46 USD/h). `max_runtime_s` = cota × 3, a múltiplo de 600, mínimo 3600.
-- [ ] 11.4 Descartar la campaña de prueba (D24, solo S3):
+- [ ] 11.4 Descartar las 2 campañas de prueba (D24, solo S3), una vez leído su `prueba.json`:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py descartar <campaña de prueba> --motivo "prueba corta de koopman"
   ```

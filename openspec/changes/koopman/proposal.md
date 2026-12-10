@@ -12,7 +12,7 @@ Los AE de `ae-dmd` y `ae-dmd-gec` aprenden la red y sacan A por ridge, fuera del
 - 4 campañas {MLP, GRU} × {sin, con calendario}; búsqueda d {64, 128} en 12 ventanas valid; 3 semillas; selección por F1 dentro del 2 %; `E` fijo, sin early stopping.
 - Salidas: principal, variantes `@ridge` y `@pre`, y diagnósticos (ρ(k), error de red y de dinámica, modos al inicio y al final).
 - `compare.py` y `split_gec.py` aceptan `@ridge` y `@pre`; `zona.run` escribe variantes y archivos extra; el descriptivo del dashboard conoce `koopman`.
-- Prueba corta en AWS (campaña `koop-prueba`, lote de una campaña, descartada después) con los casos y paradas de D57, precedida por un smoke local mínimo.
+- Prueba corta en AWS (campañas `koop-prueba-mlp` y `koop-prueba-gru`, un lote de 2 en paralelo, descartadas después) con los casos y paradas de D57, precedida por un smoke local mínimo.
 - Corrección de D47 y de su spec: `L_pred` es MSE por paso, no del promedio.
 
 ## Capabilities
@@ -26,11 +26,11 @@ Los AE de `ae-dmd` y `ae-dmd-gec` aprenden la red y sacan A por ridge, fuera del
 
 ## Impact
 
-`src/sinca/train/` (`koopman.py` nuevo, `config.py`, `zona.py`, `compare.py`, `gec.py`), `src/sinca/dashboard/calc/campaigns.py` (solo el descriptivo), `scripts/` (ayuda de `compare.py` y `split_gec.py`), `campaigns/` (`koop-prueba` y 4 JSON), `EXPERIMENT-LOG.md`. Sin dependencias ni infraestructura nuevas (`torch` ya está). Gasto: prueba, máximo total ~2,8 USD (1 corrida × 6 h). Las 4 campañas: esperado = Σ cotas × ~0,46 USD/h y máximo total = Σ `max_runtime_s` × ~0,46 USD/h; ambos se informan tras la prueba.
+`src/sinca/train/` (`koopman.py` nuevo, `config.py`, `zona.py`, `compare.py`, `gec.py`), `src/sinca/dashboard/calc/campaigns.py` (solo el descriptivo), `scripts/` (ayuda de `compare.py` y `split_gec.py`), `campaigns/` (`koop-prueba-mlp`, `koop-prueba-gru` y 4 JSON), `EXPERIMENT-LOG.md`. Sin dependencias ni infraestructura nuevas (`torch` ya está). Gasto: prueba, máximo total ~5,6 USD (2 corridas × 6 h). Las 4 campañas: esperado = Σ cotas × ~0,46 USD/h y máximo total = Σ `max_runtime_s` × ~0,46 USD/h; ambos se informan tras la prueba.
 
 ## Criterio de cierre
 
-1. Prueba corta hecha, con `E`, `E0`, `w_lin` y la cota por campaña informados; campaña `koop-prueba` descartada.
+1. Prueba corta hecha, con `E`, `E0`, `w_lin` y la cota por campaña informados; campañas `koop-prueba-mlp` y `koop-prueba-gru` descartadas.
 2. Lote de 4 campañas `COMPLETA` (o, si la cota de la GRU pasa de 10 h y el operador lo decide, el subconjunto acordado), cada job dentro de su `max_runtime_s`.
 3. Cada campaña con `configs.json` de 2 entradas y `control_test`, `koopman_linealidad`, `koopman_error`, `koopman_modos` y `koopman_curvas`, `@ridge` y `@pre` por serie, e `icap_zona` con clasificación.
 4. Las campañas cargan en Modelos (con `@ridge` y `@pre` en `compare.py`) y quedan fuera de DMD, Diagnóstico y AE; las anteriores no cambian.
