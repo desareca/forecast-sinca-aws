@@ -950,3 +950,119 @@ def test_conteo_de_entrenamientos_con_reutilizacion(monkeypatch):
     otra = {"d": 64 if elegida["d"] == 128 else 128}
     koopman.control_test_koopman(test, elegida, otra, pred_test, params)
     assert len(llamadas) == 3  # otra d: 3 semillas en test
+# --- Prueba corta: chequeos y cota (design 11, D57) ---------------------------
+def _punto(epoca, valor, clave="rmse_pond"):
+    return {"epoca": epoca, clave: valor}
+
+
+def _caso_prueba(
+    curva, lambda_max=0.99, max_negativo=0.0, negativos=0, cond=1.0, r=0.999
+):
+    return {
+        "curva": curva,
+        "lambda_max": lambda_max,
+        "max_negativo": max_negativo,
+        "negativos": negativos,
+        "cond": cond,
+        "modos_inicio": {"r": [r], "theta": [0.0]},
+        "modos_final": {"r": [r], "theta": [0.0]},
+    }
+
+
+def _doc_prueba(modal, libre, neutro=None, E=20, epocas=60, encoder="mlp"):
+    return {
+        "encoder": encoder,
+        "epocas": epocas,
+        "E0": 10,
+        "E": E,
+        "casos": {"modal": modal, "libre": libre, "neutro": neutro or {}},
+    }
+
+
+def _chequeo(doc, nombre):
+    from sinca.train import koopman
+
+    return next(c for c in koopman.chequear_prueba(doc) if c["nombre"] == nombre)
+
+
+def test_chequear_prueba_libre_en_el_borde():
+    curva = [_punto(20, 10.0)]
+    assert _chequeo(_doc_prueba({"v": _caso_prueba(curva)}, {"v": _caso_prueba(curva, lambda_max=1.05)}), "libre")["parada"] is False
+    assert _chequeo(_doc_prueba({"v": _caso_prueba(curva)}, {"v": _caso_prueba(curva, lambda_max=1.06)}), "libre")["parada"] is True
+    assert _chequeo(_doc_prueba({"v": _caso_prueba(curva)}, {"v": _caso_prueba(curva, lambda_max=float("nan"))}), "libre")["parada"] is True
+    # Sin caso libre (documento parcial) no marca parada.
+    assert _chequeo(_doc_prueba({"v": _caso_prueba(curva)}, {}), "libre")["parada"] is False
+
+
+def test_chequear_prueba_curva_sin_aplanar():
+    curva = [_punto(20, 10.0)]
+    doc = _doc_prueba({"v": _caso_prueba(curva)}, {"v": _caso_prueba(curva)})
+    assert _chequeo(doc, "curva")["parada"] is False
+    doc["E"] = None
+    assert _chequeo(doc, "curva")["parada"] is True
+
+
+def test_chequear_prueba_modal_contra_libre_en_la_epoca_e():
+    # Solo cuenta la ventana libre finita: la primera diverge (|lambda| 1,3).
+    libre = {
+        "a": _caso_prueba([_punto(20, 99.0)], lambda_max=1.3),
+        "b": _caso_prueba([_punto(20, 10.0)], lambda_max=1.0),
+    }
+    modal = {
+        "a": _caso_prueba([_punto(20, 50.0)]),
+        "b": _caso_prueba([_punto(20, 10.6)]),
+    }
+    assert _chequeo(_doc_prueba(modal, libre), "modal_vs_libre")["parada"] is True
+    modal["b"] = _caso_prueba([_punto(20, 10.5)])
+    assert _chequeo(_doc_prueba(modal, libre), "modal_vs_libre")["parada"] is False
+    modal["b"] = _caso_prueba([_punto(20, 10.4)])
+    assert _chequeo(_doc_prueba(modal, libre), "modal_vs_libre")["parada"] is False
+
+
+def test_chequear_prueba_modal_contra_libre_sin_ventanas_validas():
+    libre = {
+        "a": _caso_prueba([_punto(20, 10.0)], lambda_max=1.3),
+        "b": _caso_prueba([_punto(20, 10.0)], lambda_max=float("nan")),
+    }
+    modal = {
+        "a": _caso_prueba([_punto(20, 30.0)]),
+        "b": _caso_prueba([_punto(20, 30.0)]),
+    }
+    chequeo = _chequeo(_doc_prueba(modal, libre), "modal_vs_libre")
+    assert chequeo["valor"] is None
+    assert chequeo["parada"] is False
+
+
+def test_chequear_prueba_real_negativo_en_el_borde():
+    curva = [_punto(20, 10.0)]
+    doc = _doc_prueba({"v": _caso_prueba(curva, max_negativo=0.3)}, {"v": _caso_prueba(curva)})
+    assert _chequeo(doc, "real_negativo")["parada"] is False
+    doc = _doc_prueba({"v": _caso_prueba(curva, max_negativo=0.31)}, {"v": _caso_prueba(curva)})
+    assert _chequeo(doc, "real_negativo")["parada"] is True
+
+
+def test_chequear_prueba_usar_neutro_por_encoder():
+    modal = {"a": _caso_prueba([_punto(20, 10.0)]), "b": _caso_prueba([_punto(20, 10.0)])}
+    libre = {"a": _caso_prueba([_punto(20, 9.0)]), "b": _caso_prueba([_punto(20, 9.0)])}
+    neutro_mlp = {
+        "a": _caso_prueba([_punto(20, 10.05)]),
+        "b": _caso_prueba([_punto(20, 9.95)]),
+    }
+    neutro_gru = {
+        "a": _caso_prueba([_punto(20, 10.3)]),
+        "b": _caso_prueba([_punto(20, 10.0)]),
+    }
+    chequeo = _chequeo(_doc_prueba(modal, libre, neutro_mlp, encoder="mlp"), "usar_neutro")
+    assert chequeo["valor"] is True
+    assert chequeo["parada"] is False
+    chequeo = _chequeo(_doc_prueba(modal, libre, neutro_gru, encoder="gru"), "usar_neutro")
+    assert chequeo["valor"] is False
+    assert chequeo["parada"] is False
+
+
+def test_cota_horas_con_tiempos_conocidos():
+    from sinca.train import koopman
+
+    tiempos = {"pre": 2.0, "ent": 3.0, "post": 10.0}
+    esperado = (150 * (2.0 * 10 + 3.0 * 20) + 111 * 10.0) / 3600
+    assert koopman.cota_horas(tiempos, 10, 20) == pytest.approx(esperado)
