@@ -4,7 +4,53 @@ from __future__ import annotations
 import subprocess
 import sys
 
+import numpy as np
+import pandas as pd
 import pytest
+
+from sinca.train import dmdc, zona_frame
+
+TZ = "America/Santiago"
+UMBRAL6 = np.array([50.0, 150.0, 50.0, 150.0, 50.0, 150.0])
+
+
+def _ventana(n: int = 200, train_fin: int = 140, con_meteo: bool = True):
+    """Ventana sintetica `[MP 6 ; meteo 5 ; calendario 6]` con tramo train."""
+    index = pd.date_range(pd.Timestamp("2025-01-01", tz=TZ), periods=n, freq="h")
+    horas = np.arange(n, dtype=float)
+    rng = np.random.default_rng(0)
+    raw = np.column_stack(
+        [10.0 + 3.0 * np.sin(2 * np.pi * horas / 24.0 + i) + i for i in range(6)]
+    )
+    raw = raw + 0.1 * rng.standard_normal(raw.shape)
+    media = raw[: train_fin + 1].mean(axis=0)
+    desv = raw[: train_fin + 1].std(axis=0)
+    z = (raw - media) / desv
+    if con_meteo:
+        met_raw = np.column_stack(
+            [5.0 + 2.0 * np.cos(2 * np.pi * horas / 24.0 + j) for j in range(5)]
+        )
+        meteo = (met_raw - met_raw[: train_fin + 1].mean(axis=0)) / met_raw[
+            : train_fin + 1
+        ].std(axis=0)
+        meteo_observado = np.ones(meteo.shape, dtype=bool)
+    else:
+        meteo, meteo_observado = None, None
+    return zona_frame.Ventana(
+        nombre="sintetica",
+        index=index,
+        z=z,
+        raw=raw,
+        observado=np.ones((n, 6), dtype=bool),
+        target=0.9 * raw + 1.0,
+        media=media,
+        desv=desv,
+        umbrales=UMBRAL6,
+        tramos={"train": (0, train_fin), "valid": (train_fin + 1, n - 1)},
+        meteo=meteo,
+        meteo_observado=meteo_observado,
+        c=None,
+    )
 
 
 def test_koopman_no_importa_torch():
@@ -163,3 +209,50 @@ def test_rollout_igual_a_la_potencia():
     out = din.rollout(z, None, 3)
     esperado = z @ torch.linalg.matrix_power(din.A, 3).T
     assert torch.allclose(out[:, -1], esperado, atol=1e-6)
+
+
+# --- Precalentado (design 4) ---------------------------------------------------
+def _config(d: int = 4, h: int = 6, m: int = 2) -> dict:
+    return {"encoder": "mlp", "h": h, "m": m, "d": d}
+
+
+def test_calentar_ae_baja_lrec():
+    pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    v = _ventana()
+    config = _config()
+    pares = dmdc.train_pairs(v, config["h"], m=config["m"])
+    _net, historial, curvas = koopman.calentar_ae(pares, v, config, 5, seed=0)
+    assert len(historial) == 5 and curvas == []
+    assert historial[-1] < historial[0]
+
+
+def test_calentar_ae_determinista():
+    pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    v = _ventana()
+    config = _config()
+    pares = dmdc.train_pairs(v, config["h"], m=config["m"])
+    net1, hist1, _ = koopman.calentar_ae(pares, v, config, 3, seed=7)
+    net2, hist2, _ = koopman.calentar_ae(pares, v, config, 3, seed=7)
+    assert hist1 == hist2
+    for (clave, valor), (clave2, valor2) in zip(
+        net1.state_dict().items(), net2.state_dict().items()
+    ):
+        assert clave == clave2
+        assert np.allclose(valor.numpy(), valor2.numpy())
+
+
+def test_calentar_ae_curva_cada_cinco_con_epoca_0():
+    pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    v = _ventana()
+    config = _config()
+    pares = dmdc.train_pairs(v, config["h"], m=config["m"])
+    _net, _hist, curvas = koopman.calentar_ae(pares, v, config, 12, seed=0, curva=True)
+    assert [punto["epoca"] for punto in curvas] == [0, 5, 10]
+    assert all(np.isfinite(punto["rec"]) for punto in curvas)
+

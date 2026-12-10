@@ -9,7 +9,9 @@ meteo por el encoder.
 """
 from __future__ import annotations
 
-from . import aedmd
+import numpy as np
+
+from . import aedmd, dmd, dmdc
 
 SERIES_MP = aedmd.SERIES_MP  # 6
 SERIES_METEO = aedmd.SERIES_METEO  # 5
@@ -220,6 +222,74 @@ class DinamicaLibre:
 
     def rollout(self, z, c, pasos: int):
         return aedmd.rollout_latente(z, self.A, self.B, c, pasos)
+
+
+# --- Precalentado (design 4) ---------------------------------------------------
+def _l_rec_valid(net, ventana, h: int, m: int) -> float:
+    """`L_rec` del tramo `valid` (z-score) de la red actual; NaN sin filas."""
+    import torch
+
+    ini, fin = ventana.tramos["valid"]
+    lo = max(ini, h - 1, (m - 1) if ventana.meteo is not None else 0)
+    if lo > fin:
+        return float("nan")
+    states = dmdc.states_in(ventana, h, lo, fin, m)
+    mask = dmd.state_mask(states, ventana.observado[lo : fin + 1])
+    objetivo = np.asarray(ventana.z, dtype=float)[lo : fin + 1, :SERIES_MP]
+    sel = mask & np.isfinite(objetivo).all(axis=1)
+    if not sel.any():
+        return float("nan")
+    x = torch.tensor(np.nan_to_num(states[sel]), dtype=torch.float32)
+    with torch.no_grad():
+        rec = net.decode(net.encode(x)).numpy()
+    rec = rec.reshape(len(rec), h, SERIES_MP)[:, 0, :]
+    err = (rec - np.nan_to_num(objetivo[sel])) ** 2
+    return float(err.mean())
+
+
+def calentar_ae(pares, ventana, config: dict, epocas: int, seed: int, curva: bool = False):
+    """AE beta 0 de `epocas` epocas con `L_rec` (design 4).
+
+    Adam 1e-3 y lote 256, igual que `aedmd.fit_ae` con beta 0. Devuelve
+    `(net, historial, curvas)`: `historial` trae el `L_rec` medio del train por
+    epoca; `curvas` es `[]` salvo `curva = True`, y entonces trae `{epoca, rec}` de
+    `valid` en la epoca 0 (antes de entrenar) y cada 5 epocas.
+    """
+    import torch
+
+    h, m, d = int(config["h"]), int(config["m"]), int(config["d"])
+    if len(pares) == 0:
+        raise ValueError("sin pares para calentar")
+
+    torch.manual_seed(int(seed))
+    net = build_net_koopman(config["encoder"], h, m, d)
+    opt = torch.optim.Adam(net.parameters(), lr=aedmd.LR)
+    x0 = torch.tensor(np.asarray(pares.x0, dtype=float), dtype=torch.float32)
+    n = len(x0)
+
+    curvas: list[dict] = []
+    if curva:
+        curvas.append({"epoca": 0, "rec": _l_rec_valid(net, ventana, h, m)})
+    historial: list[float] = []
+    for epoca in range(1, int(epocas) + 1):
+        suma = 0.0
+        lotes = 0
+        perm = torch.randperm(n)
+        for i in range(0, n, aedmd.BATCH):
+            idx = perm[i : i + aedmd.BATCH]
+            xb = x0[idx]
+            rec = net.decode(net.encode(xb))
+            l_rec = torch.mean((rec - xb[:, : SERIES_MP * h]) ** 2)
+            opt.zero_grad()
+            l_rec.backward()
+            opt.step()
+            suma += float(l_rec.detach())
+            lotes += 1
+        historial.append(suma / lotes)
+        if curva and epoca % 5 == 0:
+            curvas.append({"epoca": epoca, "rec": _l_rec_valid(net, ventana, h, m)})
+    net.eval()
+    return net, historial, curvas
 
 
 def model(frame, params: dict):
