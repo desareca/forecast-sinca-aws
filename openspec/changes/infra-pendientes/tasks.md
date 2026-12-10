@@ -11,27 +11,27 @@ Change `infra-pendientes`: `StopExecution` para `sinca-local` (O3) y guardia con
 > Traspaso: Tramo 1 hecho. IAM: sentencia `DetenerEjecuciones` (solo `states:StopExecution`, solo las dos ejecuciones) y test estático. Plan del host: 0 altas, 1 a cambiar (política de `sinca-local`, solo la sentencia nueva), 0 bajas; sin aplicar. `lotes_en_curso()` con fakes (sin lotes, resumen, RUNNING, FAILED/ABORTED, ExecutionDoesNotExist, AccessDenied) y guardia en `lote()` + `--forzar`. `pytest -q` en el contenedor dev: 1079 passed, 106 deselected. Siguiente: 2.1 [OPERADOR] aplicar el plan.
 
 ## Tramo 2 — Aplicar y verificar
-
-- [ ] 2.1 [OPERADOR] Revisar el plan (1 a cambiar: la política de `sinca-local`) y aplicar. Confirmar al terminar:
+- [x] 2.1 [OPERADOR] Revisar el plan (1 a cambiar: la política de `sinca-local`) y aplicar. Confirmar al terminar:
   ```powershell
   cd infra; terraform plan; terraform apply
   ```
-- [ ] 2.2 [OPERADOR] Verificar el permiso sin detener nada (simulación, solo lectura). Esperado: `allowed` en `sinca-lote` y `sinca-campaign`, `implicitDeny` en `otra`. Pegar la salida:
+- [x] 2.2 [OPERADOR] Verificar el permiso sin detener nada (simulación, solo lectura). Esperado: `allowed` en `sinca-lote` y `sinca-campaign`, `implicitDeny` en `otra`. Pegar la salida:
   ```powershell
   $u = aws iam get-user --user-name sinca-local --profile desareca_dev --query User.Arn --output text
   $a = ($u -split ':')[4]
   aws iam simulate-principal-policy --policy-source-arn $u --action-names states:StopExecution --resource-arns "arn:aws:states:us-east-1:${a}:execution:sinca-lote:x" "arn:aws:states:us-east-1:${a}:execution:sinca-campaign:x" "arn:aws:states:us-east-1:${a}:execution:otra:x" --profile desareca_dev --query "EvaluationResults[].[EvalResourceName,EvalDecision]" --output table
   ```
-- [ ] 2.3 Guardia contra AWS real (solo lectura, llaves de `sinca-local`): correr y anotar el resultado (esperado `[]`; los lotes viejos sin `resumen.json`, como `lote-20261204-2351`, deben figurar terminados y no bloquear):
+- [x] 2.3 Guardia contra AWS real (solo lectura, llaves de `sinca-local`): correr y anotar el resultado (esperado `[]`; los lotes viejos sin `resumen.json`, como `lote-20261204-2351`, deben figurar terminados y no bloquear):
   ```powershell
   docker compose run --rm dev python -c "import sys; sys.path.insert(0, 'scripts'); import campaign; print(campaign.lotes_en_curso())"
   ```
   Si responde `AccessDenied` u otro error, parada (caso 2) con el mensaje.
-- [ ] 2.4 Verificar el criterio de cierre completo y anotarlo en el traspaso: (1) plan de 1.2 y apply; (2) simulación de 2.2; (3) tests de la guardia (RUNNING bloquea, `--forzar` lanza, terminado no bloquea); (4) 2.3; (5) `make test` en verde. Sin `*FullAccess` en `infra/`.
+- [x] 2.4 Verificar el criterio de cierre completo y anotarlo en el traspaso: (1) plan de 1.2 y apply; (2) simulación de 2.2; (3) tests de la guardia (RUNNING bloquea, `--forzar` lanza, terminado no bloquea); (4) 2.3; (5) `make test` en verde. Sin `*FullAccess` en `infra/`.
 - [ ] 2.5 [OPERADOR] Confirmar el cierre.
 - [ ] 2.6 `/opsx-archive` y tag `infra-pendientes`. El arquitecto revisa las notas y actualiza `decisions.md` y `README.md` (sección Lotes: la guardia y `--forzar`).
 
-> Traspaso:
+> Traspaso: Tramo 2 verificado. Apply hecho (`terraform plan` ahora: no changes). Simulación por ARN: `StopExecution` allowed en `sinca-lote` y `sinca-campaign`, implicitDeny en `otra` (la corrida con 3 ARNs de una vez agrega todo en un solo renglón con placeholder e implicitDeny por el deny de `otra`; ver notas). Guardia real: `[]`. `pytest -q`: 1079 passed, 106 deselected. Criterio de cierre 1-5 cumplido, sin `*FullAccess` en `infra/`. Siguiente: 2.5 [OPERADOR] confirmar cierre; luego 2.6 archive y tag.
 
 ## Notas de implementación
+- `simulate-principal-policy` con varios `--resource-arns` en una sola llamada agrega el resultado: devuelve un renglón con `arn:aws:states:${Region}:${Account}:${ResourceType}:${ResourceName}` y `implicitDeny` si alguno de los ARNs queda denegado. Comando de 2.2 por ARN separado: lote y campaign `allowed`, `otra` `implicitDeny`.
 
