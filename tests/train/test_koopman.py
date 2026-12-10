@@ -19,6 +19,7 @@ def _ventana(
     train_fin: int = 140,
     con_meteo: bool = True,
     con_calendario: bool = False,
+    nombre: str = "sintetica",
 ):
     """Ventana sintetica `[MP 6 ; meteo 5 ; calendario 6]` con tramo train."""
     index = pd.date_range(pd.Timestamp("2025-01-01", tz=TZ), periods=n, freq="h")
@@ -48,7 +49,7 @@ def _ventana(
     else:
         c = None
     return zona_frame.Ventana(
-        nombre="sintetica",
+        nombre=nombre,
         index=index,
         z=z,
         raw=raw,
@@ -1066,3 +1067,46 @@ def test_cota_horas_con_tiempos_conocidos():
     tiempos = {"pre": 2.0, "ent": 3.0, "post": 10.0}
     esperado = (150 * (2.0 * 10 + 3.0 * 20) + 111 * 10.0) / 3600
     assert koopman.cota_horas(tiempos, 10, 20) == pytest.approx(esperado)
+@pytest.mark.parametrize("encoder", ["mlp", "gru"])
+def test_model_prueba_sintetico(encoder):
+    pytest.importorskip("torch")
+    import json
+
+    from sinca.train import koopman
+
+    ventanas = [
+        _ventana(n=200, train_fin=140, con_calendario=True, nombre="w1"),
+        _ventana(n=200, train_fin=140, con_calendario=True, nombre="w2"),
+    ]
+    params = {"encoder": encoder, "h": 6, "m": 2, "seed": 0}
+    parciales: list[dict] = []
+
+    doc = koopman._model_prueba(
+        ventanas,
+        params,
+        escritor=parciales.append,
+        epocas=5,
+        d=16,
+        dims_lin=(8, 16),
+        minimo=2,
+    )
+
+    assert doc["encoder"] == encoder
+    assert "E0" in doc and "E" in doc
+    assert set(doc["w_lin"]) == {"8", "16"}
+    assert set(doc["casos"]) == {"modal", "libre", "neutro", "calendario"}
+    assert set(doc["casos"]["libre"]) == {"w1", "w2"}
+    assert set(doc["casos"]["neutro"]) == {"w1", "w2"}
+    assert set(doc["casos"]["calendario"]) == {"w1"}
+    for clave in ("pre", "ent", "post"):
+        assert np.isfinite(doc["tiempos"][clave])
+        assert doc["tiempos"][clave] >= 0
+    assert doc["chequeos"]
+    assert any(chequeo["nombre"] == "usar_neutro" for chequeo in doc["chequeos"])
+    assert np.isfinite(doc["cota_horas"])
+
+    # El documento se reescribe tras cada caso y siempre es JSON legible.
+    assert len(parciales) >= 4
+    for parcial in parciales:
+        assert parcial["encoder"] == encoder
+        json.dumps(parcial)
