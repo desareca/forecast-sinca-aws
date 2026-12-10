@@ -256,3 +256,52 @@ def test_calentar_ae_curva_cada_cinco_con_epoca_0():
     assert [punto["epoca"] for punto in curvas] == [0, 5, 10]
     assert all(np.isfinite(punto["rec"]) for punto in curvas)
 
+
+# --- Inicio modal (design 4) ---------------------------------------------------
+def _bloque(r: float, theta: float) -> np.ndarray:
+    cos, sin = np.cos(theta), np.sin(theta)
+    return np.array([[r * cos, -r * sin], [r * sin, r * cos]])
+
+
+def test_iniciar_modal_ap_igual_pm():
+    from sinca.train import koopman
+
+    A = np.zeros((3, 3))
+    A[:2, :2] = _bloque(0.8, 0.5)
+    A[2, 2] = 0.5
+    inicio = koopman.iniciar_modal(A)
+    assert np.allclose(A @ inicio["P"], inicio["P"] @ inicio["M"], atol=1e-8)
+    assert inicio["n2"] == 1 and inicio["n1"] == 1
+    assert np.allclose(inicio["M"][:2, :2], _bloque(0.8, 0.5))
+    assert inicio["M"][2, 2] == pytest.approx(0.5)
+
+
+def test_iniciar_modal_recorta_modulo_uno():
+    from sinca.train import koopman
+
+    inicio = koopman.iniciar_modal(_bloque(1.02, 0.7))
+    assert inicio["r"][0] == pytest.approx(0.999)
+    assert inicio["theta"][0] == pytest.approx(0.7)
+
+
+def test_iniciar_modal_cuenta_reales_negativos():
+    from sinca.train import koopman
+
+    A = np.zeros((3, 3))
+    A[:2, :2] = _bloque(0.8, 0.5)
+    A[2, 2] = -0.2
+    inicio = koopman.iniciar_modal(A)
+    assert inicio["negativos"] == 1
+    assert inicio["max_negativo"] == pytest.approx(0.2)
+    assert inicio["r"][-1] == pytest.approx(1e-3)
+
+
+def test_iniciar_modal_ordena_por_modulo():
+    from sinca.train import koopman
+
+    A = np.diag([0.3, 0.9, 0.6])
+    inicio = koopman.iniciar_modal(A)
+    assert np.all(np.diff(inicio["r"]) <= 0)
+    assert inicio["r"] == pytest.approx([0.9, 0.6, 0.3])
+
+

@@ -292,6 +292,98 @@ def calentar_ae(pares, ventana, config: dict, epocas: int, seed: int, curva: boo
     return net, historial, curvas
 
 
+# --- Inicio de la dinamica (design 4) ------------------------------------------
+def iniciar_modal(A_r):
+    """Descompone `A_r = P M P^-1` en bloques 2x2 y 1x1 (design 4).
+
+    Cada par complejo `lam = r e^{i theta}` da un bloque `r R(theta)` con columnas
+    `[Re v, -Im v]`, de modo que `A_r P = P M`; cada real da un bloque 1x1 con
+    `sigma(p) = lam`. Recortes: `|lam| >= 1` -> `r` 0,999; real `<= 0` -> 1e-3
+    (se cuentan y se informa el mayor `|lam|`); `r < 1e-3` -> 1e-3. Los bloques
+    quedan ordenados por `|lam|` descendente. Devuelve `P`, `M`, `p`, `theta`,
+    `r`, `n2`, `n1`, los recortes de reales y `cond(P)`.
+    """
+    A = np.asarray(A_r, dtype=float)
+    d = A.shape[0]
+    valores, vectores = np.linalg.eig(A)
+    bloques: list[dict] = []
+    negativos = 0
+    max_negativo = 0.0
+
+    for j in range(d):
+        lam = valores[j]
+        modulo = float(abs(lam))
+        if lam.imag > 0:
+            r = modulo if modulo < 1 else 0.999
+            if r < 1e-3:
+                r = 1e-3
+            bloques.append(
+                {
+                    "tipo": 2,
+                    "r": float(r),
+                    "theta": float(np.angle(lam)),
+                    "modulo": modulo,
+                    "columnas": [vectores[:, j].real, -vectores[:, j].imag],
+                }
+            )
+        elif lam.imag < 0:
+            continue  # el conjugado ya entro
+        else:
+            real = float(lam.real)
+            if real <= 0:
+                negativos += 1
+                max_negativo = max(max_negativo, modulo)
+                r = 1e-3
+            else:
+                r = real if real < 1 else 0.999
+                if r < 1e-3:
+                    r = 1e-3
+            bloques.append(
+                {
+                    "tipo": 1,
+                    "r": float(r),
+                    "modulo": modulo,
+                    "columnas": [vectores[:, j].real],
+                }
+            )
+
+    bloques.sort(key=lambda bloque: bloque["modulo"], reverse=True)
+    P = np.column_stack([columna for b in bloques for columna in b["columnas"]])
+    M = np.zeros((d, d))
+    p: list[float] = []
+    theta: list[float] = []
+    indice = 0
+    for bloque in bloques:
+        r = bloque["r"]
+        p.append(float(np.log(r / (1.0 - r))))
+        if bloque["tipo"] == 2:
+            ang = bloque["theta"]
+            cos, sin = np.cos(ang), np.sin(ang)
+            M[indice : indice + 2, indice : indice + 2] = [
+                [r * cos, -r * sin],
+                [r * sin, r * cos],
+            ]
+            theta.append(ang)
+            indice += 2
+        else:
+            M[indice, indice] = r
+            indice += 1
+
+    n2 = sum(1 for bloque in bloques if bloque["tipo"] == 2)
+    return {
+        "P": P,
+        "M": M,
+        "p": np.asarray(p, dtype=float),
+        "theta": np.asarray(theta, dtype=float),
+        "r": np.asarray([bloque["r"] for bloque in bloques], dtype=float),
+        "n2": n2,
+        "n1": len(bloques) - n2,
+        "negativos": negativos,
+        "max_negativo": float(max_negativo),
+        "cond": float(np.linalg.cond(P)),
+    }
+
+
 def model(frame, params: dict):
     """Run multiserie `zona` de `koopman`."""
     raise NotImplementedError("koopman: pendiente de implementar")
