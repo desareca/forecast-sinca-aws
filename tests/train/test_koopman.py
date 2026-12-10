@@ -391,5 +391,67 @@ def test_medir_w_lin_valores_a_mano():
     assert w == pytest.approx(esperado, rel=1e-5)
 
 
+# --- Perdidas (design 5) ------------------------------------------------------
+def test_perdida_rec_mse():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    rec = torch.tensor([[0.0, 0.0], [1.0, 1.0]])
+    objetivo = torch.tensor([[1.0, 1.0], [3.0, 3.0]])
+    assert koopman.perdida_rec(rec, objetivo).item() == pytest.approx(2.5)
+
+
+def test_perdida_pred_por_paso_no_del_promedio():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    # Errores por paso 0 y 4: la media es 2; el error de los promedios seria 1.
+    pred = torch.tensor([[[0.0] * 6, [2.0] * 6]])
+    objetivo = torch.zeros(1, 2, 6)
+    mascara = torch.tensor([1.0])
+    assert koopman.perdida_pred(pred, objetivo, mascara).item() == pytest.approx(2.0)
+
+
+def test_perdida_pred_ignora_filas_fuera_de_la_mascara():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    pred = torch.zeros(2, 1, 6)
+    objetivo = torch.zeros(2, 1, 6)
+    objetivo[1] = 5.0
+    mascara = torch.tensor([1.0, 0.0])
+    assert koopman.perdida_pred(pred, objetivo, mascara).item() == pytest.approx(0.0)
+
+
+def test_perdida_lin_cero_con_dinamica_exacta():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    z = torch.randn(4, 3, 5, generator=torch.Generator().manual_seed(0))
+    assert koopman.perdida_lin(z, z.clone(), torch.ones(4)).item() == pytest.approx(
+        0.0, abs=1e-9
+    )
+
+
+def test_perdida_lin_gradiente_en_numerador_objetivo_y_denominador():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    zhat = torch.randn(3, 2, 4, generator=torch.Generator().manual_seed(0))
+    objetivo = torch.randn(3, 2, 4, generator=torch.Generator().manual_seed(1))
+    mascara = torch.tensor([1.0, 0.0, 1.0])
+    objetivo.requires_grad_(True)
+    (grad,) = torch.autograd.grad(koopman.perdida_lin(zhat, objetivo, mascara), objetivo)
+    assert grad.shape == objetivo.shape and grad.abs().sum() > 0
+
+    # Gradiente analitico con los dos terminos (numerador y derivada del denominador).
+    dif = objetivo.detach() - zhat
+    m3 = mascara[:, None, None]
+    num = (dif**2 * m3).sum()
+    den = (objetivo.detach() ** 2 * m3).sum()
+    esperado = 2 * dif * m3 / den - num * 2 * objetivo.detach() * m3 / den**2
+    assert torch.allclose(grad, esperado, atol=1e-6)
+
+
 
 

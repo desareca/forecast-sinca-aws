@@ -496,6 +496,175 @@ def medir_w_lin(net, A_r, B_r, pares, ventana, config: dict) -> float:
     return l_rec / l_lin if l_lin > 0 else float("nan")
 
 
+# --- Perdida (design 5) -------------------------------------------------------
+def perdida_rec(rec, objetivo):
+    """MSE de la reconstruccion del bloque MP en `t` (design 5)."""
+    import torch
+
+    return torch.mean((rec - objetivo) ** 2)
+
+
+def perdida_pred(pred, objetivo, mascara):
+    """`L_pred` por paso: media sobre K del MSE del MP decodificado (design 5).
+
+    `pred` y `objetivo` son `(n, |K|, 6)`; `mascara` `(n,)` vale 1 en las filas
+    evaluables. Es la media de los errores por paso, no el error del promedio.
+    """
+    err = ((pred - objetivo) ** 2).mean(dim=2)
+    denominador = (mascara.sum() * pred.shape[1]).clamp(min=1.0)
+    return (err * mascara[:, None]).sum() / denominador
+
+
+def perdida_lin(zhat, objetivo, mascara):
+    """`L_lin` con gradiente en numerador, objetivo y denominador (design 5).
+
+    `zhat` y `objetivo` son `(n, |K|, d)`. Devuelve la media de
+    `||zhat - objetivo||^2` dividida por la media de `||objetivo||^2`, solo en
+    las filas con `mascara` = 1.
+    """
+    num = (((zhat - objetivo) ** 2).sum(dim=2) * mascara[:, None]).sum()
+    den = ((objetivo**2).sum(dim=2) * mascara[:, None]).sum()
+    return num / den.clamp(min=1e-12)
+
+
+def fit_koopman(
+    net,
+    dinamica,
+    pares,
+    ventana,
+    config: dict,
+    epocas: int,
+    seed: int,
+    w_lin: float = 1.0,
+):
+    """Entrena red, dinamica y `B` con `L_rec + L_pred + w_lin*L_lin` (design 5).
+
+    Adam 1e-3 y lote 256, `epocas` fijas, sin scheduler ni parada. Cada 5 epocas
+    apunta el `rmse_pond` de `valid` con la `A` y `B` actuales (solo diagnostico;
+    sin filas evaluables no hay punto). Los modos (`r`, `theta`) se toman al
+    inicio y al final; `lambda_max` es el final. `dinamica` ya viene inicializada
+    (`DinamicaModal` o `DinamicaLibre`, con su `B` si hay calendario).
+    """
+    import torch
+
+    h, m = int(config["h"]), int(config["m"])
+    if len(pares) == 0:
+        raise ValueError("sin pares para ajustar")
+
+    con_calendario = dinamica.B is not None
+    n = len(pares)
+    t = np.asarray(pares.pos, dtype=int) - 1
+    _, fin_train = ventana.tramos["train"]
+    ks = np.asarray(K_PASOS, dtype=int)
+    fila_ok = t + aedmd.HORIZONTE <= fin_train
+    tt = np.where(fila_ok, t, 0)
+    pos_obj = tt[:, None] + ks[None, :]
+    lo = int(min(t.min(), int(pos_obj.min())))
+    hi = int(pos_obj.max())
+    estados = dmdc.states_in(ventana, h, lo, hi, m)
+    xk = estados[pos_obj - lo]
+    z = np.asarray(ventana.z, dtype=float)
+    mp_obj = z[pos_obj][:, :, :SERIES_MP]
+    ok_x = np.isfinite(xk).all(axis=2)
+    ok_mp = np.isfinite(mp_obj).all(axis=2)
+    if con_calendario:
+        c_np = np.asarray(ventana.c, dtype=float)
+        pos_c = tt[:, None] + np.arange(aedmd.HORIZONTE)[None, :]
+        cseq_np = c_np[pos_c]
+        ok_c = np.isfinite(cseq_np).all(axis=(1, 2))
+    else:
+        cseq_np = np.zeros((n, aedmd.HORIZONTE, 0))
+        ok_c = np.ones(n, dtype=bool)
+    mascara = fila_ok & ok_x.all(axis=1) & ok_mp.all(axis=1) & ok_c
+
+    torch.manual_seed(int(seed))
+    x0 = torch.tensor(np.asarray(pares.x0, dtype=float), dtype=torch.float32)
+    xk_t = torch.tensor(np.nan_to_num(xk), dtype=torch.float32)
+    mp_t = torch.tensor(np.nan_to_num(mp_obj), dtype=torch.float32)
+    cseq = torch.tensor(np.nan_to_num(cseq_np), dtype=torch.float32)
+    mask = torch.tensor(mascara, dtype=torch.float32)
+    ks_t = torch.tensor(ks - 1, dtype=torch.long)
+
+    opt = torch.optim.Adam(
+        list(net.parameters()) + list(dinamica.parametros()), lr=aedmd.LR
+    )
+    modos_inicio = _modos(dinamica)
+    historial: list[dict] = []
+    curva: list[dict] = []
+    ini, fin = ventana.tramos["valid"]
+
+    for epoca in range(1, int(epocas) + 1):
+        suma = {"rec": 0.0, "pred": 0.0, "lin": 0.0}
+        lotes = 0
+        perm = torch.randperm(n)
+        for i in range(0, n, aedmd.BATCH):
+            idx = perm[i : i + aedmd.BATCH]
+            z0 = net.encode(x0[idx])
+            l_rec = perdida_rec(
+                net.decode(z0), x0[idx][:, : SERIES_MP * h]
+            )
+            zs = dinamica.rollout(
+                z0, cseq[idx] if con_calendario else None, aedmd.HORIZONTE
+            )
+            zhat = zs[:, ks_t]
+            mb = mask[idx]
+            pred = net.decode(zhat.reshape(-1, zhat.shape[-1])).reshape(
+                len(idx), len(ks), -1
+            )
+            l_pred = perdida_pred(pred[:, :, :SERIES_MP], mp_t[idx], mb)
+            objetivo = net.encode(
+                xk_t[idx].reshape(-1, xk_t.shape[-1])
+            ).reshape(len(idx), len(ks), -1)
+            l_lin = perdida_lin(zhat, objetivo, mb)
+            loss = l_rec + l_pred + float(w_lin) * l_lin
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            suma["rec"] += float(l_rec.detach())
+            suma["pred"] += float(l_pred.detach())
+            suma["lin"] += float(l_lin.detach())
+            lotes += 1
+        historial.append(
+            {"epoca": epoca, **{clave: valor / lotes for clave, valor in suma.items()}}
+        )
+        if epoca % 5 == 0:
+            A = dinamica.matriz().detach().cpu().numpy().astype(float)
+            B = (
+                None
+                if dinamica.B is None
+                else dinamica.B.detach().cpu().numpy().astype(float)
+            )
+            valor = aedmd._rmse_valid(
+                ventana, net, {0.0: A}, {0.0: B}, h, m, (0.0,), ini, fin
+            )[0.0]
+            if np.isfinite(valor):
+                curva.append({"epoca": epoca, "rmse_pond": float(valor)})
+
+    net.eval()
+    modos_final = _modos(dinamica)
+    return {
+        "net": net,
+        "dinamica": dinamica,
+        "historial": historial,
+        "curva": curva,
+        "modos_inicio": modos_inicio,
+        "modos_final": modos_final,
+        "lambda_max": float(dinamica.lambda_max()),
+    }
+
+
+def _modos(dinamica) -> dict:
+    """`r` y `theta` de la dinamica: parametros en modal, autovalores en libre."""
+    import torch
+
+    if isinstance(dinamica, DinamicaModal):
+        r = torch.sigmoid(dinamica.p.detach().double()).cpu().numpy()
+        theta = dinamica.theta.detach().double().cpu().numpy()
+        return {"r": r.tolist(), "theta": theta.tolist()}
+    valores = torch.linalg.eigvals(dinamica.matriz().detach().double()).cpu().numpy()
+    return {"r": np.abs(valores).tolist(), "theta": np.angle(valores).tolist()}
+
+
 def model(frame, params: dict):
     """Run multiserie `zona` de `koopman`."""
     raise NotImplementedError("koopman: pendiente de implementar")
