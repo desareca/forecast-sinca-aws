@@ -40,11 +40,11 @@ Fin del tramo: **pase** al Tramo 4.
 Fin del tramo: **pase** al Tramo 5.
 
 - [x] 4.1 Pérdidas (design 5): `L_rec`, `L_pred` por paso y `L_lin` con el denominador con gradiente, con la máscara de filas (`t+24` en el train, `x_{t+k}` y MP real finitos, calendario finito). Tests con valores a mano: `L_pred` por paso (no del promedio); `L_lin` = 0 con dinámica exacta; el gradiente llega por el numerador, el objetivo y el denominador.
-- [ ] 4.2 `fit_koopman`: Adam 1e-3 sobre red, dinámica y `B`, `E` épocas fijas, historial `rec`/`pred`/`lin`, curva de `rmse_pond` de valid cada 5 épocas (sin curva si no hay filas), modos al inicio y al final y `lambda_max`; modal, libre y con calendario.
-- [ ] 4.3 Tests de 4.2 sobre una serie sintética con dinámica lineal: las tres pérdidas bajan; determinismo por semilla (1e-6); el historial trae `E` valores y la curva los puntos 5, 10, …; modal conserva \|λ\| < 1 al terminar; libre y calendario corren; `B` cambia con calendario.
-- [ ] 4.4 Correr `make test`.
+- [x] 4.2 `fit_koopman`: Adam 1e-3 sobre red, dinámica y `B`, `E` épocas fijas, historial `rec`/`pred`/`lin`, curva de `rmse_pond` de valid cada 5 épocas (sin curva si no hay filas), modos al inicio y al final y `lambda_max`; modal, libre y con calendario.
+- [x] 4.3 Tests de 4.2 sobre una serie sintética con dinámica lineal: las tres pérdidas bajan; determinismo por semilla (1e-6); el historial trae `E` valores y la curva los puntos 5, 10, …; modal conserva \|λ\| < 1 al terminar; libre y calendario corren; `B` cambia con calendario.
+- [x] 4.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 4 listo: `perdida_rec`/`perdida_pred`/`perdida_lin` con máscara por fila y `fit_koopman` (Adam 1e-3, historial `rec`/`pred`/`lin`, curva cada 5 épocas, modos inicio/final, modal, libre y calendario), con tests de bajada, determinismo y bordes; `make test` en verde (1147). Sigue el Tramo 5 (variantes y diagnósticos de una ventana). Sin desvíos.
 
 ## Tramo 5 - Una ventana: variantes y diagnósticos
 

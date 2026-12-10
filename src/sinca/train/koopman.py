@@ -557,9 +557,10 @@ def fit_koopman(
     _, fin_train = ventana.tramos["train"]
     ks = np.asarray(K_PASOS, dtype=int)
     fila_ok = t + aedmd.HORIZONTE <= fin_train
-    tt = np.where(fila_ok, t, 0)
-    pos_obj = tt[:, None] + ks[None, :]
-    lo = int(min(t.min(), int(pos_obj.min())))
+    # Las filas fuera de la mascara igual necesitan un indice valido para armar
+    # los tensores; quedan en 0 en la perdida.
+    pos_obj = np.minimum(t[:, None] + ks[None, :], len(ventana.z) - 1)
+    lo = int(pos_obj.min())
     hi = int(pos_obj.max())
     estados = dmdc.states_in(ventana, h, lo, hi, m)
     xk = estados[pos_obj - lo]
@@ -569,7 +570,9 @@ def fit_koopman(
     ok_mp = np.isfinite(mp_obj).all(axis=2)
     if con_calendario:
         c_np = np.asarray(ventana.c, dtype=float)
-        pos_c = tt[:, None] + np.arange(aedmd.HORIZONTE)[None, :]
+        pos_c = np.minimum(
+            t[:, None] + np.arange(aedmd.HORIZONTE)[None, :], len(c_np) - 1
+        )
         cseq_np = c_np[pos_c]
         ok_c = np.isfinite(cseq_np).all(axis=(1, 2))
     else:

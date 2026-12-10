@@ -14,7 +14,12 @@ TZ = "America/Santiago"
 UMBRAL6 = np.array([50.0, 150.0, 50.0, 150.0, 50.0, 150.0])
 
 
-def _ventana(n: int = 200, train_fin: int = 140, con_meteo: bool = True):
+def _ventana(
+    n: int = 200,
+    train_fin: int = 140,
+    con_meteo: bool = True,
+    con_calendario: bool = False,
+):
     """Ventana sintetica `[MP 6 ; meteo 5 ; calendario 6]` con tramo train."""
     index = pd.date_range(pd.Timestamp("2025-01-01", tz=TZ), periods=n, freq="h")
     horas = np.arange(n, dtype=float)
@@ -36,6 +41,12 @@ def _ventana(n: int = 200, train_fin: int = 140, con_meteo: bool = True):
         meteo_observado = np.ones(meteo.shape, dtype=bool)
     else:
         meteo, meteo_observado = None, None
+    if con_calendario:
+        from sinca.features.build import CALENDARIO_COLS
+
+        c = np.random.default_rng(2).standard_normal((n, len(CALENDARIO_COLS)))
+    else:
+        c = None
     return zona_frame.Ventana(
         nombre="sintetica",
         index=index,
@@ -49,7 +60,7 @@ def _ventana(n: int = 200, train_fin: int = 140, con_meteo: bool = True):
         tramos={"train": (0, train_fin), "valid": (train_fin + 1, n - 1)},
         meteo=meteo,
         meteo_observado=meteo_observado,
-        c=None,
+        c=c,
     )
 
 
@@ -455,3 +466,111 @@ def test_perdida_lin_gradiente_en_numerador_objetivo_y_denominador():
 
 
 
+
+
+# --- Entrenamiento fijo (design 5) --------------------------------------------
+def _preparar_ajuste(v, config: dict, seed: int = 0, E0: int = 2, modal: bool = True):
+    """Red precalentada, dinámica inicializada y pares del train."""
+    torch = pytest.importorskip("torch")
+    from sinca.train import aedmd, koopman
+
+    con_calendario = v.c is not None
+    pares = dmdc.train_pairs(v, config["h"], m=config["m"])
+    net, _hist, _curvas = koopman.calentar_ae(pares, v, config, E0, seed=seed)
+    with torch.no_grad():
+        x0 = torch.tensor(np.asarray(pares.x0, dtype=float), dtype=torch.float32)
+        x1 = torch.tensor(np.asarray(pares.x1, dtype=float), dtype=torch.float32)
+        z0 = net.encode(x0).numpy().astype(float)
+        z1 = net.encode(x1).numpy().astype(float)
+    c_np = np.asarray(pares.c, dtype=float) if con_calendario else None
+    A_r, B_r = aedmd.ridge_latente(z0, c_np, z1, 1e-4)
+    if not modal:
+        din = koopman.DinamicaLibre(
+            config["d"],
+            con_calendario=con_calendario,
+            A_init=A_r,
+            B_init=B_r if con_calendario else None,
+        )
+        return net, din, pares
+
+    inicio = koopman.iniciar_modal(A_r)
+    koopman.absorber(net, inicio["P"])
+    B_init = None
+    if con_calendario:
+        B_init = np.linalg.inv(inicio["P"]) @ B_r
+    din = koopman.DinamicaModal(
+        config["d"],
+        n2=inicio["n2"],
+        n1=inicio["n1"],
+        con_calendario=con_calendario,
+        B_init=B_init,
+    )
+    with torch.no_grad():
+        din.p.copy_(torch.tensor(inicio["p"]))
+        din.theta.copy_(torch.tensor(inicio["theta"]))
+    return net, din, pares
+
+
+def test_fit_koopman_modal_baja_y_es_determinista():
+    pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    v = _ventana()
+    config = _config(d=4, h=6, m=2)
+    resultados = []
+    for _ in range(2):
+        net, din, pares = _preparar_ajuste(v, config)
+        resultados.append(koopman.fit_koopman(net, din, pares, v, config, 10, seed=3))
+    a, b = resultados
+
+    assert len(a["historial"]) == 10
+    assert a["historial"][-1]["rec"] < a["historial"][0]["rec"]
+    assert a["historial"][-1]["pred"] < a["historial"][0]["pred"]
+    assert a["historial"][-1]["lin"] < a["historial"][0]["lin"]
+    assert [punto["epoca"] for punto in a["curva"]] == [5, 10]
+    assert a["lambda_max"] < 1.0
+    assert len(a["modos_inicio"]["theta"]) == din.n2
+
+    for h1, h2 in zip(a["historial"], b["historial"]):
+        assert h1["rec"] == pytest.approx(h2["rec"], abs=1e-6)
+        assert h1["pred"] == pytest.approx(h2["pred"], abs=1e-6)
+        assert h1["lin"] == pytest.approx(h2["lin"], abs=1e-6)
+
+
+def test_fit_koopman_libre_corre():
+    pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    v = _ventana()
+    config = _config(d=4, h=6, m=2)
+    net, din, pares = _preparar_ajuste(v, config, modal=False)
+    resultado = koopman.fit_koopman(net, din, pares, v, config, 3, seed=0)
+    assert len(resultado["historial"]) == 3
+    assert np.isfinite(resultado["historial"][-1]["lin"])
+    assert np.isfinite(resultado["lambda_max"])
+    assert len(resultado["modos_final"]["r"]) == config["d"]
+
+
+def test_fit_koopman_calendario_mueve_b():
+    pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    v = _ventana(con_calendario=True)
+    config = _config(d=4, h=6, m=2)
+    net, din, pares = _preparar_ajuste(v, config)
+    B0 = din.B.detach().clone()
+    resultado = koopman.fit_koopman(net, din, pares, v, config, 3, seed=0)
+    assert len(resultado["historial"]) == 3
+    assert np.isfinite(resultado["historial"][-1]["pred"])
+    assert not np.allclose(din.B.detach().numpy(), B0.numpy())
+
+
+def test_fit_koopman_sin_valid_no_trae_curva():
+    pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    v = _ventana(train_fin=199)
+    config = _config(d=4, h=6, m=2)
+    net, din, pares = _preparar_ajuste(v, config)
+    resultado = koopman.fit_koopman(net, din, pares, v, config, 5, seed=0)
+    assert resultado["curva"] == []
