@@ -15,7 +15,18 @@ import pandas as pd
 import pytest
 
 from sinca.ingest.store import Store, write_open_meteo, write_sinca
-from sinca.train import aedmd, config, dmd, dmdc, modos, partition, runner, zona_frame
+from sinca.train import (
+    aedmd,
+    config,
+    dmd,
+    dmdc,
+    koopman,
+    modos,
+    partition,
+    runner,
+    zona,
+    zona_frame,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -74,7 +85,12 @@ def validated(tmp_path_factory) -> object:
     return root
 
 
-def _campaign(root, modelo: str = "dmd", params: dict | None = None) -> str:
+def _campaign(
+    root,
+    modelo: str = "dmd",
+    params: dict | None = None,
+    archivo: str = "campaign.json",
+) -> str:
     store = Store(str(root))
     store.write_parquet(runner.PARTITION_FILE, partition.partition_table())
     doc = {
@@ -84,7 +100,7 @@ def _campaign(root, modelo: str = "dmd", params: dict | None = None) -> str:
         "series": config.ZONA,
         "image_tag": "test",
     }
-    path = root / "campaign.json"
+    path = root / archivo
     path.write_text(json.dumps(doc), encoding="utf-8")
     return str(path)
 
@@ -835,3 +851,98 @@ def test_zona_ae_log_escribe_la_alterna(validated, monkeypatch):
     ventanas = [*partition.windows(), partition.TEST_WINDOW]
     log = _assert_log_files(base, ventanas)
     _assert_alterna(base, log)
+
+# --- `koopman`: 3 variantes y archivos `koopman_*` (tramo 7) ------------------
+KOOP_CONFIGS = [{"d": 4}, {"d": 8}]
+KOOP_PARAMS = {
+    "entradas": ["meteo", "calendario"],
+    "encoder": "mlp",
+    "h": 6,
+    "m": 24,
+    "epocas": 1,
+    "epocas_pre": 1,
+    "w_lin": {"64": 1.0, "128": 1.0},
+    "semillas": 1,
+    "seed": 0,
+    "paso_ventanas": 1,
+    "dinamica": "modal",
+    "inicio": "precalentado",
+    "tolerancia": 0.02,
+}
+
+
+@pytest.fixture(scope="module")
+def koop_out(validated) -> object:
+    """Salida de una campana `koopman` sintetica (espacio y ventanas reducidos)."""
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(koopman, "CONFIGS_KOOP", KOOP_CONFIGS)
+    monkeypatch.setattr(partition, "N_WINDOWS", 2)
+    out = validated / "out-koop"
+    campaign = _campaign(
+        validated, "koopman", KOOP_PARAMS, archivo="campaign-koop.json"
+    )
+    try:
+        cfg = {
+            "campana": CAMPANA,
+            "modelo": "koopman",
+            "params": KOOP_PARAMS,
+            "series": config.ZONA,
+            "image_tag": "test",
+        }
+        zona.run(cfg, str(validated / "data"), str(out), campaign)
+        yield out, campaign
+    finally:
+        monkeypatch.undo()
+
+
+def test_zona_koopman_tres_variantes_y_archivos(koop_out):
+    out, _campaign_path = koop_out
+    base = out / "training" / CAMPANA
+    for slug in config.ALL_SERIES:
+        folder = base / slug
+        for nombre in (
+            runner.PREDICTIONS_FILE,
+            "predictions_ridge.parquet",
+            "predictions_pre.parquet",
+        ):
+            assert (folder / nombre).is_file(), (slug, nombre)
+        for nombre in ("metrics.json", "metrics_ridge.json", "metrics_pre.json"):
+            assert (folder / nombre).is_file(), (slug, nombre)
+
+    zona_dir = base / config.ZONA
+    for nombre in (
+        runner.PARAMS_FILE,
+        "configs.json",
+        "koopman_linealidad.parquet",
+        "koopman_error.parquet",
+        "koopman_modos.parquet",
+        "koopman_curvas.json",
+    ):
+        assert (zona_dir / nombre).is_file(), nombre
+    for nombre in ("modos.parquet", "operadores.npz", "reconstruccion.parquet"):
+        assert not (zona_dir / nombre).exists(), nombre
+
+    params = json.loads((zona_dir / runner.PARAMS_FILE).read_text(encoding="utf-8"))
+    assert params["modelo"] == "koopman"
+    assert params["koopman"]["encoder"] == "mlp"
+    assert params["koopman"]["entradas"] == ["meteo", "calendario"]
+    assert params["koopman"]["d"] == params["elegida"]["d"]
+    assert params["koopman"]["epocas"] == 1
+    assert params["koopman"]["epocas_pre"] == 1
+    assert params["koopman"]["w_lin"] == {"64": 1.0, "128": 1.0}
+    assert params["koopman"]["K"] == list(koopman.K_PASOS)
+    assert params["koopman"]["dinamica"] == "modal"
+    assert params["koopman"]["inicio"] == "precalentado"
+
+    configs = json.loads((zona_dir / "configs.json").read_text(encoding="utf-8"))
+    assert len(configs["configs"]) == len(KOOP_CONFIGS)
+    assert sum(row["elegida"] for row in configs["configs"]) == 1
+    assert "control_test" in configs
+
+    linealidad = pd.read_parquet(zona_dir / "koopman_linealidad.parquet")
+    assert {"ventana", "semilla", "k", "zona", "variante"}.issubset(linealidad.columns)
+    modos = pd.read_parquet(zona_dir / "koopman_modos.parquet")
+    assert set(modos["momento"]) == {"inicio", "final"}
+    curvas = json.loads((zona_dir / "koopman_curvas.json").read_text(encoding="utf-8"))
+    assert "curvas" in curvas
+    assert not (base / config.ALL_SERIES[0] / "predictions_bc.parquet").exists()
