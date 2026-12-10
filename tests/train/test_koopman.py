@@ -574,3 +574,174 @@ def test_fit_koopman_sin_valid_no_trae_curva():
     net, din, pares = _preparar_ajuste(v, config)
     resultado = koopman.fit_koopman(net, din, pares, v, config, 5, seed=0)
     assert resultado["curva"] == []
+
+
+# --- Una ventana: variantes y diagnosticos (design 6) -------------------------
+def _params(d: int = 4, **extra) -> dict:
+    base = {
+        "dinamica": "modal",
+        "inicio": "precalentado",
+        "epocas": 2,
+        "epocas_pre": 2,
+        "semillas": 2,
+        "seed": 0,
+        "w_lin": {str(d): 1.0},
+    }
+    base.update(extra)
+    return base
+
+
+class _NetLineal:
+    """Red de juguete: latente = primera serie; el decoder rellena con 0."""
+
+    def encode(self, x):
+        return x[:, :1]
+
+    def decode(self, z):
+        import torch
+
+        return torch.cat([z, torch.zeros(len(z), 5)], dim=1)
+
+
+def _ventana_lineal(n: int = 120, train_fin: int = 30, a: float = 0.98):
+    """Ventana sin normalizar cuyo primer canal es `a**t`: dinámica exacta."""
+    index = pd.date_range(pd.Timestamp("2025-09-14 00:00", tz=TZ), periods=n, freq="h")
+    col = 10.0 * a ** np.arange(n)
+    z = np.column_stack([col, np.zeros((n, 5))])
+    raw = z.copy()
+    return zona_frame.Ventana(
+        nombre="lineal",
+        index=index,
+        z=z,
+        raw=raw,
+        observado=np.ones((n, 6), dtype=bool),
+        target=raw,
+        media=np.zeros(6),
+        desv=np.ones(6),
+        umbrales=UMBRAL6,
+        tramos={"train": (0, train_fin), "valid": (train_fin + 1, n - 1)},
+    )
+
+
+def test_linealidad_cero_con_dinamica_exacta():
+    pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    v = _ventana_lineal()
+    lin, _err = koopman.diagnosticos(
+        v, _NetLineal(), np.array([[0.98]]), None, {"h": 1, "m": 2}, tramo="valid"
+    )
+    assert lin
+    for fila in lin:
+        assert fila["num"] == pytest.approx(0.0, abs=1e-9)
+        assert fila["n"] > 0
+
+
+def test_diagnosticos_cortan_la_zona_el_15_y_16_de_septiembre():
+    pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    v = _ventana_lineal()
+    lin, _err = koopman.diagnosticos(
+        v, _NetLineal(), np.array([[0.98]]), None, {"h": 1, "m": 2}, tramo="valid"
+    )
+    zonas = {fila["zona"] for fila in lin}
+    assert zonas == {"gec", "fuera"}
+    primeras = [fila for fila in lin if fila["k"] == 1]
+    conteo = {fila["zona"]: fila["n"] for fila in primeras}
+    # Valid = posiciones 31..118: 17 h del 15 y el resto del 16 en adelante.
+    assert conteo == {"gec": 17, "fuera": 71}
+
+
+def test_ajustar_ventana_tres_variantes_y_ensamble():
+    pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    v = _ventana()
+    config = _config(d=4, h=6, m=2)
+    resultado = koopman.ajustar_ventana(v, config, _params(4), tramo="valid")
+    assert set(resultado["predicciones"]) == {"aprendida", "ridge", "pre"}
+    for nombre in resultado["predicciones"]:
+        assert resultado["predicciones"][nombre]["train"].shape == (141, 6)
+        assert resultado["predicciones"][nombre]["valid"].shape == (59, 6)
+    assert resultado["semillas"] == [0, 1]
+    assert {fila["variante"] for fila in resultado["linealidad"]} == {
+        "aprendida",
+        "ridge",
+    }
+    assert {fila["momento"] for fila in resultado["modos"]} == {"inicio", "final"}
+    assert np.isfinite(resultado["lambda_max"])
+    assert len(resultado["precalentado"]) == 2
+
+
+def test_ridge_variante_igual_al_ridge_final():
+    pytest.importorskip("torch")
+    from sinca.train import aedmd, koopman
+
+    v = _ventana()
+    config = _config(d=4, h=6, m=2)
+    r = koopman._ajustar_semilla(v, config, _params(4, semillas=1), "valid", 0)
+    pares = dmdc.train_pairs(v, 6, m=2)
+    z0, z1 = koopman._latentes_pares(r["net"], pares)
+    A, B = aedmd.ridge_latente(z0, None, z1, 1e-4)
+    esperado = aedmd.predict_range_ae(v, r["net"], A, B, 6, 2, 141, 199)
+    assert np.allclose(r["predicciones"]["ridge"]["valid"], esperado, atol=1e-6)
+
+
+def test_pre_variante_igual_a_ae_beta0_mas_ridge():
+    pytest.importorskip("torch")
+    from sinca.train import aedmd, koopman
+
+    v = _ventana()
+    config = _config(d=4, h=6, m=2)
+    r = koopman._ajustar_semilla(v, config, _params(4, semillas=1), "valid", 0)
+    pares = dmdc.train_pairs(v, 6, m=2)
+    z0, z1 = koopman._latentes_pares(r["pre_net"], pares)
+    A, B = aedmd.ridge_latente(z0, None, z1, 1e-4)
+    esperado = aedmd.predict_range_ae(v, r["pre_net"], A, B, 6, 2, 141, 199)
+    assert np.allclose(r["predicciones"]["pre"]["valid"], esperado, atol=1e-6)
+
+
+def test_ajustar_ventana_sin_valid_devuelve_train_y_valid_nan():
+    pytest.importorskip("torch")
+    import dataclasses
+
+    from sinca.train import koopman
+
+    v = dataclasses.replace(_ventana(), tramos={"train": (0, 140)})
+    config = _config(d=4, h=6, m=2)
+    resultado = koopman.ajustar_ventana(
+        v, config, _params(4, semillas=1, epocas=5), tramo="valid"
+    )
+    assert resultado["predicciones"]["aprendida"]["train"].shape == (141, 6)
+    assert np.isfinite(resultado["predicciones"]["aprendida"]["train"]).any()
+    valid = resultado["predicciones"]["aprendida"]["valid"]
+    assert valid.size == 0 or np.isnan(valid).all()
+    assert resultado["linealidad"] == [] and resultado["modos"]
+
+
+def test_ajustar_ventana_sin_fuga():
+    pytest.importorskip("torch")
+    import dataclasses
+
+    from sinca.train import koopman
+
+    v = _ventana()
+    config = _config(d=4, h=6, m=2)
+    params = _params(4, semillas=1)
+    r1 = koopman.ajustar_ventana(v, config, params, tramo="valid")
+
+    z = np.array(v.z, dtype=float)
+    raw = np.array(v.raw, dtype=float)
+    target = np.array(v.target, dtype=float)
+    z[155:] *= 3.0
+    raw[155:] += 50.0
+    target[155:] += 50.0
+    w = dataclasses.replace(v, z=z, raw=raw, target=target)
+    r2 = koopman.ajustar_ventana(w, config, params, tramo="valid")
+    for nombre in ("aprendida", "ridge", "pre"):
+        assert np.allclose(
+            r1["predicciones"][nombre]["valid"][:10],
+            r2["predicciones"][nombre]["valid"][:10],
+            atol=1e-6,
+        )

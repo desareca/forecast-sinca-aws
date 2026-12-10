@@ -18,6 +18,10 @@ SERIES_METEO = aedmd.SERIES_METEO  # 5
 
 # Pasos del entrenamiento y del diagnostico (D55: K = {1, 4, 8, 12, 16, 20, 24}).
 K_PASOS: tuple[int, ...] = (1, 4, 8, 12, 16, 20, 24)
+# Ridge del precalentado y del reajuste final (`@ridge`), design 4 y 6.
+RIDGE_KOOP = 1e-4
+# Pasos de los diagnosticos de linealidad y error (design 6): k = 1..24.
+K_DIAG = 24
 D_KOOP: tuple[int, ...] = (64, 128)
 CONFIGS_KOOP: list[dict] = [{"d": d} for d in D_KOOP]
 # Ventanas de la prueba corta (design 11): todas dentro de la busqueda de 12.
@@ -229,6 +233,8 @@ def _l_rec_valid(net, ventana, h: int, m: int) -> float:
     """`L_rec` del tramo `valid` (z-score) de la red actual; NaN sin filas."""
     import torch
 
+    if "valid" not in ventana.tramos:
+        return float("nan")
     ini, fin = ventana.tramos["valid"]
     lo = max(ini, h - 1, (m - 1) if ventana.meteo is not None else 0)
     if lo > fin:
@@ -594,7 +600,8 @@ def fit_koopman(
     modos_inicio = _modos(dinamica)
     historial: list[dict] = []
     curva: list[dict] = []
-    ini, fin = ventana.tramos["valid"]
+    valid = ventana.tramos.get("valid")
+    ini, fin = valid if valid is not None else (0, -1)
 
     for epoca in range(1, int(epocas) + 1):
         suma = {"rec": 0.0, "pred": 0.0, "lin": 0.0}
@@ -666,6 +673,392 @@ def _modos(dinamica) -> dict:
         return {"r": r.tolist(), "theta": theta.tolist()}
     valores = torch.linalg.eigvals(dinamica.matriz().detach().double()).cpu().numpy()
     return {"r": np.abs(valores).tolist(), "theta": np.angle(valores).tolist()}
+
+
+def _filas_modos(nombre: str, d: int, semilla: int, momento: str, modos: dict) -> list[dict]:
+    """Una fila por autovalor de los modos (`r`, `theta`) del momento pedido."""
+    r = np.asarray(modos.get("r", []), dtype=float)
+    theta = np.asarray(modos.get("theta", []), dtype=float)
+    if len(r) == len(theta):
+        pares = list(zip(r, theta))
+    else:
+        # Modal: `theta` trae solo los bloques 2x2; los 1x1 van despues.
+        pares = []
+        for j in range(len(theta)):
+            pares.append((r[j], theta[j]))
+            pares.append((r[j], -theta[j]))
+        for j in range(len(theta), len(r)):
+            pares.append((r[j], 0.0))
+    return [
+        {
+            "ventana": nombre,
+            "semilla": int(semilla),
+            "d": int(d),
+            "momento": momento,
+            "modo": modo,
+            "r": float(ri),
+            "theta": float(ti),
+        }
+        for modo, (ri, ti) in enumerate(pares)
+    ]
+
+
+def _desnormaliza(valores, ventana) -> np.ndarray:
+    """Pasa el bloque MP de z-score a µg/m³ con la media y la desviación."""
+    return np.asarray(valores, dtype=float) * np.asarray(
+        ventana.desv, dtype=float
+    )[:SERIES_MP] + np.asarray(ventana.media, dtype=float)[:SERIES_MP]
+
+
+def diagnosticos(
+    ventana,
+    net,
+    A,
+    B,
+    config: dict,
+    tramo: str = "valid",
+    semilla: int = 0,
+    variante: str = "aprendida",
+):
+    """Tablas de linealidad y de error de un tramo (design 6).
+
+    `linealidad`: por k = 1..24, zona y variante, la suma de
+    `||ẑ_{t+k} - enc(x_{t+k})||²`, la de `||z_t - enc(x_{t+k})||²` y `n`.
+    `error`: la SSE en µg/m³ por serie del error de red
+    (`dec(enc(x_{t+k}))` frente al real) y del de dinámica (`dec(ẑ_{t+k})` frente
+    a `dec(enc(x_{t+k}))`). Solo filas con estado completo en `t` y `t+k` y con
+    el real de `t+k` finito; la zona sale de la hora local de `t`.
+    """
+    import torch
+
+    from . import gec
+
+    if tramo not in ventana.tramos:
+        return [], []
+    h, m = int(config["h"]), int(config["m"])
+    ini, fin = ventana.tramos[tramo]
+    n = fin - ini + 1
+    if n <= 1:
+        return [], []
+    states = dmdc.states_in(ventana, h, ini, fin, m)
+    estado_ok = dmd.state_mask(states, ventana.observado[ini : fin + 1])
+    A_t = torch.tensor(np.asarray(A, dtype=float), dtype=torch.float32)
+    B_t = None if B is None else torch.tensor(np.asarray(B, dtype=float), dtype=torch.float32)
+    if B_t is not None:
+        cseq = aedmd._control_pasos(ventana, ini, fin)
+        control_ok = np.isfinite(cseq).all(axis=(1, 2))
+        c_t = torch.tensor(np.nan_to_num(cseq), dtype=torch.float32)
+    else:
+        control_ok = np.ones(n, dtype=bool)
+        c_t = None
+    with torch.no_grad():
+        x = torch.tensor(np.nan_to_num(states), dtype=torch.float32)
+        z = net.encode(x).numpy().astype(float)
+        rec = _desnormaliza(
+            net.decode(torch.tensor(z, dtype=torch.float32))
+            .numpy()
+            .astype(float)[:, :SERIES_MP],
+            ventana,
+        )
+        zs = aedmd.rollout_latente(
+            torch.tensor(z, dtype=torch.float32), A_t, B_t, c_t, K_DIAG
+        ).numpy().astype(float)
+        din = [
+            _desnormaliza(
+                net.decode(torch.tensor(zs[:, k - 1], dtype=torch.float32))
+                .numpy()
+                .astype(float)[:, :SERIES_MP],
+                ventana,
+            )
+            for k in range(1, K_DIAG + 1)
+        ]
+    raw = np.asarray(ventana.raw, dtype=float)[:, :SERIES_MP]
+    real_ok = np.isfinite(raw).all(axis=1)
+    zonas = gec.zone_mask(ventana.index[ini : fin + 1])
+    filas_lin: list[dict] = []
+    filas_err: list[dict] = []
+    for k in range(1, K_DIAG + 1):
+        i = np.arange(n - k)
+        sel = estado_ok[i] & estado_ok[i + k] & control_ok[i] & real_ok[ini + i + k]
+        if not sel.any():
+            continue
+        for zona, es_gec in ((gec.ZONA_GEC, True), (gec.ZONA_FUERA, False)):
+            rows = sel & (zonas[i] == es_gec)
+            if not rows.any():
+                continue
+            ii = i[rows]
+            num = ((zs[ii, k - 1] - z[ii + k]) ** 2).sum(axis=1)
+            den = ((z[ii] - z[ii + k]) ** 2).sum(axis=1)
+            filas_lin.append(
+                {
+                    "ventana": ventana.nombre,
+                    "semilla": int(semilla),
+                    "tramo": tramo,
+                    "zona": zona,
+                    "variante": variante,
+                    "k": k,
+                    "num": float(num.sum()),
+                    "den": float(den.sum()),
+                    "n": int(rows.sum()),
+                }
+            )
+            real = raw[ini + ii + k]
+            red = rec[ii + k]
+            dinam = din[k - 1][ii]
+            for serie in range(SERIES_MP):
+                filas_err.append(
+                    {
+                        "ventana": ventana.nombre,
+                        "semilla": int(semilla),
+                        "tramo": tramo,
+                        "zona": zona,
+                        "variante": variante,
+                        "k": k,
+                        "serie": serie,
+                        "sse_red": float(((red[:, serie] - real[:, serie]) ** 2).sum()),
+                        "sse_din": float(((dinam[:, serie] - red[:, serie]) ** 2).sum()),
+                    }
+                )
+    return filas_lin, filas_err
+
+
+def _matriz_y_b(dinamica):
+    """`A` y `B` (o `None`) de la dinámica en numpy."""
+    A = dinamica.matriz().detach().cpu().numpy().astype(float)
+    B = (
+        None
+        if dinamica.B is None
+        else dinamica.B.detach().cpu().numpy().astype(float)
+    )
+    return A, B
+
+
+def _latentes_pares(net, pares):
+    """`enc(x_t)` y `enc(x_{t+1})` de los pares, sin gradiente."""
+    import torch
+
+    x0 = torch.tensor(np.asarray(pares.x0, dtype=float), dtype=torch.float32)
+    x1 = torch.tensor(np.asarray(pares.x1, dtype=float), dtype=torch.float32)
+    with torch.no_grad():
+        return net.encode(x0).numpy().astype(float), net.encode(x1).numpy().astype(float)
+
+
+def _dinamica_inicial(net, pares, config: dict, params: dict, con_calendario: bool):
+    """Precalentado de la dinámica (design 4): modal o libre, neutro o no.
+
+    Devuelve `(dinamica, info)`; `info` trae la `A` y `B` del ridge sin recortar
+    (para `@pre`), el `cond(P)`, los reales negativos recortados y su módulo
+    máximo. La red queda absorbida con `P` salvo en neutro y en libre.
+    """
+    import torch
+
+    d = int(config["d"])
+    dinamica = params.get("dinamica", "modal")
+    inicio = params.get("inicio", "precalentado")
+    c = np.asarray(pares.c, dtype=float) if con_calendario else None
+    z0, z1 = _latentes_pares(net, pares)
+    A_r, B_r = aedmd.ridge_latente(z0, c, z1, RIDGE_KOOP)
+    info = {
+        "A_ridge": A_r,
+        "B_ridge": B_r,
+        "cond": None,
+        "negativos": 0,
+        "max_negativo": 0.0,
+    }
+    if dinamica == "libre":
+        din = DinamicaLibre(
+            d, con_calendario=con_calendario, A_init=A_r, B_init=B_r
+        )
+        return din, info
+    if inicio == "neutro":
+        ini = iniciar_neutro(d)
+        din = DinamicaModal(
+            d, n2=ini["n2"], n1=ini["n1"], con_calendario=con_calendario
+        )
+        with torch.no_grad():
+            din.p.copy_(torch.tensor(ini["p"], dtype=torch.float32))
+            din.theta.copy_(torch.tensor(ini["theta"], dtype=torch.float32))
+        return din, info
+
+    ini = iniciar_modal(A_r)
+    absorber(net, ini["P"])
+    B_init = None if B_r is None else np.linalg.inv(ini["P"]) @ B_r
+    din = DinamicaModal(
+        d,
+        n2=ini["n2"],
+        n1=ini["n1"],
+        con_calendario=con_calendario,
+        B_init=B_init,
+    )
+    with torch.no_grad():
+        din.p.copy_(torch.tensor(ini["p"], dtype=torch.float32))
+        din.theta.copy_(torch.tensor(ini["theta"], dtype=torch.float32))
+    info.update(
+        {
+            "cond": float(ini["cond"]),
+            "negativos": int(ini["negativos"]),
+            "max_negativo": float(ini["max_negativo"]),
+        }
+    )
+    return din, info
+
+
+def _pred_tramo(ventana, net, A, B, config: dict, tramo: str) -> np.ndarray:
+    """Predicción `(horas, 6)` de un tramo; NaN vacío si el tramo no existe."""
+    if tramo not in ventana.tramos:
+        return np.full((0, SERIES_MP), np.nan)
+    h, m = int(config["h"]), int(config["m"])
+    ini, fin = ventana.tramos[tramo]
+    return aedmd.predict_range_ae(
+        ventana,
+        net,
+        np.asarray(A, dtype=float),
+        None if B is None else np.asarray(B, dtype=float),
+        h,
+        m,
+        ini,
+        fin,
+    )
+
+
+def _ajustar_semilla(ventana, config: dict, params: dict, tramo: str, seed: int) -> dict:
+    """Una ventana y una semilla: precalentado, entrenamiento y 3 variantes."""
+    import copy
+
+    h, m = int(config["h"]), int(config["m"])
+    pares = dmdc.train_pairs(ventana, h, m=m)
+    if len(pares) == 0:
+        raise ValueError("sin pares para ajustar")
+    con_calendario = ventana.c is not None
+    w_lin = float(dict(params.get("w_lin") or {}).get(str(int(config["d"])), 1.0))
+
+    net, _hist, _curvas = calentar_ae(
+        pares, ventana, config, int(params["epocas_pre"]), seed
+    )
+    pre_net = copy.deepcopy(net)
+    din, info = _dinamica_inicial(net, pares, config, params, con_calendario)
+    ajuste = fit_koopman(
+        net, din, pares, ventana, config, int(params["epocas"]), seed, w_lin=w_lin
+    )
+    net = ajuste["net"]
+    z0, z1 = _latentes_pares(net, pares)
+    c = np.asarray(pares.c, dtype=float) if con_calendario else None
+    A_fin, B_fin = aedmd.ridge_latente(z0, c, z1, RIDGE_KOOP)
+    A_apr, B_apr = _matriz_y_b(din)
+
+    variantes = {
+        "aprendida": (net, A_apr, B_apr),
+        "ridge": (net, A_fin, B_fin),
+        "pre": (pre_net, info["A_ridge"], info["B_ridge"]),
+    }
+    tramos = ["train"] if tramo == "train" else ["train", tramo]
+    predicciones = {
+        nombre: {
+            t: _pred_tramo(ventana, red, A, B, config, t)
+            for t in tramos
+        }
+        for nombre, (red, A, B) in variantes.items()
+    }
+
+    filas_lin: list[dict] = []
+    filas_err: list[dict] = []
+    for variante, (red, A, B) in (("aprendida", variantes["aprendida"]), ("ridge", variantes["ridge"])):
+        lin, err = diagnosticos(
+            ventana, red, A, B, config, tramo=tramo, semilla=seed, variante=variante
+        )
+        filas_lin += lin
+        filas_err += err
+
+    filas_modos = _filas_modos(
+        ventana.nombre, int(config["d"]), seed, "inicio", ajuste["modos_inicio"]
+    ) + _filas_modos(
+        ventana.nombre, int(config["d"]), seed, "final", ajuste["modos_final"]
+    )
+
+    rmse_rec = float("nan")
+    if tramo in ventana.tramos:
+        ini, fin = ventana.tramos[tramo]
+        _rec, rmse_rec = aedmd._reconstruccion(ventana, net, h, m, ini, fin)
+
+    return {
+        "semilla": int(seed),
+        "net": net,
+        "pre_net": pre_net,
+        "dinamica": din,
+        "A_ridge": info["A_ridge"],
+        "B_ridge": info["B_ridge"],
+        "A_final": A_fin,
+        "B_final": B_fin,
+        "predicciones": predicciones,
+        "linealidad": filas_lin,
+        "error": filas_err,
+        "modos": filas_modos,
+        "curva": ajuste["curva"],
+        "historial": ajuste["historial"],
+        "lambda_max": float(ajuste["lambda_max"]),
+        "rmse_rec": rmse_rec,
+        "precalentado": {
+            "semilla": int(seed),
+            "cond": info["cond"],
+            "negativos": int(info["negativos"]),
+            "max_negativo": float(info["max_negativo"]),
+        },
+    }
+
+
+def _media_finita(valores) -> float:
+    """Media de los valores finitos; NaN si no hay ninguno."""
+    finitos = [float(v) for v in valores if np.isfinite(v)]
+    return float(np.mean(finitos)) if finitos else float("nan")
+
+
+def ajustar_ventana(ventana, config: dict, params: dict, tramo: str = "valid") -> dict:
+    """Una ventana y sus semillas: predicciones de las 3 variantes y diagnósticos.
+
+    Orden de `design 6`: calentar → ridge → copia de la red β0 (`@pre`) →
+    modal/absorción (o libre/neutro) → `fit_koopman` → ridge final (`@ridge`).
+    Las predicciones son el ensamble (media) de las semillas; los diagnósticos
+    de la aprendida y la ridge quedan por `(ventana, d, semilla)`. No devuelve
+    redes.
+    """
+    semillas = int(params.get("semillas", 3))
+    seed = int(params.get("seed", 0))
+    resultados = [
+        _ajustar_semilla(ventana, config, params, tramo, seed + k)
+        for k in range(semillas)
+    ]
+    tramos = ["train"] if tramo == "train" else ["train", tramo]
+    predicciones = {
+        nombre: {
+            t: np.mean([r["predicciones"][nombre][t] for r in resultados], axis=0)
+            for t in tramos
+        }
+        for nombre in ("aprendida", "ridge", "pre")
+    }
+    return {
+        "config": dict(config),
+        "dinamica": params.get("dinamica", "modal"),
+        "inicio": params.get("inicio", "precalentado"),
+        "tramo": tramo,
+        "seed": seed,
+        "semillas": [int(r["semilla"]) for r in resultados],
+        "predicciones": predicciones,
+        "linealidad": [fila for r in resultados for fila in r["linealidad"]],
+        "error": [fila for r in resultados for fila in r["error"]],
+        "modos": [fila for r in resultados for fila in r["modos"]],
+        "curvas": [
+            {
+                "ventana": ventana.nombre,
+                "d": int(config["d"]),
+                "semilla": int(r["semilla"]),
+                "curva": r["curva"],
+            }
+            for r in resultados
+        ],
+        "lambda_max": _media_finita([r["lambda_max"] for r in resultados]),
+        "rmse_rec": _media_finita([r["rmse_rec"] for r in resultados]),
+        "precalentado": [r["precalentado"] for r in resultados],
+    }
 
 
 def model(frame, params: dict):

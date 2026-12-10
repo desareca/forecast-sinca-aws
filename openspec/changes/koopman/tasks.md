@@ -50,12 +50,12 @@ Fin del tramo: **pase** al Tramo 5.
 
 Fin del tramo: **pase** al Tramo 6.
 
-- [ ] 5.1 `ajustar_ventana` (design 6): calentar, ridge, copia para `@pre`, modal y absorción, `fit_koopman`, ridge final; predicciones de `train` y del tramo evaluado para las 3 variantes; ensamble de 3 semillas por variante.
-- [ ] 5.2 Diagnósticos por semilla (design 6): tabla de linealidad, tabla de error de red y de dinámica (SSE en µg/m³ por serie) y filas de modos inicio y final, con la zona por `gec.zone_mask` de la hora de `t`.
-- [ ] 5.3 Tests: `ρ(k)` = 0 con dinámica exacta; corte de zona 15–16 de septiembre; `@ridge` igual al ridge calculado a mano sobre el latente final; `@pre` igual a AE β0 + ridge sin entrenar; ventana sin filas de valid (2023-01) devuelve solo `train` con valid NaN; sin fuga (cambiar datos posteriores a `t` no cambia la predicción en `t`).
-- [ ] 5.4 Correr `make test`.
+- [x] 5.1 `ajustar_ventana` (design 6): calentar, ridge, copia para `@pre`, modal y absorción, `fit_koopman`, ridge final; predicciones de `train` y del tramo evaluado para las 3 variantes; ensamble de 3 semillas por variante.
+- [x] 5.2 Diagnósticos por semilla (design 6): tabla de linealidad, tabla de error de red y de dinámica (SSE en µg/m³ por serie) y filas de modos inicio y final, con la zona por `gec.zone_mask` de la hora de `t`.
+- [x] 5.3 Tests: `ρ(k)` = 0 con dinámica exacta; corte de zona 15–16 de septiembre; `@ridge` igual al ridge calculado a mano sobre el latente final; `@pre` igual a AE β0 + ridge sin entrenar; ventana sin filas de valid (2023-01) devuelve solo `train` con valid NaN; sin fuga (cambiar datos posteriores a `t` no cambia la predicción en `t`).
+- [x] 5.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 5 listo: `ajustar_ventana` (3 variantes aprendida/ridge/pre, ensamble de semillas) y `diagnosticos` (linealidad, error en µg/m³ y modos por zona); tests de dinámica exacta, zona 15–16/09, `@ridge`, `@pre`, sin valid y sin fuga; `make test` en verde (1154). Sigue el Tramo 6 (búsqueda, reajuste y control). Sin desvíos.
 
 ## Tramo 6 - Búsqueda, reajuste y control
 
