@@ -97,7 +97,7 @@ Fin del tramo: **pase** al Tramo 10.
 
 - [x] 9.1 `_model_prueba` (design 11), con el encoder de la campaña: etapa 1 (`E0`), etapa 2 (casos modal + precalentado, libre, neutro y calendario), `E` con la regla, `w_lin` con d 64 y 128, tiempos y reescritura de `zona/prueba.json` tras cada caso; predicciones vacías.
 - [x] 9.2 `chequear_prueba(doc)` (un chequeo por parada de D57: libre \|λ\| > 1,05 o NaN, curva sin aplanar, modal peor que libre > 5 %, real negativo > 0,3; más los informativos `r` ≥ 0,995, `cond(P)` y negativos recortados; y por encoder `usar_neutro` = neutro ≤ 1,01× el precalentado, que no es parada) y `cota_horas(tiempos, E0, E)`. Tests con documentos armados a mano: cada parada en su borde (1,05 sí/no; 5 %; 0,3; 1,01×); «modal peor que libre» medido en la época `E`, con la media de las 2 ventanas y sin contar las ventanas donde la libre diverge (una sola ventana válida, ninguna: no se evalúa); `usar_neutro` por encoder con resultados distintos; y la cota con tiempos conocidos.
-- [ ] 9.3 `campaigns/koop-prueba-mlp.json` y `campaigns/koop-prueba-gru.json` (design 12, `max_runtime_s` 21600 cada una) y test que los valida con `campaign.py` (`encoder` obligatorio con `prueba`).
+- [x] 9.3 `campaigns/koop-prueba-mlp.json` y `campaigns/koop-prueba-gru.json` (design 12, `max_runtime_s` 21600 cada una) y test que los valida con `campaign.py` (`encoder` obligatorio con `prueba`).
 - [ ] 9.4 Test sintético de `_model_prueba` con ventanas, épocas y d reducidos (por ejemplo 2 ventanas, 5 épocas, d 8 y 16): `prueba.json` de cada encoder (se corre con `mlp` y con `gru`) con `E0`, `E`, `w_lin` por d, tiempos, chequeos y las etapas escritas de a una (un documento parcial es legible). Correr `make test`.
 
 > Traspaso:
