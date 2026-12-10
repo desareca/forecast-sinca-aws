@@ -6,7 +6,8 @@ cada fila se asigna a GEC (`GEC_START` a `GEC_END` por hora local del
 ventanas juntas, `test` y `ref`) entrega `rmse_pond`, `rmse`, `sesgo`,
 `rmse_picos` y `sesgo_picos` (media de las series con valor; `n` = series) y la
 clasificacion del `ICAP_zona` por dia: `tp`, `fp`, `fn`, `tn`, `dias` y `f1`.
-Las campanas se pueden pedir como `<campana>@bc` (salida alterna).
+Las campanas se pueden pedir como `<campana>@bc`, `<campana>@ridge` o
+`<campana>@pre` (salida alterna).
 
 No toca `metricas.parquet`; la salida es `data/comparacion/<nombre>-gec.md` y
 `.parquet`.
@@ -182,7 +183,7 @@ def build(
         raise compare.CompareError("se necesita al menos una campana")
 
     avisos: list[str] = []
-    seleccion: list[tuple[str, str, bool, dict]] = []
+    seleccion: list[tuple[str, str, str | None, dict]] = []
     for name in campanas:
         base, alterna = compare.split_alterna(name)
         doc_descartes, existe = compare.load_descartes(data_dir, base)

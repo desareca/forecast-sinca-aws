@@ -26,7 +26,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "campanas",
         nargs="+",
-        help="ids de campanas importadas (2 o mas); `<campana>@bc` lee la alterna",
+        help=(
+            "ids de campanas importadas (2 o mas); `<campana>@bc`, `@ridge` o "
+            "`@pre` leen esa salida alterna"
+        ),
     )
     parser.add_argument("--nombre", required=True, help="nombre de la salida")
     parser.add_argument("--data", default=str(DATA_DIR), help="carpeta con las campanas")

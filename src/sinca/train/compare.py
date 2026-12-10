@@ -75,20 +75,29 @@ class CompareError(RuntimeError):
     """Campana incompleta, menos de dos campanas o `y_true`/metricas distintas."""
 
 
+ALTERNAS: dict[str, str] = {
+    "bc": "predictions_bc.parquet",
+    "ridge": "predictions_ridge.parquet",
+    "pre": "predictions_pre.parquet",
+}
 ALTERNA_SUFFIX = "bc"
-ALTERNA_FILE = "predictions_bc.parquet"
+ALTERNA_FILE = ALTERNAS[ALTERNA_SUFFIX]
 
 
-def split_alterna(name: str) -> tuple[str, bool]:
-    """`<campana>@bc` -> (base, True); un sufijo distinto falla (design 8)."""
+def split_alterna(name: str) -> tuple[str, str | None]:
+    """`<campana>@<sufijo>` -> (base, sufijo); sin `@`, (nombre, None).
+
+    Los sufijos validos son los de `ALTERNAS`; otro falla (design 9).
+    """
     base, sep, suffix = str(name).partition("@")
     if not sep:
-        return str(name), False
-    if suffix != ALTERNA_SUFFIX:
+        return str(name), None
+    if suffix not in ALTERNAS:
+        lista = ", ".join(f"'@{item}'" for item in ALTERNAS)
         raise CompareError(
-            f"campana {name}: sufijo '@{suffix}' no valido; se admite '@{ALTERNA_SUFFIX}'"
+            f"campana {name}: sufijo '@{suffix}' no valido; se admiten {lista}"
         )
-    return base, True
+    return base, suffix
 
 
 class Campaign(NamedTuple):
@@ -121,17 +130,20 @@ def load_campaign(
     campana: str,
     doc_descartes: dict | None = None,
     incluir_descartes: bool = False,
-    alterna: bool = False,
+    alterna: bool | str | None = False,
     nombre: str | None = None,
 ) -> Campaign:
     """Predicciones y `metricas.parquet` de una campana importada.
 
     Sin el flag, los runs descartados no entran en las predicciones. Con
-    `alterna` lee `predictions_bc.parquet`, no trae `metricas` y la campana se
-    llama `nombre` (`<campana>@bc`) en las tablas.
+    `alterna` (sufijo `bc`, `ridge` o `pre`, o `True` = `bc`) lee el archivo de
+    esa salida, no trae `metricas` y la campana se llama `nombre`.
     """
     folder = Path(data_dir) / campana
     nombre = str(nombre or campana)
+    sufijo = "bc" if alterna is True else (str(alterna) if alterna else None)
+    if sufijo is not None and sufijo not in ALTERNAS:
+        raise CompareError(f"{nombre}: alterna '{sufijo}' no valida")
     campaign_path = folder / "campaign.json"
     if not campaign_path.is_file():
         raise CompareError(f"falta {campaign_path}: importa la campana primero")
@@ -142,7 +154,8 @@ def load_campaign(
         else descartes.runs_descartados(doc_descartes)
     )
 
-    filename = ALTERNA_FILE if alterna else "predictions.parquet"
+    filename = ALTERNAS[sufijo] if sufijo is not None else "predictions.parquet"
+    es_alterna = sufijo is not None
     frames: list[pd.DataFrame] = []
     pollutants: dict[str, str] = {}
     for item in config.series_runs(doc):
@@ -151,7 +164,7 @@ def load_campaign(
             continue
         path = folder / run / filename
         if not path.is_file():
-            if alterna:
+            if es_alterna:
                 raise CompareError(f"{nombre}: falta {filename} en {path}")
             continue
         frame = pd.read_parquet(path)
@@ -173,7 +186,7 @@ def load_campaign(
     predictions["timestamp"] = pd.to_datetime(predictions["timestamp"])
 
     metricas = None
-    if not alterna:
+    if not es_alterna:
         metricas_path = folder / "metricas.parquet"
         metricas = pd.read_parquet(metricas_path) if metricas_path.is_file() else None
     return Campaign(
@@ -181,7 +194,7 @@ def load_campaign(
         predictions=predictions[list(KEYS) + list(VALUE_COLUMNS)].reset_index(drop=True),
         pollutants=pollutants,
         metricas=metricas,
-        alterna=alterna,
+        alterna=es_alterna,
     )
 
 
@@ -381,7 +394,7 @@ def build(
         raise CompareError("se necesitan 2 o mas campanas distintas")
 
     avisos: list[str] = []
-    seleccion: list[tuple[str, str, bool, dict]] = []
+    seleccion: list[tuple[str, str, str | None, dict]] = []
     for name in campanas:
         base, alterna = split_alterna(name)
         doc_descartes, existe = load_descartes(data_dir, base)
