@@ -745,3 +745,208 @@ def test_ajustar_ventana_sin_fuga():
             r2["predicciones"][nombre]["valid"][:10],
             atol=1e-6,
         )
+
+
+# --- Busqueda, reajuste y control (design 7) ----------------------------------
+def _ventana_falsa(nombre: str, tramos: dict, n: int = 20):
+    from types import SimpleNamespace
+
+    index = pd.date_range(pd.Timestamp("2025-01-01", tz=TZ), periods=n, freq="h")
+    return SimpleNamespace(
+        nombre=nombre,
+        tramos=tramos,
+        target=np.ones((n, 6)),
+        umbrales=UMBRAL6,
+        index=index,
+    )
+
+
+def _stub_ajustar(valor_fn, nan_fn=None):
+    """Reemplazo de `_ajustar_semilla`: predicciones constantes por ventana y d."""
+
+    def falso(ventana, config, params, tramo, seed):
+        tramos = ["train"] if tramo == "train" else ["train", tramo]
+        predicciones = {}
+        for variante in ("aprendida", "ridge", "pre"):
+            predicciones[variante] = {}
+            for t in tramos:
+                ini, fin = ventana.tramos[t]
+                valores = np.full((fin - ini + 1, 6), float(valor_fn(ventana, config)))
+                if nan_fn is not None and t == tramo:
+                    valores = nan_fn(valores, config)
+                predicciones[variante][t] = valores
+        return {
+            "semilla": int(seed),
+            "predicciones": predicciones,
+            "linealidad": [],
+            "error": [],
+            "modos": [],
+            "curva": [],
+            "lambda_max": 0.99,
+            "rmse_rec": 1.0,
+            "precalentado": {
+                "semilla": int(seed),
+                "cond": 1.0,
+                "negativos": 0,
+                "max_negativo": 0.0,
+            },
+        }
+
+    return falso
+
+
+def _params_search(semillas: int = 2) -> dict:
+    return {
+        "encoder": "mlp",
+        "h": 6,
+        "m": 2,
+        "semillas": semillas,
+        "seed": 0,
+        "tolerancia": 0.02,
+    }
+
+
+def _puntaje_por_valor(monkeypatch):
+    from types import SimpleNamespace
+
+    from sinca.train import koopman
+
+    monkeypatch.setattr(
+        koopman, "metrics", SimpleNamespace(rmse_pond=lambda y, p, u: float(np.nanmean(p)))
+    )
+
+
+def test_search_elige_dentro_del_2_por_ciento_y_el_borde_entra(monkeypatch):
+    from sinca.train import koopman
+
+    _puntaje_por_valor(monkeypatch)
+    monkeypatch.setattr(
+        dmdc,
+        "_icap_counts",
+        lambda v, p, t, filas=None: (5, 0, 0, 0, 5)
+        if np.nanmean(p) > 20.2
+        else (1, 0, 4, 0, 5),
+    )
+    ventana = _ventana_falsa("w", {"train": (0, 9), "valid": (10, 19)})
+
+    valores = {64: 20.0, 128: 20.39}
+    monkeypatch.setattr(
+        koopman, "_ajustar_semilla", _stub_ajustar(lambda v, c: valores[c["d"]])
+    )
+    elegida, rows, _sel, _art = koopman.search_koopman(
+        [ventana], [{"d": 64}, {"d": 128}], _params_search()
+    )
+    assert elegida == {"d": 128}
+    assert rows[1]["en_tolerancia"] is True
+
+    valores = {64: 20.0, 128: 20.5}
+    elegida, rows, _sel, _art = koopman.search_koopman(
+        [ventana], [{"d": 64}, {"d": 128}], _params_search()
+    )
+    assert elegida == {"d": 64}
+    assert rows[1]["en_tolerancia"] is False
+
+
+def test_search_empate_de_f1_gana_el_menor_puntaje(monkeypatch):
+    from sinca.train import koopman
+
+    _puntaje_por_valor(monkeypatch)
+    monkeypatch.setattr(dmdc, "_icap_counts", lambda v, p, t, filas=None: (3, 0, 0, 0, 3))
+    ventana = _ventana_falsa("w", {"train": (0, 9), "valid": (10, 19)})
+    valores = {64: 20.0, 128: 20.1}
+    monkeypatch.setattr(
+        koopman, "_ajustar_semilla", _stub_ajustar(lambda v, c: valores[c["d"]])
+    )
+    elegida, rows, _sel, _art = koopman.search_koopman(
+        [ventana], [{"d": 64}, {"d": 128}], _params_search()
+    )
+    assert [row["f1"] for row in rows] == [rows[0]["f1"], rows[1]["f1"]]
+    assert rows[0]["f1"] == rows[1]["f1"]
+    assert elegida == {"d": 64}
+
+
+def test_search_sin_f1_gana_el_menor_puntaje(monkeypatch):
+    from sinca.train import koopman
+
+    _puntaje_por_valor(monkeypatch)
+    monkeypatch.setattr(dmdc, "_icap_counts", lambda v, p, t, filas=None: (0, 0, 0, 0, 0))
+    ventana = _ventana_falsa("w", {"train": (0, 9), "valid": (10, 19)})
+    valores = {64: 20.0, 128: 20.2}
+    monkeypatch.setattr(
+        koopman, "_ajustar_semilla", _stub_ajustar(lambda v, c: valores[c["d"]])
+    )
+    elegida, rows, _sel, _art = koopman.search_koopman(
+        [ventana], [{"d": 64}, {"d": 128}], _params_search()
+    )
+    assert [row["f1"] for row in rows] == [None, None]
+    assert elegida == {"d": 64}
+
+
+def test_search_puntua_las_mismas_filas_en_las_dos_configs(monkeypatch):
+    from sinca.train import koopman
+
+    _puntaje_por_valor(monkeypatch)
+    monkeypatch.setattr(dmdc, "_icap_counts", lambda v, p, t, filas=None: (2, 0, 0, 0, 2))
+
+    def con_nan(valores, config):
+        if config["d"] == 64:
+            valores[0, :] = np.nan
+        else:
+            valores[1, :] = np.nan
+        return valores
+
+    ventana = _ventana_falsa("w", {"train": (0, 9), "valid": (10, 19)})
+    monkeypatch.setattr(
+        koopman, "_ajustar_semilla", _stub_ajustar(lambda v, c: 20.0, nan_fn=con_nan)
+    )
+    _elegida, rows, _sel, _art = koopman.search_koopman(
+        [ventana], [{"d": 64}, {"d": 128}], _params_search()
+    )
+    # La fila 0 (sin d 64) y la 1 (sin d 128) quedan fuera para las dos configs.
+    assert rows[0]["celdas"] == rows[1]["celdas"] == 6
+    assert rows[0]["puntaje"] == pytest.approx(rows[1]["puntaje"])
+
+
+def test_conteo_de_entrenamientos_con_reutilizacion(monkeypatch):
+    from sinca.train import koopman
+
+    llamadas: list[tuple[str, int, int]] = []
+    stub = _stub_ajustar(lambda v, c: 10.0)
+
+    def falso(ventana, config, params, tramo, seed):
+        llamadas.append((ventana.nombre, config["d"], seed))
+        return stub(ventana, config, params, tramo, seed)
+
+    monkeypatch.setattr(koopman, "_ajustar_semilla", falso)
+    _puntaje_por_valor(monkeypatch)
+    monkeypatch.setattr(dmdc, "_icap_counts", lambda *a, **k: (1, 0, 0, 1, 1))
+
+    ventanas = [
+        _ventana_falsa(f"v{i}", {"train": (0, 9), "valid": (10, 19)})
+        for i in range(36)
+    ]
+    test = _ventana_falsa("test", {"train": (0, 9), "test": (10, 19)})
+    params = _params_search(semillas=3)
+
+    elegida, _rows, _sel, artefactos = koopman.search_koopman(
+        ventanas[:12], [{"d": 64}, {"d": 128}], params
+    )
+    assert len(llamadas) == 72  # 12 ventanas x 2 d x 3 semillas
+
+    llamadas.clear()
+    repaso = koopman.repass_koopman(
+        ventanas + [test], {"d": elegida["d"]}, params, artefactos
+    )
+    assert len(llamadas) == 75  # 24 valid x 3 + test x 3; las 12 se reutilizan
+    assert set(repaso["arrays"]) == {"aprendida", "ridge", "pre"}
+    assert repaso["arrays"]["aprendida"][("v0", "valid")].shape == (10, 6)
+    assert repaso["arrays"]["aprendida"][("test", "test")].shape == (10, 6)
+
+    pred_test = repaso["arrays"]["aprendida"][("test", "test")]
+    llamadas.clear()
+    koopman.control_test_koopman(test, elegida, elegida, pred_test, params)
+    assert llamadas == []  # misma d: no reentrena
+
+    otra = {"d": 64 if elegida["d"] == 128 else 128}
+    koopman.control_test_koopman(test, elegida, otra, pred_test, params)
+    assert len(llamadas) == 3  # otra d: 3 semillas en test
