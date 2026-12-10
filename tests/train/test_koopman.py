@@ -305,3 +305,63 @@ def test_iniciar_modal_ordena_por_modulo():
     assert inicio["r"] == pytest.approx([0.9, 0.6, 0.3])
 
 
+def test_absorber_no_cambia_la_funcion():
+    torch = pytest.importorskip("torch")
+    from sinca.train import aedmd, koopman
+
+    torch.manual_seed(0)
+    h, m, d = 6, 2, 4
+    net = koopman.build_net_koopman("mlp", h, m, d)
+    x = torch.randn(5, 6 * h + 5 * m)
+    P = np.eye(d) * 2 + np.random.default_rng(1).standard_normal((d, d))
+    with torch.no_grad():
+        z0 = net.encode(x).numpy().astype(float)
+        out0 = net.decode(torch.tensor(z0, dtype=torch.float32)).numpy().astype(float)
+    koopman.absorber(net, P)
+    with torch.no_grad():
+        z1 = net.encode(x).numpy().astype(float)
+        out1 = net.decode(torch.tensor(z1, dtype=torch.float32)).numpy().astype(float)
+    inv = np.linalg.inv(P)
+    assert np.allclose(z1, z0 @ inv.T, atol=1e-4)
+    assert np.allclose(out1, out0, atol=1e-4)
+
+    # El rollout con M decodifica igual que el rollout con A_r.
+    A_r = P @ np.diag([0.5, 0.8, 0.3, 0.6]) @ inv
+    M = np.diag([0.5, 0.8, 0.3, 0.6])
+    zs0 = aedmd.rollout_latente(z0, A_r, None, None, 3)
+    zs1 = aedmd.rollout_latente(z1, M, None, None, 3)
+    assert np.allclose(zs1, zs0 @ inv.T, atol=1e-4)
+
+
+def test_iniciar_neutro_theta_parejo():
+    from sinca.train import koopman
+
+    d = 8
+    inicio = koopman.iniciar_neutro(d)
+    assert inicio["n2"] == 4 and inicio["n1"] == 0
+    esperado = np.pi * (np.arange(4) + 0.5) / 4
+    assert np.allclose(inicio["theta"], esperado)
+    assert np.all(inicio["theta"] > 0) and np.all(inicio["theta"] < np.pi)
+    assert np.allclose(inicio["r"], 0.9)
+    assert np.allclose(1.0 / (1.0 + np.exp(-inicio["p"])), 0.9)
+
+
+def test_iniciar_neutro_con_calendario_b_en_cero():
+    pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    din = koopman.DinamicaModal(8, con_calendario=True)
+    assert np.allclose(din.B.detach().numpy(), 0.0)
+
+
+def test_inicio_libre_usa_a_y_b_del_ridge():
+    from sinca.train import koopman
+
+    A = np.diag([0.5, 0.8])
+    B = np.array([[0.1], [0.2]])
+    inicio = koopman.iniciar_libre(A, B)
+    assert np.allclose(inicio["A"], A) and np.allclose(inicio["B"], B)
+    assert koopman.iniciar_libre(A)["B"] is None
+
+
+

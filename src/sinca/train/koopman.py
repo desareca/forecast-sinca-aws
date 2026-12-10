@@ -384,6 +384,50 @@ def iniciar_modal(A_r):
     }
 
 
+def absorber(net, P):
+    """Absorbe `P^-1` en `net.enc[-1]` y `P` en `net.dec[0]` (design 4).
+
+    En float64 y luego float32. No cambia la funcion de la red: `encode` devuelve
+    el latente en la base nueva y `decode` lo deshace. Devuelve `net`.
+    """
+    import torch
+
+    P64 = torch.as_tensor(np.asarray(P, dtype=float), dtype=torch.float64)
+    inversa = torch.linalg.inv(P64)
+    with torch.no_grad():
+        enc = net.enc[-1]
+        enc.weight.copy_((inversa @ enc.weight.double()).float())
+        enc.bias.copy_((inversa @ enc.bias.double()).float())
+        dec = net.dec[0]
+        dec.weight.copy_((dec.weight.double() @ P64).float())
+    return net
+
+
+def iniciar_neutro(d: int):
+    """Inicio neutro (design 4): todos los bloques 2x2, `theta` parejo y `r` 0,9."""
+    d = int(d)
+    if d % 2 != 0:
+        raise ValueError(f"iniciar_neutro: d debe ser par (vino {d})")
+    n2 = d // 2
+    theta = np.pi * (np.arange(n2) + 0.5) / n2
+    r = np.full(n2, 0.9)
+    return {
+        "p": np.log(r / (1.0 - r)),
+        "theta": theta,
+        "r": r,
+        "n2": n2,
+        "n1": 0,
+    }
+
+
+def iniciar_libre(A_r, B_r=None):
+    """Inicio libre (design 4): `A` (y `B`) del ridge, sin `P`."""
+    return {
+        "A": np.array(A_r, dtype=float),
+        "B": None if B_r is None else np.array(B_r, dtype=float),
+    }
+
+
 def model(frame, params: dict):
     """Run multiserie `zona` de `koopman`."""
     raise NotImplementedError("koopman: pendiente de implementar")
