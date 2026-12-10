@@ -263,6 +263,18 @@ def test_descriptivo_por_modelo(tmp_path):
             },
             "AE Conv1D · β 0 · meteo · log1p",
         ),
+        (
+            "koop-gru-cal-20261210-0001",
+            "koopman",
+            {"entradas": ["meteo", "calendario"], "encoder": "gru"},
+            "Koopman · GRU · meteo + calendario",
+        ),
+        (
+            "koop-mlp-20261210-0002",
+            "koopman",
+            {"entradas": ["meteo"], "encoder": "mlp"},
+            "Koopman · MLP · meteo",
+        ),
     ]
     for nombre, modelo, params, esperado in casos:
         folder = _campana(tmp_path, nombre, _resumen("SUCCEEDED"))

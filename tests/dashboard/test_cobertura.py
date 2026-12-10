@@ -103,6 +103,19 @@ def test_motivo_no_es_ae(tmp_path):
     assert cobertura.motivo(cobertura.AE, folder) == "no es AE"
 
 
+def test_koopman_en_modelos_y_fuera_del_resto(tmp_path):
+    folder = _campana(tmp_path, "koop-gru-cal-20261210-0001", "koopman")
+
+    assert cobertura.motivo(cobertura.MODELOS, folder) is None
+    assert cobertura.motivo(cobertura.DMD, folder) == (
+        "sin modos DMD: modelo koopman"
+    )
+    assert cobertura.motivo(cobertura.DIAGNOSTICO, folder) == (
+        cobertura.MOTIVO_SIN_OPERADORES
+    )
+    assert cobertura.motivo(cobertura.AE, folder) == cobertura.MOTIVO_NO_AE
+
+
 def test_motivo_log_en_diagnostico_y_dmd_adentro(tmp_path):
     folder = _campana(tmp_path, "dmda-meteo-log-20260101-0000", "dmd_entradas")
     _archivo(folder, "modos.parquet")
