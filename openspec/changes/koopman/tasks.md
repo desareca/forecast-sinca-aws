@@ -6,12 +6,12 @@ Tag al cierre: `koopman`. En el host no hay `make`: usar `docker compose run --r
 
 Fin del tramo: **pase** al Tramo 2.
 
-- [ ] 1.1 `config.py` (design 1): validación de `koopman` (campos, defectos, obligatorios, rechazos con `prueba`, `libre` con `neutro`), `ZONE_MODELS["koopman"]` y `KOOPMAN_MODELS`. Error con `params.<campo>` antes de leer datos. Tests: los escenarios de "Params del modelo `koopman`"; importar `config` no importa `torch`; `transformacion` rechazada.
-- [ ] 1.2 `koopman.py` nuevo con las constantes (`K_PASOS`, `D_KOOP`, `CONFIGS_KOOP`, `VENTANAS_PRUEBA`) y un `model(frame, params)` que por ahora levanta `NotImplementedError`; `torch` solo dentro de funciones. Test de importación sin `torch`.
-- [ ] 1.3 `regla_epocas(curva, minimo=10, umbral=0.01)` pura (design 11). Tests: el escenario del spec (30), mejora justo en el borde de 1 %, curva que no se aplana (`None`), curva con la época 0.
-- [ ] 1.4 Correr `make test`.
+- [x] 1.1 `config.py` (design 1): validación de `koopman` (campos, defectos, obligatorios, rechazos con `prueba`, `libre` con `neutro`), `ZONE_MODELS["koopman"]` y `KOOPMAN_MODELS`. Error con `params.<campo>` antes de leer datos. Tests: los escenarios de "Params del modelo `koopman`"; importar `config` no importa `torch`; `transformacion` rechazada.
+- [x] 1.2 `koopman.py` nuevo con las constantes (`K_PASOS`, `D_KOOP`, `CONFIGS_KOOP`, `VENTANAS_PRUEBA`) y un `model(frame, params)` que por ahora levanta `NotImplementedError`; `torch` solo dentro de funciones. Test de importación sin `torch`.
+- [x] 1.3 `regla_epocas(curva, minimo=10, umbral=0.01)` pura (design 11). Tests: el escenario del spec (30), mejora justo en el borde de 1 %, curva que no se aplana (`None`), curva con la época 0.
+- [x] 1.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 1 listo: `koopman` registrado y validado en `config`, módulo con constantes y `regla_epocas`, `make test` en verde (1115). Sigue el Tramo 2 (redes MLP/GRU y dinámica modal/libre). Sin desvíos.
 
 ## Tramo 2 - Redes y dinámica
 
