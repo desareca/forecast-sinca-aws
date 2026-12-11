@@ -938,3 +938,6 @@ Sesgo (%) por nivel de concentración de MP, relativo al umbral de episodio:
 - **Enmienda 2026-12-10 (D57): la GRU lee solo las últimas 24 h de MP.** El estado sigue en `h` = 144 y el encoder MLP no cambia; la meteo entra igual.
   - Porqué: en el análisis lineal por serie, pasar de 24 h a 144 h de estado mejora el RMSE menos de 1 %; en LightGBM B cada rezago de 24-168 h pesa 0,2-4 % del total; con 144 pasos la cota de la GRU daba 28,95 h por campaña, fuera del presupuesto de una campaña corta.
   - La prueba GRU del lote `lote-20261210-1535` (144 pasos) queda obsoleta y se relanza con 24 pasos. La prueba MLP de ese lote se conserva (`E0` 30, `E` 15, `w_lin` 0,839 / 0,846, precalentado).
+- **Corrección 2026-12-10 (D55, D57): la GRU recorre las 144 h en 24 bloques de 6 h.** Estado y encoder MLP sin cambios; la meteo entra igual.
+  - Porqué: el costo de la GRU lo pone el número de pasos. Bench por época con H 64: 144 pasos de 1 h, 59,2 s; 24 pasos de 1 h, 8,0 s; 24 bloques de 6 h (Linear 36→32 compartida por bloque), 5,3 s. Con 144 pasos la cota de la GRU daba 28,95 h por campaña; leer solo 24 h descartaba 120 h de estado.
+  - La prueba GRU del lote `lote-20261210-2128` (24 pasos de 1 h) terminó `COMPLETA` en 3726 s y queda solo como referencia de tiempo. Se relanza con bloques de 6 h (lote `lote-20261210-2315`, tag `739a6d928e26`).
