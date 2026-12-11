@@ -20,7 +20,7 @@ El modelo `koopman` SHALL correr solo con el run `zona` y aceptar `params.encode
 - **THEN** el runner termina con error que menciona `params.epocas` y no lee datos
 
 ### Requirement: Redes y estado
-El estado de entrada SHALL ser el de `ae_dmd` (MP `6×144` con el instante `t` primero y meteo `5×24`, D42). El encoder MLP SHALL ser el de `ae_dmd`. El encoder GRU SHALL leer el MP de la hora más antigua a la más reciente con un MLP por hora (6→32) y una GRU de 1 capa de 64, procesar la meteo con un MLP sobre las 5×24 entradas y concatenar ambas ramas en una capa lineal hacia `d`. El decoder SHALL ser el MLP común de `ae_dmd` y SHALL reconstruir solo el bloque MP. La meteo NO SHALL entrar al decoder ni a la dinámica; el calendario SHALL entrar solo por `B`, con las columnas de `CALENDARIO_COLS`.
+El estado de entrada SHALL ser el de `ae_dmd` (MP `6×144` con el instante `t` primero y meteo `5×24`, D42). El encoder MLP SHALL ser el de `ae_dmd`. El encoder GRU SHALL leer solo las últimas 24 h del MP del estado (`6×24`), de la hora más antigua a la más reciente, con un MLP por hora (6→32) y una GRU de 1 capa de 64, procesar la meteo con un MLP sobre las 5×24 entradas y concatenar ambas ramas en una capa lineal hacia `d`. El decoder SHALL ser el MLP común de `ae_dmd` y SHALL reconstruir solo el bloque MP. La meteo NO SHALL entrar al decoder ni a la dinámica; el calendario SHALL entrar solo por `B`, con las columnas de `CALENDARIO_COLS`.
 
 #### Scenario: Formas del GRU
 - **WHEN** se arma el modelo con `encoder = "gru"`, `h` = 144, `m` = 24 y `d` = 64
@@ -28,7 +28,11 @@ El estado de entrada SHALL ser el de `ae_dmd` (MP `6×144` con el instante `t` p
 
 #### Scenario: Orden temporal del GRU
 - **WHEN** dos estados difieren solo en el MP de la hora `t` (el primer retardo)
-- **THEN** la GRU procesa esa hora al final de la secuencia, no al comienzo
+- **THEN** la GRU procesa esa hora al final de la secuencia de 24 pasos, no al comienzo
+
+#### Scenario: GRU ignora las horas más allá de 24
+- **WHEN** dos estados difieren solo en el MP de las horas 25 a 144 atrás
+- **THEN** la salida del encoder GRU es idéntica
 
 ### Requirement: Dinámica modal entrenable
 Con `dinamica = "modal"`, `A` SHALL ser diagonal por bloques: bloques 2×2 `σ(p_i)·R(θ_i)` con `R(θ) = [cos θ, −sin θ; sin θ, cos θ]` y bloques 1×1 `σ(p_i)`, con `p` y `θ` entrenados por gradiente, de modo que todos los autovalores tengan módulo menor que 1. `B` SHALL existir solo con calendario y SHALL ser entrenable. Con `dinamica = "libre"`, `A` SHALL ser una matriz completa entrenable. El rollout SHALL ser `z_{k} = A z_{k-1} + B c_{k-1}`.

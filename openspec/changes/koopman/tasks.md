@@ -1,6 +1,6 @@
 Tag al cierre: `koopman`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test` y `docker compose run --rm dev pytest -q -m real` como `make test-real`. Detalle en `design.md` (numeración de las decisiones) y en D55–D57 de `decisions.md`. `ae_dmd`, la salida `bc`, DMD, DMDc y LightGBM no cambian de resultado: todo cambio a código compartido (`config`, `zona`, `compare`, `gec`, `campaigns`) lleva test de regresión. Durante un tramo, correr solo los tests de lo que se tocó y `make test` completo al final (D45). Los tests nuevos que leen `data/` son `real` (design 15). Un commit por tarea. El build, el push, los lotes, el import y el descarte son del implementador (D4); las paradas con `[OPERADOR]` son consultas, no infraestructura.
 
-**Pase automático.** Cada tramo termina con `make test` en verde y su `> Traspaso:`, y pasa al siguiente con `siguiente_tramo` si se cumplen las condiciones de AGENTS. Cada tramo dice cómo termina: **pase** o **parada**. Paradas previstas: Tramo 10 (lote de la prueba lanzado, caso 5), Tramo 11 (lo abre el operador con el lote terminado; parada si algún chequeo de D57 marca parada), Tramo 12 (lote lanzado, caso 5), Tramo 13 (lo abre el operador con el lote terminado) y Tramo 14 (cierre). Cualquier otra duda es el caso 2 (anotar en `## Notas de implementación` y consultar).
+**Pase automático.** Cada tramo termina con `make test` en verde y su `> Traspaso:`, y pasa al siguiente con `siguiente_tramo` si se cumplen las condiciones de AGENTS. Cada tramo dice cómo termina: **pase** o **parada**. Paradas previstas: Tramo 10 (lote de la prueba lanzado, caso 5), Tramo 10b (enmienda GRU 24 h: lote de la prueba GRU lanzado, caso 5), Tramo 11 (lo abre el operador con el lote terminado; parada si algún chequeo de D57 marca parada), Tramo 12 (lote lanzado, caso 5), Tramo 13 (lo abre el operador con el lote terminado) y Tramo 14 (cierre). Cualquier otra duda es el caso 2 (anotar en `## Notas de implementación` y consultar).
 
 ## Tramo 1 - Params y constantes
 
@@ -128,7 +128,27 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
 
 > Traspaso: Smoke ok en `sinca-train:smoke` (`--cpus 8`: MLP ~7 s/época, GRU ~26 s/época; 1 ventana, d 64, E0 2 / E 3; 6 series × 3 predicciones y los 4 `koopman_*`, sin inf/NaN). Imagen `sinca-train:ab73f7ccc4c6` empujada (digest `sha256:ddc3c23a0755ad7b6522b9345f3874e9ba1cc1b4b07bad89888713019526e1b3`). Lote `lote-20261210-1535` lanzado 15:35 (gru-1535 y mlp-1537 `RUNNING` con job `InProgress`); tope 6 h → término estimado ~21:35; gasto máximo ~5,6 USD. Tramo cerrado por lote lanzado (caso 5); el operador abre el Tramo 11 al terminar.
 
+## Tramo 10b - Enmienda GRU 24 h: código y nueva prueba solo de la GRU (D57, enmienda 2026-12-10)
+
+La GRU lee solo las últimas 24 h de MP `(n, 6, 24)`; `h` = 144, `m` y el encoder MLP no cambian. La prueba GRU del lote `lote-20261210-1535` (144 pasos, cota 28,95 h) queda obsoleta. La prueba MLP de ese lote se conserva (`E0` 30, `E` 15, `w_lin` 0,839 / 0,846, precalentado).
+
+Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**. Si el lote viejo sigue `RUNNING` y no se puede detener, o la guardia de D54 se niega: **parada (caso 2)**; no usa `--forzar`.
+
+- [ ] 10b.1 Código y tests (sin tocar el lote): `build_net_koopman("gru", …)` toma `(n, 6, 24)` (las últimas 24 h del MP, más antigua primero); la MLP y el decoder igual. Tests: formas (984 → d → 864) con `d` 64 y 128; la hora `t` al final de la secuencia de 24; estados que difieren solo en las horas 25–144 dan el mismo `encode` de la GRU; la MLP sin cambios (regresión: misma salida con semilla fija). Actualizar `cota_horas`/`_model_prueba` solo si dependían de 144 pasos. Correr los tests tocados y `make test`.
+- [ ] 10b.2 **[OPERADOR]** Con la prueba MLP ya terminada (o la que falte), la GRU vieja se descarta: si `koop-prueba-gru` del lote `lote-20261210-1535` sigue corriendo, el operador la detiene (o decide esperar) y confirma. El implementador solo informa su estado con `lote-status` (una consulta) y deja el comando exacto si hace falta.
+- [ ] 10b.3 Con el lote viejo terminado o detenido: importar o leer del store el `zona/prueba.json` de la MLP (no se pierde) y de la GRU vieja (solo referencia). Con el árbol limpio, `python scripts/campaign.py build`, push (`pwsh -File scripts/push_image.ps1 <sha>`), anotar tag y digest.
+- [ ] 10b.4 Lanzar solo la GRU como lote de 1 (la guardia de D54; no con `start`), mismo protocolo de D57 (JSON `campaigns/koop-prueba-gru.json` sin cambios: d 128, 1 semilla, 60 épocas, 4 ventanas, `max_runtime_s` 21600; si la campaña se llama igual, usar nombre con fecha nueva). Anotar id del lote y hora:
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py lote campaigns/koop-prueba-gru.json --image-tag <sha> --concurrencia 1
+  ```
+- [ ] 10b.5 Unos 2 min después, **una sola** consulta (`lote-status <lote>`). Informar id, gasto máximo (21600 s × ~0,46 USD/h ≈ 2,8 USD) y hora estimada de término (tope: lanzamiento + 6 h).
+- [ ] 10b.6 Anotar en `EXPERIMENT-LOG.md` la enmienda y el porqué (cifras del motivo en D57: ridge lineal por serie, mejora < 1 % de 24 h a 144 h; pesos de LightGBM B 0,2–4 % por rezago; cota 28,95 h con 144 pasos). Commit `docs(log): enmienda GRU 24 h`.
+
+> Traspaso:
+
 ## Tramo 11 - Resultados de la prueba y campañas (el operador abre la sesión cuando el lote terminó)
+
+Enmienda 2026-12-10: este tramo lee la prueba MLP del lote `lote-20261210-1535` y la prueba GRU nueva del Tramo 10b. Informar `E0`, `E`, `w_lin`, `usar_neutro` y la cota de la GRU nueva, y los chequeos de D57 (también la MLP). Si la cota de la GRU ≤ 10 h y ningún chequeo marca parada: pase al Tramo 12 con las 4 campañas en un solo lote (orden de D57). Si la cota de la GRU > 10 h: **parada (caso 2)** y consulta.
 
 Fin del tramo: **pase** al Tramo 12 solo si ningún chequeo marca parada y las 4 cotas son ≤ 10 h. **Parada (caso 2)** si alguno de los chequeos de D57 marca parada (libre, curva, modal peor, real negativo > 0,3) o si alguna cota pasa de 10 h; el neutro no es parada: se aplica su regla por encoder. En ese caso el implementador deja la tabla en `## Notas de implementación` y no cambia nada por su cuenta. Si solo las GRU pasan de 10 h, deja los 4 JSON listos y la parada es para que el operador decida sobre la GRU (achicar la búsqueda, más CPU o GPU); el Tramo 12 lanzaría solo las MLP. Si la campaña GRU llegó a su tope (`Stopped` por tiempo) y la MLP terminó, conserva lo de la MLP, lee el `prueba.json` parcial de la GRU, no relanza y consulta (caso 2). Si el lote aún corre o una campaña `FAILED`, no esperar ni relanzar: anotar y consultar.
 
