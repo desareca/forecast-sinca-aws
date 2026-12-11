@@ -929,3 +929,12 @@ Sesgo (%) por nivel de concentración de MP, relativo al umbral de episodio:
   - `HALLAZGO (corregido):` `empuje.razones` armaba los estados con `dmdc.states_in` sin `m` y usaba 24 retardos de meteo en vez de 48, así que `dmda-meteo-cal-sin-pesos-20261205-1959` (la única DMD con 48) no escribía `empuje.parquet` y la página Energía ya fallaba con esa campaña antes del precálculo; `familias.forma` tenía el mismo problema. Con `m` pasado, su empuje se escribe (47,3 s) y su cálculo directo iguala al guardado.
   - `HALLAZGO:` `@bc` entra solo en Modelos (su base aporta modos, reconstrucción y curvas), con el motivo `variante @bc: entra solo en Modelos`; lo aprobó el operador para que la partición completa siga valiendo.
 - **Decisión / siguiente paso:** el change cierra (tag `dashboard-ae-dmd`). El dashboard queda con Modelos (descriptivos, `@bc`, Época y nivel, Test por mes), DMD leyendo `data/precalc/`, Diagnóstico → DMD y sección AE. Regenerar el precálculo es `scripts/precalc_dmd.py` (`--forzar` si `fuentes.json` avisa); `data/precalc/` no va a git ni a S3.
+
+---
+
+## 2026-12-10 - koopman: Koopman con dinámica modal entrenable (en curso)
+
+- **Hipótesis:** un autoencoder con estado de 144 h de MP y una dinámica latente modal `z_{t+1} = A z_t + B c_t` (A diagonal por bloques entrenable, B solo para el calendario) mejora a la persistencia y a LightGBM en `rmse_pond`. El encoder puede ser MLP o GRU.
+- **Enmienda 2026-12-10 (D57): la GRU lee solo las últimas 24 h de MP.** El estado sigue en `h` = 144 y el encoder MLP no cambia; la meteo entra igual.
+  - Porqué: en el análisis lineal por serie, pasar de 24 h a 144 h de estado mejora el RMSE menos de 1 %; en LightGBM B cada rezago de 24-168 h pesa 0,2-4 % del total; con 144 pasos la cota de la GRU daba 28,95 h por campaña, fuera del presupuesto de una campaña corta.
+  - La prueba GRU del lote `lote-20261210-1535` (144 pasos) queda obsoleta y se relanza con 24 pasos. La prueba MLP de ese lote se conserva (`E0` 30, `E` 15, `w_lin` 0,839 / 0,846, precalentado).
