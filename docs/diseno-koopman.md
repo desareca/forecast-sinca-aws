@@ -26,7 +26,7 @@ Posibilidades, sin plan: entender los peaks de LightGBM (O11), residuo con árbo
 - Estado: MP `h` 144, meteo `m` 24 en todas las campañas, imputación causal (D42).
 - Dinámica: `z_{t+1} = A z_t + B c_t`. Meteo solo por el encoder. Calendario por B, entrenable; sin calendario no hay B.
 - A modal: diagonal por bloques, 2×2 `σ(p_i)·R(θ_i)` y 1×1 `σ(p_i)`, con `R(θ) = [cos θ, −sin θ; sin θ, cos θ]`. `p` y `θ` entrenables por gradiente → |λ| < 1 siempre.
-- Encoders: MLP y GRU. GRU: rama MP = MLP por hora (6 → ~32) + GRU 1 capa (~64) sobre 144 h; rama meteo = MLP sobre 5×24; concatenar → lineal → z. Decoder MLP común. Conv1D fuera.
+- Encoders: MLP y GRU. GRU: rama MP = MLP por hora (6 → ~32) + GRU 1 capa (~64) sobre las últimas 24 h de MP (enmienda 2026-12-10, D57; el estado sigue en 144 h); rama meteo = MLP sobre 5×24; concatenar → lineal → z. Decoder MLP común. Conv1D fuera.
 
 ### Pérdida
 
