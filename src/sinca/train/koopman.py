@@ -36,6 +36,8 @@ PRUEBA_DIMS_LIN: tuple[int, ...] = (64, 128)
 # Cotas de D57: 150 entrenamientos y 111 posteriores por campana.
 PRUEBA_N_PRE = 150
 PRUEBA_N_POST = 111
+# Horas de MP que lee el encoder GRU (enmienda 2026-12-10, D57). El estado sigue en `h`.
+PASOS_GRU = 24
 
 
 def regla_epocas(curva, minimo: int = 10, umbral: float = 0.01):
@@ -67,6 +69,8 @@ def build_net_koopman(encoder: str, h: int, m: int, d: int):
 
     `encode` va de `(n, 6h + 5m)` a `(n, d)`; `decode` de `(n, d)` a `(n, 6h)`.
     La meteo entra solo al encoder; el calendario no entra a la red (va por `B`).
+    La GRU lee solo las ultimas `PASOS_GRU` horas de MP (`h` = 144, enmienda
+    2026-12-10, D57); la MLP lee el estado completo.
     La red expone `net.enc[-1]` (ultima lineal del encoder) y `net.dec[0]`
     (primera del decoder) para absorber `P`.
     """
@@ -82,6 +86,8 @@ def build_net_koopman(encoder: str, h: int, m: int, d: int):
         def __init__(self) -> None:
             super().__init__()
             self.h, self.m = h, m
+            # Horas que lee la GRU: las ultimas de MP (enmienda 2026-12-10, D57).
+            self.pasos = min(PASOS_GRU, h)
             # MLP por hora sobre el MP (6 -> 32) y una GRU de 1 capa de 64.
             self.mp_hora = nn.Sequential(nn.Linear(SERIES_MP, 32), nn.ReLU())
             self.gru = nn.GRU(32, 64, num_layers=1, batch_first=True)
@@ -98,8 +104,10 @@ def build_net_koopman(encoder: str, h: int, m: int, d: int):
 
         def encode(self, x):
             mp, met = aedmd._canales(x, self.h, self.m)
-            # El estado trae la hora `t` primero; la GRU la lee al final.
-            secuencia = torch.flip(mp, dims=(-1,)).transpose(1, 2)  # (n, h, 6)
+            # Solo las ultimas `pasos` horas de MP; el estado trae la hora `t`
+            # primero y la GRU la lee al final.
+            mp = mp[:, :, : self.pasos]
+            secuencia = torch.flip(mp, dims=(-1,)).transpose(1, 2)  # (n, pasos, 6)
             horas = self.mp_hora(secuencia)
             salida, _ = self.gru(horas)
             ultimo = salida[:, -1]

@@ -158,6 +158,63 @@ def test_gru_lee_la_hora_t_al_final():
     assert torch.allclose(net.encode(x), esperado, atol=1e-6)
 
 
+def test_gru_lee_solo_las_ultimas_24_horas():
+    torch = pytest.importorskip("torch")
+    from sinca.train import aedmd, koopman
+
+    torch.manual_seed(0)
+    h, m, d = 144, 3, 8
+    net = koopman.build_net_koopman("gru", h, m, d)
+    assert net.pasos == 24
+    x = torch.randn(2, 6 * h + 5 * m)
+    mp, met = aedmd._canales(x, h, m)
+    # Las ultimas 24 h del MP son los indices 0..23 (hora `t` primero): se
+    # invierten y la GRU lee `t` al final de la secuencia de 24.
+    secuencia = torch.flip(mp[:, :, :24], dims=(-1,)).transpose(1, 2)
+    assert secuencia.shape == (2, 24, 6)
+    salida, _ = net.gru(net.mp_hora(secuencia))
+    esperado = net.enc(
+        torch.cat([salida[:, -1], net.met(met.reshape(len(x), -1))], dim=1)
+    )
+    assert torch.allclose(net.encode(x), esperado, atol=1e-6)
+
+
+def test_gru_ignora_las_horas_25_a_144():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    torch.manual_seed(0)
+    h, m, d = 144, 2, 8
+    net = koopman.build_net_koopman("gru", h, m, d)
+    x = torch.randn(1, 6 * h + 5 * m)
+    x2 = x.clone()
+    # Cambia solo las horas 25 a 144 (posiciones 24*6 en adelante).
+    x2[:, 24 * 6 : 6 * h] = torch.randn(1, (h - 24) * 6)
+    assert not torch.allclose(x, x2)
+    assert torch.allclose(net.encode(x), net.encode(x2), atol=1e-6)
+
+
+def test_mlp_sin_cambios():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman
+
+    h, m, d = 144, 3, 8
+    torch.manual_seed(0)
+    net = koopman.build_net_koopman("mlp", h, m, d)
+    torch.manual_seed(1)
+    x = torch.randn(2, 6 * h + 5 * m)
+    z = net.encode(x)
+    assert z.shape == (2, d)
+    # Misma red con la misma semilla: misma salida.
+    torch.manual_seed(0)
+    otra = koopman.build_net_koopman("mlp", h, m, d)
+    assert torch.allclose(z, otra.encode(x), atol=1e-6)
+    # La MLP sigue leyendo el estado completo: la hora 144 tambien pesa.
+    x2 = x.clone()
+    x2[:, 6 * h - 6 : 6 * h] = torch.randn(2, 6)
+    assert not torch.allclose(net.encode(x), net.encode(x2), atol=1e-6)
+
+
 def test_meteo_no_entra_al_decoder():
     pytest.importorskip("torch")
     from sinca.train import koopman
