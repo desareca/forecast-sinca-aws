@@ -36,8 +36,10 @@ PRUEBA_DIMS_LIN: tuple[int, ...] = (64, 128)
 # Cotas de D57: 150 entrenamientos y 111 posteriores por campana.
 PRUEBA_N_PRE = 150
 PRUEBA_N_POST = 111
-# Horas de MP que lee el encoder GRU (enmienda 2026-12-10, D57). El estado sigue en `h`.
+# Encoder GRU (correccion 2026-12-10, D55/D57): las 144 h de MP en 24 bloques de
+# 6 h, del mas antiguo al mas reciente. El estado sigue en `h`.
 PASOS_GRU = 24
+HORAS_BLOQUE_GRU = 6
 
 
 def regla_epocas(curva, minimo: int = 10, umbral: float = 0.01):
@@ -69,8 +71,8 @@ def build_net_koopman(encoder: str, h: int, m: int, d: int):
 
     `encode` va de `(n, 6h + 5m)` a `(n, d)`; `decode` de `(n, d)` a `(n, 6h)`.
     La meteo entra solo al encoder; el calendario no entra a la red (va por `B`).
-    La GRU lee solo las ultimas `PASOS_GRU` horas de MP (`h` = 144, enmienda
-    2026-12-10, D57); la MLP lee el estado completo.
+    La GRU lee las 144 h de MP en `PASOS_GRU` bloques de 6 h, del mas antiguo al
+    mas reciente (correccion 2026-12-10, D55/D57); la MLP lee el estado completo.
     La red expone `net.enc[-1]` (ultima lineal del encoder) y `net.dec[0]`
     (primera del decoder) para absorber `P`.
     """
@@ -86,10 +88,14 @@ def build_net_koopman(encoder: str, h: int, m: int, d: int):
         def __init__(self) -> None:
             super().__init__()
             self.h, self.m = h, m
-            # Horas que lee la GRU: las ultimas de MP (enmienda 2026-12-10, D57).
-            self.pasos = min(PASOS_GRU, h)
-            # MLP por hora sobre el MP (6 -> 32) y una GRU de 1 capa de 64.
-            self.mp_hora = nn.Sequential(nn.Linear(SERIES_MP, 32), nn.ReLU())
+            if h % HORAS_BLOQUE_GRU != 0:
+                raise ValueError(f"h={h} no es multiplo de {HORAS_BLOQUE_GRU}")
+            # Bloques de 6 h: 144 h -> 24 pasos de la GRU.
+            self.pasos = h // HORAS_BLOQUE_GRU
+            # Un MLP compartido por bloque (36 -> 32) y una GRU de 1 capa de 64.
+            self.mp_bloque = nn.Sequential(
+                nn.Linear(SERIES_MP * HORAS_BLOQUE_GRU, 32), nn.ReLU()
+            )
             self.gru = nn.GRU(32, 64, num_layers=1, batch_first=True)
             # Meteo plana (5*m) a 64.
             self.met = nn.Sequential(nn.Linear(SERIES_METEO * m, 64), nn.ReLU())
@@ -104,14 +110,20 @@ def build_net_koopman(encoder: str, h: int, m: int, d: int):
 
         def encode(self, x):
             mp, met = aedmd._canales(x, self.h, self.m)
-            # Solo las ultimas `pasos` horas de MP; el estado trae la hora `t`
-            # primero y la GRU la lee al final.
-            mp = mp[:, :, : self.pasos]
-            secuencia = torch.flip(mp, dims=(-1,)).transpose(1, 2)  # (n, pasos, 6)
-            horas = self.mp_hora(secuencia)
+            # El estado trae `t` en el indice 0: se invierte para leer del mas
+            # antiguo al mas reciente y se agrupa en bloques de 6 h.
+            mp = torch.flip(mp, dims=(-1,))
+            n = len(x)
+            bloques = mp.reshape(
+                n, SERIES_MP, self.pasos, HORAS_BLOQUE_GRU
+            ).permute(0, 2, 1, 3)
+            bloques = bloques.reshape(
+                n, self.pasos, SERIES_MP * HORAS_BLOQUE_GRU
+            )
+            horas = self.mp_bloque(bloques)
             salida, _ = self.gru(horas)
             ultimo = salida[:, -1]
-            plano = met.reshape(len(x), -1)
+            plano = met.reshape(n, -1)
             return self.enc(torch.cat([ultimo, self.met(plano)], dim=1))
 
         def decode(self, z):

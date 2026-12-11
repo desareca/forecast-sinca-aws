@@ -144,21 +144,25 @@ def test_gru_lee_la_hora_t_al_final():
     from sinca.train import aedmd, koopman
 
     torch.manual_seed(0)
-    h, m, d = 6, 2, 4
+    h, m, d = 12, 2, 4
     net = koopman.build_net_koopman("gru", h, m, d)
+    assert net.pasos == 2
     x = torch.randn(2, 6 * h + 5 * m)
     mp, met = aedmd._canales(x, h, m)
-    # El estado trae `t` en el indice 0; la secuencia va de la hora mas vieja a `t`.
-    mp_lag = mp.transpose(1, 2)  # (n, h, 6), indice 0 = t
-    secuencia = torch.stack([mp_lag[:, i] for i in range(h - 1, -1, -1)], dim=1)
-    salida, _ = net.gru(net.mp_hora(secuencia))
+    # Mas antigua primero y bloques de 6 h: el ultimo bloque es t-5..t y la hora
+    # `t` queda al final del bloque de cada serie.
+    bloques = torch.flip(mp, dims=(-1,)).reshape(2, 6, 2, 6).permute(0, 2, 1, 3)
+    bloques = bloques.reshape(2, 2, 36)
+    for serie in range(6):
+        assert torch.allclose(bloques[:, -1, serie * 6 + 5], mp[:, serie, 0])
+    salida, _ = net.gru(net.mp_bloque(bloques))
     esperado = net.enc(
         torch.cat([salida[:, -1], net.met(met.reshape(len(x), -1))], dim=1)
     )
     assert torch.allclose(net.encode(x), esperado, atol=1e-6)
 
 
-def test_gru_lee_solo_las_ultimas_24_horas():
+def test_gru_usa_24_bloques_de_6_horas():
     torch = pytest.importorskip("torch")
     from sinca.train import aedmd, koopman
 
@@ -166,20 +170,23 @@ def test_gru_lee_solo_las_ultimas_24_horas():
     h, m, d = 144, 3, 8
     net = koopman.build_net_koopman("gru", h, m, d)
     assert net.pasos == 24
+    assert net.mp_bloque[0].in_features == 36
+    assert net.gru.input_size == 32
+    assert net.gru.hidden_size == 64
     x = torch.randn(2, 6 * h + 5 * m)
     mp, met = aedmd._canales(x, h, m)
-    # Las ultimas 24 h del MP son los indices 0..23 (hora `t` primero): se
-    # invierten y la GRU lee `t` al final de la secuencia de 24.
-    secuencia = torch.flip(mp[:, :, :24], dims=(-1,)).transpose(1, 2)
-    assert secuencia.shape == (2, 24, 6)
-    salida, _ = net.gru(net.mp_hora(secuencia))
+    bloques = torch.flip(mp, dims=(-1,)).reshape(2, 6, 24, 6).permute(0, 2, 1, 3)
+    bloques = bloques.reshape(2, 24, 36)
+    for serie in range(6):
+        assert torch.allclose(bloques[:, -1, serie * 6 + 5], mp[:, serie, 0])
+    salida, _ = net.gru(net.mp_bloque(bloques))
     esperado = net.enc(
         torch.cat([salida[:, -1], net.met(met.reshape(len(x), -1))], dim=1)
     )
     assert torch.allclose(net.encode(x), esperado, atol=1e-6)
 
 
-def test_gru_ignora_las_horas_25_a_144():
+def test_gru_usa_las_horas_25_a_144():
     torch = pytest.importorskip("torch")
     from sinca.train import koopman
 
@@ -188,10 +195,11 @@ def test_gru_ignora_las_horas_25_a_144():
     net = koopman.build_net_koopman("gru", h, m, d)
     x = torch.randn(1, 6 * h + 5 * m)
     x2 = x.clone()
-    # Cambia solo las horas 25 a 144 (posiciones 24*6 en adelante).
+    # Cambia solo las horas 25 a 144 (posiciones 24*6 en adelante): la GRU las
+    # recorre en los primeros bloques, asi que el `encode` cambia.
     x2[:, 24 * 6 : 6 * h] = torch.randn(1, (h - 24) * 6)
     assert not torch.allclose(x, x2)
-    assert torch.allclose(net.encode(x), net.encode(x2), atol=1e-6)
+    assert not torch.allclose(net.encode(x), net.encode(x2), atol=1e-6)
 
 
 def test_mlp_sin_cambios():
