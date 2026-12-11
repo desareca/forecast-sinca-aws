@@ -160,9 +160,9 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**. Si el lote `lote-
   docker compose run --rm dev python scripts/campaign.py lote campaigns/koop-prueba-gru.json --image-tag <sha> --concurrencia 1
   ```
 - [x] 10c.5 Unos 2 min después, **una sola** consulta (`lote-status <lote>`). Informar id, gasto máximo (21600 s × ~0,46 USD/h ≈ 2,8 USD) y hora estimada de término (tope: lanzamiento + 6 h). Consulta 23:17: lote `RUNNING`, `koop-prueba-gru-20261210-2315` `RUNNING` con el job `InProgress`. Tope 6 h → término estimado ~05:15; gasto máximo ~2,8 USD.
-- [ ] 10c.6 Anotar en `EXPERIMENT-LOG.md` la corrección de la enmienda y su porqué (las cifras de bench de D57: 59,2 / 8,0 / 5,3 s/época H64; cota 28,95 h con 144 pasos de 1 h). Commit `docs(log): GRU en bloques de 6 h`.
+- [x] 10c.6 Anotar en `EXPERIMENT-LOG.md` la corrección de la enmienda y su porqué (las cifras de bench de D57: 59,2 / 8,0 / 5,3 s/época H64; cota 28,95 h con 144 pasos de 1 h). Commit `docs(log): GRU en bloques de 6 h`.
 
-> Traspaso:
+> Traspaso: 10c cerrado. GRU con las 144 h en 24 bloques de 6 h (Linear 36→32 por bloque, GRU H64 de 24 pasos); tests de formas, orden (`t` al final del último bloque) y horas 25–144 que sí pesan; MLP sin cambios; `make test` 1181 en verde. El lote `lote-20261210-2128` ya estaba `COMPLETA` (3726 s; nada que detener, queda de referencia). Imagen `sinca-train:739a6d928e26` empujada (digest `sha256:82005d5742a7…`). Lote `lote-20261210-2315` lanzado 23:15 (`koop-prueba-gru-20261210-2315`, `RUNNING`, job `InProgress`); tope 6 h → ~05:15; gasto máximo ~2,8 USD. Tramo cerrado por lote lanzado (caso 5); el operador abre el Tramo 11 al terminar.
 
 ## Tramo 11 - Resultados de la prueba y campañas (el operador abre la sesión cuando el lote terminó)
 
