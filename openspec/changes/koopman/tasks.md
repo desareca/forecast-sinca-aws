@@ -197,17 +197,17 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
   ```powershell
   pwsh -File scripts/push_image.ps1 <sha>
   ```
-- [ ] 12.3 Lanzar el lote en el orden de D57 (anotar el id del lote y la hora de lanzamiento):
+- [x] 12.3 Lanzar el lote en el orden de D57 (anotar el id del lote y la hora de lanzamiento): lote `lote-20261212-1154` lanzado 2026-12-12 11:54 con `koop-gru-cal-20261212-1155`, `koop-gru-20261212-1156`, `koop-mlp-cal-20261212-1157`, `koop-mlp-20261212-1159` (tag `e896117ace25`, concurrencia 2).
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/koop-gru-cal.json campaigns/koop-gru.json campaigns/koop-mlp-cal.json campaigns/koop-mlp.json --image-tag <sha> --concurrencia 2
   ```
-- [ ] 12.4 Unos 2 min después, **una sola** consulta (no repetir ni esperar):
+- [x] 12.4 Unos 2 min después, **una sola** consulta (no repetir ni esperar): consulta 11:56: lote `RUNNING`, las 2 GRU `RUNNING` con job `zona` `InProgress`, las 2 MLP `en_espera`.
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
   Verificar madre `RUNNING`, 2 campañas iniciadas con sus jobs creados y las otras 2 `en_espera`. Informar el id del lote, los ids de las campañas y la **hora estimada de término** = lanzamiento + (suma de las cotas de 11.3) / 2. Dejar el traspaso y terminar el tramo.
 
-> Traspaso:
+> Traspaso: Tramo 12 cerrado por lote lanzado (caso 5). Imagen `sinca-train:e896117ace25` (digest `sha256:a90e1dbffbaab4db9e3f46a031a59d6e45efa5559c62eda04817375d87a031bc`). Lote `lote-20261212-1154` lanzado 11:54 con concurrencia 2: GRU cal y GRU `RUNNING`, las 2 MLP `en_espera`. Término estimado ≈ 11:54 + 18,29 h/2 ≈ 21:05; gasto esperado ≈ 8,4 USD. El operador abre el Tramo 13 cuando termine.
 
 ## Tramo 13 - Resultados de AWS (el operador abre la sesión cuando el lote terminó)
 
