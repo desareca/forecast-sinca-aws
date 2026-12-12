@@ -193,7 +193,7 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
   ```powershell
   python scripts/campaign.py build
   ```
-- [ ] 12.2 Empujar la imagen (`<sha>` = el de 12.1) y anotar el digest:
+- [x] 12.2 Empujar la imagen (`<sha>` = el de 12.1) y anotar el digest: digest `sha256:a90e1dbffbaab4db9e3f46a031a59d6e45efa5559c62eda04817375d87a031bc`.
   ```powershell
   pwsh -File scripts/push_image.ps1 <sha>
   ```
