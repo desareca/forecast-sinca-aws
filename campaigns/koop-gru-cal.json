@@ -1,0 +1,19 @@
+{
+  "nombre": "koop-gru-cal",
+  "modelo": "koopman",
+  "params": {
+    "encoder": "gru",
+    "entradas": ["meteo", "calendario"],
+    "h": 144,
+    "m": 24,
+    "dinamica": "modal",
+    "inicio": "precalentado",
+    "epocas": 20,
+    "epocas_pre": 35,
+    "w_lin": {"64": 1.9849008523100986, "128": 1.8999497880243035}
+  },
+  "series": "zona",
+  "instancia": "ml.m5.2xlarge",
+  "spot": false,
+  "max_runtime_s": 71400
+}

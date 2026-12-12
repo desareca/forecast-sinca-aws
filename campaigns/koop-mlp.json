@@ -1,0 +1,19 @@
+{
+  "nombre": "koop-mlp",
+  "modelo": "koopman",
+  "params": {
+    "encoder": "mlp",
+    "entradas": ["meteo"],
+    "h": 144,
+    "m": 24,
+    "dinamica": "modal",
+    "inicio": "precalentado",
+    "epocas": 15,
+    "epocas_pre": 30,
+    "w_lin": {"64": 0.8393758423515777, "128": 0.8456403464051433}
+  },
+  "series": "zona",
+  "instancia": "ml.m5.2xlarge",
+  "spot": false,
+  "max_runtime_s": 26400
+}
