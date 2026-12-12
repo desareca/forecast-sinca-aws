@@ -189,7 +189,7 @@ Fin del tramo: **pase** al Tramo 12 solo si ningún chequeo marca parada y las 4
 
 Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene, sin seguimiento. Si `lote` se niega por un lote `RUNNING` (D54) o hay `AccessDenied` / tag existente: **parada (caso 2)**; no usa `--forzar`. El lote es el de este `tasks.md`: las 4 campañas en ese orden (o solo las 2 MLP si el operador así lo decidió en el Tramo 11), `ml.m5.2xlarge` on-demand, concurrencia 2 y el `max_runtime_s` del 11.3; otro valor lo decide el operador (D4). Si el lote falla al iniciar, no relanzar ni detener: anotar y consultar.
 
-- [ ] 12.1 Con el árbol limpio (commitear lo pendiente), construir la imagen y anotar el tag:
+- [x] 12.1 Con el árbol limpio (commitear lo pendiente), construir la imagen y anotar el tag: `sinca-train:e896117ace25`.
   ```powershell
   python scripts/campaign.py build
   ```
