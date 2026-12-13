@@ -49,20 +49,19 @@ Fin del tramo: **pase** al Tramo 5.
 - [x] 4.4 Tests con espacio y ventanas reducidos: 78 entrenamientos y 13 precalentados en la búsqueda; elección dentro del 2 % (borde 1,02 incluido) y fuera; empate; sin F1; el test no decide; 111 entrenamientos en el reajuste; 120 redes con `E` = 45 (111 + 9); con `E` = 60, 111 + 9 sin duplicados; la semilla 0 reproduce la de la búsqueda. (c1864dc)
 - [x] 4.5 Correr `make test`. (1277 verdes)
 
-> Traspaso: Tramo 4 completo: `search_hp` (6 combos × 13 ventanas, 24 candidatos, test descriptivo), `repass_hp` (37 × 3 semillas, 120 redes con nombre `<ventana>_s<semilla>_c<corte>.pt`) y `serializar_red`/`cargar_red`; `ajustar_hp` gana `con_redes`. `make test` verde (1277). Sigue Tramo 5 (`model`, salidas, verificación e import).
 
 ## Tramo 5 - `model`, salidas, verificación e import
 
 Fin del tramo: **pase** al Tramo 6.
 
-- [ ] 5.1 `koopman_hp.model` (design 10) para las dos fases: `predicciones`, `variantes`, `archivos` (`hp_curvas`, `hp_linealidad`, `hp_error`, `hp_modos`, `hp_predicciones`, `redes/…`), `configs`, `elegida` y `extra`. `zona.py` escribe los archivos de bytes y llama a `verificar_salidas`.
-- [ ] 5.2 `verificar_salidas(…, fase)` (design 11) y `zona/verificacion.json`. Tests: un faltante y un vacío por archivo obligatorio; 120 redes en el reajuste; las 6 carpetas con 3 predicciones.
-- [ ] 5.3 Test de integración sintético de `zona.run` con cada fase: 6 carpetas con las 3 predicciones, `zona/` con los archivos `hp_*`, `configs.json` de 24 filas (búsqueda), `redes/` (reajuste) y `verificacion.json` sin faltantes. Regresión: `koopman`, `ae_dmd` y `bc` siguen verdes. Test de que `import_run` acepta la salida y `listar` la incluye.
-- [ ] 5.4 `import_run.py` (design 9): `zona/redes/` en `SKIP_PREFIXES` salvo `--con-redes`. Tests: los escenarios de "Redes de campaña fuera del import por defecto"; el resto del import no cambia.
-- [ ] 5.5 `dashboard/calc/campaigns.py` y `cobertura.py` (design 16): `MODELOS["koopman_hp"]`, descriptivo (`Koopman HP · lineal · aumentado`), `_parte_entradas`; reajuste en Modelos y fuera de DMD, Diagnóstico y AE con su motivo; búsqueda fuera de Modelos con motivo. Tests: los escenarios de "Campañas y Modelos"; las de `koopman`, `ae_dmd` y `dmd_entradas` siguen con el mismo descriptivo.
-- [ ] 5.6 Correr `make test`.
+- [x] 5.1 `koopman_hp.model` (design 10) para las dos fases: `predicciones`, `variantes`, `archivos` (`hp_curvas`, `hp_linealidad`, `hp_error`, `hp_modos`, `hp_predicciones`, `redes/…`), `configs`, `elegida` y `extra`. `zona.py` escribe los archivos de bytes y llama a `verificar_salidas`. (eb28478)
+- [x] 5.2 `verificar_salidas(…, fase)` (design 11) y `zona/verificacion.json`. Tests: un faltante y un vacío por archivo obligatorio; 120 redes en el reajuste; las 6 carpetas con 3 predicciones. (350d236)
+- [x] 5.3 Test de integración sintético de `zona.run` con cada fase: 6 carpetas con las 3 predicciones, `zona/` con los archivos `hp_*`, `configs.json` de 24 filas (búsqueda), `redes/` (reajuste) y `verificacion.json` sin faltantes. Regresión: `koopman`, `ae_dmd` y `bc` siguen verdes. Test de que `import_run` acepta la salida y `listar` la incluye. (fe9fdc2)
+- [x] 5.4 `import_run.py` (design 9): `zona/redes/` en `SKIP_PREFIXES` salvo `--con-redes`. Tests: los escenarios de "Redes de campaña fuera del import por defecto"; el resto del import no cambia. (2ffbb7f)
+- [x] 5.5 `dashboard/calc/campaigns.py` y `cobertura.py` (design 16): `MODELOS["koopman_hp"]`, descriptivo (`Koopman HP · lineal · aumentado`), `_parte_entradas`; reajuste en Modelos y fuera de DMD, Diagnóstico y AE con su motivo; búsqueda fuera de Modelos con motivo. Tests: los escenarios de "Campañas y Modelos"; las de `koopman`, `ae_dmd` y `dmd_entradas` siguen con el mismo descriptivo. (8861e09)
+- [x] 5.6 Correr `make test`. (1345 verdes)
 
-> Traspaso:
+> Traspaso: Tramo 5 completo: `model` de las dos fases (búsqueda con `search_hp` y reajuste con `repass_hp`, redes en `zona/redes/`), `verificar_salidas` con `zona/verificacion.json`, `import_run --con-redes` y `koopman_hp` en Modelos y cobertura. `make test` verde (1345). Sigue Tramo 6 (modo prueba).
 
 ## Tramo 6 - Modo prueba
 
