@@ -19,13 +19,13 @@ Fin del tramo: **pase** al Tramo 2.
 
 Fin del tramo: **pase** al Tramo 3.
 
-- [ ] 2.1 `NetHP` (design 2): encoder MLP, decoder MLP o lineal sin bias, buffer `V` con aumentado, `encode`/`decode`. Tests: formas con las 4 combinaciones de decoder y aumentado; el decoder lineal no tiene bias; `V` no figura en `parameters()`; `z[:, :64] = xV`.
-- [ ] 2.2 `v_proyeccion(pares)` (64 primeras columnas de la SVD de `pares.x0ᵀ`) con caché por ventana. Tests: columnas ortonormales; reproduce la base de una SVD calculada a mano; falla con rango < 64.
-- [ ] 2.3 `DinamicaHP` (design 3): `p`/`s` y `theta` por bloque, `B`, `P` buffer o parámetro, `matriz()` = `P M P⁻¹` en float64, `lambda_max`, `cond_P`. Tests: los escenarios de "Dinámica `P·M·P⁻¹`" (A inicial, módulo < 1 con ±30 en las dos parametrizaciones, cota de `s`, P con gradiente solo con aumentado, P fija sin aumentado); `exp` y `sigmoide` con valores a mano.
-- [ ] 2.4 `calentar_hp`, `iniciar_hp` y `medir_w_lin_hp` (design 4): AE β0 de `E0_HP` épocas con la curva de `L_rec`, ridge, `iniciar_modal`, `p = logit(r)` o `s = ln(1 − r)`, `B = B_ridge`. Tests: la dinámica inicial reproduce `A_ridge`; `z[:, :64]` no cambia al calentar; `w_lin` con valores a mano; `@pre` igual a AE + ridge sin entrenar.
-- [ ] 2.5 Correr `make test`.
+- [x] 2.1 `NetHP` (design 2): encoder MLP, decoder MLP o lineal sin bias, buffer `V` con aumentado, `encode`/`decode`. Tests: formas con las 4 combinaciones de decoder y aumentado; el decoder lineal no tiene bias; `V` no figura en `parameters()`; `z[:, :64] = xV`. (99c37f8)
+- [x] 2.2 `v_proyeccion(pares)` (64 primeras columnas de la SVD de `pares.x0ᵀ`) con caché por ventana. Tests: columnas ortonormales; reproduce la base de una SVD calculada a mano; falla con rango < 64. (99c37f8)
+- [x] 2.3 `DinamicaHP` (design 3): `p`/`s` y `theta` por bloque, `B`, `P` buffer o parámetro, `matriz()` = `P M P⁻¹` en float64, `lambda_max`, `cond_P`. Tests: los escenarios de "Dinámica `P·M·P⁻¹`" (A inicial, módulo < 1 con ±30 en las dos parametrizaciones, cota de `s`, P con gradiente solo con aumentado, P fija sin aumentado); `exp` y `sigmoide` con valores a mano. (1b9a172)
+- [x] 2.4 `calentar_hp`, `iniciar_hp` y `medir_w_lin_hp` (design 4): AE β0 de `E0_HP` épocas con la curva de `L_rec`, ridge, `iniciar_modal`, `p = logit(r)` o `s = ln(1 − r)`, `B = B_ridge`. Tests: la dinámica inicial reproduce `A_ridge`; `z[:, :64]` no cambia al calentar; `w_lin` con valores a mano; `@pre` igual a AE + ridge sin entrenar. (0e13050)
+- [x] 2.5 Correr `make test`. (1253 verdes)
 
-> Traspaso:
+> Traspaso: Tramo 2 completo: `build_net_hp` (`NetHP` con `V` buffer), `v_proyeccion` con caché, `DinamicaHP` (`P·M·P⁻¹` en float64), `calentar_hp`/`iniciar_hp`/`medir_w_lin_hp` (sin absorber `P`; `B = B_ridge`). `make test` verde (1253). Sigue Tramo 3 (`fit_hp`, cortes, una ventana).
 
 ## Tramo 3 - Entrenamiento con cortes y una ventana
 
