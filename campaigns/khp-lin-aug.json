@@ -1,0 +1,14 @@
+{
+  "nombre": "khp-lin-aug",
+  "modelo": "koopman_hp",
+  "params": {
+    "fase": "busqueda",
+    "aumentado": true,
+    "decoder": "lineal",
+    "w_lin_base": 1.6968738839791047
+  },
+  "series": "zona",
+  "instancia": "ml.m5.2xlarge",
+  "spot": false,
+  "max_runtime_s": 48000
+}
