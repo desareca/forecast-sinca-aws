@@ -213,22 +213,20 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
 
 Fin del tramo: **pase** al Tramo 14. Parte leyendo el traspaso del Tramo 12. Si el lote aún corre, no esperar: anotar el estado y consultar. Si una campaña falló (`FAILED`, `FALLIDA`, `PARCIAL`), se pasó de su cota sin terminar o una corrida quedó `Stopped` por tiempo: no relanzar ni subir `max_runtime_s`; anotar y consultar (caso 2).
 
-- [ ] 13.1 Verificar el lote (`lote-status` y `status` de cada campaña): lote y campañas `COMPLETA`; anotar `tiempo_s` y `facturable_s` de cada una y confirmar que caben en su `max_runtime_s`.
-- [ ] 13.2 Importar las campañas (`docker compose up -d mlflow` antes si hace falta). Verificar por campaña: 7 runs por experimento, `icap_zona` con clasificación, `configs.json` de 2 con `control_test`, `params.json` con `koopman`, los 4 archivos `koopman_*`, las 3 predicciones por serie y sin `modos.parquet`:
+- [x] 13.1 Verificar el lote (`lote-status` y `status` de cada campaña): lote y campañas `COMPLETA`; anotar `tiempo_s` y `facturable_s` de cada una y confirmar que caben en su `max_runtime_s`. Lote `COMPLETA`, las 4 `SUCCEEDED`: gru-cal 21952 s / 71400, gru 24973 s / 72000, mlp-cal 9856 s / 28800, mlp 9522 s / 26400 (`tiempo_s` = `facturable_s`).
+- [x] 13.2 Importar las campañas (`docker compose up -d mlflow` antes si hace falta). Verificar por campaña: 7 runs por experimento, `icap_zona` con clasificación, `configs.json` de 2 con `control_test`, `params.json` con `koopman`, los 4 archivos `koopman_*`, las 3 predicciones por serie y sin `modos.parquet`. Las 4 importadas (7 runs cada una); verificado lo demás en las 4.
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña>
   ```
-- [ ] 13.3 Comparar (design 14, D23, D32), una corrida por nivel: (1) las campañas con sus `@pre` (`--nombre koopman-pre`); (2) las campañas más `persistencia-20261127-2352`, `lightgbm-b-20261128-1128`, `dmda-meteo-sin-pesos-20261205-1958`, `dmda-meteo-cal-sin-pesos-20261205-1959` y `aedmd-meteo-mlp-b0-20261206-0213` (`--nombre koopman`):
-  ```powershell
-  docker compose run --rm dev python scripts/compare.py <campañas> --nombre <nombre>
-  ```
-- [ ] 13.4 Partir en GEC y fuera de GEC con las mismas dos listas:
-  ```powershell
-  docker compose run --rm dev python scripts/split_gec.py <campañas> --nombre <nombre>
-  ```
-- [ ] 13.5 Resumir en el traspaso: las horas comunes que quedan; por campaña la elegida (d), `lambda_max`, `w_lin`, `rmse_pond` y F1 de test, y `rmse_pond` y F1 de `@pre`; los tiempos reales frente a la cota. Agregar ρ(k) (k = 1, 6, 12, 24; test; GEC y fuera) y los modos al inicio y al final, resumidos con pandas desde `koopman_linealidad` y `koopman_modos`. Correr `make test`.
+- [x] 13.3 Comparar (design 14, D23, D32), una corrida por nivel: (1) las campañas con sus `@pre` (`--nombre koopman-pre`); (2) las campañas más `persistencia-20261127-2352`, `lightgbm-b-20261128-1128`, `dmda-meteo-sin-pesos-20261205-1958`, `dmda-meteo-cal-sin-pesos-20261205-1959` y `aedmd-meteo-mlp-b0-20261206-0213` (`--nombre koopman`). Hechas las 2 (25392 filas / 134070 comunes, y 28652 / 126252).
+- [x] 13.4 Partir en GEC y fuera de GEC con las mismas dos listas. Hechas: `koopman-pre-gec` (496 filas) y `koopman-gec` (558 filas), mismas comunes.
+- [x] 13.5 Resumir en el traspaso: las horas comunes que quedan; por campaña la elegida (d), `lambda_max`, `w_lin`, `rmse_pond` y F1 de test, y `rmse_pond` y F1 de `@pre`; los tiempos reales frente a la cota. Agregar ρ(k) (k = 1, 6, 12, 24; test; GEC y fuera) y los modos al inicio y al final, resumidos con pandas desde `koopman_linealidad` y `koopman_modos`. Correr `make test`. Hecho; `make test` en verde (1187).
 
-> Traspaso:
+> Traspaso: Tramo 13 listo. Lote `lote-20261212-1154` `COMPLETA`; tiempos reales 6,10 / 6,94 / 2,74 / 2,65 h (cota medida 6,60 / 6,65 / 2,64 / 2,40) — hasta 4 % sobre la cota, muy por debajo de `max_runtime_s` (19,8 / 20 / 8 / 7,3 h). Las 4 importadas: 7 runs, `icap_zona` con clasificación, `configs.json` con `control_test`, `params.json` con `koopman`, 4 archivos `koopman_*`, 3 predicciones por serie, sin `modos.parquet`.
+> Común: 126252 horas en `koopman` (con referencias) y 134070 en `koopman-pre`; `split_gec` con 558 / 496 filas.
+> Por campaña (test): gru-cal d 64, \|λ\| 0,99935, `w_lin` 1,985/1,900 → `rmse_pond` 26,41, F1 0,581 (@pre 28,36 / 0,632); gru d 128, \|λ\| 0,99944, 28,89 / 0,542 (@pre 28,33 / 0,615); mlp-cal d 128, \|λ\| 0,99919, `w_lin` 0,839/0,846, 27,35 / 0,667 (@pre 25,13 / 0,676); mlp d 128, \|λ\| 0,99932, 27,96 / 0,571 (@pre 25,19 / 0,706). El `@pre` gana a la aprendida en las 2 MLP y pierde en las 2 GRU.
+> ρ(k) aprendida (test, k 1/6/12/24): GEC gru-cal 1,11/0,90/0,86/1,11, gru 1,24/1,15/1,05/1,06, mlp-cal 1,09/0,82/0,80/0,95, mlp 1,14/0,85/0,86/0,95; fuera gru-cal 1,02/0,78/0,77/1,40, gru 1,19/1,23/1,38/1,66, mlp-cal 1,53/1,48/1,74/2,43, mlp 1,73/1,59/1,92/2,59. Modos (d elegida, `r` máximo medio/peor inicio→final): gru-cal 0,9994/0,9996 ambos, gru 0,9995/0,9997 ambos, mlp-cal 0,9992/0,9995 ambos, mlp 0,9993/0,9996 ambos.
+> Sigue el Tramo 14 (registro y cierre). Sin desvíos; `make test` en verde (1187).
 
 ## Tramo 14 - Registro y cierre
 
