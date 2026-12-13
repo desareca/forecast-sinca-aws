@@ -88,17 +88,17 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
   python scripts/campaign.py build
   pwsh -File scripts/push_image.ps1 <sha>
   ```
-- [ ] 7.3 Lanzar la prueba como lote de 1 (la guardia de D54 verifica que no haya otro lote `RUNNING`); anotar el id del lote y la hora de lanzamiento:
+- [x] 7.3 Lanzar la prueba como lote de 1 (la guardia de D54 verifica que no haya otro lote `RUNNING`); anotar el id del lote y la hora de lanzamiento: (lote `lote-20261213-0235`, campaña `khp-prueba-20261213-0235`, lanzado 13-12 02:35)
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/khp-prueba.json --image-tag <sha> --concurrencia 1
   ```
-- [ ] 7.4 Unos 2 min después, **una sola** consulta (no repetir ni esperar):
+- [x] 7.4 Unos 2 min después, **una sola** consulta (no repetir ni esperar): (madre `RUNNING`, campaña `RUNNING`, job `zona` InProgress; tope 13-12 05:35, gasto máximo ≈ 1,4 USD)
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
   Verificar madre `RUNNING` y la campaña con su job creado. Informar el id del lote y de la campaña, el gasto máximo (10800 s × ~0,46 USD/h ≈ 1,4 USD) y la **hora estimada de término** (tope: lanzamiento + 3 h). Dejar el traspaso y terminar el tramo.
 
-> Traspaso:
+> Traspaso: Tramo 7 cerrado con parada por lote lanzado (caso 5). Smoke 7.1 ok: 4 casos, sin inf/NaN, `verificar_salidas` sin faltantes, 0 paradas, 487 s (ent 3,10–3,98 s/época; `cond_P` ≤ 480). Imagen `fec5822d318e` (digest `sha256:25043ecf…86e0`) empujada. Lote `lote-20261213-0235`, campaña `khp-prueba-20261213-0235`, 02:35, madre y job `zona` RUNNING; tope 05:35 (≈ 1,4 USD). Sigue Tramo 8 cuando el operador abra la sesión con el lote terminado.
 
 ## Tramo 8 - Resultados de la prueba y campañas de búsqueda (el operador abre la sesión cuando el lote terminó)
 
