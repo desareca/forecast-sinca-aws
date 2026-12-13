@@ -863,8 +863,9 @@ def ajustar_hp(
     """Una ventana, un combo y una semilla hasta `max(cortes)` (design 5).
 
     El precalentado sale del cache por (ventana, semilla) y `@pre` se comparte
-    entre combos. Cada corte se evalua con `evaluar_corte`. Devuelve los cortes,
-    el historial, los modos de inicio y la curva del precalentado.
+    entre combos. Cada corte se evalua con `evaluar_corte`.
+    Devuelve los cortes, el historial, los modos de inicio y la curva del
+    precalentado.
     """
     import copy
 
@@ -889,7 +890,7 @@ def ajustar_hp(
     evaluaciones: dict[int, dict] = {}
 
     def en_corte(epoca, red_corte, din_corte):
-        evaluaciones[int(epoca)] = evaluar_corte(
+        evaluacion = evaluar_corte(
             ventana,
             red_corte,
             din_corte,
@@ -901,6 +902,7 @@ def ajustar_hp(
             combo=combo,
             corte=int(epoca),
         )
+        evaluaciones[int(epoca)] = evaluacion
 
     ajuste = fit_hp(
         red,
@@ -927,6 +929,195 @@ def ajustar_hp(
         "lambda_max": ajuste["lambda_max"],
         "A_ridge": pre["A_r"],
         "B_ridge": pre["B_r"],
+    }
+
+
+# --- Busqueda y eleccion (design 7) --------------------------------------------
+def _cortes(cortes) -> tuple[int, ...]:
+    """Cortes ordenados y sin repetir (`CORTES` si no se piden otros)."""
+    return tuple(sorted(int(c) for c in (CORTES if cortes is None else cortes)))
+
+
+def _fila_curva(ventana, semilla: int, combo: dict, ajuste: dict) -> dict:
+    """Una fila de `hp_curvas`: perdidas por epoca y curva del precalentado."""
+    return {
+        "ventana": ventana.nombre,
+        "semilla": int(semilla),
+        "combo": combo_id(combo),
+        "historial": ajuste["historial"],
+        "curva_pre": ajuste["curva_pre"],
+    }
+
+
+def _media_rmse_pond(ventana, pred, tramo: str, filas=None) -> float | None:
+    """`rmse_pond` medio de las 6 series de un tramo (filas comunes si se piden)."""
+    ini, fin = ventana.tramos[tramo]
+    target = ventana.target[ini : fin + 1]
+    valores = pred
+    if filas is not None:
+        target = target[filas]
+        valores = pred[filas]
+    metricas = [
+        metrics.rmse_pond(target[:, s], valores[:, s], ventana.umbrales[s])
+        for s in range(target.shape[1])
+    ]
+    finitos = [float(valor) for valor in metricas if np.isfinite(valor)]
+    return float(np.mean(finitos)) if finitos else None
+
+
+def search_hp(
+    ventanas: list,
+    ventana_test,
+    config: dict,
+    combos=None,
+    cortes=None,
+    seed: int = 0,
+    tolerancia: float = 0.02,
+) -> dict:
+    """Busqueda (design 7): 6 combos x (12 ventanas + test), 1 semilla y 4 cortes.
+
+    Cada combo corre una vez por ventana hasta el ultimo corte; las filas de
+    `configs` son los 24 pares (combo, corte) con el `rmse_pond` medio de las 12
+    ventanas en filas comunes y el F1 del `ICAP_zona` acumulado. El test solo
+    describe (`test_rmse_pond`, `test_f1`) y no entra en `dmdc.choose_elegida`.
+    Devuelve la elegida, las filas, las predicciones de la elegida (12 + test,
+    aprendida, ridge y pre), las predicciones de todos los candidatos y las
+    tablas de diagnostico.
+    """
+    combos = [dict(c) for c in (COMBOS_HP if combos is None else combos)]
+    cortes = _cortes(cortes)
+    n_cortes = len(cortes)
+    total = len(combos) * n_cortes
+    valores: list[list[float]] = [[] for _ in range(total)]
+    conteos = [[0, 0, 0, 0] for _ in range(total)]  # tp, fp, fn, tn
+    candidatos: dict = {}
+    pre: dict = {}
+    curvas: list[dict] = []
+    linealidad: list[dict] = []
+    error: list[dict] = []
+    modos: list[dict] = []
+
+    def indice(ci: int, corte: int) -> int:
+        return ci * n_cortes + cortes.index(int(corte))
+
+    for ventana in ventanas:
+        preds: list = [None] * total
+        for ci, combo in enumerate(combos):
+            ajuste = ajustar_hp(
+                ventana, config, combo, seed=seed, cortes=cortes, tramo="valid"
+            )
+            curvas.append(_fila_curva(ventana, seed, combo, ajuste))
+            modos += ajuste["modos_inicio"]
+            for corte in cortes:
+                evaluacion = ajuste["cortes"][corte]
+                linealidad += evaluacion["linealidad"]
+                error += evaluacion["error"]
+                modos += evaluacion["modos"]
+                predicciones = evaluacion["predicciones"]
+                aprendida = predicciones["aprendida"].get("valid")
+                candidatos[(ventana.nombre, combo_id(combo), corte)] = {
+                    "aprendida": aprendida,
+                    "ridge": predicciones["ridge"].get("valid"),
+                }
+                if ventana.nombre not in pre:
+                    pre[ventana.nombre] = predicciones["pre"].get("valid")
+                preds[indice(ci, corte)] = aprendida
+        filas = dmd.common_rows(preds)
+        if not filas.size or not filas.any():
+            continue
+        for i, pred in enumerate(preds):
+            if pred is None:
+                continue
+            valor = _media_rmse_pond(ventana, pred, "valid", filas=filas)
+            if valor is not None:
+                valores[i].append(valor)
+            tp, fp, fn, tn, _dias = dmdc._icap_counts(
+                ventana, pred, "valid", filas=filas
+            )
+            conteos[i][0] += tp
+            conteos[i][1] += fp
+            conteos[i][2] += fn
+            conteos[i][3] += tn
+
+    test_metricas: dict[int, dict] = {}
+    for ci, combo in enumerate(combos):
+        ajuste = ajustar_hp(
+            ventana_test, config, combo, seed=seed, cortes=cortes, tramo="test"
+        )
+        curvas.append(_fila_curva(ventana_test, seed, combo, ajuste))
+        modos += ajuste["modos_inicio"]
+        for corte in cortes:
+            evaluacion = ajuste["cortes"][corte]
+            linealidad += evaluacion["linealidad"]
+            error += evaluacion["error"]
+            modos += evaluacion["modos"]
+            predicciones = evaluacion["predicciones"]
+            pred = predicciones["aprendida"].get("test")
+            candidatos[(ventana_test.nombre, combo_id(combo), corte)] = {
+                "aprendida": pred,
+                "ridge": predicciones["ridge"].get("test"),
+            }
+            if ventana_test.nombre not in pre:
+                pre[ventana_test.nombre] = predicciones["pre"].get("test")
+            if pred is None:
+                test_metricas[indice(ci, corte)] = {"rmse_pond": None, "f1": None}
+            else:
+                test_metricas[indice(ci, corte)] = dmdc._tramo_metrics(
+                    ventana_test, pred, "test"
+                )
+
+    rows: list[dict] = []
+    for ci, combo in enumerate(combos):
+        for corte in cortes:
+            i = indice(ci, corte)
+            tp, fp, fn, tn = conteos[i]
+            vals = valores[i]
+            datos_test = test_metricas.get(i, {})
+            rows.append(
+                {
+                    "combo": dict(combo),
+                    "w_lin_factor": int(combo["w_lin_factor"]),
+                    "param_r": str(combo["param_r"]),
+                    "corte": int(corte),
+                    "puntaje": float(np.mean(vals)) if vals else None,
+                    "celdas": len(vals),
+                    "f1": dmdc._f1_from_counts(tp, fp, fn),
+                    "tp": tp,
+                    "fp": fp,
+                    "fn": fn,
+                    "dias": tp + fp + fn + tn,
+                    "test_rmse_pond": datos_test.get("rmse_pond"),
+                    "test_f1": datos_test.get("f1"),
+                    "en_tolerancia": False,
+                    "elegida": False,
+                }
+            )
+    elegido_i = dmdc.choose_elegida(rows, tolerancia)
+    rows[elegido_i]["elegida"] = True
+    elegida = {
+        "w_lin_factor": rows[elegido_i]["w_lin_factor"],
+        "param_r": rows[elegido_i]["param_r"],
+        "corte": rows[elegido_i]["corte"],
+    }
+    predicciones_elegida: dict[str, dict] = {"aprendida": {}, "ridge": {}, "pre": {}}
+    for ventana in list(ventanas) + [ventana_test]:
+        dato = candidatos.get((ventana.nombre, combo_id(elegida), elegida["corte"]))
+        if dato is not None:
+            for variante in ("aprendida", "ridge"):
+                if dato.get(variante) is not None:
+                    predicciones_elegida[variante][ventana.nombre] = dato[variante]
+        if pre.get(ventana.nombre) is not None:
+            predicciones_elegida["pre"][ventana.nombre] = pre[ventana.nombre]
+    return {
+        "elegida": elegida,
+        "rows": rows,
+        "predicciones": predicciones_elegida,
+        "candidatos": candidatos,
+        "pre": pre,
+        "curvas": curvas,
+        "linealidad": linealidad,
+        "error": error,
+        "modos": modos,
     }
 
 
