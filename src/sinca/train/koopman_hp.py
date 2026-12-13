@@ -11,7 +11,7 @@ import hashlib
 
 import numpy as np
 
-from . import aedmd, koopman, metrics
+from . import aedmd, dmd, dmdc, koopman, metrics
 
 SERIES_MP = aedmd.SERIES_MP  # 6
 SERIES_METEO = aedmd.SERIES_METEO  # 5
@@ -415,6 +415,519 @@ def medir_w_lin_hp(red, A_r, B_r, pares, ventana, config: dict) -> float:
     train. Solo la usa la prueba corta.
     """
     return koopman.medir_w_lin(red, A_r, B_r, pares, ventana, config)
+
+
+# --- Entrenamiento con cortes (design 5) ---------------------------------------
+def combo_id(combo: dict) -> str:
+    """Nombre corto del combo (`x5_exp`), para las tablas de `zona/`."""
+    return f"x{int(combo['w_lin_factor'])}_{combo['param_r']}"
+
+
+def _tensores_fit(pares, ventana, config: dict) -> dict:
+    """Mascara y tensores del entrenamiento (design 5), como `fit_koopman`.
+
+    La mascara pide `t + 24` dentro del train, `x_{t+k}` y el MP real a `t+k`
+    finitos y el calendario finito. Los pesos de `L_pred` salen del MP real en
+    µg/m³ con `metrics.weights` por serie.
+    """
+    h, m = int(config["h"]), int(config["m"])
+    n = len(pares)
+    t = np.asarray(pares.pos, dtype=int) - 1
+    _, fin_train = ventana.tramos["train"]
+    ks = np.asarray(K_PASOS, dtype=int)
+    fila_ok = t + aedmd.HORIZONTE <= fin_train
+    # Las filas fuera de la mascara igual necesitan un indice valido.
+    pos_obj = np.minimum(t[:, None] + ks[None, :], len(ventana.z) - 1)
+    lo, hi = int(pos_obj.min()), int(pos_obj.max())
+    estados = dmdc.states_in(ventana, h, lo, hi, m)
+    xk = estados[pos_obj - lo]
+    z = np.asarray(ventana.z, dtype=float)
+    mp_obj = z[pos_obj][:, :, :SERIES_MP]
+    raw_obj = np.asarray(ventana.raw, dtype=float)[pos_obj][:, :, :SERIES_MP]
+    ok_x = np.isfinite(xk).all(axis=2)
+    ok_mp = np.isfinite(mp_obj).all(axis=2)
+    ok_raw = np.isfinite(raw_obj).all(axis=2)
+    con_calendario = ventana.c is not None and np.shape(ventana.c)[1] > 0
+    if con_calendario:
+        c_np = np.asarray(ventana.c, dtype=float)
+        pos_c = np.minimum(
+            t[:, None] + np.arange(aedmd.HORIZONTE)[None, :], len(c_np) - 1
+        )
+        cseq_np = c_np[pos_c]
+        ok_c = np.isfinite(cseq_np).all(axis=(1, 2))
+    else:
+        cseq_np = np.zeros((n, aedmd.HORIZONTE, 0))
+        ok_c = np.ones(n, dtype=bool)
+    mascara = fila_ok & ok_x.all(axis=1) & ok_mp.all(axis=1) & ok_raw.all(axis=1) & ok_c
+    umbrales = np.asarray(ventana.umbrales, dtype=float)[:SERIES_MP]
+    pesos = pesos_pred(np.nan_to_num(raw_obj), umbrales)
+    pesos = pesos * mascara[:, None, None]
+    return {
+        "mascara": mascara,
+        "pesos": pesos,
+        "x0": np.asarray(pares.x0, dtype=float),
+        "xk": xk,
+        "mp": mp_obj,
+        "cseq": cseq_np,
+        "con_calendario": con_calendario,
+        "ks_t": ks - 1,
+    }
+
+
+def fit_hp(
+    net,
+    dinamica,
+    pares,
+    ventana,
+    config: dict,
+    epocas: int,
+    seed: int,
+    w_lin: float = 1.0,
+    cortes=CORTES,
+    en_corte=None,
+):
+    """Entrena red, dinamica y `B` con `L_rec + L_pred + w_lin*L_lin` (design 5).
+
+    Adam 1e-3 y lote 256, `epocas` fijas, sin scheduler ni parada. El historial
+    trae por epoca `rec`, `pred`, `lin`, `num_lin` y `den_lin` (medias de los
+    lotes; `lin = num_lin / den_lin`). En cada epoca de `cortes` llama a
+    `en_corte(epoca, red, dinamica)` con una copia profunda del estado (la copia
+    no sobrevive al corte salvo lo que `en_corte` guarde).
+    """
+    import copy
+
+    import torch
+
+    h, m = int(config["h"]), int(config["m"])
+    if len(pares) == 0:
+        raise ValueError("sin pares para ajustar")
+    datos = _tensores_fit(pares, ventana, config)
+    n = len(pares)
+    ks_t = torch.tensor(datos["ks_t"], dtype=torch.long)
+    x0 = torch.tensor(datos["x0"], dtype=torch.float32)
+    xk_t = torch.tensor(np.nan_to_num(datos["xk"]), dtype=torch.float32)
+    mp_t = torch.tensor(np.nan_to_num(datos["mp"]), dtype=torch.float32)
+    con_calendario = bool(datos["con_calendario"])
+    cseq = torch.tensor(np.nan_to_num(datos["cseq"]), dtype=torch.float32)
+    mascara = datos["mascara"]
+    pesos = datos["pesos"]
+    b_din = dinamica.B if con_calendario else None
+
+    torch.manual_seed(int(seed))
+    opt = torch.optim.Adam(
+        list(net.parameters()) + list(dinamica.parametros()), lr=aedmd.LR
+    )
+    cortes = tuple(sorted(int(c) for c in cortes))
+    historial: list[dict] = []
+    evaluaciones: dict[int, dict] = {}
+
+    for epoca in range(1, int(epocas) + 1):
+        suma = {"rec": 0.0, "pred": 0.0, "num_lin": 0.0, "den_lin": 0.0}
+        lotes = 0
+        perm = torch.randperm(n)
+        for i in range(0, n, aedmd.BATCH):
+            idx = perm[i : i + aedmd.BATCH]
+            idx_np = idx.numpy()
+            z0 = net.encode(x0[idx])
+            l_rec = koopman.perdida_rec(
+                net.decode(z0), x0[idx][:, : SERIES_MP * h]
+            )
+            a = dinamica.matriz().to(z0.dtype)
+            zs = aedmd.rollout_latente(
+                z0, a, b_din, cseq[idx] if con_calendario else None, aedmd.HORIZONTE
+            )
+            zhat = zs[:, ks_t]
+            mb = mascara[idx_np]
+            pred = net.decode(zhat.reshape(-1, zhat.shape[-1])).reshape(
+                len(idx), len(datos["ks_t"]), -1
+            )
+            l_pred = perdida_pred(pred[:, :, :SERIES_MP], mp_t[idx], pesos[idx_np], mb)
+            objetivo = net.encode(xk_t[idx].reshape(-1, xk_t.shape[-1])).reshape(
+                len(idx), len(datos["ks_t"]), -1
+            )
+            num, den, lin = perdida_lin(zhat, objetivo, mb)
+            loss = l_rec + l_pred + float(w_lin) * lin
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            suma["rec"] += float(l_rec.detach())
+            suma["pred"] += float(l_pred.detach())
+            suma["num_lin"] += float(num.detach())
+            suma["den_lin"] += float(den.detach())
+            lotes += 1
+        medias = {clave: valor / lotes for clave, valor in suma.items()}
+        medias["lin"] = medias["num_lin"] / max(medias["den_lin"], 1e-12)
+        historial.append({"epoca": epoca, **medias})
+        if epoca in cortes:
+            copia_red = copy.deepcopy(net).eval()
+            copia_din = copy.deepcopy(dinamica)
+            if en_corte is not None:
+                evaluaciones[epoca] = en_corte(epoca, copia_red, copia_din)
+            else:
+                evaluaciones[epoca] = {"red": copia_red, "dinamica": copia_din}
+
+    net.eval()
+    return {
+        "net": net,
+        "dinamica": dinamica,
+        "historial": historial,
+        "cortes": evaluaciones,
+        "lambda_max": float(dinamica.lambda_max()),
+    }
+
+
+# --- Evaluacion de un corte (design 6) -----------------------------------------
+def _matriz_y_b(dinamica, ventana):
+    """`A` y `B` (o `None` sin calendario) de la dinamica, en numpy."""
+    import torch
+
+    a = dinamica.matriz()
+    a = a.detach().cpu().double().numpy() if torch.is_tensor(a) else np.asarray(a, float)
+    b = getattr(dinamica, "B", None)
+    if b is None or ventana.c is None:
+        return np.asarray(a, dtype=float), None
+    b = b.detach().cpu().double().numpy() if torch.is_tensor(b) else np.asarray(b, float)
+    return np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+
+
+def _diagnosticos_hp(
+    ventana,
+    red,
+    A,
+    B,
+    config: dict,
+    tramo: str,
+    semilla: int,
+    combo,
+    corte: int,
+    variante: str,
+):
+    """Tablas de linealidad y de error de un tramo (design 6).
+
+    `linealidad`: por k = 1..24, zona y variante, la suma de
+    `||ẑ_{t+k} - z_{t+k}||²` (`num_lin`), la de `||z_{t+k}||²` (`den_lin`), la de
+    `||z_t - z_{t+k}||²` (`quieto`) y `n`. `error`: la SSE en µg/m³ por serie del
+    error de red (`dec(enc(x_{t+k}))` frente al real) y del de dinámica
+    (`dec(ẑ_{t+k})` frente a `dec(enc(x_{t+k}))`). Solo filas con estado completo
+    en `t` y `t+k` y con el real de `t+k` finito; la zona sale de la hora local
+    de `t`.
+    """
+    import torch
+
+    from . import gec
+
+    if tramo not in ventana.tramos:
+        return [], []
+    h, m = int(config["h"]), int(config["m"])
+    ini, fin = ventana.tramos[tramo]
+    lo = aedmd._lo(ventana, h, m, ini)
+    if lo > fin:
+        return [], []
+    n = fin - lo + 1
+    if n <= 1:
+        return [], []
+    states = dmdc.states_in(ventana, h, lo, fin, m)
+    estado_ok = dmd.state_mask(states, ventana.observado[lo : fin + 1])
+    A_t = torch.tensor(np.asarray(A, dtype=float), dtype=torch.float32)
+    B_t = None if B is None else torch.tensor(np.asarray(B, dtype=float), dtype=torch.float32)
+    if B_t is not None:
+        cseq = aedmd._control_pasos(ventana, lo, fin)
+        control_ok = np.isfinite(cseq).all(axis=(1, 2))
+        c_t = torch.tensor(np.nan_to_num(cseq), dtype=torch.float32)
+    else:
+        control_ok = np.ones(n, dtype=bool)
+        c_t = None
+    with torch.no_grad():
+        x = torch.tensor(np.nan_to_num(states), dtype=torch.float32)
+        z = red.encode(x).numpy().astype(float)
+        rec = koopman._desnormaliza(
+            red.decode(torch.tensor(z, dtype=torch.float32))
+            .numpy()
+            .astype(float)[:, :SERIES_MP],
+            ventana,
+        )
+        zs = aedmd.rollout_latente(
+            torch.tensor(z, dtype=torch.float32), A_t, B_t, c_t, koopman.K_DIAG
+        ).numpy().astype(float)
+        din = [
+            koopman._desnormaliza(
+                red.decode(torch.tensor(zs[:, k - 1], dtype=torch.float32))
+                .numpy()
+                .astype(float)[:, :SERIES_MP],
+                ventana,
+            )
+            for k in range(1, koopman.K_DIAG + 1)
+        ]
+    raw = np.asarray(ventana.raw, dtype=float)[:, :SERIES_MP]
+    real_ok = np.isfinite(raw).all(axis=1)
+    zonas = gec.zone_mask(ventana.index[lo : fin + 1])
+    nombre_combo = combo_id(combo) if combo is not None else None
+    filas_lin: list[dict] = []
+    filas_err: list[dict] = []
+    for k in range(1, koopman.K_DIAG + 1):
+        i = np.arange(n - k)
+        sel = estado_ok[i] & estado_ok[i + k] & control_ok[i] & real_ok[lo + i + k]
+        if not sel.any():
+            continue
+        for zona, es_gec in ((gec.ZONA_GEC, True), (gec.ZONA_FUERA, False)):
+            rows = sel & (zonas[i] == es_gec)
+            if not rows.any():
+                continue
+            ii = i[rows]
+            num = ((zs[ii, k - 1] - z[ii + k]) ** 2).sum(axis=1)
+            den = (z[ii + k] ** 2).sum(axis=1)
+            quieto = ((z[ii] - z[ii + k]) ** 2).sum(axis=1)
+            filas_lin.append(
+                {
+                    "ventana": ventana.nombre,
+                    "tramo": tramo,
+                    "semilla": int(semilla),
+                    "combo": nombre_combo,
+                    "corte": int(corte),
+                    "zona": zona,
+                    "variante": variante,
+                    "k": k,
+                    "num_lin": float(num.sum()),
+                    "den_lin": float(den.sum()),
+                    "quieto": float(quieto.sum()),
+                    "n": int(rows.sum()),
+                }
+            )
+            real = raw[lo + ii + k]
+            red_k = rec[ii + k]
+            dinam = din[k - 1][ii]
+            for serie in range(SERIES_MP):
+                filas_err.append(
+                    {
+                        "ventana": ventana.nombre,
+                        "tramo": tramo,
+                        "semilla": int(semilla),
+                        "combo": nombre_combo,
+                        "corte": int(corte),
+                        "zona": zona,
+                        "variante": variante,
+                        "k": k,
+                        "serie": serie,
+                        "sse_red": float(((red_k[:, serie] - real[:, serie]) ** 2).sum()),
+                        "sse_din": float(((dinam[:, serie] - red_k[:, serie]) ** 2).sum()),
+                    }
+                )
+    return filas_lin, filas_err
+
+
+def _filas_modos_hp(ventana, semilla: int, combo, corte: int, momento: str, dinamica):
+    """Una fila por autovalor de los modos (`r`, `theta`) con `cond_P` (design 6)."""
+    modos = dinamica.modos() if hasattr(dinamica, "modos") else {}
+    r = np.asarray(modos.get("r", []), dtype=float)
+    theta = np.asarray(modos.get("theta", []), dtype=float)
+    if len(r) == len(theta):
+        pares = list(zip(r, theta))
+    else:
+        pares = []
+        for j in range(len(theta)):
+            pares.append((r[j], theta[j]))
+            pares.append((r[j], -theta[j]))
+        for j in range(len(theta), len(r)):
+            pares.append((r[j], 0.0))
+    cond = dinamica.cond_P() if hasattr(dinamica, "cond_P") else float("nan")
+    nombre_combo = combo_id(combo) if combo is not None else None
+    return [
+        {
+            "ventana": ventana.nombre,
+            "semilla": int(semilla),
+            "combo": nombre_combo,
+            "corte": int(corte),
+            "momento": momento,
+            "modo": modo,
+            "r": float(ri),
+            "theta": float(ti),
+            "cond_P": float(cond),
+        }
+        for modo, (ri, ti) in enumerate(pares)
+    ]
+
+
+def evaluar_corte(
+    ventana,
+    red,
+    dinamica,
+    pre: dict,
+    pares,
+    config: dict,
+    tramo: str = "valid",
+    semilla: int = 0,
+    combo=None,
+    corte: int = 0,
+):
+    """Un corte (design 6): predicciones y diagnosticos de la aprendida, ridge y pre.
+
+    Predice el tramo (`train` si la ventana no tiene el tramo pedido) con la
+    dinamica entrenada (aprendida), con el ridge 1e-4 del latente del corte
+    (`@ridge`) y con el precalentado (`@pre`). Devuelve `predicciones`,
+    `linealidad`, `error`, `modos`, `A_ridge`, `B_ridge` y `lambda_max`.
+    """
+    import torch
+
+    h, m = int(config["h"]), int(config["m"])
+    a_ap, b_ap = _matriz_y_b(dinamica, ventana)
+    con_calendario = pares.c is not None and np.shape(pares.c)[1] > 0
+    with torch.no_grad():
+        x0 = torch.tensor(np.asarray(pares.x0, dtype=float), dtype=torch.float32)
+        x1 = torch.tensor(np.asarray(pares.x1, dtype=float), dtype=torch.float32)
+        z0 = red.encode(x0).numpy().astype(float)
+        z1 = red.encode(x1).numpy().astype(float)
+    c_np = np.asarray(pares.c, dtype=float) if con_calendario else None
+    a_r, b_r = aedmd.ridge_latente(z0, c_np, z1, koopman.RIDGE_KOOP)
+    pre_base = pre.get("pre", pre)
+    variantes = {
+        "aprendida": (red, a_ap, b_ap),
+        "ridge": (red, a_r, b_r),
+        "pre": (pre_base["red"], pre_base["A"], pre_base["B"]),
+    }
+    tramos = [tramo] if tramo in ventana.tramos else ["train"]
+    predicciones = {
+        nombre: {
+            t: aedmd.predict_range_ae(ventana, r, A, B, h, m, *ventana.tramos[t])
+            for t in tramos
+        }
+        for nombre, (r, A, B) in variantes.items()
+    }
+    filas_lin: list[dict] = []
+    filas_err: list[dict] = []
+    for variante in ("aprendida", "ridge"):
+        r, A, B = variantes[variante]
+        for t in tramos:
+            lin, err = _diagnosticos_hp(
+                ventana, r, A, B, config, t, semilla, combo, corte, variante
+            )
+            filas_lin += lin
+            filas_err += err
+    return {
+        "predicciones": predicciones,
+        "linealidad": filas_lin,
+        "error": filas_err,
+        "modos": _filas_modos_hp(ventana, semilla, combo, corte, str(corte), dinamica),
+        "A_ridge": a_r,
+        "B_ridge": b_r,
+        "lambda_max": float(dinamica.lambda_max()),
+    }
+
+
+# --- Una ventana, un combo y una semilla (design 4 y 5) ------------------------
+# Precalentado por (ventana, semilla, aumentado, decoder): lo comparten los combos.
+_CACHE_PRE: dict = {}
+
+
+def limpiar_cache_pre() -> None:
+    """Vacia el cache del precalentado (tests y cambios de ventana)."""
+    _CACHE_PRE.clear()
+
+
+def _llave_pre(ventana, config: dict, seed: int) -> tuple:
+    return (
+        ventana.nombre,
+        int(seed),
+        bool(config.get("aumentado", False)),
+        str(config.get("decoder", "mlp")),
+        int(config["h"]),
+        int(config["m"]),
+        int(config.get("d", D_HP)),
+    )
+
+
+def _precalentado(ventana, config: dict, seed: int) -> dict:
+    """AE beta 0 de `E0_HP` epocas y ridge, una vez por (ventana, semilla)."""
+    llave = _llave_pre(ventana, config, seed)
+    if llave in _CACHE_PRE:
+        return _CACHE_PRE[llave]
+    h, m = int(config["h"]), int(config["m"])
+    pares = dmdc.train_pairs(ventana, h, m=m)
+    if len(pares) == 0:
+        raise ValueError("sin pares para ajustar")
+    red, curva = calentar_hp(pares, ventana, config, seed)
+    pre = iniciar_hp(red, pares, config)
+    pre["pares"] = pares
+    pre["curva_pre"] = curva
+    _CACHE_PRE[llave] = pre
+    return pre
+
+
+def ajustar_hp(
+    ventana,
+    config: dict,
+    combo: dict,
+    seed: int = 0,
+    cortes=CORTES,
+    tramo: str = "valid",
+) -> dict:
+    """Una ventana, un combo y una semilla hasta `max(cortes)` (design 5).
+
+    El precalentado sale del cache por (ventana, semilla) y `@pre` se comparte
+    entre combos. Cada corte se evalua con `evaluar_corte`. Devuelve los cortes,
+    el historial, los modos de inicio y la curva del precalentado.
+    """
+    import copy
+
+    config = dict(config)
+    pre = _precalentado(ventana, config, seed)
+    pares = pre["pares"]
+    modal = pre["modal"]
+    red = copy.deepcopy(pre["red"])
+    dinamica = DinamicaHP(
+        int(np.asarray(modal["P"]).shape[0]),
+        n2=modal["n2"],
+        n1=modal["n1"],
+        param_r=combo["param_r"],
+        con_aumentado=bool(config.get("aumentado", False)),
+        P_init=modal["P"],
+        B_init=pre["B_r"],
+        r_init=modal["r"],
+        theta_init=modal["theta"],
+    )
+    w_lin = float(combo["w_lin_factor"]) * float(config.get("w_lin_base", 1.0))
+    modos_inicio = _filas_modos_hp(ventana, seed, combo, 0, "inicio", dinamica)
+    evaluaciones: dict[int, dict] = {}
+
+    def en_corte(epoca, red_corte, din_corte):
+        evaluaciones[int(epoca)] = evaluar_corte(
+            ventana,
+            red_corte,
+            din_corte,
+            pre,
+            pares,
+            config,
+            tramo=tramo,
+            semilla=seed,
+            combo=combo,
+            corte=int(epoca),
+        )
+
+    ajuste = fit_hp(
+        red,
+        dinamica,
+        pares,
+        ventana,
+        config,
+        max(int(c) for c in cortes),
+        seed,
+        w_lin=w_lin,
+        cortes=cortes,
+        en_corte=en_corte,
+    )
+    return {
+        "semilla": int(seed),
+        "combo": dict(combo),
+        "config": config,
+        "tramo": tramo,
+        "w_lin": w_lin,
+        "cortes": evaluaciones,
+        "historial": ajuste["historial"],
+        "curva_pre": pre["curva_pre"],
+        "modos_inicio": modos_inicio,
+        "lambda_max": ajuste["lambda_max"],
+        "A_ridge": pre["A_r"],
+        "B_ridge": pre["B_r"],
+    }
 
 
 def model(frame, params: dict, escritor=None):

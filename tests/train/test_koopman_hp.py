@@ -558,3 +558,341 @@ def test_medir_w_lin_hp_valores_a_mano():
         _NetFalso(), np.zeros((2, 2)), None, pares, v, config
     )
     assert w == pytest.approx(esperado, rel=1e-5)
+
+
+# --- Entrenamiento con cortes (design 5) ---------------------------------------
+def _ajuste_base(v, config: dict, param_r: str = "sigmoide", epocas_pre: int = 2):
+    """Precalentado corto y dinamica modal lista para `fit_hp`."""
+    import copy
+
+    from sinca.train import koopman_hp
+
+    pares = dmdc.train_pairs(v, int(config["h"]), m=int(config["m"]))
+    red, _curva = koopman_hp.calentar_hp(pares, v, config, seed=0, epocas=epocas_pre)
+    pre = koopman_hp.iniciar_hp(red, pares, config)
+    modal = pre["modal"]
+    red = copy.deepcopy(pre["red"])
+    dinamica = koopman_hp.DinamicaHP(
+        int(np.asarray(modal["P"]).shape[0]),
+        n2=modal["n2"],
+        n1=modal["n1"],
+        param_r=param_r,
+        con_aumentado=bool(config.get("aumentado", False)),
+        P_init=modal["P"],
+        B_init=pre["B_r"],
+        r_init=modal["r"],
+        theta_init=modal["theta"],
+    )
+    return pares, red, dinamica, pre
+
+
+def test_fit_hp_baja_las_perdidas():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana()
+    config = {**_config(), "d": 64}
+    pares, red, dinamica, _pre = _ajuste_base(v, config)
+    ajuste = koopman_hp.fit_hp(
+        red, dinamica, pares, v, config, 8, 0, w_lin=1.0, cortes=(4, 8)
+    )
+    historial = ajuste["historial"]
+    assert len(historial) == 8
+    assert historial[-1]["rec"] < historial[0]["rec"]
+    assert historial[-1]["pred"] < historial[0]["pred"]
+    assert historial[-1]["lin"] < historial[0]["lin"]
+    assert set(ajuste["cortes"]) == {4, 8}
+
+
+def test_fit_hp_determinista_por_semilla():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana()
+    config = {**_config(), "d": 32}
+    pares_a, red_a, din_a, _pre_a = _ajuste_base(v, config)
+    pares_b, red_b, din_b, _pre_b = _ajuste_base(v, config)
+    a = koopman_hp.fit_hp(red_a, din_a, pares_a, v, config, 3, 7, cortes=(3,))
+    b = koopman_hp.fit_hp(red_b, din_b, pares_b, v, config, 3, 7, cortes=(3,))
+    estados_b = b["net"].state_dict()
+    for nombre, pa in a["net"].state_dict().items():
+        assert float((pa - estados_b[nombre]).abs().max()) < 1e-6, nombre
+    for fila_a, fila_b in zip(a["historial"], b["historial"]):
+        assert set(fila_a) == set(fila_b)
+        for clave, valor in fila_a.items():
+            assert valor == pytest.approx(fila_b[clave])
+
+
+def test_fit_hp_historial_sesenta_epocas():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana()
+    config = {"h": 6, "m": 2, "d": 16}
+    pares, red, dinamica, _pre = _ajuste_base(v, config)
+    ajuste = koopman_hp.fit_hp(
+        red, dinamica, pares, v, config, 60, 0, w_lin=1.0, cortes=(60,)
+    )
+    historial = ajuste["historial"]
+    assert len(historial) == 60
+    for punto in historial:
+        assert {"rec", "pred", "lin", "num_lin", "den_lin"} <= set(punto)
+        assert punto["lin"] == pytest.approx(
+            punto["num_lin"] / max(punto["den_lin"], 1e-12)
+        )
+
+
+def test_fit_hp_corte_igual_a_corrida_corta():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana()
+    config = {"h": 6, "m": 2, "d": 16}
+    pares_a, red_a, din_a, _pre_a = _ajuste_base(v, config)
+    pares_b, red_b, din_b, _pre_b = _ajuste_base(v, config)
+    largo = koopman_hp.fit_hp(
+        red_a, din_a, pares_a, v, config, 20, 0, cortes=(15,)
+    )
+    corte_red = largo["cortes"][15]["red"]
+    corte_din = largo["cortes"][15]["dinamica"]
+    corto = koopman_hp.fit_hp(red_b, din_b, pares_b, v, config, 15, 0)
+    for nombre, valor in corto["net"].state_dict().items():
+        assert float((valor - corte_red.state_dict()[nombre]).abs().max()) < 1e-6
+    assert np.allclose(
+        corte_din.matriz().detach().numpy(),
+        corto["dinamica"].matriz().detach().numpy(),
+        atol=1e-6,
+    )
+
+
+# --- Evaluacion de un corte (design 6) -----------------------------------------
+def test_evaluar_corte_sin_valid_devuelve_solo_train():
+    pytest.importorskip("torch")
+    import dataclasses
+
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = dataclasses.replace(_ventana(), tramos={"train": (0, 140)})
+    config = {"h": 6, "m": 2, "d": 16}
+    pares, red, dinamica, pre = _ajuste_base(v, config)
+    resultado = koopman_hp.evaluar_corte(
+        v, red, dinamica, pre, pares, config, tramo="valid", semilla=0, corte=1
+    )
+    for variante in ("aprendida", "ridge", "pre"):
+        assert list(resultado["predicciones"][variante]) == ["train"]
+    assert {fila["tramo"] for fila in resultado["linealidad"]} == {"train"}
+
+
+def test_evaluar_corte_ridge_igual_al_calculado_a_mano():
+    pytest.importorskip("torch")
+    from sinca.train import aedmd, koopman, koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana()
+    config = {"h": 6, "m": 2, "d": 16}
+    pares, red, dinamica, pre = _ajuste_base(v, config)
+    resultado = koopman_hp.evaluar_corte(
+        v, red, dinamica, pre, pares, config, tramo="valid", semilla=0, corte=1
+    )
+    import torch
+
+    with torch.no_grad():
+        z0 = red.encode(torch.tensor(pares.x0, dtype=torch.float32)).numpy().astype(float)
+        z1 = red.encode(torch.tensor(pares.x1, dtype=torch.float32)).numpy().astype(float)
+    a_r, b_r = aedmd.ridge_latente(z0, None, z1, koopman.RIDGE_KOOP)
+    ini, fin = v.tramos["valid"]
+    esperado = aedmd.predict_range_ae(v, red, a_r, b_r, 6, 2, ini, fin)
+    assert np.allclose(
+        resultado["predicciones"]["ridge"]["valid"], esperado, equal_nan=True
+    )
+    assert np.allclose(resultado["A_ridge"], a_r, atol=1e-9)
+
+
+class _DinamicaFija:
+    """Dinamica de juguete: `A` constante y sin control."""
+
+    def __init__(self, A, r):
+        self._A = np.asarray(A, dtype=float)
+        self._r = list(r)
+        self.B = None
+
+    def matriz(self):
+        import torch
+
+        return torch.tensor(self._A, dtype=torch.float64)
+
+    def lambda_max(self):
+        return float(np.abs(np.linalg.eigvals(self._A)).max())
+
+    def cond_P(self):
+        return 1.0
+
+    def modos(self):
+        return {"r": self._r, "theta": [0.0] * len(self._r)}
+
+
+def _ventana_recursiva(n: int = 80, train_fin: int = 60, inicio: str = "2025-09-01"):
+    """Ventana de 6 series cuya pareja (0, 1) sigue `z_{t+1} = 0,9 z_t`."""
+    from sinca.train import zona_frame
+
+    index = pd.date_range(pd.Timestamp(inicio, tz=TZ), periods=n, freq="h")
+    base = np.zeros((n, 2))
+    base[0] = [1.0, -0.5]
+    for t in range(1, n):
+        base[t] = 0.9 * base[t - 1]
+    z = np.column_stack([base, np.full((n, 4), 0.5)])
+    raw = 10.0 + np.abs(z)
+    return zona_frame.Ventana(
+        nombre="recursiva",
+        index=index,
+        z=z,
+        raw=raw,
+        observado=np.ones((n, 6), dtype=bool),
+        target=raw.copy(),
+        media=np.zeros(6),
+        desv=np.ones(6),
+        umbrales=UMBRAL6,
+        tramos={"train": (0, train_fin), "valid": (train_fin + 1, n - 1)},
+        meteo=None,
+        meteo_observado=None,
+        c=None,
+    )
+
+
+def test_diagnosticos_hp_rho_cero_con_dinamica_exacta():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana_recursiva()
+    config = {"h": 1, "m": 2}
+    filas, _err = koopman_hp._diagnosticos_hp(
+        v,
+        _NetFalso(),
+        np.diag([0.9, 0.9]),
+        None,
+        config,
+        "valid",
+        0,
+        {"w_lin_factor": 1, "param_r": "sigmoide"},
+        1,
+        "aprendida",
+    )
+    assert filas
+    assert sum(fila["num_lin"] for fila in filas) == pytest.approx(0.0, abs=1e-6)
+    assert sum(fila["den_lin"] for fila in filas) > 0
+
+
+def test_diagnosticos_hp_quieto_y_den_lin_a_mano():
+    pytest.importorskip("torch")
+    from sinca.train import gec, koopman_hp
+
+    v = _ventana_recursiva()
+    ini, fin = v.tramos["valid"]
+    filas, _err = koopman_hp._diagnosticos_hp(
+        v,
+        _NetFalso(),
+        np.zeros((2, 2)),
+        None,
+        {"h": 1, "m": 2},
+        "valid",
+        0,
+        None,
+        1,
+        "aprendida",
+    )
+    z = np.asarray(v.z, dtype=float)[:, :2]
+    for k in (1, 4):
+        filas_k = [fila for fila in filas if fila["k"] == k]
+        esperado_den = 0.0
+        esperado_quieto = 0.0
+        for i in range(fin - ini + 1 - k):
+            esperado_den += float((z[ini + i + k] ** 2).sum())
+            esperado_quieto += float(((z[ini + i] - z[ini + i + k]) ** 2).sum())
+        assert sum(fila["den_lin"] for fila in filas_k) == pytest.approx(
+            esperado_den
+        )
+        assert sum(fila["quieto"] for fila in filas_k) == pytest.approx(
+            esperado_quieto
+        )
+        assert sum(fila["num_lin"] for fila in filas_k) == pytest.approx(
+            esperado_den
+        )
+        assert sum(fila["n"] for fila in filas_k) == fin - ini + 1 - k
+
+
+def test_diagnosticos_hp_zona_15_y_16_de_septiembre():
+    pytest.importorskip("torch")
+    from sinca.train import gec, koopman_hp
+
+    v = _ventana_recursiva(n=140, train_fin=100, inicio="2025-09-11")
+    # La ventana cubre el 15 y el 16 de septiembre.
+    ini, fin = v.tramos["valid"]
+    filas, _err = koopman_hp._diagnosticos_hp(
+        v,
+        _NetFalso(),
+        np.zeros((2, 2)),
+        None,
+        {"h": 1, "m": 2},
+        "valid",
+        0,
+        None,
+        1,
+        "aprendida",
+    )
+    zonas = gec.zone_mask(v.index[ini : fin + 1])
+    for k in (1, 12):
+        filas_k = [fila for fila in filas if fila["k"] == k]
+        n_gec = sum(fila["n"] for fila in filas_k if fila["zona"] == gec.ZONA_GEC)
+        n_fuera = sum(fila["n"] for fila in filas_k if fila["zona"] == gec.ZONA_FUERA)
+        assert n_gec == int(zonas[: len(zonas) - k].sum())
+        assert n_fuera == int((~zonas[: len(zonas) - k]).sum())
+        assert n_gec > 0 and n_fuera > 0
+
+
+def test_evaluar_corte_modos_con_cond_p():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana()
+    config = {"h": 6, "m": 2, "d": 16}
+    pares, red, dinamica, pre = _ajuste_base(v, config)
+    resultado = koopman_hp.evaluar_corte(
+        v, red, dinamica, pre, pares, config, tramo="valid", semilla=0, corte=3
+    )
+    assert resultado["modos"]
+    for fila in resultado["modos"]:
+        assert fila["corte"] == 3 and np.isfinite(fila["cond_P"])
+        assert fila["r"] < 1.0
+
+
+# --- Una ventana, un combo y una semilla ---------------------------------------
+def test_ajustar_hp_comparte_el_precalentado(monkeypatch):
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    v = _ventana()
+    config = {**_config(), "d": 16, "w_lin_base": 1.0}
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    llamadas = {"n": 0}
+    original = koopman_hp.calentar_hp
+
+    def contar(*args, **kwargs):
+        llamadas["n"] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(koopman_hp, "calentar_hp", contar)
+    resultados = [
+        koopman_hp.ajustar_hp(v, config, combo, seed=0, cortes=(1,))
+        for combo in koopman_hp.COMBOS_HP
+    ]
+    assert llamadas["n"] == 1
+    assert all(r["A_ridge"] is resultados[0]["A_ridge"] for r in resultados)
+    assert all(r["B_ridge"] is resultados[0]["B_ridge"] for r in resultados)
+    assert all("valid" in r["cortes"][1]["predicciones"]["pre"] for r in resultados)
