@@ -31,13 +31,13 @@ Fin del tramo: **pase** al Tramo 3.
 
 Fin del tramo: **pase** al Tramo 4.
 
-- [ ] 3.1 `fit_hp` (design 5): Adam 1e-3 sobre red, `p`/`s`, `theta`, `B` y `P` (con aumentado), 60 épocas, historial `rec`/`pred`/`lin`/`num_lin`/`den_lin`, `en_corte(epoca, red, dinamica)` en cada corte. Tests con una serie sintética lineal: las pérdidas bajan; determinismo por semilla (1e-6); el historial trae 60 valores con `lin = num/den`; el estado del corte 15 es el de una corrida de 15 épocas (1e-6).
-- [ ] 3.2 `evaluar_corte` (design 6): predicciones de aprendida, `@ridge` y `@pre`; filas de linealidad (`num_lin`, `den_lin`, `quieto`, `n`) y de error por zona, variante y k; filas de modos con `cond_P`. Tests: ρ = 0 con dinámica exacta; `quieto` y `den_lin` con valores a mano; zona 15–16 de septiembre; `@ridge` igual al ridge calculado a mano; ventana sin valid devuelve solo `train`.
-- [ ] 3.3 `ajustar_hp` (una ventana, un combo, una semilla, los cortes pedidos; precalentado desde el caché de (ventana, semilla)). Test: 6 combos de una ventana entrenan el AE β0 una sola vez y comparten `@pre`.
-- [ ] 3.4 Invariantes (design 18), en `tests/train/test_koopman_hp_invariantes.py`, **dentro de `make test` (sin marca `real`)**, parametrizados por aumentado sí/no y por `param_r` sigmoide/exp: tras `fit_hp` con cortes, en cada corte `z[:, :64] == V_rᵀx` (1e-6, con aumentado), \|λ(A)\| < 1 y `cond(P)` finito; `P` cambia con aumentado y no cambia sin él; `P` y `P⁻¹` en float64. Este archivo debe seguir verde en cada `make test` posterior.
-- [ ] 3.5 Correr `make test`.
+- [x] 3.1 `fit_hp` (design 5): Adam 1e-3 sobre red, `p`/`s`, `theta`, `B` y `P` (con aumentado), 60 épocas, historial `rec`/`pred`/`lin`/`num_lin`/`den_lin`, `en_corte(epoca, red, dinamica)` en cada corte. Tests con una serie sintética lineal: las pérdidas bajan; determinismo por semilla (1e-6); el historial trae 60 valores con `lin = num/den`; el estado del corte 15 es el de una corrida de 15 épocas (1e-6). (6aa56d4)
+- [x] 3.2 `evaluar_corte` (design 6): predicciones de aprendida, `@ridge` y `@pre`; filas de linealidad (`num_lin`, `den_lin`, `quieto`, `n`) y de error por zona, variante y k; filas de modos con `cond_P`. Tests: ρ = 0 con dinámica exacta; `quieto` y `den_lin` con valores a mano; zona 15–16 de septiembre; `@ridge` igual al ridge calculado a mano; ventana sin valid devuelve solo `train`. (6aa56d4)
+- [x] 3.3 `ajustar_hp` (una ventana, un combo, una semilla, los cortes pedidos; precalentado desde el caché de (ventana, semilla)). Test: 6 combos de una ventana entrenan el AE β0 una sola vez y comparten `@pre`. (6aa56d4)
+- [x] 3.4 Invariantes (design 18), en `tests/train/test_koopman_hp_invariantes.py`, **dentro de `make test` (sin marca `real`)**, parametrizados por aumentado sí/no y por `param_r` sigmoide/exp: tras `fit_hp` con cortes, en cada corte `z[:, :64] == V_rᵀx` (1e-6, con aumentado), \|λ(A)\| < 1 y `cond(P)` finito; `P` cambia con aumentado y no cambia sin él; `P` y `P⁻¹` en float64. Este archivo debe seguir verde en cada `make test` posterior. (f58c050)
+- [x] 3.5 Correr `make test`. (1268 verdes)
 
-> Traspaso:
+> Traspaso: Tramo 3 completo: `fit_hp` (L_rec + L_pred ponderada + `w_lin`·L_lin, cortes con copia profunda), `evaluar_corte` (aprendida, `@ridge`, `@pre`, tablas con `quieto`/`den_lin` y modos con `cond_P`) y `ajustar_hp` (precalentado en caché por ventana, semilla, aumentado y decoder). `make test` verde (1268). Sigue Tramo 4 (búsqueda, reajuste y redes).
 
 ## Tramo 4 - Búsqueda, elección, reajuste y redes
 
