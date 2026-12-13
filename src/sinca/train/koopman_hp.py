@@ -7,7 +7,9 @@ el encoder.
 """
 from __future__ import annotations
 
-from . import aedmd
+import numpy as np
+
+from . import aedmd, metrics
 
 SERIES_MP = aedmd.SERIES_MP  # 6
 SERIES_METEO = aedmd.SERIES_METEO  # 5
@@ -32,6 +34,26 @@ COMBOS_HP: list[dict] = [
     for factor in FACTORES_W_LIN
     for param_r in PARAMS_R
 ]
+
+
+def pesos_pred(real, umbrales) -> np.ndarray:
+    """`w = 1 + max(0, y - umbral)` por fila, paso y serie (design 5)."""
+    return metrics.weights(np.asarray(real, dtype=float), np.asarray(umbrales, dtype=float))
+
+
+def perdida_pred(pred, objetivo, pesos, mascara):
+    """`L_pred` ponderada: `sum(w e^2) / sum(w)` en las filas de la mascara.
+
+    `pred` y `objetivo` son `(n, |K|, 6)`; `pesos` `(n, |K|, 6)`; `mascara`
+    `(n,)` vale 1 en las filas evaluables.
+    """
+    import torch
+
+    err = (pred - objetivo) ** 2
+    peso = torch.as_tensor(np.asarray(pesos, dtype=float), dtype=err.dtype)
+    sel = torch.as_tensor(np.asarray(mascara, dtype=float), dtype=err.dtype)
+    w = peso * sel[:, None, None]
+    return (w * err).sum() / w.sum().clamp(min=1e-12)
 
 
 def model(frame, params: dict, escritor=None):

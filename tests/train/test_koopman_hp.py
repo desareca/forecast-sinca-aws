@@ -52,3 +52,76 @@ def test_model_pendiente():
 
     with pytest.raises(NotImplementedError):
         koopman_hp.model(None, {})
+
+
+# --- Perdida de prediccion ponderada (design 5) -------------------------------
+def test_pesos_pred_escenario_de_pico():
+    import numpy as np
+
+    from sinca.train import koopman_hp
+
+    real = np.array([[[150.0]], [[10.0]]])
+    pesos = koopman_hp.pesos_pred(real, np.array([50.0]))
+    assert pesos.shape == (2, 1, 1)
+    assert pesos[0, 0, 0] == pytest.approx(101.0)
+    assert pesos[1, 0, 0] == pytest.approx(1.0)
+
+
+def test_perdida_pred_el_pico_pesa_101_veces():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    real = np.array([[[150.0]], [[10.0]]])
+    pred = np.array([[[151.0]], [[10.0]]])
+    pesos = koopman_hp.pesos_pred(real, np.array([50.0]))
+    valor = koopman_hp.perdida_pred(
+        torch.tensor(pred, dtype=torch.float32),
+        torch.tensor(real, dtype=torch.float32),
+        pesos,
+        np.ones(2),
+    )
+    # El error de la hora de pico (w = 101) es el unico: 101 / 102.
+    assert float(valor) == pytest.approx(101.0 / 102.0)
+
+
+def test_perdida_pred_divisor_es_la_suma_de_pesos():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    real = np.array([[[150.0]], [[10.0]]])
+    pred = real + 1.0
+    pesos = koopman_hp.pesos_pred(real, np.array([50.0]))
+    valor = koopman_hp.perdida_pred(
+        torch.tensor(pred, dtype=torch.float32),
+        torch.tensor(real, dtype=torch.float32),
+        pesos,
+        np.ones(2),
+    )
+    assert float(valor) == pytest.approx((101.0 * 1.0 + 1.0 * 1.0) / 102.0)
+    solo_pico = koopman_hp.perdida_pred(
+        torch.tensor(pred, dtype=torch.float32),
+        torch.tensor(real, dtype=torch.float32),
+        pesos,
+        np.array([1.0, 0.0]),
+    )
+    assert float(solo_pico) == pytest.approx(1.0)
+
+
+def test_perdida_pred_con_pesos_uno_igual_a_koopman():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman, koopman_hp
+
+    rng = np.random.default_rng(0)
+    pred = torch.tensor(rng.normal(size=(4, 3, 6)), dtype=torch.float32)
+    objetivo = torch.tensor(rng.normal(size=(4, 3, 6)), dtype=torch.float32)
+    mascara = np.array([1.0, 1.0, 0.0, 1.0])
+    pesos = koopman_hp.pesos_pred(np.zeros((4, 3, 6)), np.full(6, 1e9))
+    nuevo = koopman_hp.perdida_pred(pred, objetivo, pesos, mascara)
+    viejo = koopman.perdida_pred(pred, objetivo, torch.tensor(mascara))
+    assert float(nuevo) == pytest.approx(float(viejo))
