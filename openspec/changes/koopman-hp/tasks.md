@@ -67,12 +67,12 @@ Fin del tramo: **pase** al Tramo 6.
 
 Fin del tramo: **pase** al Tramo 7.
 
-- [ ] 6.1 `_model_prueba_hp` (design 12): `w_lin_base` por (aumentado, decoder) con la mediana de 4 ventanas y la curva de `L_rec` del precalentado; flujo reducido con las dos fases (2 combos, 1 ventana + test); `verificar_salidas` y reproducción de una red; tiempos; `zona/prueba.json` reescrito tras cada caso; predicciones vacías.
-- [ ] 6.2 `cota_horas_hp(tiempos, fase)` y `chequear_prueba_hp(doc)` (design 13). Tests con documentos armados a mano: cada parada en su borde (`cond_P` 1e8; cota 10 h; \|λ\| 1; red 1e-5; `v_fija` 1e-6; salidas faltantes; NaN) y la cota con tiempos conocidos (búsqueda y reajuste).
-- [ ] 6.3 `campaigns/khp-prueba.json` (`max_runtime_s` 10800) y test que lo valida con `campaign.py` (`aumentado`, `decoder`, `fase`, `w_lin_base` y `elegida` rechazados con `prueba`).
-- [ ] 6.4 Test sintético de `_model_prueba_hp` con ventanas, épocas y d reducidos: `prueba.json` con los 4 casos, `w_lin_base`, tiempos, chequeos y las etapas escritas de a una (un documento parcial es legible). Correr `make test`.
+- [x] 6.1 `_model_prueba_hp` (design 12): `w_lin_base` por (aumentado, decoder) con la mediana de 4 ventanas y la curva de `L_rec` del precalentado; flujo reducido con las dos fases (2 combos, 1 ventana + test); `verificar_salidas` y reproducción de una red; tiempos; `zona/prueba.json` reescrito tras cada caso; predicciones vacías. (047241f)
+- [x] 6.2 `cota_horas_hp(tiempos, fase)` y `chequear_prueba_hp(doc)` (design 13). Tests con documentos armados a mano: cada parada en su borde (`cond_P` 1e8; cota 10 h; \|λ\| 1; red 1e-5; `v_fija` 1e-6; salidas faltantes; NaN) y la cota con tiempos conocidos (búsqueda y reajuste). (047241f)
+- [x] 6.3 `campaigns/khp-prueba.json` (`max_runtime_s` 10800) y test que lo valida con `campaign.py` (`aumentado`, `decoder`, `fase`, `w_lin_base` y `elegida` rechazados con `prueba`). (2c9f2a2)
+- [x] 6.4 Test sintético de `_model_prueba_hp` con ventanas, épocas y d reducidos: `prueba.json` con los 4 casos, `w_lin_base`, tiempos, chequeos y las etapas escritas de a una (un documento parcial es legible). Correr `make test`. (1055d7c; 1361 verdes)
 
-> Traspaso:
+> Traspaso: Tramo 6 completo: `_model_prueba_hp` (4 casos, `w_lin_base` medido, flujo reducido con `search_hp`/`repass_hp`, verificación de salidas, red reproducida y `v_fija`), `cota_horas_hp`, `chequear_prueba_hp`, `campaigns/khp-prueba.json` y tests sintéticos/chequeos. Se agregó `redes_esperadas` a `verificar_salidas` para las salidas reducidas de la prueba (las campañas no lo pasan). `make test` verde (1361). Sigue Tramo 7 (smoke local y lanzamiento de la prueba).
 
 ## Tramo 7 - Smoke local y lanzamiento de la prueba (implementador, con las llaves de `sinca-local`)
 
