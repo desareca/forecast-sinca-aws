@@ -58,7 +58,7 @@ La dinámica SHALL ser `z_{t+1} = A z_t + B c_t` (`B` solo con calendario), con 
 - **THEN** no hay `B` y el ajuste devuelve solo `A`
 
 ### Requirement: Pérdida y forma secuencial o conjunta
-La pérdida SHALL ser `L = L_rec + β·L_pred`. `L_rec` SHALL ser el MSE de la reconstrucción del bloque MP en `t`. `L_pred` SHALL ser el MSE entre el promedio del MP decodificado a lo largo del rollout latente y el promedio de `z` real de MP en los mismos pasos, solo en las filas con esos valores finitos y con `t + 24` dentro del `train`, usando `pasos_entrenamiento` pasos repartidos hasta 24. Con β = 0 (secuencial) el AE SHALL entrenarse solo con reconstrucción. Con β > 0 (conjunta), `A` y `B` SHALL recalcularse al inicio de cada época con el encoder de ese momento, sin gradiente, y ser constantes dentro de la época; con `busqueda = "gec"` el ridge de esa `A` SHALL ser 1e-4. Cada entrenamiento SHALL devolver el historial de `L_rec` y `L_pred` por época. Adam con batch 256, sin scheduler ni weight decay; el lr SHALL ser 1e-3 y solo cambia por las reglas de la parada o de la bajada única del test. Sin `busqueda`, 20 épocas y sin early stopping. La misma semilla y los mismos datos SHALL dar el mismo resultado en la misma máquina.
+La pérdida SHALL ser `L = L_rec + β·L_pred`. `L_rec` SHALL ser el MSE de la reconstrucción del bloque MP en `t`. `L_pred` SHALL ser el MSE por paso: la media, sobre los `pasos_entrenamiento` pasos repartidos hasta 24, del error cuadrático entre el MP decodificado del instante `t+k` del rollout latente y el MP real de ese instante (z-score), solo en las filas con esos valores finitos y con `t + 24` dentro del `train`; NO SHALL ser el MSE del promedio de los pasos. Con β = 0 (secuencial) el AE SHALL entrenarse solo con reconstrucción. Con β > 0 (conjunta), `A` y `B` SHALL recalcularse al inicio de cada época con el encoder de ese momento, sin gradiente, y ser constantes dentro de la época; con `busqueda = "gec"` el ridge de esa `A` SHALL ser 1e-4. Cada entrenamiento SHALL devolver el historial de `L_rec` y `L_pred` por época. Adam con batch 256, sin scheduler ni weight decay; el lr SHALL ser 1e-3 y solo cambia por las reglas de la parada o de la bajada única del test. Sin `busqueda`, 20 épocas y sin early stopping. La misma semilla y los mismos datos SHALL dar el mismo resultado en la misma máquina.
 
 #### Scenario: β = 0 reconstruye
 - **GIVEN** estados sintéticos de bajo rango
@@ -74,6 +74,11 @@ La pérdida SHALL ser `L = L_rec + β·L_pred`. `L_rec` SHALL ser el MSE de la r
 - **GIVEN** una serie sintética con dinámica lineal
 - **WHEN** se entrena con β = 0,5
 - **THEN** se calcula `L_pred` y la pérdida total usa `L_rec + 0,5·L_pred`
+
+#### Scenario: `L_pred` por paso
+- **GIVEN** un lote con errores conocidos distintos en cada paso
+- **WHEN** se calcula `L_pred`
+- **THEN** es la media de los errores por paso y no el error del promedio de los pasos
 
 #### Scenario: Determinismo
 - **WHEN** se entrena dos veces con la misma semilla y los mismos datos
@@ -238,7 +243,6 @@ Con `busqueda = "gec"`, `zona/` SHALL incluir `curvas.json` con, por (d, ventana
 - **WHEN** se abre `zona/params.json` de una campaña GEC
 - **THEN** `ae` trae `busqueda` = `"gec"`, `epocas_test`, `epoca_baja_lr` y `mejores_epocas` con `n` = 105
 
-
 ### Requirement: AE β = 0 con `log1p`
 Con `transformacion = "log1p"` (solo `beta = 0` y `entradas = ["meteo"]`), el AE SHALL entrenar y reconstruir en z-log y predecir los 24 pasos latentes de cada fila, decodificando el instante de cada paso. El **ensamble** de las semillas SHALL ser la media por paso en escala log; luego SHALL aplicarse la vuelta a µg/m³ (design 3 de `log-target`). La búsqueda de 12 configs (`d` {16, 32, 64, 128} × ridge {1e-2, 1e-3, 1e-4}), las 12 ventanas de puntaje (`paso_ventanas` = 3, con 2023-01 reemplazada por 2023-02), las 3 semillas, las 20 épocas fijas sin parada y la selección por F1 dentro del 2 % SHALL ser las de `ae-dmd`, evaluadas con la salida sin corrección. El reajuste de las 37 ventanas SHALL calcular `σ²` con el `train` del ensamble y producir ambas salidas. La reconstrucción del instante `t` (`reconstruccion.parquet`) SHALL ser `expm1` del valor desnormalizado en log, sin tope ni corrección, y `rmse_rec` SHALL quedar en z-log. Con `transformacion` ausente el resultado SHALL ser idéntico al de antes.
 
@@ -258,3 +262,4 @@ Con `transformacion = "log1p"` (solo `beta = 0` y `entradas = ["meteo"]`), el AE
 #### Scenario: Reconstrucción
 - **WHEN** se escribe `reconstruccion.parquet` de una campaña log
 - **THEN** está en µg/m³ (`expm1` del log desnormalizado) y `rmse_rec` de `configs.json` está en z-log
+

@@ -120,13 +120,16 @@ Si falta `descartes.json` en `data/training/<campaña>/`, `compare.py` SHALL avi
 - **WHEN** corre el script
 - **THEN** ningún `metricas.parquet` cambia
 
-
 ### Requirement: Salida alterna `@bc` en la comparación
-`scripts/compare.py` y `scripts/split_gec.py` SHALL aceptar `<campaña>@bc`: leen `predictions_bc.parquet` de la carpeta de `<campaña>` y el nombre en las tablas SHALL ser `<campaña>@bc`. Los descartes SHALL buscarse con el nombre base. Para `@bc` NO SHALL correr `check_metricas` (la alterna no tiene `metricas.parquet`), pero SÍ `check_target`. Un sufijo distinto de `bc`, o una campaña sin `predictions_bc.parquet`, SHALL terminar con error. Las horas comunes SHALL ser la intersección de las claves de todas las campañas dadas, `@bc` incluidas.
+`scripts/compare.py` y `scripts/split_gec.py` SHALL aceptar `<campaña>@bc`, `<campaña>@ridge` y `<campaña>@pre`: leen `predictions_bc.parquet`, `predictions_ridge.parquet` o `predictions_pre.parquet` de la carpeta de `<campaña>` y el nombre en las tablas SHALL ser el pedido (`<campaña>@<sufijo>`). Los descartes SHALL buscarse con el nombre base. Para una alterna NO SHALL correr `check_metricas` (no tiene `metricas.parquet`), pero SÍ `check_target`. Un sufijo distinto de `bc`, `ridge` o `pre`, o una campaña sin el archivo de la alterna pedida, SHALL terminar con error. Las horas comunes SHALL ser la intersección de las claves de todas las campañas dadas, alternas incluidas.
 
 #### Scenario: Leer la alterna
 - **WHEN** se compara `X` y `X@bc`
 - **THEN** `X` usa `predictions.parquet`, `X@bc` usa `predictions_bc.parquet` y ambas comparten las horas comunes
+
+#### Scenario: Variantes Koopman
+- **WHEN** se compara `K`, `K@ridge` y `K@pre`
+- **THEN** cada una lee su archivo (`predictions.parquet`, `predictions_ridge.parquet`, `predictions_pre.parquet`), con los nombres `K`, `K@ridge` y `K@pre` en las tablas, y comparten las horas comunes
 
 #### Scenario: Sufijo inválido
 - **WHEN** se pide `X@zz`
@@ -136,9 +139,13 @@ Si falta `descartes.json` en `data/training/<campaña>/`, `compare.py` SHALL avi
 - **WHEN** se pide `X@bc` y `X` no tiene `predictions_bc.parquet`
 - **THEN** el script termina con error que nombra `predictions_bc.parquet`
 
+#### Scenario: Sin variante Koopman
+- **WHEN** se pide `X@pre` y `X` no tiene `predictions_pre.parquet`
+- **THEN** el script termina con error que nombra `predictions_pre.parquet`
+
 #### Scenario: Descarte por nombre base
-- **WHEN** `X` está descartada y se pide `X@bc`
-- **THEN** `X@bc` queda fuera como `X`
+- **WHEN** `X` está descartada y se pide `X@ridge`
+- **THEN** `X@ridge` queda fuera como `X`
 
 ### Requirement: Sesgo y picos en la partición GEC
 `scripts/split_gec.py` SHALL entregar, además de `rmse_pond` y `rmse`, `sesgo`, `rmse_picos` y `sesgo_picos` por campaña, zona y tramo, como media de las series con valor en esa zona y tramo, con `n` = número de series con valor. Las métricas de picos SHALL usar `y > umbral` (D21); una zona sin picos en ninguna serie NO SHALL escribir valor. Las filas y columnas anteriores NO SHALL cambiar.
@@ -155,3 +162,4 @@ Si falta `descartes.json` en `data/training/<campaña>/`, `compare.py` SHALL avi
 #### Scenario: Filas anteriores intactas
 - **WHEN** corre el script
 - **THEN** `rmse_pond`, `rmse` y las filas de episodios son las de antes
+
