@@ -878,17 +878,7 @@ def ajustar_hp(
     pares = pre["pares"]
     modal = pre["modal"]
     red = copy.deepcopy(pre["red"])
-    dinamica = DinamicaHP(
-        int(np.asarray(modal["P"]).shape[0]),
-        n2=modal["n2"],
-        n1=modal["n1"],
-        param_r=combo["param_r"],
-        con_aumentado=bool(config.get("aumentado", False)),
-        P_init=modal["P"],
-        B_init=pre["B_r"],
-        r_init=modal["r"],
-        theta_init=modal["theta"],
-    )
+    dinamica = _dinamica_de_modo(config, modal, pre["B_r"], combo["param_r"])
     w_lin = float(combo["w_lin_factor"]) * float(config.get("w_lin_base", 1.0))
     modos_inicio = _filas_modos_hp(ventana, seed, combo, 0, "inicio", dinamica)
     evaluaciones: dict[int, dict] = {}
@@ -1439,14 +1429,15 @@ def _requeridos(fase: str) -> list[str]:
     return requeridos
 
 
-def verificar_salidas(fuente, fase: str, prefijo: str = "") -> dict:
+def verificar_salidas(fuente, fase: str, prefijo: str = "", redes_esperadas=None) -> dict:
     """Salidas obligatorias de `fase` que faltan o estan vacias (design 11).
 
     `fuente` es un `Store`, una carpeta o un dict `{ruta: bytes}` con rutas
     relativas a la campana; en un `Store`, `prefijo` antepone
     `training/<campana>/`. Un parquet vacio es el de 0 filas; un JSON vacio es
     `{}` o, en `hp_curvas.json`, sin curvas. En el reajuste, `redes/` debe traer
-    `REDES_ESPERADAS` archivos `.pt`. Devuelve `{faltan: [...], vacios: [...]}`.
+    `REDES_ESPERADAS` archivos `.pt` (o los que diga `redes_esperadas`, para las
+    salidas reducidas de la prueba). Devuelve `{faltan: [...], vacios: [...]}`.
     """
     if fase not in FASES_SALIDAS:
         raise ValueError(f"fase desconocida: {fase!r}")
@@ -1472,9 +1463,10 @@ def verificar_salidas(fuente, fase: str, prefijo: str = "") -> dict:
             for clave in claves
             if str(clave).startswith("zona/redes/") and str(clave).endswith(".pt")
         ]
-        if len(redes) != REDES_ESPERADAS:
+        esperadas = REDES_ESPERADAS if redes_esperadas is None else int(redes_esperadas)
+        if len(redes) != esperadas:
             faltan.append(
-                f"zona/redes/ ({REDES_ESPERADAS} archivos .pt; hay {len(redes)})"
+                f"zona/redes/ ({esperadas} archivos .pt; hay {len(redes)})"
             )
     return {"faltan": faltan, "vacios": vacios}
 
@@ -1580,9 +1572,609 @@ def _archivos_hp(predicciones, diagnostico: dict) -> dict:
     return archivos
 
 
-def _model_prueba_hp(frame, params: dict, escritor=None):
-    """Prueba corta del modelo (design 12); se implementa en el Tramo 6."""
-    raise NotImplementedError("koopman_hp: la prueba corta llega en el Tramo 6")
+def _filas_busqueda(resultado: dict, ventanas_pred, slugs, semilla: int):
+    """Filas de `hp_predicciones` de la busqueda: candidatos y `@pre` (design 7)."""
+    filas = []
+    for ventana in ventanas_pred:
+        tramo = "test" if "test" in ventana.tramos else "valid"
+        for (nombre, combo, corte), dato in resultado["candidatos"].items():
+            if nombre != ventana.nombre:
+                continue
+            for variante in ("aprendida", "ridge"):
+                valores = dato.get(variante)
+                if valores is not None:
+                    filas.append(
+                        _filas_hp_predicciones(
+                            ventana, tramo, semilla, combo, int(corte),
+                            variante, valores, slugs,
+                        )
+                    )
+        valores_pre = resultado["pre"].get(ventana.nombre)
+        if valores_pre is not None:
+            filas.append(
+                _filas_hp_predicciones(
+                    ventana, tramo, semilla, None, None, "pre", valores_pre, slugs
+                )
+            )
+    return _concatenar(filas)
+
+
+def _filas_reajuste(resultado: dict, ventana_test, elegida: dict, slugs):
+    """Filas de `hp_predicciones` del reajuste: el test en los 4 cortes (design 8)."""
+    combo = combo_id(
+        {
+            "w_lin_factor": int(elegida["w_lin_factor"]),
+            "param_r": str(elegida["param_r"]),
+        }
+    )
+    filas = []
+    for corte in sorted(resultado["test_cortes"]):
+        for variante in ("aprendida", "ridge"):
+            valores = resultado["test_cortes"][corte].get(variante)
+            if valores is not None:
+                filas.append(
+                    _filas_hp_predicciones(
+                        ventana_test, "test", None, combo, int(corte),
+                        variante, valores, slugs,
+                    )
+                )
+    return _concatenar(filas)
+
+
+# --- Prueba corta (design 12 y 13) ---------------------------------------------
+# Una corrida completa de la prueba (design 12).
+EPOCAS_PRUEBA_HP = 60
+# Los 2 combos de la prueba: (x1, sigmoide) y (x20, exp) (design 12).
+COMBOS_PRUEBA_HP: tuple[dict, ...] = (
+    {"w_lin_factor": 1, "param_r": "sigmoide"},
+    {"w_lin_factor": 20, "param_r": "exp"},
+)
+# Semillas del reajuste reducido de la prueba (design 12).
+SEMILLAS_PRUEBA_HP = 2
+# Umbrales de parada de la prueba (design 13).
+COTA_MAX_HORAS = 10.0
+COND_P_MAX = 1e8
+LAMBDA_MAX_HP = 1.0
+RED_TOL = 1e-5
+V_FIJA_TOL = 1e-6
+
+
+def _json_bytes(doc) -> bytes:
+    """Bytes UTF-8 de un documento JSON (la prueba los escribe en memoria)."""
+    return json.dumps(doc).encode("utf-8")
+
+
+def _parquet_bytes(doc) -> bytes:
+    """Bytes de un parquet de 0 o mas filas."""
+    import io
+
+    buffer = io.BytesIO()
+    doc.to_parquet(buffer)
+    return buffer.getvalue()
+
+
+def _dinamica_de_modo(config: dict, modal: dict, B_r, param_r: str) -> "DinamicaHP":
+    """`DinamicaHP` de un modo del precalentado (design 4), sin absorber `P`."""
+    return DinamicaHP(
+        int(np.asarray(modal["P"]).shape[0]),
+        n2=modal["n2"],
+        n1=modal["n1"],
+        param_r=param_r,
+        con_aumentado=bool(config.get("aumentado", False)),
+        P_init=modal["P"],
+        B_init=B_r,
+        r_init=modal["r"],
+        theta_init=modal["theta"],
+    )
+
+
+def _tiempos_hp(ventana, config: dict, seed: int, combo: dict) -> dict:
+    """Segundos medidos con las funciones reales (design 12).
+
+    `pre` es un precalentado completo (`E0_HP` epocas), `pre_epoca` su parte por
+    epoca, `ent` los segundos por epoca de entrenamiento, `corte` los de una
+    evaluacion de corte y `v` los de la SVD de `V_r` (0 sin aumentado). El
+    precalentado queda en el cache para el flujo reducido.
+    """
+    import copy
+    import time
+
+    h, m = int(config["h"]), int(config["m"])
+    pares = dmdc.train_pairs(ventana, h, m=m)
+    if len(pares) == 0:
+        raise ValueError("prueba: sin pares para los tiempos")
+    t_v = 0.0
+    if config.get("aumentado"):
+        inicio = time.perf_counter()
+        v_proyeccion(pares)
+        t_v = time.perf_counter() - inicio
+    inicio = time.perf_counter()
+    pre = _precalentado(ventana, config, seed)
+    t_pre = time.perf_counter() - inicio
+    red = copy.deepcopy(pre["red"])
+    dinamica = _dinamica_de_modo(config, pre["modal"], pre["B_r"], combo["param_r"])
+    inicio = time.perf_counter()
+    fit_hp(
+        red, dinamica, pares, ventana, config, 2, seed,
+        w_lin=float(config.get("w_lin_base", 1.0)), cortes=(),
+    )
+    t_ent = (time.perf_counter() - inicio) / 2.0
+    inicio = time.perf_counter()
+    evaluar_corte(
+        ventana, red, dinamica, pre, pares, config,
+        tramo="valid", semilla=seed, combo=combo, corte=1,
+    )
+    t_corte = time.perf_counter() - inicio
+    return {
+        "pre": float(t_pre),
+        "pre_epoca": float(t_pre) / max(int(E0_HP), 1),
+        "ent": float(t_ent),
+        "corte": float(t_corte),
+        "v": float(t_v),
+    }
+
+
+def _bytes_series(arrays: dict, ventanas, slugs) -> dict[str, bytes]:
+    """Un parquet no vacio por serie y variante (verificacion de salidas)."""
+    import pandas as pd
+
+    out: dict[str, bytes] = {}
+    for variante, sufijo in (("aprendida", ""), ("ridge", "_ridge"), ("pre", "_pre")):
+        por_serie = _por_serie(arrays.get(variante, {}), ventanas, slugs)
+        for slug in slugs:
+            series = por_serie.get(slug) or {}
+            if series:
+                doc = pd.concat(list(series.values()), axis=0).rename("y_pred")
+                doc = doc.to_frame()
+            else:
+                doc = pd.DataFrame({"y_pred": []})
+            out[f"{slug}/predictions{sufijo}.parquet"] = _parquet_bytes(doc)
+    return out
+
+
+def _salidas_prueba(
+    fase: str,
+    resultado: dict,
+    ventanas_pred,
+    ventana_test,
+    elegida: dict,
+    slugs,
+    semilla: int,
+) -> dict[str, bytes]:
+    """Salidas de una fase reducida en memoria, para `verificar_salidas`."""
+    import pandas as pd
+
+    if fase == "busqueda":
+        arrays = {
+            variante: _arreglos_ventanas(resultado["predicciones"][variante], ventanas_pred)
+            for variante in ("aprendida", "ridge", "pre")
+        }
+        predicciones = _filas_busqueda(resultado, ventanas_pred, slugs, semilla)
+        configs = resultado["rows"]
+        redes: dict[str, bytes] = {}
+    elif fase == "reajuste":
+        arrays = {variante: resultado["arrays"][variante] for variante in ("aprendida", "ridge", "pre")}
+        predicciones = _filas_reajuste(resultado, ventana_test, elegida, slugs)
+        configs = [
+            {
+                "combo": {
+                    "w_lin_factor": int(elegida["w_lin_factor"]),
+                    "param_r": str(elegida["param_r"]),
+                },
+                "w_lin_factor": int(elegida["w_lin_factor"]),
+                "param_r": str(elegida["param_r"]),
+                "corte": int(elegida["corte"]),
+                "elegida": True,
+            }
+        ]
+        redes = dict(resultado.get("redes") or {})
+    else:
+        raise ValueError(f"fase desconocida: {fase!r}")
+    salidas = {
+        "zona/hp_curvas.json": _json_bytes({"curvas": resultado["curvas"]}),
+        "zona/hp_linealidad.parquet": _parquet_bytes(
+            pd.DataFrame(resultado["linealidad"])
+        ),
+        "zona/hp_error.parquet": _parquet_bytes(pd.DataFrame(resultado["error"])),
+        "zona/hp_modos.parquet": _parquet_bytes(pd.DataFrame(resultado["modos"])),
+        "zona/hp_predicciones.parquet": _parquet_bytes(predicciones),
+        "zona/configs.json": _json_bytes({"elegida": elegida, "configs": configs}),
+        "zona/params.json": _json_bytes(
+            {"koopman_hp": {"prueba": True, "fase": fase}}
+        ),
+    }
+    salidas.update(_bytes_series(arrays, ventanas_pred, slugs))
+    for nombre, datos in redes.items():
+        salidas[f"zona/redes/{nombre}"] = datos
+    return salidas
+
+
+def _resumen_modos(filas: list[dict]) -> tuple[float | None, dict[int, float]]:
+    """`r` maximo y `cond(P)` por corte de las filas de modos."""
+    valores = [
+        float(f["r"]) for f in filas if f.get("r") is not None and np.isfinite(f["r"])
+    ]
+    cond: dict[int, float] = {}
+    for fila in filas:
+        valor = fila.get("cond_P")
+        if valor is None or not np.isfinite(valor):
+            continue
+        corte = int(fila["corte"])
+        cond[corte] = max(cond.get(corte, float(valor)), float(valor))
+    return (max(valores) if valores else None), cond
+
+
+def _dif_max(a, b) -> float | None:
+    """Maxima diferencia absoluta entre dos predicciones; `None` si no calzan."""
+    if a is None or b is None:
+        return None
+    a = np.asarray(a, dtype=float)
+    b = np.asarray(b, dtype=float)
+    if a.shape != b.shape or not a.size:
+        return None
+    ok = np.isfinite(a) & np.isfinite(b)
+    if not ok.any():
+        return None
+    return float(np.max(np.abs(a[ok] - b[ok])))
+
+
+def _dif_v_fija(cargado: dict, ventana, h: int, m: int) -> float | None:
+    """`z[:, :64]` frente a `V_r^T x` en una red cargada; `None` sin aumentado."""
+    import torch
+
+    v = cargado.get("V")
+    if v is None:
+        return None
+    tramo = "test" if "test" in ventana.tramos else "valid"
+    ini, fin = ventana.tramos[tramo]
+    lo = aedmd._lo(ventana, h, m, ini)
+    if lo > fin:
+        return None
+    filas = min(fin, lo + 200)
+    states = dmdc.states_in(ventana, h, lo, filas, m)
+    x = np.nan_to_num(np.asarray(states, dtype=float))
+    if not x.size:
+        return None
+    with torch.no_grad():
+        x_t = torch.tensor(x, dtype=torch.float32)
+        z = cargado["red"].encode(x_t).numpy().astype(float)
+        fijo = (x_t @ cargado["red"].V).numpy().astype(float)
+    if not z.size:
+        return None
+    dif = np.abs(z[:, :D_V] - fijo)
+    return float(np.nanmax(dif)) if dif.size else None
+
+
+def cota_horas_hp(tiempos: dict, fase: str) -> float:
+    """Cota en horas de una fase (D60, design 13), con `E = 60` (peor caso).
+
+    `tiempos` trae segundos de un precalentado completo (`pre`), por epoca de
+    entrenamiento (`ent`), por corte (`corte`) y de la SVD de `V_r` (`v`).
+    Busqueda: `13 pre + 78 (60 ent + 4 corte) + 13 v`. Reajuste:
+    `111 (pre + 60 ent + corte) + 9 corte + 37 v`.
+    """
+    pre = float(tiempos.get("pre", 0.0))
+    ent = float(tiempos.get("ent", 0.0))
+    corte = float(tiempos.get("corte", 0.0))
+    v = float(tiempos.get("v", 0.0))
+    epocas = float(EPOCAS_PRUEBA_HP)
+    if fase == "busqueda":
+        segundos = 13.0 * pre + 78.0 * (epocas * ent + 4.0 * corte) + 13.0 * v
+    elif fase == "reajuste":
+        segundos = 111.0 * (pre + epocas * ent + corte) + 9.0 * corte + 37.0 * v
+    else:
+        raise ValueError(f"fase desconocida: {fase!r}")
+    return segundos / 3600.0
+
+
+def _no_finitos(valor) -> int:
+    """Cuenta los flotantes no finitos de un documento (design 13)."""
+    if isinstance(valor, dict):
+        return sum(_no_finitos(v) for v in valor.values())
+    if isinstance(valor, (list, tuple)):
+        return sum(_no_finitos(v) for v in valor)
+    if isinstance(valor, bool) or valor is None or isinstance(valor, (str, bytes)):
+        return 0
+    if isinstance(valor, (int, np.integer)):
+        return 0
+    if isinstance(valor, (float, np.floating)):
+        return 0 if np.isfinite(valor) else 1
+    return 0
+
+
+def _chequeo(nombre: str, valor, umbral, parada: bool) -> dict:
+    """Un chequeo de la prueba (design 13)."""
+    return {
+        "nombre": nombre,
+        "valor": valor,
+        "umbral": umbral,
+        "parada": bool(parada),
+    }
+
+
+def _mayor(valores) -> tuple[float | None, list[float]]:
+    """Maximo de los valores no nulos y la lista de los usados."""
+    usados = [float(v) for v in valores if v is not None]
+    if not usados:
+        return None, []
+    return float(np.max(usados)), usados
+
+
+def chequear_prueba_hp(doc: dict) -> list[dict]:
+    """Chequeos de parada e informativos de la prueba corta (design 13).
+
+    Paradas: salidas faltantes o vacias, inf/NaN, `|lambda|` >= 1, `cond(P)` no
+    finito o > 1e8, red que no reproduce su corte (> 1e-5), `z[:, :64]` distinto
+    de `V_r^T x` (> 1e-6) y cota de una fase > 10 h. Informativos: `r` maximo y
+    semilla 0 de la busqueda frente al reajuste (tolerancia 1e-4).
+    """
+    casos = doc.get("casos") or {}
+    chequeos: list[dict] = []
+
+    faltan: dict[str, list] = {}
+    vacios: dict[str, list] = {}
+    for nombre, caso in casos.items():
+        for fase, verificacion in (caso.get("verificacion") or {}).items():
+            verificacion = verificacion or {}
+            if verificacion.get("faltan"):
+                faltan[f"{nombre}:{fase}"] = list(verificacion["faltan"])
+            if verificacion.get("vacios"):
+                vacios[f"{nombre}:{fase}"] = list(verificacion["vacios"])
+    chequeos.append(
+        _chequeo(
+            "salidas",
+            {"faltan": faltan, "vacios": vacios},
+            None,
+            bool(faltan or vacios),
+        )
+    )
+
+    no_finitos = _no_finitos(casos)
+    chequeos.append(_chequeo("nan", no_finitos, 0, no_finitos > 0))
+
+    valor_lambda, lambdas = _mayor(
+        [caso.get("lambda_max") for caso in casos.values()]
+    )
+    chequeos.append(
+        _chequeo(
+            "lambda",
+            valor_lambda,
+            LAMBDA_MAX_HP,
+            any(not np.isfinite(v) or v >= LAMBDA_MAX_HP for v in lambdas),
+        )
+    )
+
+    conds: list[float] = []
+    for caso in casos.values():
+        for por_corte in (caso.get("cond_P") or {}).values():
+            for valor in (por_corte or {}).values():
+                if valor is not None:
+                    conds.append(float(valor))
+    valor_cond = float(np.max(conds)) if conds else None
+    chequeos.append(
+        _chequeo(
+            "cond_P",
+            valor_cond,
+            COND_P_MAX,
+            any(not np.isfinite(v) or v > COND_P_MAX for v in conds),
+        )
+    )
+
+    valor_red, redes = _mayor(
+        [caso.get("red_reproduce") for caso in casos.values()]
+    )
+    chequeos.append(
+        _chequeo(
+            "red_reproduce",
+            valor_red,
+            RED_TOL,
+            any(not np.isfinite(v) or v > RED_TOL for v in redes),
+        )
+    )
+
+    valor_v, fijas = _mayor([caso.get("v_fija") for caso in casos.values()])
+    chequeos.append(
+        _chequeo(
+            "v_fija",
+            valor_v,
+            V_FIJA_TOL,
+            any(not np.isfinite(v) or v > V_FIJA_TOL for v in fijas),
+        )
+    )
+
+    for fase, nombre in (
+        ("busqueda", "cota_busqueda"),
+        ("reajuste", "cota_reajuste"),
+    ):
+        valor, cotas = _mayor(
+            [(caso.get("cota") or {}).get(fase) for caso in casos.values()]
+        )
+        chequeos.append(
+            _chequeo(
+                nombre,
+                valor,
+                COTA_MAX_HORAS,
+                any(not np.isfinite(v) or v > COTA_MAX_HORAS for v in cotas),
+            )
+        )
+
+    valor_r, _rs = _mayor([caso.get("r") for caso in casos.values()])
+    chequeos.append(_chequeo("r", valor_r, None, False))
+    valor_semilla, _semillas = _mayor(
+        [caso.get("semilla0") for caso in casos.values()]
+    )
+    chequeos.append(_chequeo("semilla0", valor_semilla, 1e-4, False))
+    return chequeos
+
+
+def _model_prueba_hp(
+    ventanas: list,
+    ventana_test,
+    params: dict,
+    escritor=None,
+    epocas: int | None = None,
+    d: int | None = None,
+    combos=None,
+    cortes=None,
+    semillas: int | None = None,
+) -> dict:
+    """Prueba corta del modelo (design 12): los 4 (aumentado, decoder).
+
+    Por caso mide `w_lin_base` (mediana de las ventanas y curva de `L_rec` del
+    precalentado), corre las dos fases reducidas (1 ventana + test, 2 combos, 1
+    semilla; reajuste con 2 semillas) y verifica las salidas y la reproduccion de
+    una red, con los tiempos de cada etapa. `escritor(doc)` se llama tras cada
+    etapa (en AWS reescribe `zona/prueba.json`).
+    """
+    from .config import ALL_SERIES
+
+    h, m = int(params["h"]), int(params["m"])
+    seed = int(params.get("seed", 0))
+    n_epocas = EPOCAS_PRUEBA_HP if epocas is None else int(epocas)
+    d_caso = D_HP if d is None else int(d)
+    combos = [dict(c) for c in (COMBOS_PRUEBA_HP if combos is None else combos)]
+    cortes = _cortes(CORTES if cortes is None else cortes)
+    n_semillas = SEMILLAS_PRUEBA_HP if semillas is None else int(semillas)
+    slugs = list(ALL_SERIES)
+    doc: dict = {
+        "prueba": True,
+        "epocas": int(n_epocas),
+        "cortes": [int(c) for c in cortes],
+        "semillas": {"busqueda": 1, "reajuste": int(n_semillas)},
+        "ventanas": [ventana.nombre for ventana in ventanas],
+        "test": ventana_test.nombre,
+        "combos": combos,
+        "casos": {},
+        "chequeos": [],
+    }
+
+    def publicar() -> None:
+        doc["chequeos"] = chequear_prueba_hp(doc)
+        if escritor is not None:
+            escritor(doc)
+
+    publicar()
+    for aumentado, decoder in (
+        (False, "mlp"),
+        (True, "mlp"),
+        (False, "lineal"),
+        (True, "lineal"),
+    ):
+        nombre = f"{decoder}{'_aug' if aumentado else ''}"
+        config = _config_hp(
+            {**params, "aumentado": aumentado, "decoder": decoder}, d=d_caso
+        )
+        caso: dict = {
+            "aumentado": bool(aumentado),
+            "decoder": decoder,
+            "d": int(d_caso),
+            "w_lin_base": None,
+            "w_lin_ventanas": {},
+            "curva_pre": [],
+            "tiempos": {},
+            "cota": {},
+            "verificacion": {},
+            "redes": 0,
+            "lambda_max": None,
+            "cond_P": {},
+            "r": None,
+            "red_reproduce": None,
+            "v_fija": None,
+            "semilla0": None,
+        }
+        doc["casos"][nombre] = caso
+        limpiar_cache_v()
+        limpiar_cache_pre()
+        caso["tiempos"] = _tiempos_hp(ventanas[0], config, seed, combos[0])
+        curvas = []
+        valores = []
+        for ventana in ventanas:
+            pre = _precalentado(ventana, config, seed)
+            valor = medir_w_lin_hp(
+                pre["red"], pre["A_r"], pre["B_r"], pre["pares"], ventana, config
+            )
+            valido = None if valor is None or not np.isfinite(valor) else float(valor)
+            caso["w_lin_ventanas"][ventana.nombre] = valido
+            if valido is not None:
+                valores.append(valido)
+            curvas.append(pre["curva_pre"])
+        caso["curva_pre"] = koopman._curva_media(curvas, "rec")
+        if not valores:
+            publicar()
+            raise ValueError(f"prueba: sin w_lin_base para {nombre}")
+        caso["w_lin_base"] = float(np.median(valores))
+        publicar()
+
+        config = {**config, "w_lin_base": float(caso["w_lin_base"])}
+        ventanas_pred = [ventanas[0], ventana_test]
+        busqueda = search_hp(
+            [ventanas[0]],
+            ventana_test,
+            config,
+            combos=combos,
+            cortes=cortes,
+            seed=seed,
+        )
+        elegida = dict(busqueda["elegida"])
+        caso["verificacion"]["busqueda"] = verificar_salidas(
+            _salidas_prueba(
+                "busqueda", busqueda, ventanas_pred, ventana_test, elegida, slugs, seed
+            ),
+            "busqueda",
+        )
+        r_busqueda, cond_busqueda = _resumen_modos(busqueda["modos"])
+        caso["cond_P"]["busqueda"] = cond_busqueda
+        publicar()
+
+        repaso = repass_hp(
+            [ventanas[0]],
+            ventana_test,
+            config,
+            elegida,
+            seed=seed,
+            semillas=n_semillas,
+            cortes=cortes,
+        )
+        caso["redes"] = len(repaso["redes"])
+        caso["verificacion"]["reajuste"] = verificar_salidas(
+            _salidas_prueba(
+                "reajuste", repaso, ventanas_pred, ventana_test, elegida, slugs, seed
+            ),
+            "reajuste",
+            redes_esperadas=len(repaso["redes"]),
+        )
+        r_reajuste, cond_reajuste = _resumen_modos(repaso["modos"])
+        caso["cond_P"]["reajuste"] = cond_reajuste
+        valores_r = [v for v in (r_busqueda, r_reajuste) if v is not None]
+        caso["r"] = max(valores_r) if valores_r else None
+        caso["lambda_max"] = caso["r"]
+
+        E = int(elegida["corte"])
+        archivo = nombre_red(ventana_test.nombre, seed, E)
+        if archivo in repaso["redes"]:
+            cargado = cargar_red(repaso["redes"][archivo])
+            a_cargada, b_cargada = _matriz_y_b(cargado["dinamica"], ventana_test)
+            ini, fin = ventana_test.tramos["test"]
+            pred = aedmd.predict_range_ae(
+                ventana_test, cargado["red"], a_cargada, b_cargada, h, m, ini, fin
+            )
+            caso["red_reproduce"] = _dif_max(
+                pred, repaso["test_por_semilla"].get((seed, E))
+            )
+            caso["v_fija"] = _dif_v_fija(cargado, ventana_test, h, m)
+        dato = busqueda["candidatos"].get(
+            (ventana_test.nombre, combo_id(elegida), E)
+        )
+        caso["semilla0"] = _dif_max(
+            None if dato is None else dato.get("aprendida"),
+            repaso["test_por_semilla"].get((seed, E)),
+        )
+        caso["cota"] = {
+            "busqueda": float(cota_horas_hp(caso["tiempos"], "busqueda")),
+            "reajuste": float(cota_horas_hp(caso["tiempos"], "reajuste")),
+        }
+        publicar()
+    return doc
 
 
 def model(frame, params: dict, escritor=None):
@@ -1600,10 +2192,46 @@ def model(frame, params: dict, escritor=None):
     from . import partition
     from .zona_frame import ventana_data
 
-    if params.get("prueba"):
-        return _model_prueba_hp(frame, params, escritor=escritor)
-
     h, m = int(params["h"]), int(params["m"])
+    if params.get("prueba"):
+        ventanas = [ventana_data(frame, nombre) for nombre in VENTANAS_PRUEBA_HP]
+        ventana_test = ventana_data(frame, partition.TEST_WINDOW)
+        doc = _model_prueba_hp(
+            ventanas, ventana_test, params, escritor=escritor
+        )
+        extra = {
+            "entradas": list(params["entradas"]),
+            "dim_estado": dmdc.state_dim(ventanas[0], h, m),
+            "meteo": list(frame.meteo_series),
+            "control": [] if frame.calendario is None else list(frame.calendario.columns),
+            "koopman_hp": {
+                "prueba": True,
+                "epocas": int(EPOCAS_PRUEBA_HP),
+                "cortes": list(CORTES),
+                "casos": sorted(doc["casos"]),
+                "w_lin_base": {
+                    nombre: caso.get("w_lin_base")
+                    for nombre, caso in doc["casos"].items()
+                },
+                "tiempos": {
+                    nombre: caso.get("tiempos")
+                    for nombre, caso in doc["casos"].items()
+                },
+                "cota": {
+                    nombre: caso.get("cota")
+                    for nombre, caso in doc["casos"].items()
+                },
+            },
+        }
+        diagnostic = {
+            "elegida": {},
+            "configs": [],
+            "variantes": {},
+            "archivos": {},
+            "extra": extra,
+        }
+        return {slug: {} for slug in frame.slugs}, diagnostic
+
     config = _config_hp(params)
     nombres = [*partition.windows(), partition.TEST_WINDOW]
     todas = [ventana_data(frame, nombre) for nombre in nombres]
@@ -1628,31 +2256,10 @@ def model(frame, params: dict, escritor=None):
         }
         configs = resultado["rows"]
         semilla = int(params.get("seed", 0))
-        filas = []
-        for ventana in ventanas_pred:
-            tramo = "test" if "test" in ventana.tramos else "valid"
-            for (nombre, combo, corte), dato in resultado["candidatos"].items():
-                if nombre != ventana.nombre:
-                    continue
-                for variante in ("aprendida", "ridge"):
-                    valores = dato.get(variante)
-                    if valores is not None:
-                        filas.append(
-                            _filas_hp_predicciones(
-                                ventana, tramo, semilla, combo, int(corte),
-                                variante, valores, frame.slugs,
-                            )
-                        )
-            valores_pre = resultado["pre"].get(ventana.nombre)
-            if valores_pre is not None:
-                filas.append(
-                    _filas_hp_predicciones(
-                        ventana, tramo, semilla, None, None, "pre",
-                        valores_pre, frame.slugs,
-                    )
-                )
         diagnostico = {**resultado, "redes": None}
-        hp_predicciones = _concatenar(filas)
+        hp_predicciones = _filas_busqueda(
+            resultado, ventanas_pred, frame.slugs, semilla
+        )
     elif fase == "reajuste":
         ventanas_pred = todas
         resultado = repass_hp(
@@ -1668,12 +2275,6 @@ def model(frame, params: dict, escritor=None):
             variante: resultado["arrays"][variante]
             for variante in ("aprendida", "ridge", "pre")
         }
-        combo = combo_id(
-            {
-                "w_lin_factor": int(elegida["w_lin_factor"]),
-                "param_r": str(elegida["param_r"]),
-            }
-        )
         configs = [
             {
                 "combo": {
@@ -1686,19 +2287,10 @@ def model(frame, params: dict, escritor=None):
                 "elegida": True,
             }
         ]
-        filas = []
-        for corte in sorted(resultado["test_cortes"]):
-            for variante in ("aprendida", "ridge"):
-                valores = resultado["test_cortes"][corte].get(variante)
-                if valores is not None:
-                    filas.append(
-                        _filas_hp_predicciones(
-                            test_ventana, "test", None, combo, int(corte),
-                            variante, valores, frame.slugs,
-                        )
-                    )
         diagnostico = dict(resultado)
-        hp_predicciones = _concatenar(filas)
+        hp_predicciones = _filas_reajuste(
+            resultado, test_ventana, elegida, frame.slugs
+        )
     else:
         raise ValueError(f"fase desconocida: {fase!r}")
 

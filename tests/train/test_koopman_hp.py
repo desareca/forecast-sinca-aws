@@ -93,11 +93,13 @@ def test_seis_combos():
     }
 
 
-def test_model_pendiente_de_la_prueba():
+def test_model_con_prueba_sin_epochs_especificas():
     from sinca.train import koopman_hp
 
-    with pytest.raises(NotImplementedError):
-        koopman_hp.model(None, {"prueba": True})
+    # La prueba corta usa las constantes del modulo (epocas y cortes).
+    assert koopman_hp.EPOCAS_PRUEBA_HP == 60
+    assert [c["w_lin_factor"] for c in koopman_hp.COMBOS_PRUEBA_HP] == [1, 20]
+    assert [c["param_r"] for c in koopman_hp.COMBOS_PRUEBA_HP] == ["sigmoide", "exp"]
 
 
 # --- Perdida de prediccion ponderada (design 5) -------------------------------
