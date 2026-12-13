@@ -7,9 +7,11 @@ el encoder.
 """
 from __future__ import annotations
 
+import hashlib
+
 import numpy as np
 
-from . import aedmd, metrics
+from . import aedmd, koopman, metrics
 
 SERIES_MP = aedmd.SERIES_MP  # 6
 SERIES_METEO = aedmd.SERIES_METEO  # 5
@@ -73,6 +75,121 @@ def perdida_lin(zhat, objetivo, mascara):
     num_lin = (num * sel[:, None]).sum() / n
     den_lin = (den * sel[:, None]).sum() / n
     return num_lin, den_lin, num_lin / den_lin.clamp(min=1e-12)
+
+
+# --- Red y estado aumentado (design 2) -----------------------------------------
+# SVD de `pares.x0ᵀ` por ventana: la matriz `V` no cambia dentro del job.
+_CACHE_V: dict = {}
+# Cota inferior de `r` con `param_r = "exp"` (design 3).
+R_MIN_HP = 1e-3
+S_MAX_HP = float(np.log(0.999))
+
+
+def _llave_v(pares) -> tuple:
+    """Huella barata de los pares para el cache de `V` por ventana."""
+    x0 = np.ascontiguousarray(np.asarray(pares.x0, dtype=float))
+    digest = hashlib.blake2b(x0.tobytes(), digest_size=16).digest()
+    return (x0.shape, digest)
+
+
+def limpiar_cache_v() -> None:
+    """Vacia el cache de `v_proyeccion` (tests y cambios de ventana)."""
+    _CACHE_V.clear()
+
+
+def v_proyeccion(pares, clave=None) -> np.ndarray:
+    """`V_r` (984 x 64): las 64 primeras columnas `U` de la SVD de `pares.x0ᵀ`.
+
+    Se calcula una vez por ventana y se guarda en un cache por job (design 2);
+    `clave` es opcional (`None` usa la huella de los pares). Falla si el rango
+    es menor que 64: el job no puede seguir (caso 2).
+    """
+    llave = _llave_v(pares) if clave is None else clave
+    if llave in _CACHE_V:
+        return _CACHE_V[llave]
+    x0 = np.asarray(pares.x0, dtype=float)
+    if x0.ndim != 2 or x0.shape[0] == 0:
+        raise ValueError("v_proyeccion: sin pares")
+    u, s, _vt = np.linalg.svd(x0.T, full_matrices=False)
+    if s.size:
+        tol = float(s[0]) * max(x0.shape) * np.finfo(float).eps
+        rango = int((s > tol).sum())
+    else:
+        rango = 0
+    if rango < D_V:
+        raise ValueError(f"v_proyeccion: rango {rango} < {D_V} (sin pares suficientes)")
+    v = np.ascontiguousarray(u[:, :D_V])
+    _CACHE_V[llave] = v
+    return v
+
+
+def build_net_hp(
+    decoder: str = "mlp",
+    h: int = 144,
+    m: int = 24,
+    d: int = D_HP,
+    aumentado: bool = False,
+    V=None,
+):
+    """Red `NetHP` (design 2): encoder MLP, decoder MLP o lineal sin bias.
+
+    `encode` va de `(n, 6h + 5m)` a `(n, d)`; sin aumentado `z = enc(x)` y con
+    aumentado `z = [V_rᵀx ; enc(x)]` (`V` es un buffer fijo de 984 x 64, fuera
+    de los parametros). `decode` va de `(n, d)` a `(n, 6h)`.
+    """
+    import torch
+    from torch import nn
+
+    h, m, d = int(h), int(m), int(d)
+    dim = SERIES_MP * h + SERIES_METEO * m
+    d_enc = d - D_V if aumentado else d
+    if d_enc <= 0:
+        raise ValueError(f"build_net_hp: d={d} no alcanza para el estado aumentado")
+    if decoder not in ("mlp", "lineal"):
+        raise ValueError(f"decoder desconocido: {decoder}")
+    if aumentado and V is None:
+        raise ValueError("build_net_hp: el estado aumentado requiere V")
+
+    class NetHP(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.h, self.m = h, m
+            self.d, self.d_enc = d, d_enc
+            self.kind = decoder
+            self.aumentado = bool(aumentado)
+            self.enc = nn.Sequential(
+                nn.Linear(dim, 512),
+                nn.ReLU(),
+                nn.Linear(512, 256),
+                nn.ReLU(),
+                nn.Linear(256, d_enc),
+            )
+            if decoder == "mlp":
+                self.dec = nn.Sequential(
+                    nn.Linear(d, 256),
+                    nn.ReLU(),
+                    nn.Linear(256, 512),
+                    nn.ReLU(),
+                    nn.Linear(512, SERIES_MP * h),
+                )
+            else:
+                self.dec = nn.Linear(d, SERIES_MP * h, bias=False)
+            if aumentado:
+                self.register_buffer(
+                    "V",
+                    torch.tensor(np.asarray(V, dtype=float), dtype=torch.float32),
+                )
+
+        def encode(self, x):
+            z = self.enc(x)
+            if not self.aumentado:
+                return z
+            return torch.cat([x @ self.V, z], dim=1)
+
+        def decode(self, z):
+            return self.dec(z)
+
+    return NetHP()
 
 
 def model(frame, params: dict, escritor=None):

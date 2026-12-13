@@ -4,7 +4,53 @@ from __future__ import annotations
 import subprocess
 import sys
 
+import numpy as np
+import pandas as pd
 import pytest
+
+from sinca.train import dmdc, zona_frame
+
+TZ = "America/Santiago"
+UMBRAL6 = np.array([50.0, 150.0, 50.0, 150.0, 50.0, 150.0])
+
+
+def _ventana(n: int = 200, train_fin: int = 140, con_meteo: bool = True):
+    """Ventana sintetica `[MP 6 ; meteo 5]` con tramos train y valid."""
+    index = pd.date_range(pd.Timestamp("2025-01-01", tz=TZ), periods=n, freq="h")
+    horas = np.arange(n, dtype=float)
+    rng = np.random.default_rng(0)
+    raw = np.column_stack(
+        [10.0 + 3.0 * np.sin(2 * np.pi * horas / 24.0 + i) + i for i in range(6)]
+    )
+    raw = raw + 0.1 * rng.standard_normal(raw.shape)
+    media = raw[: train_fin + 1].mean(axis=0)
+    desv = raw[: train_fin + 1].std(axis=0)
+    z = (raw - media) / desv
+    if con_meteo:
+        met_raw = np.column_stack(
+            [5.0 + 2.0 * np.cos(2 * np.pi * horas / 24.0 + j) for j in range(5)]
+        )
+        meteo = (met_raw - met_raw[: train_fin + 1].mean(axis=0)) / met_raw[
+            : train_fin + 1
+        ].std(axis=0)
+        meteo_observado = np.ones(meteo.shape, dtype=bool)
+    else:
+        meteo, meteo_observado = None, None
+    return zona_frame.Ventana(
+        nombre="sintetica",
+        index=index,
+        z=z,
+        raw=raw,
+        observado=np.ones((n, 6), dtype=bool),
+        target=0.9 * raw + 1.0,
+        media=media,
+        desv=desv,
+        umbrales=UMBRAL6,
+        tramos={"train": (0, train_fin), "valid": (train_fin + 1, n - 1)},
+        meteo=meteo,
+        meteo_observado=meteo_observado,
+        c=None,
+    )
 
 
 def test_koopman_hp_no_importa_torch():
@@ -198,3 +244,97 @@ def test_perdida_lin_gradiente_por_las_dos_vias():
     g_den = torch.autograd.grad(den, objetivo)[0]
     assert float(g_num.abs().sum()) > 0
     assert float(g_den.abs().sum()) > 0
+
+
+# --- Red y estado aumentado (design 2) ----------------------------------------
+def _config(decoder: str = "mlp", aumentado: bool = False) -> dict:
+    return {"h": 12, "m": 2, "decoder": decoder, "aumentado": aumentado}
+
+
+@pytest.mark.parametrize("aumentado", [False, True])
+@pytest.mark.parametrize("decoder", ["mlp", "lineal"])
+def test_net_hp_formas(decoder, aumentado):
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana()
+    pares = dmdc.train_pairs(v, 12, m=2)
+    V = koopman_hp.v_proyeccion(pares) if aumentado else None
+    red = koopman_hp.build_net_hp(decoder, 12, 2, aumentado=aumentado, V=V)
+    x = torch.tensor(np.asarray(pares.x0[:5], dtype=float), dtype=torch.float32)
+    z = red.encode(x)
+    assert tuple(z.shape) == (5, koopman_hp.D_HP)
+    assert tuple(red.decode(z).shape) == (5, 6 * 12)
+    if aumentado:
+        assert torch.allclose(z[:, : koopman_hp.D_V], x @ red.V)
+    else:
+        assert not hasattr(red, "V")
+    assert float(torch.linalg.norm(z.detach())) > 0
+
+
+def test_net_hp_decoder_lineal_sin_bias():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    red = koopman_hp.build_net_hp("lineal", 12, 2)
+    assert red.dec.bias is None
+    assert tuple(red.dec.weight.shape) == (6 * 12, koopman_hp.D_HP)
+
+
+def test_net_hp_v_fuera_de_los_parametros():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana()
+    pares = dmdc.train_pairs(v, 12, m=2)
+    V = koopman_hp.v_proyeccion(pares)
+    red = koopman_hp.build_net_hp("mlp", 12, 2, aumentado=True, V=V)
+    assert not any("V" in nombre for nombre, _ in red.named_parameters())
+    assert "V" in dict(red.named_buffers())
+    x = torch.tensor(np.asarray(pares.x0[:7], dtype=float), dtype=torch.float32)
+    antes = red.encode(x)[:, : koopman_hp.D_V].clone()
+    opt = torch.optim.Adam(red.parameters(), lr=1e-3)
+    opt.zero_grad()
+    red.decode(red.encode(x)).sum().backward()
+    opt.step()
+    assert torch.allclose(red.encode(x)[:, : koopman_hp.D_V], antes)
+    assert torch.allclose(red.encode(x)[:, : koopman_hp.D_V], x @ red.V)
+
+
+# --- V_r por SVD (design 2) ----------------------------------------------------
+def test_v_proyeccion_columnas_ortonormales():
+    pytest.importorskip("numpy")
+    from sinca.train import koopman_hp
+
+    pares = dmdc.train_pairs(_ventana(), 12, m=2)
+    V = koopman_hp.v_proyeccion(pares)
+    assert V.shape == (pares.x0.shape[1], koopman_hp.D_V)
+    assert np.allclose(V.T @ V, np.eye(koopman_hp.D_V), atol=1e-8)
+
+
+def test_v_proyeccion_reproduce_la_svd_a_mano():
+    from sinca.train import koopman_hp
+
+    pares = dmdc.train_pairs(_ventana(), 12, m=2)
+    V = koopman_hp.v_proyeccion(pares)
+    u, _s, _vt = np.linalg.svd(np.asarray(pares.x0, dtype=float).T, full_matrices=False)
+    assert np.allclose(V, u[:, : koopman_hp.D_V], atol=1e-10)
+
+
+def test_v_proyeccion_falla_con_rango_menor():
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    pares = dmdc.train_pairs(_ventana(n=40, train_fin=20), 6, m=2)
+    assert len(pares) < koopman_hp.D_V
+    with pytest.raises(ValueError):
+        koopman_hp.v_proyeccion(pares)
+
+
+def test_v_proyeccion_se_cachea_por_ventana():
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    pares = dmdc.train_pairs(_ventana(), 12, m=2)
+    V = koopman_hp.v_proyeccion(pares)
+    assert koopman_hp.v_proyeccion(pares) is V
