@@ -104,16 +104,16 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
 
 Fin del tramo: **parada `[OPERADOR]`** en 8.5 (autoriza el lote de búsqueda). **Parada (caso 2)** antes, si algún chequeo de D60 marca parada (salidas, NaN, \|λ\|, `cond_P`, red, `v_fija`, cota > 10 h): deja la tabla en `## Notas de implementación` y no cambia nada por su cuenta. Si el lote aún corre o la campaña quedó `FAILED`, no esperar ni relanzar: anotar y consultar.
 
-- [ ] 8.1 Verificar el lote (`lote-status` y `status`) y leer `zona/prueba.json` del store (no se importa a MLflow). Anotar `tiempo_s` y `facturable_s` frente al tope de 10800.
-- [ ] 8.2 Tabla por (aumentado, decoder): `w_lin_base` (con el rango entre las 4 ventanas), s/época, `cond_P` por corte, \|λ\| máximo, `r` máximo, curva de `L_rec` del precalentado (¿aplanada en 30 épocas?), semilla 0 búsqueda frente a reajuste, y los chequeos. Si alguno marca parada: **[OPERADOR]** decide; no seguir sin respuesta.
-- [ ] 8.3 Informar **antes de crear los JSON**: la cota de búsqueda y de reajuste por campaña (`cota_horas_hp`; el reajuste con los tiempos de la prueba), el `max_runtime_s` (cota × 3, múltiplo de 600, mínimo 3600), el gasto esperado (con `E` = 45) y el máximo total (Σ `max_runtime_s` × ~0,46 USD/h).
-- [ ] 8.4 Descartar la campaña de prueba (D24, solo S3), una vez leído su `prueba.json`, y crear los 4 JSON de búsqueda (`khp-mlp`, `khp-mlp-aug`, `khp-lin`, `khp-lin-aug`) con `fase`, `aumentado`, `decoder`, `w_lin_base` y `max_runtime_s`, con test que los valida con `campaign.py`. Correr `make test`.
+- [x] 8.1 Verificar el lote (`lote-status` y `status`) y leer `zona/prueba.json` del store (no se importa a MLflow). Anotar `tiempo_s` y `facturable_s` frente al tope de 10800. (lote `COMPLETA`, `zona` SUCCEEDED: `tiempo_s` 6270 = `facturable_s` 6270, tope 10800; `prueba.json` leído, 0 faltantes)
+- [x] 8.2 Tabla por (aumentado, decoder): `w_lin_base` (con el rango entre las 4 ventanas), s/época, `cond_P` por corte, \|λ\| máximo, `r` máximo, curva de `L_rec` del precalentado (¿aplanada en 30 épocas?), semilla 0 búsqueda frente a reajuste, y los chequeos. Si alguno marca parada: **[OPERADOR]** decide; no seguir sin respuesta. (sin paradas; `w_lin_base` mlp 0,854 [0,789–0,945] · mlp_aug 1,185 [1,083–1,285] · lineal 1,062 [0,848–1,197] · lineal_aug 1,697 [1,465–1,927]; ent 4,23/4,30/3,67/3,33 s; `cond_P` ≤ 564; \|λ\| 0,9967–0,9990; pend. últimas 5 épocas −0,0009 a −0,0017; semilla 0 dif 0)
+- [x] 8.3 Informar **antes de crear los JSON**: la cota de búsqueda y de reajuste por campaña (`cota_horas_hp`; el reajuste con los tiempos de la prueba), el `max_runtime_s` (cota × 3, múltiplo de 600, mínimo 3600), el gasto esperado (con `E` = 45) y el máximo total (Σ `max_runtime_s` × ~0,46 USD/h). (cotas búsqueda 5,64/5,73/4,87/4,43 h; reajuste 8,41/8,50/7,13/6,50 h; `max_runtime_s` 61200/62400/52800/48000; E=45 ≈ 1,96/1,99/1,69/1,54 USD búsqueda y 2,97/3,00/2,50/2,28 reajuste; máximo búsqueda 28,7 USD)
+- [x] 8.4 Descartar la campaña de prueba (D24, solo S3), una vez leído su `prueba.json`, y crear los 4 JSON de búsqueda (`khp-mlp`, `khp-mlp-aug`, `khp-lin`, `khp-lin-aug`) con `fase`, `aumentado`, `decoder`, `w_lin_base` y `max_runtime_s`, con test que los valida con `campaign.py`. Correr `make test`. (descartada `khp-prueba-20261213-0235`; 4 JSON y `tests/train/test_khp_campaigns.py`; 1365 verdes) (25acdf4)
   ```powershell
   docker compose run --rm dev python scripts/campaign.py descartar <campaña de prueba> --motivo "prueba corta de koopman-hp"
   ```
 - [ ] 8.5 **[OPERADOR]** Con el informe de 8.2–8.3, autoriza el lote de búsqueda (cotas, gasto esperado y máximo). El comando lo corre el implementador en el Tramo 9.
 
-> Traspaso:
+> Traspaso: Tramo 8 sin paradas de D60: prueba `COMPLETA` en 6270 s (tope 10800), `w_lin_base` y cotas informados (búsqueda ≤ 5,73 h, reajuste ≤ 8,50 h), prueba descartada y 4 JSON de búsqueda creados con test (`make test` 1365). Parada `[OPERADOR]` en 8.5: falta la autorización del lote de búsqueda (máximo 28,7 USD; esperado ≈ 7,2 USD con E=45). Sigue Tramo 9 con la orden del operador.
 
 ## Tramo 9 - Lote de búsqueda (implementador, con las llaves de `sinca-local`)
 
