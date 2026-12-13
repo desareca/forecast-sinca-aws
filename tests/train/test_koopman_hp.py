@@ -338,3 +338,121 @@ def test_v_proyeccion_se_cachea_por_ventana():
     pares = dmdc.train_pairs(_ventana(), 12, m=2)
     V = koopman_hp.v_proyeccion(pares)
     assert koopman_hp.v_proyeccion(pares) is V
+
+
+# --- Dinamica `P M P^-1` (design 3) -------------------------------------------
+def _bloque(r: float, theta: float) -> np.ndarray:
+    cos, sin = np.cos(theta), np.sin(theta)
+    return np.array([[r * cos, -r * sin], [r * sin, r * cos]])
+
+
+def _dinamica(param_r: str = "sigmoide", con_aumentado: bool = False, d: int = 4):
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    return koopman_hp.DinamicaHP(d, param_r=param_r, con_aumentado=con_aumentado)
+
+
+def test_dinamica_hp_a_inicial_igual_a_ridge():
+    pytest.importorskip("torch")
+    from sinca.train import koopman, koopman_hp
+
+    A = np.zeros((4, 4))
+    A[:2, :2] = _bloque(0.8, 0.5)
+    A[2, 2] = 0.5
+    A[3, 3] = 0.3
+    inicio = koopman.iniciar_modal(A)
+    din = koopman_hp.DinamicaHP(
+        4,
+        n2=inicio["n2"],
+        n1=inicio["n1"],
+        P_init=inicio["P"],
+        r_init=inicio["r"],
+        theta_init=inicio["theta"],
+    )
+    assert np.allclose(din.matriz().detach().numpy(), A, atol=1e-8)
+
+
+@pytest.mark.parametrize("param_r", ["sigmoide", "exp"])
+def test_dinamica_hp_modulo_menor_que_1(param_r):
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    din = _dinamica(param_r)
+    valor = torch.tensor([30.0, -30.0])
+    with torch.no_grad():
+        if din.p is not None:
+            din.p.copy_(valor)
+        else:
+            din.s.copy_(valor)
+    assert din.lambda_max() < 1.0
+    valores = np.linalg.eigvals(din.matriz().detach().numpy())
+    assert float(np.abs(valores).max()) < 1.0
+
+
+def test_dinamica_hp_cota_de_s():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    din = _dinamica("exp")
+    with torch.no_grad():
+        din.s.copy_(torch.tensor([5.0, 5.0]))
+    r = din.r().detach().numpy()
+    assert np.allclose(r, koopman_hp.R_MIN_HP)
+    assert (r > 0).all()
+
+
+def test_dinamica_hp_r_a_mano():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    sig = _dinamica("sigmoide")
+    with torch.no_grad():
+        sig.p.copy_(torch.tensor([0.0, 0.0]))
+    assert np.allclose(sig.r().detach().numpy(), 0.5)
+
+    exp = _dinamica("exp")
+    with torch.no_grad():
+        exp.s.copy_(torch.tensor([float(np.log(0.5)), float(np.log(0.5))]))
+    assert np.allclose(exp.r().detach().numpy(), 0.5)
+
+
+def test_dinamica_hp_gradiente_de_p_solo_con_aumentado():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    P = np.eye(4) + np.random.default_rng(0).standard_normal((4, 4)) * 0.1
+    din = koopman_hp.DinamicaHP(
+        4, con_aumentado=True, P_init=P, r_init=np.full(2, 0.9)
+    )
+    z = torch.randn(3, 4)
+    (din.matriz() @ z.double().T).sum().backward()
+    assert din.P.grad is not None
+    assert float(din.P.grad.abs().sum()) > 0
+
+
+def test_dinamica_hp_p_fija_sin_aumentado():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    P = np.eye(4) + np.random.default_rng(1).standard_normal((4, 4)) * 0.1
+    din = koopman_hp.DinamicaHP(4, P_init=P)
+    assert not isinstance(din.P, torch.nn.Parameter)
+    assert not din.P.requires_grad
+    assert all(param is not din.P for param in din.parametros())
+    opt = torch.optim.Adam(din.parametros(), lr=1e-3)
+    z = torch.randn(3, 4)
+    (din.matriz() @ z.double().T).sum().backward()
+    opt.step()
+    assert np.allclose(din.P.detach().numpy(), P)
+
+
+def test_dinamica_hp_p_y_p_inversa_en_float64():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    din = _dinamica(con_aumentado=False)
+    assert din.P.dtype == torch.float64
+    assert din.inversa().dtype == torch.float64
+    assert din.matriz().dtype == torch.float64
+    assert np.isfinite(din.cond_P())

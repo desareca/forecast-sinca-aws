@@ -192,6 +192,139 @@ def build_net_hp(
     return NetHP()
 
 
+# --- Dinamica `P M P^-1` (design 3) --------------------------------------------
+class DinamicaHP:
+    """`A = P M P⁻¹` con `M` modal entrenable y `P` de `iniciar_modal` (design 3).
+
+    `M` son bloques 2x2 `r R(theta)` y 1x1 `r`; `r` sale de `sigma(p)` o de
+    `1 - e^s` con `s <= ln 0.999`. `P` es un parametro con estado aumentado y un
+    buffer fijo sin el. `matriz()` trabaja en float64 (un solo `inv` por lote);
+    `rollout` castea `A` al dtype del latente.
+    """
+
+    def __init__(
+        self,
+        d: int,
+        n2: int | None = None,
+        n1: int | None = None,
+        param_r: str = "sigmoide",
+        con_aumentado: bool = False,
+        P_init=None,
+        B_init=None,
+        r_init=None,
+        theta_init=None,
+    ) -> None:
+        import torch
+        from torch import nn
+
+        from ..features.build import CALENDARIO_COLS
+
+        if param_r not in PARAMS_R:
+            raise ValueError(f"param_r desconocido: {param_r}")
+        if n2 is None and n1 is None:
+            n2, n1 = d // 2, d % 2
+        d, n2, n1 = int(d), int(n2), int(n1)
+        if 2 * n2 + n1 != d:
+            raise ValueError(f"DinamicaHP: 2*{n2} + {n1} != {d}")
+        self.d, self.n2, self.n1 = d, n2, n1
+        self.param_r = param_r
+        self.con_aumentado = bool(con_aumentado)
+
+        r = np.full(n2 + n1, 0.9) if r_init is None else np.asarray(r_init, dtype=float)
+        if param_r == "sigmoide":
+            self.p = nn.Parameter(torch.tensor(_logit(r), dtype=torch.float32))
+            self.s = None
+        else:
+            self.p = None
+            self.s = nn.Parameter(
+                torch.tensor(np.log(np.clip(1.0 - r, R_MIN_HP, 1.0)), dtype=torch.float32)
+            )
+        theta = (
+            np.zeros(n2) if theta_init is None else np.asarray(theta_init, dtype=float)
+        )
+        self.theta = nn.Parameter(torch.tensor(theta, dtype=torch.float32))
+
+        p_np = np.eye(d) if P_init is None else np.asarray(P_init, dtype=float)
+        p_t = torch.tensor(p_np, dtype=torch.float64)
+        if con_aumentado:
+            self.P = nn.Parameter(p_t)
+        else:
+            self.P = p_t
+
+        q = len(CALENDARIO_COLS)
+        b_np = np.zeros((d, q)) if B_init is None else np.asarray(B_init, dtype=float)
+        self.B = nn.Parameter(torch.tensor(b_np, dtype=torch.float32))
+
+    def parametros(self) -> list:
+        """Parametros para el optimizador; `P` solo con estado aumentado."""
+        base = [self.p if self.p is not None else self.s, self.theta, self.B]
+        return base + [self.P] if self.con_aumentado else base
+
+    def r(self):
+        """`r` por bloque (float64): `sigma(p)` o `1 - e^s` con `s` acotado."""
+        import torch
+
+        if self.param_r == "sigmoide":
+            return torch.sigmoid(self.p.double())
+        return 1.0 - torch.exp(torch.clamp(self.s.double(), max=S_MAX_HP))
+
+    def matriz(self):
+        """`A = P M P⁻¹` densa en float64 (un `inv` por lote)."""
+        import torch
+
+        r = self.r()
+        bloques = []
+        for i in range(self.n2):
+            ri, ti = r[i], self.theta[i].double()
+            cos, sin = torch.cos(ti), torch.sin(ti)
+            bloques.append(
+                torch.stack(
+                    [
+                        torch.stack([ri * cos, -ri * sin]),
+                        torch.stack([ri * sin, ri * cos]),
+                    ]
+                )
+            )
+        for i in range(self.n1):
+            bloques.append(r[self.n2 + i].reshape(1, 1))
+        m = torch.block_diag(*bloques)
+        p = self.P.double()
+        return p @ m @ torch.linalg.inv(p)
+
+    def inversa(self):
+        """`P⁻¹` en float64 (para el diagnostico de `cond(P)`)."""
+        import torch
+
+        return torch.linalg.inv(self.P.double())
+
+    def lambda_max(self) -> float:
+        """Modulo maximo de los autovalores de `M`, que es `r` maximo."""
+        return float(self.r().detach().max())
+
+    def cond_P(self) -> float:
+        """`cond(P)` con `numpy.linalg.cond` (parada de la prueba si > 1e8)."""
+        p = self.P.detach().double().cpu().numpy()
+        return float(np.linalg.cond(p))
+
+    def modos(self) -> dict:
+        """`r` y `theta` por bloque (diagnostico)."""
+        return {
+            "r": [float(v) for v in self.r().detach().cpu().numpy()],
+            "theta": [float(v) for v in self.theta.detach().double().cpu().numpy()],
+        }
+
+    def rollout(self, z, c, pasos: int):
+        """Rollout latente; `A` se castea al dtype del latente (float32)."""
+        a = self.matriz().to(z.dtype)
+        return aedmd.rollout_latente(z, a, self.B, c, pasos)
+
+
+def _logit(r) -> np.ndarray:
+    """Logit estable de `r` (recorta a `[R_MIN_HP, 0.999]`)."""
+    r = np.clip(np.asarray(r, dtype=float), R_MIN_HP, 0.999)
+    return np.log(r / (1.0 - r))
+
+
 def model(frame, params: dict, escritor=None):
     """Modelo multiserie `koopman_hp` (design 10); pendiente de implementar."""
     raise NotImplementedError("koopman_hp.model: se implementa en el Tramo 5")
