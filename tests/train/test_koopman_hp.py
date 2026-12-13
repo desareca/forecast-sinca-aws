@@ -896,3 +896,423 @@ def test_ajustar_hp_comparte_el_precalentado(monkeypatch):
     assert all(r["A_ridge"] is resultados[0]["A_ridge"] for r in resultados)
     assert all(r["B_ridge"] is resultados[0]["B_ridge"] for r in resultados)
     assert all("valid" in r["cortes"][1]["predicciones"]["pre"] for r in resultados)
+
+
+# --- Busqueda, eleccion y reajuste (design 7 y 8) -----------------------------
+def _ventana_falsa_hp(nombre: str, tramos: dict, n: int = 20):
+    """Ventana minima para la busqueda y el reajuste (sin entrenar)."""
+    from types import SimpleNamespace
+
+    index = pd.date_range(pd.Timestamp("2025-01-01", tz=TZ), periods=n, freq="h")
+    return SimpleNamespace(
+        nombre=nombre,
+        tramos=tramos,
+        target=np.ones((n, 6)),
+        umbrales=UMBRAL6,
+        index=index,
+    )
+
+
+def _puntaje_por_valor_hp(monkeypatch):
+    """`metrics.rmse_pond` devuelve el valor de la prediccion (filas a mano)."""
+    from sinca.train import koopman_hp
+
+    monkeypatch.setattr(
+        koopman_hp.metrics, "rmse_pond", lambda y, p, u: float(p[0])
+    )
+
+
+def _conteos_por_valor_hp(monkeypatch, tabla: dict):
+    """`_icap_counts` segun el valor de la prediccion (tp, fp, fn, tn, dias)."""
+
+    def falso(_v, pred, _t, filas=None):
+        clave = round(float(pred[0, 0]), 1)
+        tp, fp, fn, tn = tabla.get(clave, (0, 0, 0, 0))
+        return tp, fp, fn, tn, tp + fp + fn + tn
+
+    monkeypatch.setattr(dmdc, "_icap_counts", falso)
+
+
+def _stub_busqueda(monkeypatch, valores: dict, test_valores: dict | None = None):
+    """`ajustar_hp` falso: predicciones constantes por (combo, corte)."""
+    from sinca.train import koopman_hp
+
+    def falso(
+        ventana,
+        _config,
+        combo,
+        seed=0,
+        cortes=koopman_hp.CORTES,
+        tramo="valid",
+        con_redes=False,
+    ):
+        clave = koopman_hp.combo_id(combo)
+        ini, fin = ventana.tramos[tramo]
+        evaluaciones = {}
+        for corte in cortes:
+            valor = valores.get((clave, int(corte)), 90.0)
+            if tramo == "test" and test_valores is not None:
+                valor = test_valores.get((clave, int(corte)), valor)
+            arr = np.full((fin - ini + 1, 6), float(valor))
+            evaluaciones[int(corte)] = {
+                "predicciones": {
+                    "aprendida": {tramo: arr},
+                    "ridge": {tramo: arr},
+                    "pre": {tramo: arr},
+                },
+                "linealidad": [],
+                "error": [],
+                "modos": [],
+            }
+        return {
+            "semilla": int(seed),
+            "cortes": evaluaciones,
+            "historial": [],
+            "curva_pre": [],
+            "modos_inicio": [],
+        }
+
+    monkeypatch.setattr(koopman_hp, "ajustar_hp", falso)
+
+
+def _busqueda_con_valores(monkeypatch, valores: dict, test_valores=None):
+    from sinca.train import koopman_hp
+
+    _puntaje_por_valor_hp(monkeypatch)
+    _stub_busqueda(monkeypatch, valores, test_valores)
+    ventana = _ventana_falsa_hp("w", {"train": (0, 9), "valid": (10, 19)})
+    test = _ventana_falsa_hp("test", {"train": (0, 9), "test": (10, 19)})
+    return koopman_hp.search_hp(
+        [ventana], test, {"h": 6, "m": 2, "d": 16}
+    )
+
+
+def test_search_elige_dentro_del_2_por_ciento_y_el_borde_entra(monkeypatch):
+    _conteos_por_valor_hp(
+        monkeypatch, {50.0: (4, 0, 2, 0), 51.0: (6, 0, 0, 0), 90.0: (0, 0, 0, 0)}
+    )
+    valores = {("x1_sigmoide", 15): 50.0, ("x5_sigmoide", 30): 51.0}
+    resultado = _busqueda_con_valores(monkeypatch, valores)
+
+    assert len(resultado["rows"]) == 24
+    filas = {(row["w_lin_factor"], row["param_r"], row["corte"]): row for row in resultado["rows"]}
+    assert filas[(5, "sigmoide", 30)]["en_tolerancia"] is True
+    assert resultado["elegida"] == {
+        "w_lin_factor": 5,
+        "param_r": "sigmoide",
+        "corte": 30,
+    }
+
+    valores[("x5_sigmoide", 30)] = 51.5
+    resultado = _busqueda_con_valores(monkeypatch, valores)
+    assert resultado["elegida"] == {
+        "w_lin_factor": 1,
+        "param_r": "sigmoide",
+        "corte": 15,
+    }
+
+
+def test_search_empate_de_f1_gana_el_menor_puntaje(monkeypatch):
+    _conteos_por_valor_hp(monkeypatch, {20.0: (5, 0, 0, 0)})
+    valores = {("x1_sigmoide", 15): 20.0, ("x1_exp", 15): 20.0}
+    resultado = _busqueda_con_valores(monkeypatch, valores)
+    con_f1 = [row for row in resultado["rows"] if row["f1"] is not None]
+    assert len(con_f1) == 2
+    assert resultado["elegida"]["param_r"] == "sigmoide"
+
+
+def test_search_sin_f1_gana_el_menor_puntaje(monkeypatch):
+    _conteos_por_valor_hp(monkeypatch, {})
+    valores = {("x1_sigmoide", 15): 20.0, ("x1_exp", 15): 20.2}
+    resultado = _busqueda_con_valores(monkeypatch, valores)
+    assert all(row["f1"] is None for row in resultado["rows"])
+    assert resultado["elegida"] == {
+        "w_lin_factor": 1,
+        "param_r": "sigmoide",
+        "corte": 15,
+    }
+
+
+def test_search_el_test_no_decide(monkeypatch):
+    _conteos_por_valor_hp(monkeypatch, {})
+    valores = {("x1_sigmoide", 15): 20.0, ("x1_exp", 15): 20.2}
+    uno = _busqueda_con_valores(monkeypatch, valores)
+    otro = _busqueda_con_valores(
+        monkeypatch,
+        valores,
+        test_valores={("x1_exp", 15): 1.0, ("x1_sigmoide", 15): 99.0},
+    )
+    assert uno["elegida"] == otro["elegida"]
+    filas = {
+        (row["w_lin_factor"], row["param_r"]): row
+        for row in otro["rows"]
+        if row["corte"] == 15
+    }
+    assert filas[(1, "exp")]["test_rmse_pond"] == pytest.approx(1.0)
+
+
+def test_search_conteo_78_entrenamientos_y_13_precalentados(monkeypatch):
+    pytest.importorskip("torch")
+    import dataclasses
+
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "decoder": "lineal",
+        "aumentado": False,
+        "w_lin_base": 1.0,
+    }
+    ventanas = [
+        dataclasses.replace(_ventana(n=80, train_fin=60), nombre=f"v{i:02d}")
+        for i in range(12)
+    ]
+    test = dataclasses.replace(
+        _ventana(n=80, train_fin=60),
+        nombre="test",
+        tramos={"train": (0, 60), "test": (61, 79)},
+    )
+    entrenamientos = {"n": 0}
+    precalentados = {"n": 0}
+    original_ajustar = koopman_hp.ajustar_hp
+    original_calentar = koopman_hp.calentar_hp
+
+    def contar_ajustar(*args, **kwargs):
+        entrenamientos["n"] += 1
+        return original_ajustar(*args, **kwargs)
+
+    def contar_calentar(*args, **kwargs):
+        precalentados["n"] += 1
+        return original_calentar(*args, **kwargs)
+
+    monkeypatch.setattr(koopman_hp, "ajustar_hp", contar_ajustar)
+    monkeypatch.setattr(koopman_hp, "calentar_hp", contar_calentar)
+    resultado = koopman_hp.search_hp(ventanas, test, config, cortes=(1,))
+    assert entrenamientos["n"] == 78
+    assert precalentados["n"] == 13
+    assert len(resultado["rows"]) == 6
+    assert resultado["elegida"]["corte"] == 1
+
+
+def _red_falsa_hp():
+    """Red minima para serializar en los conteos del reajuste."""
+    import torch
+    from torch import nn
+
+    class Falsa(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.w = nn.Parameter(torch.zeros(2, 2))
+
+    return Falsa()
+
+
+def _stub_repass(monkeypatch, llamadas: list):
+    """`ajustar_hp` falso con redes minimas para contar y serializar."""
+    from sinca.train import koopman_hp
+
+    def falso(
+        ventana,
+        _config,
+        _combo,
+        seed=0,
+        cortes=koopman_hp.CORTES,
+        tramo="valid",
+        con_redes=False,
+    ):
+        llamadas.append((ventana.nombre, int(seed), tramo))
+        ini, fin = ventana.tramos[tramo]
+        arr = np.zeros((fin - ini + 1, 6))
+        evaluaciones = {}
+        for corte in cortes:
+            evaluaciones[int(corte)] = {
+                "predicciones": {
+                    "aprendida": {tramo: arr},
+                    "ridge": {tramo: arr},
+                    "pre": {tramo: arr},
+                },
+                "linealidad": [],
+                "error": [],
+                "modos": [],
+                "red": _red_falsa_hp(),
+                "dinamica": koopman_hp.DinamicaHP(4, n2=2, n1=0),
+            }
+        return {
+            "semilla": int(seed),
+            "cortes": evaluaciones,
+            "historial": [],
+            "curva_pre": [],
+            "modos_inicio": [],
+        }
+
+    monkeypatch.setattr(koopman_hp, "ajustar_hp", falso)
+
+
+def test_repass_conteo_111_y_120_redes(monkeypatch):
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    llamadas: list = []
+    _stub_repass(monkeypatch, llamadas)
+    ventanas = [
+        _ventana_falsa_hp(f"v{i:02d}", {"train": (0, 9), "valid": (10, 19)})
+        for i in range(36)
+    ]
+    test = _ventana_falsa_hp("test", {"train": (0, 9), "test": (10, 19)})
+    config = {"h": 6, "m": 2, "d": 8}
+    elegida = {"w_lin_factor": 1, "param_r": "sigmoide", "corte": 45}
+
+    repaso = koopman_hp.repass_hp(ventanas, test, config, elegida)
+    assert len(llamadas) == 111
+    assert len(repaso["redes"]) == 120
+    c45 = [nombre for nombre in repaso["redes"] if nombre.endswith("_c45.pt")]
+    assert len(c45) == 111
+    assert "v00_s0_c45.pt" in repaso["redes"]
+    assert "test_s0_c30.pt" in repaso["redes"]
+    assert repaso["arrays"]["aprendida"][("v00", "valid")].shape == (10, 6)
+    assert repaso["arrays"]["aprendida"][("test", "test")].shape == (10, 6)
+
+    llamadas.clear()
+    otro = koopman_hp.repass_hp(
+        ventanas, test, config, {**elegida, "corte": 60}
+    )
+    assert len(llamadas) == 111
+    assert len(otro["redes"]) == 120
+    assert len([n for n in otro["redes"] if n.endswith("_c60.pt")]) == 111
+
+
+def test_repass_semilla_0_reproduce_la_busqueda(monkeypatch):
+    pytest.importorskip("torch")
+    import dataclasses
+
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "decoder": "lineal",
+        "aumentado": False,
+        "w_lin_base": 1.0,
+    }
+    ventana = dataclasses.replace(_ventana(n=100, train_fin=70), nombre="w")
+    test = dataclasses.replace(
+        _ventana(n=100, train_fin=70),
+        nombre="test",
+        tramos={"train": (0, 70), "test": (71, 99)},
+    )
+    combo = {"w_lin_factor": 1, "param_r": "sigmoide"}
+    busqueda = koopman_hp.search_hp(
+        [ventana], test, config, combos=[combo], cortes=(1,)
+    )
+    repaso = koopman_hp.repass_hp(
+        [ventana], test, config, busqueda["elegida"], semillas=1, cortes=(1,)
+    )
+    esperado = busqueda["candidatos"][("test", "x1_sigmoide", 1)]["aprendida"]
+    obtenido = repaso["test_por_semilla"][(0, 1)]
+    assert np.allclose(esperado, obtenido, atol=1e-4, equal_nan=True)
+
+
+# --- Redes guardadas (design 9) -----------------------------------------------
+def test_serializar_red_reproduce_la_prediccion_del_corte(monkeypatch):
+    pytest.importorskip("torch")
+    from sinca.train import aedmd, koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 16,
+        "decoder": "lineal",
+        "aumentado": False,
+        "w_lin_base": 1.0,
+    }
+    v = _ventana()
+    ajuste = koopman_hp.ajustar_hp(
+        v,
+        config,
+        {"w_lin_factor": 1, "param_r": "sigmoide"},
+        seed=0,
+        cortes=(2,),
+        con_redes=True,
+    )
+    corte = ajuste["cortes"][2]
+    meta = {
+        "ventana": v.nombre,
+        "semilla": 0,
+        "corte": 2,
+        "combo": "x1_sigmoide",
+        "aumentado": False,
+        "decoder": "lineal",
+        "d": 16,
+        "h": 6,
+        "m": 2,
+    }
+    datos = koopman_hp.serializar_red(corte["red"], corte["dinamica"], None, meta)
+    cargada = koopman_hp.cargar_red(datos)
+    assert cargada["meta"] == meta
+    assert cargada["V"] is None
+    A, B = koopman_hp._matriz_y_b(cargada["dinamica"], v)
+    ini, fin = v.tramos["valid"]
+    pred = aedmd.predict_range_ae(v, cargada["red"], A, B, 6, 2, ini, fin)
+    assert np.allclose(
+        pred, corte["predicciones"]["aprendida"]["valid"], atol=1e-5, equal_nan=True
+    )
+
+
+def test_serializar_red_con_aumentado_guarda_v_y_p(monkeypatch):
+    pytest.importorskip("torch")
+    from sinca.train import aedmd, koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    config = {
+        "h": 12,
+        "m": 2,
+        "d": koopman_hp.D_HP,
+        "decoder": "lineal",
+        "aumentado": True,
+        "w_lin_base": 1.0,
+    }
+    v = _ventana(n=260, train_fin=200)
+    ajuste = koopman_hp.ajustar_hp(
+        v,
+        config,
+        {"w_lin_factor": 1, "param_r": "sigmoide"},
+        seed=0,
+        cortes=(1,),
+        con_redes=True,
+    )
+    corte = ajuste["cortes"][1]
+    meta = {
+        "ventana": v.nombre,
+        "semilla": 0,
+        "corte": 1,
+        "combo": "x1_sigmoide",
+        "aumentado": True,
+        "decoder": "lineal",
+        "d": koopman_hp.D_HP,
+        "h": 12,
+        "m": 2,
+    }
+    datos = koopman_hp.serializar_red(corte["red"], corte["dinamica"], None, meta)
+    cargada = koopman_hp.cargar_red(datos)
+    assert cargada["V"] is not None
+    assert cargada["dinamica"].P.dtype.is_floating_point
+    A, B = koopman_hp._matriz_y_b(cargada["dinamica"], v)
+    ini, fin = v.tramos["valid"]
+    pred = aedmd.predict_range_ae(v, cargada["red"], A, B, 12, 2, ini, fin)
+    assert np.allclose(
+        pred, corte["predicciones"]["aprendida"]["valid"], atol=1e-5, equal_nan=True
+    )
