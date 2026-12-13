@@ -23,6 +23,7 @@ MOTIVO_SIN_MODOS = "sin modos DMD: modelo {modelo}"
 MOTIVO_SIN_OPERADORES = "sin operadores"
 MOTIVO_NO_AE = "no es AE"
 MOTIVO_ALTERNA = "variante @bc: entra solo en Modelos"
+MOTIVO_BUSQUEDA = "búsqueda, no es el modelo final"
 
 
 def motivo(seccion: str, folder: str | Path, alterna: bool | None = None) -> str | None:
@@ -36,9 +37,20 @@ def motivo(seccion: str, folder: str | Path, alterna: bool | None = None) -> str
     modelo = calc_campaigns.modelo(folder) or "desconocido"
 
     if seccion == MODELOS:
+        if (
+            modelo == "koopman_hp"
+            and calc_campaigns.fase(folder) == "busqueda"
+        ):
+            return MOTIVO_BUSQUEDA
         return None
     if alterna:
         return MOTIVO_ALTERNA
+    if modelo == "koopman_hp":
+        if seccion == DMD:
+            return MOTIVO_SIN_MODOS.format(modelo=modelo)
+        if seccion == DIAGNOSTICO:
+            return MOTIVO_SIN_OPERADORES
+        return MOTIVO_NO_AE
     if seccion == DMD:
         if (zona / calc_campaigns.MODOS_FILE).is_file():
             return None

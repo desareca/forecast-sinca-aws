@@ -723,3 +723,33 @@ def test_familia_corta_de_la_alterna_separa_de_la_base(tmp_path):
     assert campaigns.familia_corta(folder, alterna=True) == (
         "DMDc · log1p · corrección σ²/2"
     )
+
+
+def test_descriptivo_koopman_hp(tmp_path):
+    casos = [
+        (
+            "khp-lin-aug-20261213-0001",
+            {"decoder": "lineal", "aumentado": True},
+            "Koopman HP · lineal · aumentado · meteo + calendario",
+        ),
+        (
+            "khp-mlp-20261213-0002",
+            {"decoder": "mlp", "aumentado": False},
+            "Koopman HP · MLP · sin aumentar · meteo + calendario",
+        ),
+    ]
+    for nombre, params, esperado in casos:
+        folder = _campana(tmp_path, nombre)
+        _campaign_json(
+            folder,
+            "koopman_hp",
+            {**params, "entradas": ["meteo", "calendario"]},
+        )
+        assert campaigns.descriptivo(folder) == esperado
+
+
+def test_koopman_hp_sin_decoder_ni_estado(tmp_path):
+    folder = _campana(tmp_path, "khp-20261213-0003")
+    _campaign_json(folder, "koopman_hp", {"entradas": ["meteo"]})
+
+    assert campaigns.descriptivo(folder) == "Koopman HP · meteo"

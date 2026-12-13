@@ -64,8 +64,11 @@ MODELOS: dict[str, str] = {
     "dmd_entradas": "DMDc",
     "ae_dmd": "AE",
     "koopman": "Koopman",
+    "koopman_hp": "Koopman HP",
 }
 ENCODERS = {"mlp": "MLP", "conv1d": "Conv1D", "gru": "GRU"}
+# Decoder de `koopman_hp` en el descriptivo (design 16).
+KOOPMAN_HP_DECODERS = {"mlp": "MLP", "lineal": "lineal"}
 
 # Campañas del baseline (D8), preseleccionadas si existen.
 BASELINE: tuple[str, ...] = (
@@ -326,6 +329,12 @@ def es_log(folder: str | Path) -> bool:
     return _datos(folder)[1].get("transformacion") == "log1p"
 
 
+def fase(folder: str | Path) -> str | None:
+    """`params.fase` de la campana (`busqueda`, `reajuste` o `None`)."""
+    valor = _datos(folder)[1].get("fase")
+    return None if valor is None else str(valor)
+
+
 def _beta(valor) -> str | None:
     """`β 0,5`: el número con coma, sin ceros de más."""
     try:
@@ -339,6 +348,17 @@ def _parte_modelo(modelo: str, params: dict) -> str | None:
     """Primera parte del descriptivo: modelo y sus rasgos propios."""
     if modelo == "dmd_entradas":
         return "DMDc" + (" ampliado" if params.get("espacio") == "ampliado" else "")
+    if modelo == "koopman_hp":
+        partes = ["Koopman HP"]
+        decoder = KOOPMAN_HP_DECODERS.get(str(params.get("decoder") or "").lower())
+        if decoder:
+            partes.append(decoder)
+        aumentado = params.get("aumentado")
+        if aumentado is True:
+            partes.append("aumentado")
+        elif aumentado is False:
+            partes.append("sin aumentar")
+        return " · ".join(partes)
     if modelo in ("ae_dmd", "koopman"):
         encoder = ENCODERS.get(str(params.get("encoder") or "").lower())
         if modelo == "koopman":
@@ -353,8 +373,8 @@ def _parte_modelo(modelo: str, params: dict) -> str | None:
 
 
 def _parte_entradas(modelo: str, params: dict) -> str | None:
-    """Entradas del estado, solo para DMD, DMDc, AE y Koopman."""
-    if modelo not in ("dmd", "dmd_entradas", "ae_dmd", "koopman"):
+    """Entradas del estado, solo para DMD, DMDc, AE, Koopman y Koopman HP."""
+    if modelo not in ("dmd", "dmd_entradas", "ae_dmd", "koopman", "koopman_hp"):
         return None
     entradas = params.get("entradas")
     if not isinstance(entradas, (list, tuple)) or not entradas:

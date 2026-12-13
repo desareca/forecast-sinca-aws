@@ -217,3 +217,38 @@ def test_particion_completa_con_datos_reales(monkeypatch):
         faltan = sorted(set(esperadas) - set(vistos))
         assert not faltan, f"{seccion}: campañas sin lugar: {faltan}"
         assert all(motivo for _, motivo in excluidas), f"{seccion}: motivo vacío"
+
+
+def _koopman_hp(tmp_path, nombre: str, fase: str):
+    folder = _campana(tmp_path, nombre, "koopman_hp")
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "modelo": "koopman_hp",
+                "params": {"fase": fase, "decoder": "lineal", "aumentado": True},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return folder
+
+
+def test_koopman_hp_reajuste_entra_en_modelos_y_fuera_del_resto(tmp_path):
+    folder = _koopman_hp(tmp_path, "khp-lin-aug-20261213-0001", "reajuste")
+
+    assert cobertura.motivo(cobertura.MODELOS, folder) is None
+    assert cobertura.motivo(cobertura.DMD, folder) == (
+        "sin modos DMD: modelo koopman_hp"
+    )
+    assert cobertura.motivo(cobertura.DIAGNOSTICO, folder) == (
+        cobertura.MOTIVO_SIN_OPERADORES
+    )
+    assert cobertura.motivo(cobertura.AE, folder) == cobertura.MOTIVO_NO_AE
+
+
+def test_koopman_hp_busqueda_fuera_de_modelos(tmp_path):
+    folder = _koopman_hp(tmp_path, "khp-lin-20261213-0002", "busqueda")
+
+    assert cobertura.motivo(cobertura.MODELOS, folder) == cobertura.MOTIVO_BUSQUEDA
+    assert cobertura.MOTIVO_BUSQUEDA == "búsqueda, no es el modelo final"
