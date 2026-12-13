@@ -125,3 +125,76 @@ def test_perdida_pred_con_pesos_uno_igual_a_koopman():
     nuevo = koopman_hp.perdida_pred(pred, objetivo, pesos, mascara)
     viejo = koopman.perdida_pred(pred, objetivo, torch.tensor(mascara))
     assert float(nuevo) == pytest.approx(float(viejo))
+
+
+# --- Linealidad (design 5) ----------------------------------------------------
+def test_perdida_lin_igual_a_koopman():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman, koopman_hp
+
+    rng = np.random.default_rng(1)
+    zhat = torch.tensor(rng.normal(size=(5, 4, 8)), dtype=torch.float32)
+    objetivo = torch.tensor(rng.normal(size=(5, 4, 8)), dtype=torch.float32)
+    mascara = np.array([1.0, 0.0, 1.0, 1.0, 1.0])
+    _num, _den, lin = koopman_hp.perdida_lin(zhat, objetivo, mascara)
+    viejo = koopman.perdida_lin(zhat, objetivo, torch.tensor(mascara))
+    assert float(lin) == pytest.approx(float(viejo))
+
+
+def test_perdida_lin_cero_con_dinamica_exacta():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    objetivo = torch.tensor(
+        np.random.default_rng(2).normal(size=(3, 2, 4)), dtype=torch.float32
+    )
+    num, den, lin = koopman_hp.perdida_lin(
+        objetivo.clone(), objetivo, np.ones(3)
+    )
+    assert float(num) == pytest.approx(0.0)
+    assert float(den) > 0
+    assert float(lin) == pytest.approx(0.0)
+
+
+def test_perdida_lin_valores_a_mano():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    zhat = torch.tensor([[[0.0, 0.0]], [[0.0, 0.0]]], dtype=torch.float32)
+    objetivo = torch.tensor([[[1.0, 0.0]], [[0.0, 2.0]]], dtype=torch.float32)
+    num, den, lin = koopman_hp.perdida_lin(zhat, objetivo, np.ones(2))
+    # num = media de (1, 4) = 2,5; den = media de (1, 4) = 2,5.
+    assert float(num) == pytest.approx(2.5)
+    assert float(den) == pytest.approx(2.5)
+    assert float(lin) == pytest.approx(1.0)
+
+
+def test_perdida_lin_gradiente_por_las_dos_vias():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    rng = np.random.default_rng(3)
+    zhat = torch.tensor(
+        rng.normal(size=(3, 2, 4)), dtype=torch.float32, requires_grad=True
+    )
+    objetivo = torch.tensor(
+        rng.normal(size=(3, 2, 4)), dtype=torch.float32, requires_grad=True
+    )
+    num, den, lin = koopman_hp.perdida_lin(zhat, objetivo, np.ones(3))
+    lin.backward(retain_graph=True)
+    assert zhat.grad is not None and float(zhat.grad.abs().sum()) > 0
+    g_obj = objetivo.grad
+    assert g_obj is not None and float(g_obj.abs().sum()) > 0
+    # El numerador llega al objetivo y el denominador tambien.
+    g_num = torch.autograd.grad(num, objetivo, retain_graph=True)[0]
+    g_den = torch.autograd.grad(den, objetivo)[0]
+    assert float(g_num.abs().sum()) > 0
+    assert float(g_den.abs().sum()) > 0

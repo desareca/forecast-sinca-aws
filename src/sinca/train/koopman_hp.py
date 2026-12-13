@@ -56,6 +56,25 @@ def perdida_pred(pred, objetivo, pesos, mascara):
     return (w * err).sum() / w.sum().clamp(min=1e-12)
 
 
+def perdida_lin(zhat, objetivo, mascara):
+    """`num_lin`, `den_lin` y `lin = num_lin / den_lin` (design 5).
+
+    `zhat` y `objetivo` son `(n, |K|, d)`. `num_lin` es la media sobre filas y
+    K de `||zhat - objetivo||^2` y `den_lin` la de `||objetivo||^2`, solo en las
+    filas con `mascara` = 1. El gradiente llega a `zhat` por el numerador y al
+    objetivo por el numerador y el denominador.
+    """
+    import torch
+
+    sel = torch.as_tensor(np.asarray(mascara, dtype=float), dtype=zhat.dtype)
+    n = (sel.sum() * zhat.shape[1]).clamp(min=1.0)
+    num = ((zhat - objetivo) ** 2).sum(dim=2)
+    den = (objetivo**2).sum(dim=2)
+    num_lin = (num * sel[:, None]).sum() / n
+    den_lin = (den * sel[:, None]).sum() / n
+    return num_lin, den_lin, num_lin / den_lin.clamp(min=1e-12)
+
+
 def model(frame, params: dict, escritor=None):
     """Modelo multiserie `koopman_hp` (design 10); pendiente de implementar."""
     raise NotImplementedError("koopman_hp.model: se implementa en el Tramo 5")
