@@ -83,7 +83,7 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
   docker build -f docker/train.Dockerfile --build-arg GIT_SHA=smoke -t sinca-train:smoke .
   docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_khp.py
   ```
-- [ ] 7.2 Con el árbol limpio, construir la imagen, anotar el tag y empujarla (la contraseña no se imprime); anotar el digest:
+- [x] 7.2 Con el árbol limpio, construir la imagen, anotar el tag y empujarla (la contraseña no se imprime); anotar el digest: (tag `fec5822d318e`, digest `sha256:25043ecfc0134d1d7c3f450becd8fa2d47eed236e79352091278b03ee37786e0`)
   ```powershell
   python scripts/campaign.py build
   pwsh -File scripts/push_image.ps1 <sha>
