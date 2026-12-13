@@ -119,14 +119,14 @@ Fin del tramo: **parada `[OPERADOR]`** en 8.5 (autoriza el lote de búsqueda). *
 
 Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**. Si `lote` se niega (D54) o hay `AccessDenied`: **parada (caso 2)**. El lote es el de este `tasks.md`: las 4 búsquedas en ese orden, `ml.m5.2xlarge` on-demand, concurrencia 2 y el `max_runtime_s` de 8.3; otro valor lo decide el operador (D4). Si falla al iniciar, no relanzar: anotar y consultar.
 
-- [ ] 9.1 Con el árbol limpio, usar la imagen del Tramo 7 (si hubo commits de código desde entonces, construir y empujar una nueva y anotar tag y digest).
-- [ ] 9.2 Lanzar el lote (anotar id y hora):
+- [x] 9.1 Con el árbol limpio, usar la imagen del Tramo 7 (si hubo commits de código desde entonces, construir y empujar una nueva y anotar tag y digest). (nueva imagen por el commit `feat(campaigns)`: tag `29d88cc6a189`, digest `sha256:d54d2d54…ad67`)
+- [x] 9.2 Lanzar el lote (anotar id y hora): (lote `lote-20261213-1209`, lanzado 13-12 12:09, concurrencia 2)
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/khp-mlp-aug.json campaigns/khp-mlp.json campaigns/khp-lin-aug.json campaigns/khp-lin.json --image-tag <sha> --concurrencia 2
   ```
-- [ ] 9.3 Unos 2 min después, **una sola** consulta con `lote-status`: madre `RUNNING`, 2 campañas con su job y 2 `en_espera`. Informar el id del lote, los ids de las campañas y la **hora estimada de término** = lanzamiento + (Σ cotas de búsqueda) / 2. Dejar el traspaso y terminar.
+- [x] 9.3 Unos 2 min después, **una sola** consulta con `lote-status`: madre `RUNNING`, 2 campañas con su job y 2 `en_espera`. Informar el id del lote, los ids de las campañas y la **hora estimada de término** = lanzamiento + (Σ cotas de búsqueda) / 2. Dejar el traspaso y terminar. (madre RUNNING; `khp-mlp-aug-20261213-1209` y `khp-mlp-20261213-1211` RUNNING, `khp-lin-aug-20261213-1212` y `khp-lin-20261213-1213` en espera; término ≈ 22:29)
 
-> Traspaso:
+> Traspaso: Tramo 9 cerrado con parada por lote lanzado (caso 5). Imagen nueva `29d88cc6a189` (digest `sha256:d54d2d54…ad67`) empujada; lote `lote-20261213-1209` a las 12:09 (concurrencia 2): `khp-mlp-aug` y `khp-mlp` RUNNING, `khp-lin-aug` y `khp-lin` en espera. Término estimado 13-12 ≈ 22:29 (Σ cotas 20,67 h / 2); máximo 28,7 USD. Sigue Tramo 10 cuando el operador abra la sesión con el lote terminado.
 
 ## Tramo 10 - Resultados de la búsqueda y campañas de reajuste (el operador abre la sesión cuando el lote terminó)
 
