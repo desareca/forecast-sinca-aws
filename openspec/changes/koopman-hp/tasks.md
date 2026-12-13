@@ -43,13 +43,13 @@ Fin del tramo: **pase** al Tramo 4.
 
 Fin del tramo: **pase** al Tramo 5.
 
-- [ ] 4.1 `search_hp` (design 7): 6 combos × (12 ventanas + test) con 1 semilla y 4 cortes; filas por (combo, corte) con `puntaje`, `f1`, `tp`, `fp`, `fn`, `dias`, `en_tolerancia`, `test_rmse_pond` y `test_f1`; `choose_elegida` con 0,02 sobre los 24 candidatos.
-- [ ] 4.2 `repass_hp` (design 8): la elegida en las 37 ventanas × 3 semillas hasta `E` (test: 60 con 4 cortes); arreglos por (ventana, tramo, variante) y tablas concatenadas. Sin reutilizar la búsqueda.
-- [ ] 4.3 `serializar_red` y `cargar_red` (design 9). Tests: una red cargada reproduce la predicción de su corte (1e-5), con aumentado (con V y P en el archivo) y sin aumentado; los nombres `<ventana>_s<semilla>_c<corte>.pt`.
-- [ ] 4.4 Tests con espacio y ventanas reducidos: 78 entrenamientos y 13 precalentados en la búsqueda; elección dentro del 2 % (borde 1,02 incluido) y fuera; empate; sin F1; el test no decide; 111 entrenamientos en el reajuste; 120 redes con `E` = 45 (111 + 9); con `E` = 60, 111 + 9 sin duplicados; la semilla 0 reproduce la de la búsqueda.
-- [ ] 4.5 Correr `make test`.
+- [x] 4.1 `search_hp` (design 7): 6 combos × (12 ventanas + test) con 1 semilla y 4 cortes; filas por (combo, corte) con `puntaje`, `f1`, `tp`, `fp`, `fn`, `dias`, `en_tolerancia`, `test_rmse_pond` y `test_f1`; `choose_elegida` con 0,02 sobre los 24 candidatos. (8272fc3)
+- [x] 4.2 `repass_hp` (design 8): la elegida en las 37 ventanas × 3 semillas hasta `E` (test: 60 con 4 cortes); arreglos por (ventana, tramo, variante) y tablas concatenadas. Sin reutilizar la búsqueda. (4aad176)
+- [x] 4.3 `serializar_red` y `cargar_red` (design 9). Tests: una red cargada reproduce la predicción de su corte (1e-5), con aumentado (con V y P en el archivo) y sin aumentado; los nombres `<ventana>_s<semilla>_c<corte>.pt`. (70cf4ef)
+- [x] 4.4 Tests con espacio y ventanas reducidos: 78 entrenamientos y 13 precalentados en la búsqueda; elección dentro del 2 % (borde 1,02 incluido) y fuera; empate; sin F1; el test no decide; 111 entrenamientos en el reajuste; 120 redes con `E` = 45 (111 + 9); con `E` = 60, 111 + 9 sin duplicados; la semilla 0 reproduce la de la búsqueda. (c1864dc)
+- [x] 4.5 Correr `make test`. (1277 verdes)
 
-> Traspaso:
+> Traspaso: Tramo 4 completo: `search_hp` (6 combos × 13 ventanas, 24 candidatos, test descriptivo), `repass_hp` (37 × 3 semillas, 120 redes con nombre `<ventana>_s<semilla>_c<corte>.pt`) y `serializar_red`/`cargar_red`; `ajustar_hp` gana `con_redes`. `make test` verde (1277). Sigue Tramo 5 (`model`, salidas, verificación e import).
 
 ## Tramo 5 - `model`, salidas, verificación e import
 
