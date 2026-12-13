@@ -6,13 +6,14 @@ Tag al cierre: `koopman-hp`. En el host no hay `make`: usar `docker compose run 
 
 Fin del tramo: **pase** al Tramo 2.
 
-- [ ] 1.1 `config.py` (design 1): validación de `koopman_hp` (campos, defectos, obligatorios por fase, `elegida`, rechazos con `prueba`), `ZONE_MODELS` y `KOOPMAN_HP_MODELS`. Error con `params.<campo>` antes de leer datos. Tests: los escenarios de "Params del modelo `koopman_hp`"; importar `config` no importa `torch`; `transformacion` rechazada.
-- [ ] 1.2 `koopman_hp.py` nuevo con las constantes (`CORTES`, `FACTORES_W_LIN`, `PARAMS_R`, `E0_HP`, `K_PASOS`, `VENTANAS_PRUEBA_HP`), la lista de los 6 combos y un `model(frame, params)` que por ahora levanta `NotImplementedError`; `torch` solo dentro de funciones. Test de importación sin `torch` y de los 6 combos.
-- [ ] 1.3 Pérdida ponderada (design 5): `L_pred = Σ w e² / Σ w` con `w` de `metrics.weights` sobre el MP real en µg/m³ a `t+k`, con la máscara de filas. Tests con valores a mano: el escenario de "Peso de pico", divisor = suma de pesos, igual a `koopman.perdida_pred` si todos los `w` son 1.
-- [ ] 1.4 `L_lin` en `num_lin` y `den_lin` (`lin = num/den`) con gradiente en numerador, objetivo y denominador. Tests: igual a `koopman.perdida_lin` con la misma entrada; 0 con dinámica exacta; gradiente a `z_{t+k}` por las dos vías.
-- [ ] 1.5 Correr `make test`.
+- [x] 1.1 `config.py` (design 1): validación de `koopman_hp` (campos, defectos, obligatorios por fase, `elegida`, rechazos con `prueba`), `ZONE_MODELS` y `KOOPMAN_HP_MODELS`. Error con `params.<campo>` antes de leer datos. Tests: los escenarios de "Params del modelo `koopman_hp`"; importar `config` no importa `torch`; `transformacion` rechazada.
+- [x] 1.2 `koopman_hp.py` nuevo con las constantes (`CORTES`, `FACTORES_W_LIN`, `PARAMS_R`, `E0_HP`, `K_PASOS`, `VENTANAS_PRUEBA_HP`), la lista de los 6 combos y un `model(frame, params)` que por ahora levanta `NotImplementedError`; `torch` solo dentro de funciones. Test de importación sin `torch` y de los 6 combos.
+- [x] 1.3 Pérdida ponderada (design 5): `L_pred = Σ w e² / Σ w` con `w` de `metrics.weights` sobre el MP real en µg/m³ a `t+k`, con la máscara de filas. Tests con valores a mano: el escenario de "Peso de pico", divisor = suma de pesos, igual a `koopman.perdida_pred` si todos los `w` son 1.
+- [x] 1.4 `L_lin` en `num_lin` y `den_lin` (`lin = num/den`) con gradiente en numerador, objetivo y denominador. Tests: igual a `koopman.perdida_lin` con la misma entrada; 0 con dinámica exacta; gradiente a `z_{t+k}` por las dos vías.
+- [x] 1.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 1 completo: `config` valida `koopman_hp` (fase, aumentado, decoder, `w_lin_base`, `elegida`, rechazos con `prueba`) y `koopman_hp.py` trae constantes, 6 combos, `perdida_pred` ponderada y `perdida_lin` (num/den). `make test` verde (1230). Sigue Tramo 2 (red, V_r, dinámica).
+
 
 ## Tramo 2 - Red, estado aumentado y dinámica
 
