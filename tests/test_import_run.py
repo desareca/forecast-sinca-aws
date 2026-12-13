@@ -562,3 +562,53 @@ def test_quitar_el_descarte_restaura_al_reimportar(tmp_path):
     assert f"{CAMPANA}/{descartado}" in _keys(runs)
     assert f"{CAMPANA}/_campana" in _keys(runs)
     assert len(_runs_all(client)) == 7
+
+
+# --- Redes de campana: solo con `--con-redes` (design 9) -----------------------
+def _redes(store: Store, n: int = 3) -> list[str]:
+    nombres = [f"2023-{mes:02d}_s0_c15.pt" for mes in range(1, n + 1)]
+    for nombre in nombres:
+        store.put(f"training/{CAMPANA}/zona/redes/{nombre}", b"red")
+    return nombres
+
+
+def test_redes_fuera_del_import_por_defecto(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_zona(store)
+    _redes(store)
+    dest = tmp_path / "local" / CAMPANA
+
+    script.fetch(store, CAMPANA, dest)
+
+    assert not (dest / "zona" / "redes").exists()
+    assert (dest / "zona" / "configs.json").is_file()
+    assert (dest / ALL_SERIES[0] / script.PREDICTIONS_FILE).is_file()
+
+
+def test_redes_con_la_bandera(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_zona(store)
+    nombres = _redes(store)
+    dest = tmp_path / "local" / CAMPANA
+
+    script.fetch(store, CAMPANA, dest, con_redes=True)
+
+    redes = sorted(path.name for path in (dest / "zona" / "redes").iterdir())
+    assert redes == sorted(nombres)
+    assert (dest / "zona" / "configs.json").is_file()
+
+
+def test_import_con_redes_llega_al_destino(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_zona(store)
+    _redes(store)
+    dest = tmp_path / "local" / CAMPANA
+
+    script.import_campaign(
+        CAMPANA, store=store, dest=dest, client=_client(tmp_path), con_redes=True
+    )
+
+    assert len(list((dest / "zona" / "redes").iterdir())) == 3

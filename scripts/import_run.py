@@ -49,6 +49,8 @@ CONFIGS_FILE = "configs.json"
 RUN_KEY_TAG = "sinca.run_key"
 CAMPANA_RUN = "_campana"
 SKIP_PREFIXES = ("_sagemaker/",)
+# Redes de campaña (`zona/redes/`): 0,6 GB, solo con `--con-redes` (design 9).
+REDES_PREFIX = "zona/redes/"
 SKIP_SUFFIXES = ("model.tar.gz",)
 PARAM_MAX = 500
 
@@ -65,11 +67,13 @@ def default_store():
     return Store(f"s3://{bucket}")
 
 
-def fetch(store, campana: str, dest: Path) -> Path:
-    """Baja `training/<campana>/` sin `_sagemaker/` ni `model.tar.gz`.
+def fetch(store, campana: str, dest: Path, con_redes: bool = False) -> Path:
+    """Baja `training/<campana>/` sin `_sagemaker/`, `model.tar.gz` ni redes.
 
-    Si S3 no tiene `descartes.json`, deja uno vacio solo en `dest/` (no se
-    sube): sirve para que `compare` distinga "sin descartes" de "copia vieja".
+    `zona/redes/` (las 120 redes del reajuste) se baja solo con `con_redes`
+    (design 9). Si S3 no tiene `descartes.json`, deja uno vacio solo en
+    `dest/` (no se sube): sirve para que `compare` distinga "sin descartes" de
+    "copia vieja".
     """
     from sinca.train import descartes
 
@@ -81,6 +85,8 @@ def fetch(store, campana: str, dest: Path) -> Path:
     for key in keys:
         relative = key[len(prefix):]
         if not relative or relative.startswith(SKIP_PREFIXES):
+            continue
+        if not con_redes and relative.startswith(REDES_PREFIX):
             continue
         if relative.endswith(SKIP_SUFFIXES):
             continue
@@ -431,13 +437,14 @@ def import_campaign(
     client=None,
     forzar: bool = False,
     incluir_descartes: bool = False,
+    con_redes: bool = False,
 ) -> dict:
     """Baja, agrega, sube y registra la campana (design 12 y D24)."""
     from sinca.train import aggregate, descartes
 
     store = store or default_store()
     dest = Path(dest) if dest else DATA_DIR / "training" / campana
-    fetch(store, campana, dest)
+    fetch(store, campana, dest, con_redes=con_redes)
 
     campaign_doc = read_json(dest / CAMPAIGN_FILE)
     if not campaign_doc:
@@ -512,6 +519,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="considera campanas y runs descartados (los restaura en MLflow)",
     )
+    parser.add_argument(
+        "--con-redes",
+        action="store_true",
+        help="baja tambien zona/redes/ (las 120 redes del reajuste)",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -519,6 +531,7 @@ def main(argv: list[str] | None = None) -> int:
             args.campana,
             forzar=args.forzar,
             incluir_descartes=args.incluir_descartes,
+            con_redes=args.con_redes,
         )
     except Exception as exc:  # noqa: BLE001 - reporta y sale 1
         print(f"ERROR: {exc}", file=sys.stderr)
