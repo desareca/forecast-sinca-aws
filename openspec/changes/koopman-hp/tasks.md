@@ -78,7 +78,7 @@ Fin del tramo: **pase** al Tramo 7.
 
 Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene, sin seguimiento. Si `lote` se niega por un lote `RUNNING` (D54) o hay `AccessDenied` / tag existente, **parada (caso 2)**; no usa `--forzar`, no cambia IAM ni tags. Si el smoke falla (error, NaN, más de 15 min por caso, `verificar_salidas` con faltantes), **parada (caso 2)** antes del push.
 
-- [ ] 7.1 Smoke local mínimo (D60): imagen `sinca-train:smoke`, `--cpus 8`, `data/` montado, script desechable en `data/tmp` (no se commitea). Los 4 (aumentado, decoder), 1 ventana (2023-07), 1 semilla, 3 épocas y cortes reducidos: corre, sin `inf`/NaN, `verificar_salidas` sin faltantes. Anotar s/época de cada caso.
+- [x] 7.1 Smoke local mínimo (D60): imagen `sinca-train:smoke`, `--cpus 8`, `data/` montado, script desechable en `data/tmp` (no se commitea). Los 4 (aumentado, decoder), 1 ventana (2023-07), 1 semilla, 3 épocas y cortes reducidos: corre, sin `inf`/NaN, `verificar_salidas` sin faltantes. Anotar s/época de cada caso. (ok: 487 s, 0 paradas; s/ep ent mlp 3,98 · mlp_aug 3,90 · lineal 3,47 · lineal_aug 3,10; `pre` 1,7–4,0 s con 3 épocas; `cond_P` ≤ 480; sin cambios commiteables)
   ```powershell
   docker build -f docker/train.Dockerfile --build-arg GIT_SHA=smoke -t sinca-train:smoke .
   docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_khp.py
