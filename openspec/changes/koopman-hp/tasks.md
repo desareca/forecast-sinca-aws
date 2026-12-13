@@ -1,0 +1,187 @@
+Tag al cierre: `koopman-hp`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test` y `docker compose run --rm dev pytest -q -m real` como `make test-real`. Detalle en `design.md` (numeración de los puntos) y en D58–D60 de `decisions.md`. `koopman`, `ae_dmd`, la salida `bc`, DMD, DMDc y LightGBM no cambian de resultado: todo cambio a código compartido (`config`, `zona`, `import_run`, `campaigns`, `cobertura`) lleva test de regresión. Durante un tramo, correr solo los tests de lo que se tocó y `make test` completo al final (D45). Los tests nuevos que leen `data/` son `real` (design 18). Un commit por tarea. El build, el push, los lotes, el import y el descarte son del implementador (D4); las paradas con `[OPERADOR]` son consultas, no infraestructura.
+
+**Pase automático.** Cada tramo termina con `make test` en verde y su `> Traspaso:`, y pasa al siguiente con `siguiente_tramo` si se cumplen las condiciones de AGENTS. Cada tramo dice cómo termina: **pase** o **parada**. Paradas previstas: Tramo 7 (lote de la prueba lanzado, caso 5), Tramo 8 (lo abre el operador con la prueba terminada; parada si un chequeo de D60 marca parada, y `[OPERADOR]` antes del lote de búsqueda), Tramo 9 (lote de búsqueda lanzado, caso 5), Tramo 10 (lo abre el operador con la búsqueda terminada; `[OPERADOR]` antes del reajuste), Tramo 11 (lote de reajuste lanzado, caso 5), Tramo 12 (lo abre el operador con el reajuste terminado) y Tramo 14 (cierre). Cualquier otra duda es el caso 2 (anotar en `## Notas de implementación` y consultar).
+
+## Tramo 1 - Params, constantes y pérdida
+
+Fin del tramo: **pase** al Tramo 2.
+
+- [ ] 1.1 `config.py` (design 1): validación de `koopman_hp` (campos, defectos, obligatorios por fase, `elegida`, rechazos con `prueba`), `ZONE_MODELS` y `KOOPMAN_HP_MODELS`. Error con `params.<campo>` antes de leer datos. Tests: los escenarios de "Params del modelo `koopman_hp`"; importar `config` no importa `torch`; `transformacion` rechazada.
+- [ ] 1.2 `koopman_hp.py` nuevo con las constantes (`CORTES`, `FACTORES_W_LIN`, `PARAMS_R`, `E0_HP`, `K_PASOS`, `VENTANAS_PRUEBA_HP`), la lista de los 6 combos y un `model(frame, params)` que por ahora levanta `NotImplementedError`; `torch` solo dentro de funciones. Test de importación sin `torch` y de los 6 combos.
+- [ ] 1.3 Pérdida ponderada (design 5): `L_pred = Σ w e² / Σ w` con `w` de `metrics.weights` sobre el MP real en µg/m³ a `t+k`, con la máscara de filas. Tests con valores a mano: el escenario de "Peso de pico", divisor = suma de pesos, igual a `koopman.perdida_pred` si todos los `w` son 1.
+- [ ] 1.4 `L_lin` en `num_lin` y `den_lin` (`lin = num/den`) con gradiente en numerador, objetivo y denominador. Tests: igual a `koopman.perdida_lin` con la misma entrada; 0 con dinámica exacta; gradiente a `z_{t+k}` por las dos vías.
+- [ ] 1.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 2 - Red, estado aumentado y dinámica
+
+Fin del tramo: **pase** al Tramo 3.
+
+- [ ] 2.1 `NetHP` (design 2): encoder MLP, decoder MLP o lineal sin bias, buffer `V` con aumentado, `encode`/`decode`. Tests: formas con las 4 combinaciones de decoder y aumentado; el decoder lineal no tiene bias; `V` no figura en `parameters()`; `z[:, :64] = xV`.
+- [ ] 2.2 `v_proyeccion(pares)` (64 primeras columnas de la SVD de `pares.x0ᵀ`) con caché por ventana. Tests: columnas ortonormales; reproduce la base de una SVD calculada a mano; falla con rango < 64.
+- [ ] 2.3 `DinamicaHP` (design 3): `p`/`s` y `theta` por bloque, `B`, `P` buffer o parámetro, `matriz()` = `P M P⁻¹` en float64, `lambda_max`, `cond_P`. Tests: los escenarios de "Dinámica `P·M·P⁻¹`" (A inicial, módulo < 1 con ±30 en las dos parametrizaciones, cota de `s`, P con gradiente solo con aumentado, P fija sin aumentado); `exp` y `sigmoide` con valores a mano.
+- [ ] 2.4 `calentar_hp`, `iniciar_hp` y `medir_w_lin_hp` (design 4): AE β0 de `E0_HP` épocas con la curva de `L_rec`, ridge, `iniciar_modal`, `p = logit(r)` o `s = ln(1 − r)`, `B = B_ridge`. Tests: la dinámica inicial reproduce `A_ridge`; `z[:, :64]` no cambia al calentar; `w_lin` con valores a mano; `@pre` igual a AE + ridge sin entrenar.
+- [ ] 2.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 3 - Entrenamiento con cortes y una ventana
+
+Fin del tramo: **pase** al Tramo 4.
+
+- [ ] 3.1 `fit_hp` (design 5): Adam 1e-3 sobre red, `p`/`s`, `theta`, `B` y `P` (con aumentado), 60 épocas, historial `rec`/`pred`/`lin`/`num_lin`/`den_lin`, `en_corte(epoca, red, dinamica)` en cada corte. Tests con una serie sintética lineal: las pérdidas bajan; determinismo por semilla (1e-6); el historial trae 60 valores con `lin = num/den`; el estado del corte 15 es el de una corrida de 15 épocas (1e-6).
+- [ ] 3.2 `evaluar_corte` (design 6): predicciones de aprendida, `@ridge` y `@pre`; filas de linealidad (`num_lin`, `den_lin`, `quieto`, `n`) y de error por zona, variante y k; filas de modos con `cond_P`. Tests: ρ = 0 con dinámica exacta; `quieto` y `den_lin` con valores a mano; zona 15–16 de septiembre; `@ridge` igual al ridge calculado a mano; ventana sin valid devuelve solo `train`.
+- [ ] 3.3 `ajustar_hp` (una ventana, un combo, una semilla, los cortes pedidos; precalentado desde el caché de (ventana, semilla)). Test: 6 combos de una ventana entrenan el AE β0 una sola vez y comparten `@pre`.
+- [ ] 3.4 Tests de entrenamiento con aumentado: tras `fit_hp`, `z[:, :64] = V_rᵀx` (1e-6); \|λ(A)\| < 1; `P` cambia; sin aumentado `P` no cambia; `cond_P` finito en cada corte.
+- [ ] 3.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 4 - Búsqueda, elección, reajuste y redes
+
+Fin del tramo: **pase** al Tramo 5.
+
+- [ ] 4.1 `search_hp` (design 7): 6 combos × (12 ventanas + test) con 1 semilla y 4 cortes; filas por (combo, corte) con `puntaje`, `f1`, `tp`, `fp`, `fn`, `dias`, `en_tolerancia`, `test_rmse_pond` y `test_f1`; `choose_elegida` con 0,02 sobre los 24 candidatos.
+- [ ] 4.2 `repass_hp` (design 8): la elegida en las 37 ventanas × 3 semillas hasta `E` (test: 60 con 4 cortes); arreglos por (ventana, tramo, variante) y tablas concatenadas. Sin reutilizar la búsqueda.
+- [ ] 4.3 `serializar_red` y `cargar_red` (design 9). Tests: una red cargada reproduce la predicción de su corte (1e-5), con aumentado (con V y P en el archivo) y sin aumentado; los nombres `<ventana>_s<semilla>_c<corte>.pt`.
+- [ ] 4.4 Tests con espacio y ventanas reducidos: 78 entrenamientos y 13 precalentados en la búsqueda; elección dentro del 2 % (borde 1,02 incluido) y fuera; empate; sin F1; el test no decide; 111 entrenamientos en el reajuste; 120 redes con `E` = 45 (111 + 9); con `E` = 60, 111 + 9 sin duplicados; la semilla 0 reproduce la de la búsqueda.
+- [ ] 4.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 5 - `model`, salidas, verificación e import
+
+Fin del tramo: **pase** al Tramo 6.
+
+- [ ] 5.1 `koopman_hp.model` (design 10) para las dos fases: `predicciones`, `variantes`, `archivos` (`hp_curvas`, `hp_linealidad`, `hp_error`, `hp_modos`, `hp_predicciones`, `redes/…`), `configs`, `elegida` y `extra`. `zona.py` escribe los archivos de bytes y llama a `verificar_salidas`.
+- [ ] 5.2 `verificar_salidas(…, fase)` (design 11) y `zona/verificacion.json`. Tests: un faltante y un vacío por archivo obligatorio; 120 redes en el reajuste; las 6 carpetas con 3 predicciones.
+- [ ] 5.3 Test de integración sintético de `zona.run` con cada fase: 6 carpetas con las 3 predicciones, `zona/` con los archivos `hp_*`, `configs.json` de 24 filas (búsqueda), `redes/` (reajuste) y `verificacion.json` sin faltantes. Regresión: `koopman`, `ae_dmd` y `bc` siguen verdes. Test de que `import_run` acepta la salida y `listar` la incluye.
+- [ ] 5.4 `import_run.py` (design 9): `zona/redes/` en `SKIP_PREFIXES` salvo `--con-redes`. Tests: los escenarios de "Redes de campaña fuera del import por defecto"; el resto del import no cambia.
+- [ ] 5.5 `dashboard/calc/campaigns.py` y `cobertura.py` (design 16): `MODELOS["koopman_hp"]`, descriptivo (`Koopman HP · lineal · aumentado`), `_parte_entradas`; reajuste en Modelos y fuera de DMD, Diagnóstico y AE con su motivo; búsqueda fuera de Modelos con motivo. Tests: los escenarios de "Campañas y Modelos"; las de `koopman`, `ae_dmd` y `dmd_entradas` siguen con el mismo descriptivo.
+- [ ] 5.6 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 6 - Modo prueba
+
+Fin del tramo: **pase** al Tramo 7.
+
+- [ ] 6.1 `_model_prueba_hp` (design 12): `w_lin_base` por (aumentado, decoder) con la mediana de 4 ventanas y la curva de `L_rec` del precalentado; flujo reducido con las dos fases (2 combos, 1 ventana + test); `verificar_salidas` y reproducción de una red; tiempos; `zona/prueba.json` reescrito tras cada caso; predicciones vacías.
+- [ ] 6.2 `cota_horas_hp(tiempos, fase)` y `chequear_prueba_hp(doc)` (design 13). Tests con documentos armados a mano: cada parada en su borde (`cond_P` 1e8; cota 10 h; \|λ\| 1; red 1e-5; `v_fija` 1e-6; salidas faltantes; NaN) y la cota con tiempos conocidos (búsqueda y reajuste).
+- [ ] 6.3 `campaigns/khp-prueba.json` (`max_runtime_s` 10800) y test que lo valida con `campaign.py` (`aumentado`, `decoder`, `fase`, `w_lin_base` y `elegida` rechazados con `prueba`).
+- [ ] 6.4 Test sintético de `_model_prueba_hp` con ventanas, épocas y d reducidos: `prueba.json` con los 4 casos, `w_lin_base`, tiempos, chequeos y las etapas escritas de a una (un documento parcial es legible). Correr `make test`.
+
+> Traspaso:
+
+## Tramo 7 - Smoke local y lanzamiento de la prueba (implementador, con las llaves de `sinca-local`)
+
+Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene, sin seguimiento. Si `lote` se niega por un lote `RUNNING` (D54) o hay `AccessDenied` / tag existente, **parada (caso 2)**; no usa `--forzar`, no cambia IAM ni tags. Si el smoke falla (error, NaN, más de 15 min por caso, `verificar_salidas` con faltantes), **parada (caso 2)** antes del push.
+
+- [ ] 7.1 Smoke local mínimo (D60): imagen `sinca-train:smoke`, `--cpus 8`, `data/` montado, script desechable en `data/tmp` (no se commitea). Los 4 (aumentado, decoder), 1 ventana (2023-07), 1 semilla, 3 épocas y cortes reducidos: corre, sin `inf`/NaN, `verificar_salidas` sin faltantes. Anotar s/época de cada caso.
+  ```powershell
+  docker build -f docker/train.Dockerfile --build-arg GIT_SHA=smoke -t sinca-train:smoke .
+  docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_khp.py
+  ```
+- [ ] 7.2 Con el árbol limpio, construir la imagen, anotar el tag y empujarla (la contraseña no se imprime); anotar el digest:
+  ```powershell
+  python scripts/campaign.py build
+  pwsh -File scripts/push_image.ps1 <sha>
+  ```
+- [ ] 7.3 Lanzar la prueba como lote de 1 (la guardia de D54 verifica que no haya otro lote `RUNNING`); anotar el id del lote y la hora de lanzamiento:
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py lote campaigns/khp-prueba.json --image-tag <sha> --concurrencia 1
+  ```
+- [ ] 7.4 Unos 2 min después, **una sola** consulta (no repetir ni esperar):
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py lote-status <lote>
+  ```
+  Verificar madre `RUNNING` y la campaña con su job creado. Informar el id del lote y de la campaña, el gasto máximo (10800 s × ~0,46 USD/h ≈ 1,4 USD) y la **hora estimada de término** (tope: lanzamiento + 3 h). Dejar el traspaso y terminar el tramo.
+
+> Traspaso:
+
+## Tramo 8 - Resultados de la prueba y campañas de búsqueda (el operador abre la sesión cuando el lote terminó)
+
+Fin del tramo: **parada `[OPERADOR]`** en 8.5 (autoriza el lote de búsqueda). **Parada (caso 2)** antes, si algún chequeo de D60 marca parada (salidas, NaN, \|λ\|, `cond_P`, red, `v_fija`, cota > 10 h): deja la tabla en `## Notas de implementación` y no cambia nada por su cuenta. Si el lote aún corre o la campaña quedó `FAILED`, no esperar ni relanzar: anotar y consultar.
+
+- [ ] 8.1 Verificar el lote (`lote-status` y `status`) y leer `zona/prueba.json` del store (no se importa a MLflow). Anotar `tiempo_s` y `facturable_s` frente al tope de 10800.
+- [ ] 8.2 Tabla por (aumentado, decoder): `w_lin_base` (con el rango entre las 4 ventanas), s/época, `cond_P` por corte, \|λ\| máximo, `r` máximo, curva de `L_rec` del precalentado (¿aplanada en 30 épocas?), semilla 0 búsqueda frente a reajuste, y los chequeos. Si alguno marca parada: **[OPERADOR]** decide; no seguir sin respuesta.
+- [ ] 8.3 Informar **antes de crear los JSON**: la cota de búsqueda y de reajuste por campaña (`cota_horas_hp`; el reajuste con los tiempos de la prueba), el `max_runtime_s` (cota × 3, múltiplo de 600, mínimo 3600), el gasto esperado (con `E` = 45) y el máximo total (Σ `max_runtime_s` × ~0,46 USD/h).
+- [ ] 8.4 Descartar la campaña de prueba (D24, solo S3), una vez leído su `prueba.json`, y crear los 4 JSON de búsqueda (`khp-mlp`, `khp-mlp-aug`, `khp-lin`, `khp-lin-aug`) con `fase`, `aumentado`, `decoder`, `w_lin_base` y `max_runtime_s`, con test que los valida con `campaign.py`. Correr `make test`.
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py descartar <campaña de prueba> --motivo "prueba corta de koopman-hp"
+  ```
+- [ ] 8.5 **[OPERADOR]** Con el informe de 8.2–8.3, autoriza el lote de búsqueda (cotas, gasto esperado y máximo). El comando lo corre el implementador en el Tramo 9.
+
+> Traspaso:
+
+## Tramo 9 - Lote de búsqueda (implementador, con las llaves de `sinca-local`)
+
+Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**. Si `lote` se niega (D54) o hay `AccessDenied`: **parada (caso 2)**. El lote es el de este `tasks.md`: las 4 búsquedas en ese orden, `ml.m5.2xlarge` on-demand, concurrencia 2 y el `max_runtime_s` de 8.3; otro valor lo decide el operador (D4). Si falla al iniciar, no relanzar: anotar y consultar.
+
+- [ ] 9.1 Con el árbol limpio, usar la imagen del Tramo 7 (si hubo commits de código desde entonces, construir y empujar una nueva y anotar tag y digest).
+- [ ] 9.2 Lanzar el lote (anotar id y hora):
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py lote campaigns/khp-mlp-aug.json campaigns/khp-mlp.json campaigns/khp-lin-aug.json campaigns/khp-lin.json --image-tag <sha> --concurrencia 2
+  ```
+- [ ] 9.3 Unos 2 min después, **una sola** consulta con `lote-status`: madre `RUNNING`, 2 campañas con su job y 2 `en_espera`. Informar el id del lote, los ids de las campañas y la **hora estimada de término** = lanzamiento + (Σ cotas de búsqueda) / 2. Dejar el traspaso y terminar.
+
+> Traspaso:
+
+## Tramo 10 - Resultados de la búsqueda y campañas de reajuste (el operador abre la sesión cuando el lote terminó)
+
+Fin del tramo: **parada `[OPERADOR]`** en 10.5. **Parada (caso 2)** si una campaña falló, se pasó de su cota o `verificacion.json` trae faltantes o vacíos, o si la cota de reajuste recalculada pasa de 10 h: no relanzar ni subir `max_runtime_s`; anotar y consultar.
+
+- [ ] 10.1 Verificar el lote (`lote-status` y `status`): lote y campañas `COMPLETA`; anotar `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota.
+- [ ] 10.2 Importar las 4 (`docker compose up -d mlflow` si hace falta): `docker compose run --rm dev python scripts/import_run.py <campaña>`. Verificar por campaña: `configs.json` con 24 filas y la elegida, los archivos `hp_*` y `verificacion.json` sin faltantes ni vacíos.
+- [ ] 10.3 Informar por campaña la elegida (combo y `E`), su `rmse_pond` y F1 de valid, los 24 candidatos resumidos (mejor y peor `rmse_pond`, cuántos en tolerancia) y los `test_rmse_pond` y `test_f1` (solo descripción). Recalcular con los tiempos reales la cota de reajuste (`cota_horas_hp`) y fijar `max_runtime_s`.
+- [ ] 10.4 Crear los 4 JSON de reajuste (`khp-mlp-aj`, `khp-mlp-aug-aj`, `khp-lin-aj`, `khp-lin-aug-aj`) con `fase = "reajuste"`, los mismos `aumentado`, `decoder` y `w_lin_base`, `elegida` copiada de su `configs.json` y `max_runtime_s`, con test que los valida. Correr `make test`.
+- [ ] 10.5 **[OPERADOR]** Revisa las elegidas y la cota, y autoriza el lote de reajuste (gasto esperado y máximo con cifras reales). El comando lo corre el implementador en el Tramo 11.
+
+> Traspaso:
+
+## Tramo 11 - Lote de reajuste (implementador, con las llaves de `sinca-local`)
+
+Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**. Reglas del Tramo 9; el lote es el de las 4 `-aj` en el orden de design 14, concurrencia 2.
+
+- [ ] 11.1 Confirmar que el código no cambió desde la imagen usada (si cambió, construir y empujar una nueva).
+- [ ] 11.2 Lanzar el lote (anotar id y hora):
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py lote campaigns/khp-mlp-aug-aj.json campaigns/khp-mlp-aj.json campaigns/khp-lin-aug-aj.json campaigns/khp-lin-aj.json --image-tag <sha> --concurrencia 2
+  ```
+- [ ] 11.3 Unos 2 min después, **una sola** consulta con `lote-status`. Informar el id del lote, los ids de las campañas y la **hora estimada de término** = lanzamiento + (Σ cotas de reajuste) / 2. Dejar el traspaso y terminar.
+
+> Traspaso:
+
+## Tramo 12 - Resultados del reajuste (el operador abre la sesión cuando el lote terminó)
+
+Fin del tramo: **pase** al Tramo 13. Si una campaña falló o se pasó de su cota, no relanzar: anotar y consultar (caso 2).
+
+- [ ] 12.1 Verificar el lote y las campañas `COMPLETA`; anotar `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota.
+- [ ] 12.2 Importar las 4 y verificar: 7 runs, `icap_zona` con clasificación, 3 predicciones por serie, archivos `hp_*`, `verificacion.json` sin faltantes. Importar una con `--con-redes` y comprobar que trae 120 archivos y que una red cargada reproduce la predicción de su corte (1e-5) en el test.
+- [ ] 12.3 Comparar por horas comunes (D23, D32, D60) en 3 corridas: (1) las 4 con sus `@pre` y `@ridge` (`--nombre koopman-hp-pre`); (2) las 4 más `koop-mlp-cal-20261212-1157`, `dmda-meteo-cal-sin-pesos-20261205-1959`, `dmda-meteo-sin-pesos-20261205-1958`, `aedmd-meteo-mlp-b0-20261206-0213`, `persistencia-20261127-2352` y `lightgbm-b-20261128-1128` (`--nombre koopman-hp`); (3) las mismas de (2) para picos.
+- [ ] 12.4 Partir en GEC y fuera de GEC las mismas listas (`split_gec.py`). Correr `make test`.
+
+> Traspaso:
+
+## Tramo 13 - Análisis
+
+Fin del tramo: **pase** al Tramo 14.
+
+- [ ] 13.1 `src/sinca/train/hp_analisis.py` (design 17): funciones puras para las 5 preguntas y el efecto marginal de cada hiperparámetro (F1 y `rmse_pond`, valid y test), con tests sintéticos (valores a mano de `quieto`/`den_lin`, ρ por mes, pendiente de las últimas 15 épocas, marginales).
+- [ ] 13.2 `scripts/analisis_koopman_hp.py`: lee `data/training/` de las 8 campañas y escribe `data/comparacion/koopman-hp-*.md` (una tabla por pregunta y por hiperparámetro). Sin cambios en `src/` más allá de 13.1.
+- [ ] 13.3 Correr el análisis y anotar en el traspaso, con cifras, las respuestas a las 5 preguntas y el efecto de cada hiperparámetro; incluir semilla 0 búsqueda frente a reajuste (informativo). Correr `make test`.
+
+> Traspaso:
+
+## Tramo 14 - Registro y cierre
+
+Fin del tramo: **parada de cierre** (caso 6: el último tramo no pasa; `/opsx-archive`, tag y push solo con la orden del operador).
+
+- [ ] 14.1 Escribir la entrada de `EXPERIMENT-LOG.md` (plantilla): hipótesis y qué se probó; la prueba corta (`w_lin_base` por aumentado y decoder, tiempos, `cond_P`); la elegida de cada campaña y `E`; cotas y tiempos reales; tabla por horas comunes de `rmse_pond` en test y ref y de `rmse_pond`, `rmse` y F1 en GEC y fuera (valid, test, ref) para las 4 campañas, sus `@pre` y `@ridge` y las referencias; clasificación del `ICAP_zona` (test); picos (sesgo y `rmse_picos`); las 5 preguntas con cifras; el efecto de cada hiperparámetro en F1 y `rmse_pond` (valid y test; el test es de 1 semilla y solo describe); regla de mejora de D60 por nivel (se concluye con test). `HALLAZGO:` solo con cifras que afecten features, partición, modelado o decisiones, sin recomendaciones.
+- [ ] 14.2 Tests `real` nuevos (design 18) y correr `make test-real` (D45: el change toca el job y el dashboard): las 4 de reajuste cargan en Modelos y las 4 de búsqueda quedan fuera con motivo; `verificacion.json` sin faltantes en las 8; una red de reajuste (con `--con-redes`) reproduce su predicción en el test; las campañas de `koopman` y anteriores siguen cargando.
+- [ ] 14.3 Verificar el criterio de cierre de `proposal.md` y anotarlo en el traspaso: (1) prueba sin paradas, `w_lin_base` y cotas informados, prueba descartada; (2) 8 campañas `COMPLETA` dentro de `max_runtime_s` y con cota ≤ 10 h; (3) `verificacion.json` de las 8 sin faltantes, 120 redes por reajuste y una red reproduce su corte; (4) `EXPERIMENT-LOG` con las 5 preguntas, los hiperparámetros, los 3 niveles y la regla; (5) `make test` y `make test-real` en verde. Correr `make test`.
+
+> Traspaso:
+
+## Notas de implementación
