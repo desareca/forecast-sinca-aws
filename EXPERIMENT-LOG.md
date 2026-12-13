@@ -1074,13 +1074,16 @@ Media de las 3 series PM2.5 con picos en `test` (pm25-plc2, pm25-nie, pm25-enc; 
 | koop-mlp-cal | 1,09 | 0,82 | 0,80 | 0,95 | 1,53 | 1,48 | 1,74 | 2,43 |
 | koop-mlp | 1,14 | 0,85 | 0,86 | 0,95 | 1,73 | 1,59 | 1,92 | 2,59 |
 
-| campaña | `r` medio inicio → final | `r` peor inicio → final |
-|---|---|---|
-| koop-gru-cal | 0,9994 → 0,9994 | 0,9996 → 0,9996 |
-| koop-gru | 0,9995 → 0,9995 | 0,9997 → 0,9997 |
-| koop-mlp-cal | 0,9992 → 0,9992 | 0,9995 → 0,9995 |
-| koop-mlp | 0,9993 → 0,9993 | 0,9996 → 0,9996 |
+Movimiento de los modos entre inicio y final (pares inicio/final por ventana, semilla y modo de `koopman_modos.parquet`; no es el `r` máximo):
 
+| campaña | \|Δr\| mediana | \|Δr\| p90 | \|Δθ\| mediana | \|Δθ\| p90 |
+|---|---|---|---|---|
+| koop-gru | 0,009 | 0,057 | 0,006 | 0,081 |
+| koop-gru-cal | 0,008 | 0,039 | 0,018 | 0,074 |
+| koop-mlp | 0,003 | 0,016 | 0,016 | 0,051 |
+| koop-mlp-cal | 0,004 | 0,015 | 0,017 | 0,053 |
+
+  - Los modos sí se movieron; solo los de `r` ≈ 0,999 (3–5 % de los modos) quedaron casi fijos, por saturación de la sigmoide.
   - El espacio latente de Koopman no se compara con los modos del DMDc (bases distintas).
 
 ### Elegida, `control_test` y tiempos reales
@@ -1101,6 +1104,6 @@ Media de las 3 series PM2.5 con picos en `test` (pm25-plc2, pm25-nie, pm25-enc; 
   - `valid` se reporta: el `@pre` gana en GEC (46,79–47,82 contra 49,49–52,61) y la aprendida mejora fuera de GEC en 3 de 4; no cambia la lectura, que se hace con `test`.
   - `HALLAZGO:` en `test` y horas comunes la dinámica aprendida pierde contra su `@pre` en F1 en las 4 campañas (−0,05 gru-cal, −0,08 gru, −0,01 mlp-cal, −0,14 mlp) y en `rmse_pond` en 3 de 4 (solo gru-cal mejora, 26,36 contra 28,36). Entrenar A junto con la red no se traduce en mejor pronóstico que el ridge sobre el AE β0.
   - `HALLAZGO:` el calendario baja `rmse_pond` de `test` en los 2 encoders (GRU 28,98 → 26,36, −9,0 %; MLP 27,97 → 27,38, −2,1 %) y sube F1 (GRU 0,54 → 0,58; MLP 0,57 → 0,67); no alcanza para superar al DMDc ni al AE.
-  - `HALLAZGO:` la linealidad latente se cumple en GEC (ρ(k) 0,80–1,24 para k ≤ 24) y no fuera de GEC (ρ(24) 1,40 / 1,66 / 2,43 / 2,59); la A aprendida describe la dinámica de la temporada GEC, no la del resto del año.
+  - `HALLAZGO:` ρ ≈ 1 significa que A no explica más que dejar el latente quieto (0 = dinámica lineal exacta, 1 = latente quieto). En GEC ρ(k) queda en 0,80–1,24 para k ≤ 24 y ρ(1) > 1 en las 4 campañas (1,09–1,24); fuera de GEC ρ(24) sube a 1,40 / 1,66 / 2,43 / 2,59. El latente no quedó lineal, ni en GEC ni fuera.
   - `HALLAZGO:` los picos se subestiman en las 4 campañas (`sesgo_picos` −20,1 a −23,0 en la media PM2.5 de `test`) frente a LightGBM B (−2,5) y el DMDc (−19,7 / −20,1).
 - **Decisión / siguiente paso:** el change cierra como comparativo. En `test` (horas comunes) ninguno de los 3 niveles alcanza la regla de mejora de D57: la dinámica entrenable no supera al precalentado, al DMDc ni al AE, y los picos empeoran. El DMDc y el AE MLP β0 siguen siendo la referencia; las 4 campañas Koopman quedan como línea probada, cargan en Modelos y fuera de DMD, Diagnóstico y AE. Criterio de cierre verificado: prueba corta hecha y descartada, lote `lote-20261212-1154` `COMPLETA` dentro de `max_runtime_s`, `configs.json` de 2 con `control_test`, los 4 archivos `koopman_*`, `@ridge` y `@pre` por serie, `icap_zona` con clasificación, `make test` y `make test-real` en verde.
