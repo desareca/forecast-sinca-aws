@@ -859,11 +859,13 @@ def ajustar_hp(
     seed: int = 0,
     cortes=CORTES,
     tramo: str = "valid",
+    con_redes: bool = False,
 ) -> dict:
     """Una ventana, un combo y una semilla hasta `max(cortes)` (design 5).
 
     El precalentado sale del cache por (ventana, semilla) y `@pre` se comparte
-    entre combos. Cada corte se evalua con `evaluar_corte`.
+    entre combos. Cada corte se evalua con `evaluar_corte`; con `con_redes` el
+    corte guarda ademas la red y la dinamica copiadas (para `serializar_red`).
     Devuelve los cortes, el historial, los modos de inicio y la curva del
     precalentado.
     """
@@ -902,6 +904,9 @@ def ajustar_hp(
             combo=combo,
             corte=int(epoca),
         )
+        if con_redes:
+            evaluacion["red"] = red_corte
+            evaluacion["dinamica"] = din_corte
         evaluaciones[int(epoca)] = evaluacion
 
     ajuste = fit_hp(
@@ -1118,6 +1123,104 @@ def search_hp(
         "linealidad": linealidad,
         "error": error,
         "modos": modos,
+    }
+
+
+# --- Redes guardadas (design 9) -------------------------------------------------
+def nombre_red(ventana: str, semilla: int, corte: int) -> str:
+    """Nombre del archivo de red: `<ventana>_s<semilla>_c<corte>.pt`."""
+    return f"{ventana}_s{int(semilla)}_c{int(corte)}.pt"
+
+
+def serializar_red(red, dinamica, V=None, meta: dict | None = None) -> bytes:
+    """Bytes de `torch.save` con la red, la dinamica, `V` y `meta` (design 9)."""
+    import io
+
+    import torch
+
+    if V is None:
+        V = getattr(red, "V", None)
+    if V is not None:
+        V = torch.as_tensor(np.asarray(V, dtype=float), dtype=torch.float32)
+    doc = {
+        "net": {nombre: valor.detach().cpu() for nombre, valor in red.state_dict().items()},
+        "dinamica": {
+            "d": int(dinamica.d),
+            "n2": int(dinamica.n2),
+            "n1": int(dinamica.n1),
+            "param_r": str(dinamica.param_r),
+            "con_aumentado": bool(dinamica.con_aumentado),
+            "p": None if dinamica.p is None else dinamica.p.detach().cpu(),
+            "s": None if dinamica.s is None else dinamica.s.detach().cpu(),
+            "theta": dinamica.theta.detach().cpu(),
+            "B": dinamica.B.detach().cpu(),
+            "P": dinamica.P.detach().cpu().double(),
+        },
+        "V": V,
+        "meta": dict(meta or {}),
+    }
+    buffer = io.BytesIO()
+    torch.save(doc, buffer)
+    return buffer.getvalue()
+
+
+def _dinamica_desde_doc(doc: dict):
+    """Arma `DinamicaHP` con `p`/`s`, `theta`, `B` y `P` del archivo."""
+    import torch
+
+    dinamica = DinamicaHP(
+        int(doc["d"]),
+        n2=int(doc["n2"]),
+        n1=int(doc["n1"]),
+        param_r=doc["param_r"],
+        con_aumentado=bool(doc["con_aumentado"]),
+        P_init=doc["P"],
+        B_init=doc["B"],
+    )
+    with torch.no_grad():
+        if dinamica.p is not None:
+            dinamica.p.copy_(doc["p"])
+        if dinamica.s is not None:
+            dinamica.s.copy_(doc["s"])
+        dinamica.theta.copy_(doc["theta"])
+        dinamica.B.copy_(doc["B"])
+        if dinamica.con_aumentado:
+            dinamica.P.copy_(doc["P"].double())
+        else:
+            dinamica.P = doc["P"].double()
+    return dinamica
+
+
+def cargar_red(datos) -> dict:
+    """Red y dinamica armadas desde los bytes de `serializar_red` (design 9).
+
+    Devuelve `red`, `dinamica`, `V` (o `None`) y `meta`; `datos` puede ser los
+    bytes o un archivo abierto.
+    """
+    import io
+
+    import torch
+
+    fuente = io.BytesIO(datos) if isinstance(datos, (bytes, bytearray)) else datos
+    doc = torch.load(fuente, map_location="cpu", weights_only=False)
+    meta = dict(doc.get("meta") or {})
+    v = doc.get("V")
+    v_np = None if v is None else v.cpu().numpy().astype(float)
+    red = build_net_hp(
+        meta.get("decoder", "mlp"),
+        int(meta["h"]),
+        int(meta["m"]),
+        d=int(meta["d"]),
+        aumentado=bool(meta.get("aumentado", False)),
+        V=v_np,
+    )
+    red.load_state_dict(doc["net"])
+    red.eval()
+    return {
+        "red": red,
+        "dinamica": _dinamica_desde_doc(doc["dinamica"]),
+        "V": v_np,
+        "meta": meta,
     }
 
 
