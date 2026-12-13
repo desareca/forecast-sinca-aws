@@ -50,6 +50,14 @@ La dinámica SHALL ser `z_k = A z_{k-1} + B c_{k-1}` con `A = P M P⁻¹`. `M` S
 - **WHEN** `param_r = "exp"` y `s` = +5
 - **THEN** r = 1e-3 y el cálculo no produce valores negativos
 
+#### Scenario: Precisión de P
+- **WHEN** se arma la dinámica
+- **THEN** `P` y `P⁻¹` son float64 y `A` solo se pasa a float32 en el rollout
+
+#### Scenario: Invariantes tras entrenar
+- **WHEN** termina un entrenamiento con cortes, con y sin aumentado y con las dos parametrizaciones de r
+- **THEN** en cada corte \|λ(A)\| < 1 y `cond(P)` es finito, y con aumentado `z[:, :64]` es `V_rᵀx` (tolerancia 1e-6)
+
 #### Scenario: P entrenable solo con aumentado
 - **WHEN** se calcula una pérdida que depende de `A z`
 - **THEN** con aumentado P recibe gradiente distinto de cero; sin aumentado P no es parámetro y no cambia

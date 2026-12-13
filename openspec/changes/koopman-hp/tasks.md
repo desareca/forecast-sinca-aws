@@ -1,6 +1,6 @@
 Tag al cierre: `koopman-hp`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test` y `docker compose run --rm dev pytest -q -m real` como `make test-real`. Detalle en `design.md` (numeración de los puntos) y en D58–D60 de `decisions.md`. `koopman`, `ae_dmd`, la salida `bc`, DMD, DMDc y LightGBM no cambian de resultado: todo cambio a código compartido (`config`, `zona`, `import_run`, `campaigns`, `cobertura`) lleva test de regresión. Durante un tramo, correr solo los tests de lo que se tocó y `make test` completo al final (D45). Los tests nuevos que leen `data/` son `real` (design 18). Un commit por tarea. El build, el push, los lotes, el import y el descarte son del implementador (D4); las paradas con `[OPERADOR]` son consultas, no infraestructura.
 
-**Pase automático.** Cada tramo termina con `make test` en verde y su `> Traspaso:`, y pasa al siguiente con `siguiente_tramo` si se cumplen las condiciones de AGENTS. Cada tramo dice cómo termina: **pase** o **parada**. Paradas previstas: Tramo 7 (lote de la prueba lanzado, caso 5), Tramo 8 (lo abre el operador con la prueba terminada; parada si un chequeo de D60 marca parada, y `[OPERADOR]` antes del lote de búsqueda), Tramo 9 (lote de búsqueda lanzado, caso 5), Tramo 10 (lo abre el operador con la búsqueda terminada; `[OPERADOR]` antes del reajuste), Tramo 11 (lote de reajuste lanzado, caso 5), Tramo 12 (lo abre el operador con el reajuste terminado) y Tramo 14 (cierre). Cualquier otra duda es el caso 2 (anotar en `## Notas de implementación` y consultar).
+**Pase automático.** Cada tramo termina con `make test` en verde y su `> Traspaso:`, y pasa al siguiente con `siguiente_tramo` si se cumplen las condiciones de AGENTS. Cada tramo dice cómo termina: **pase** o **parada**. Paradas previstas: Tramo 7 (lote de la prueba lanzado, caso 5), Tramo 8 (lo abre el operador con la prueba terminada; parada si un chequeo de D60 marca parada, y `[OPERADOR]` antes del lote de búsqueda), Tramo 9 (lote de búsqueda lanzado, caso 5), Tramo 10 (lo abre el operador con la búsqueda terminada; pasa al 11 solo si las 4 búsquedas quedan `COMPLETA`, sin faltantes y con la cota de reajuste ≤ 10 h; si no, parada), Tramo 11 (lote de reajuste lanzado, caso 5), Tramo 12 (lo abre el operador con el reajuste terminado) y Tramo 14 (cierre). Cualquier otra duda es el caso 2 (anotar en `## Notas de implementación` y consultar).
 
 ## Tramo 1 - Params, constantes y pérdida
 
@@ -33,7 +33,7 @@ Fin del tramo: **pase** al Tramo 4.
 - [ ] 3.1 `fit_hp` (design 5): Adam 1e-3 sobre red, `p`/`s`, `theta`, `B` y `P` (con aumentado), 60 épocas, historial `rec`/`pred`/`lin`/`num_lin`/`den_lin`, `en_corte(epoca, red, dinamica)` en cada corte. Tests con una serie sintética lineal: las pérdidas bajan; determinismo por semilla (1e-6); el historial trae 60 valores con `lin = num/den`; el estado del corte 15 es el de una corrida de 15 épocas (1e-6).
 - [ ] 3.2 `evaluar_corte` (design 6): predicciones de aprendida, `@ridge` y `@pre`; filas de linealidad (`num_lin`, `den_lin`, `quieto`, `n`) y de error por zona, variante y k; filas de modos con `cond_P`. Tests: ρ = 0 con dinámica exacta; `quieto` y `den_lin` con valores a mano; zona 15–16 de septiembre; `@ridge` igual al ridge calculado a mano; ventana sin valid devuelve solo `train`.
 - [ ] 3.3 `ajustar_hp` (una ventana, un combo, una semilla, los cortes pedidos; precalentado desde el caché de (ventana, semilla)). Test: 6 combos de una ventana entrenan el AE β0 una sola vez y comparten `@pre`.
-- [ ] 3.4 Tests de entrenamiento con aumentado: tras `fit_hp`, `z[:, :64] = V_rᵀx` (1e-6); \|λ(A)\| < 1; `P` cambia; sin aumentado `P` no cambia; `cond_P` finito en cada corte.
+- [ ] 3.4 Invariantes (design 18), en `tests/train/test_koopman_hp_invariantes.py`, **dentro de `make test` (sin marca `real`)**, parametrizados por aumentado sí/no y por `param_r` sigmoide/exp: tras `fit_hp` con cortes, en cada corte `z[:, :64] == V_rᵀx` (1e-6, con aumentado), \|λ(A)\| < 1 y `cond(P)` finito; `P` cambia con aumentado y no cambia sin él; `P` y `P⁻¹` en float64. Este archivo debe seguir verde en cada `make test` posterior.
 - [ ] 3.5 Correr `make test`.
 
 > Traspaso:
@@ -130,21 +130,19 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**. Si `lote` se nieg
 
 ## Tramo 10 - Resultados de la búsqueda y campañas de reajuste (el operador abre la sesión cuando el lote terminó)
 
-Fin del tramo: **parada `[OPERADOR]`** en 10.5. **Parada (caso 2)** si una campaña falló, se pasó de su cota o `verificacion.json` trae faltantes o vacíos, o si la cota de reajuste recalculada pasa de 10 h: no relanzar ni subir `max_runtime_s`; anotar y consultar.
+Fin del tramo: **pase** al Tramo 11 (el reajuste se lanza sin autorización aparte) solo si se cumple todo: las 4 búsquedas COMPLETA, `verificacion.json` sin faltantes ni vacíos y la cota de reajuste recalculada con los tiempos reales ≤ 10 h en las 4. **Parada (caso 2)** si falla cualquiera (campaña FAILED/PARCIAL/FALLIDA, pasada de su cota, faltantes o cota > 10 h): no relanzar ni subir `max_runtime_s`; anotar y consultar.
 
 - [ ] 10.1 Verificar el lote (`lote-status` y `status`): lote y campañas `COMPLETA`; anotar `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota.
 - [ ] 10.2 Importar las 4 (`docker compose up -d mlflow` si hace falta): `docker compose run --rm dev python scripts/import_run.py <campaña>`. Verificar por campaña: `configs.json` con 24 filas y la elegida, los archivos `hp_*` y `verificacion.json` sin faltantes ni vacíos.
 - [ ] 10.3 Informar por campaña la elegida (combo y `E`), su `rmse_pond` y F1 de valid, los 24 candidatos resumidos (mejor y peor `rmse_pond`, cuántos en tolerancia) y los `test_rmse_pond` y `test_f1` (solo descripción). Recalcular con los tiempos reales la cota de reajuste (`cota_horas_hp`) y fijar `max_runtime_s`.
 - [ ] 10.4 Crear los 4 JSON de reajuste (`khp-mlp-aj`, `khp-mlp-aug-aj`, `khp-lin-aj`, `khp-lin-aug-aj`) con `fase = "reajuste"`, los mismos `aumentado`, `decoder` y `w_lin_base`, `elegida` copiada de su `configs.json` y `max_runtime_s`, con test que los valida. Correr `make test`.
-- [ ] 10.5 **[OPERADOR]** Revisa las elegidas y la cota, y autoriza el lote de reajuste (gasto esperado y máximo con cifras reales). El comando lo corre el implementador en el Tramo 11.
-
 > Traspaso:
 
 ## Tramo 11 - Lote de reajuste (implementador, con las llaves de `sinca-local`)
 
 Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**. Reglas del Tramo 9; el lote es el de las 4 `-aj` en el orden de design 14, concurrencia 2.
 
-- [ ] 11.1 Confirmar que el código no cambió desde la imagen usada (si cambió, construir y empujar una nueva).
+- [ ] 11.1 Reconfirmar las condiciones del Tramo 10 (4 búsquedas COMPLETA, sin faltantes, cota ≤ 10 h en las 4; si alguna no se cumple, **parada caso 2**) e informar el gasto esperado y el máximo (Σ `max_runtime_s` × ~0,46 USD/h) con cifras reales. Confirmar que el código no cambió desde la imagen usada (si cambió, construir y empujar una nueva).
 - [ ] 11.2 Lanzar el lote (anotar id y hora):
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/khp-mlp-aug-aj.json campaigns/khp-mlp-aj.json campaigns/khp-lin-aug-aj.json campaigns/khp-lin-aj.json --image-tag <sha> --concurrencia 2
