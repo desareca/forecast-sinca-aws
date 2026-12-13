@@ -21,6 +21,7 @@ from sinca.train import (
     dmd,
     dmdc,
     koopman,
+    koopman_hp,
     modos,
     partition,
     runner,
@@ -981,6 +982,286 @@ def test_import_run_acepta_y_listar_incluye_koopman(koop_out):
     tabla = aggregate.build(CAMPANA, runs).tabla
     assert len(tabla)
     script.save_metricas(dest, tabla)
+
+    nombres = {item.nombre for item in campaigns.listar(str(out)).campanas}
+    assert CAMPANA in nombres
+
+# --- `koopman_hp`: busqueda y reajuste de punta a punta (tramo 5) -------------
+KHP_CONFIG = {
+    "entradas": ["meteo", "calendario"],
+    "h": 6,
+    "m": 2,
+    "d": 16,
+    "decoder": "lineal",
+    "aumentado": False,
+    "w_lin_base": 1.0,
+    "paso_ventanas": 1,
+    "seed": 0,
+    "tolerancia": 0.02,
+}
+KHP_ELEGIDA = {"w_lin_factor": 1, "param_r": "sigmoide", "corte": 2}
+
+
+@pytest.fixture(scope="module")
+def khp_validated(tmp_path_factory) -> object:
+    """`validated/` sintetico propio, con el test corto, para `koopman_hp`."""
+    root = tmp_path_factory.mktemp("khp")
+    index = pd.date_range("2021-01-01", "2026-01-25 23:00", freq="h", tz=TZ)
+    h = np.arange(len(index), dtype=float)
+    parts = []
+    for i, estacion in enumerate(STATIONS):
+        parts.append(
+            pd.DataFrame(
+                {
+                    "timestamp": index,
+                    "estacion": estacion,
+                    "pm25": (
+                        20.0
+                        + 8.0 * np.sin(2 * np.pi * h / 24.0 + i)
+                        + 25.0 * (np.sin(2 * np.pi * h / (24.0 * 7.0)) > 0.9)
+                    ),
+                    "pm10": 30.0 + 12.0 * np.sin(2 * np.pi * h / 24.0 + i),
+                    "temp": 10.0 + 6.0 * np.sin(2 * np.pi * h / 24.0 - 0.8),
+                    "rhum": 70.0 + 10.0 * np.sin(2 * np.pi * h / 24.0 + 1.1),
+                    "pres": 1005.0 + 3.0 * np.cos(2 * np.pi * h / 24.0),
+                    "wspd": 2.0 + np.sin(2 * np.pi * h / 24.0 + 0.3),
+                }
+            )
+        )
+    store = Store(str(root / "data"))
+    write_sinca(store, "validated", pd.concat(parts, ignore_index=True))
+    write_open_meteo(
+        store,
+        "validated",
+        pd.DataFrame(
+            {
+                "timestamp": index,
+                "boundary_layer_height": 300.0 + 200.0 * np.sin(2 * np.pi * h / 24.0),
+            }
+        ),
+    )
+    return root
+
+
+def _khp_monkeypatch() -> pytest.MonkeyPatch:
+    """Espacio, ventanas y epocas reducidos; `make test` corre en minutos."""
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(partition, "N_WINDOWS", 2)
+    monkeypatch.setattr(partition, "TEST_INI", "2026-01-01 00:00")
+    monkeypatch.setattr(partition, "TEST_FIN", "2026-01-20 23:00")
+    monkeypatch.setattr(partition, "TEST_TRAIN_INI", "2025-11-01 00:00")
+    monkeypatch.setattr(partition, "REF_INI", "2026-01-05 00:00")
+    monkeypatch.setattr(partition, "REF_FIN", "2026-01-10 23:00")
+    monkeypatch.setattr(koopman_hp, "CORTES", (1, 2, 3, 4))
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    # Datos sinteticos: la ventana 2023-01 tiene horas (sin reemplazo).
+    monkeypatch.setattr(aedmd, "REEMPLAZO_BUSQUEDA", {})
+    # Reajuste: 2 valid x 3 semillas en E y el test x 3 semillas x 4 cortes.
+    monkeypatch.setattr(koopman_hp, "REDES_ESPERADAS", 18)
+    original = dmdc.train_pairs
+
+    def pocos(ventana, h, m=None):
+        pares = original(ventana, h, m=m)
+        if len(pares) <= 300:
+            return pares
+        recorte = slice(0, 300)
+        return dmdc.Pares(
+            x0=pares.x0[recorte],
+            c=None if pares.c is None else pares.c[recorte],
+            x1=pares.x1[recorte],
+            w=pares.w[recorte],
+            pos=pares.pos[recorte],
+        )
+
+    monkeypatch.setattr(dmdc, "train_pairs", pocos)
+    return monkeypatch
+
+
+@pytest.fixture(scope="module")
+def khp_out(khp_validated) -> object:
+    """Salida de una busqueda y un reajuste sinteticos de `koopman_hp`."""
+    monkeypatch = _khp_monkeypatch()
+    try:
+        campaign = _campaign(khp_validated, "koopman_hp", KHP_CONFIG)
+        out_busqueda = khp_validated / "out-khp-busqueda"
+        zona.run(
+            {
+                "campana": CAMPANA,
+                "modelo": "koopman_hp",
+                "params": {**KHP_CONFIG, "fase": "busqueda", "semillas": 1},
+                "series": config.ZONA,
+                "image_tag": "test",
+            },
+            str(khp_validated / "data"),
+            str(out_busqueda),
+            campaign,
+        )
+        out_reajuste = khp_validated / "out-khp-reajuste"
+        zona.run(
+            {
+                "campana": CAMPANA,
+                "modelo": "koopman_hp",
+                "params": {
+                    **KHP_CONFIG,
+                    "fase": "reajuste",
+                    "semillas": 3,
+                    "elegida": dict(KHP_ELEGIDA),
+                },
+                "series": config.ZONA,
+                "image_tag": "test",
+            },
+            str(khp_validated / "data"),
+            str(out_reajuste),
+            campaign,
+        )
+        yield out_busqueda, out_reajuste, campaign
+    finally:
+        monkeypatch.undo()
+
+
+def _khp_archivos(base: Path) -> None:
+    """6 carpetas con sus 3 predicciones y los archivos hp_* de zona/."""
+    for slug in config.ALL_SERIES:
+        folder = base / slug
+        for nombre in (
+            runner.PREDICTIONS_FILE,
+            "predictions_ridge.parquet",
+            "predictions_pre.parquet",
+        ):
+            assert (folder / nombre).is_file(), (slug, nombre)
+    zona_dir = base / config.ZONA
+    for nombre in (
+        "hp_curvas.json",
+        "hp_linealidad.parquet",
+        "hp_error.parquet",
+        "hp_modos.parquet",
+        "hp_predicciones.parquet",
+        "configs.json",
+        runner.PARAMS_FILE,
+        "verificacion.json",
+    ):
+        assert (zona_dir / nombre).is_file(), nombre
+    verificacion = json.loads(
+        (zona_dir / "verificacion.json").read_text(encoding="utf-8")
+    )
+    assert verificacion == {"faltan": [], "vacios": []}
+
+
+def test_zona_koopman_hp_busqueda(khp_out):
+    out, _reajuste, _campaign_path = khp_out
+    base = out / "training" / CAMPANA
+
+    _khp_archivos(base)
+    zona_dir = base / config.ZONA
+    configs = json.loads((zona_dir / "configs.json").read_text(encoding="utf-8"))
+    assert len(configs["configs"]) == 24
+    assert sum(row["elegida"] for row in configs["configs"]) == 1
+    assert configs["elegida"]["corte"] in (1, 2, 3, 4)
+    assert configs["elegida"] == {
+        key: configs["elegida"][key]
+        for key in ("w_lin_factor", "param_r", "corte")
+    }
+
+    params = json.loads((zona_dir / runner.PARAMS_FILE).read_text(encoding="utf-8"))
+    hp = params["koopman_hp"]
+    assert params["modelo"] == "koopman_hp"
+    assert hp["fase"] == "busqueda"
+    assert hp["decoder"] == "lineal" and hp["aumentado"] is False
+    assert hp["w_lin_base"] == pytest.approx(1.0)
+    assert hp["factores"] == list(koopman_hp.FACTORES_W_LIN)
+    assert hp["E0"] == 1
+    assert hp["cortes"] == [1, 2, 3, 4]
+    assert hp["K"] == list(koopman_hp.K_PASOS)
+    assert hp["d"] == 16
+    assert set(hp["tiempos"]) == {"busqueda_s"}
+    assert params["entradas"] == ["meteo", "calendario"]
+    assert len(params["meteo"]) == 5
+    assert params["imputacion"]["metodo"] == "vecina"
+
+    linealidad = pd.read_parquet(zona_dir / "hp_linealidad.parquet")
+    assert {"ventana", "tramo", "combo", "corte", "zona", "variante", "k"} <= set(
+        linealidad.columns
+    )
+    assert {"num_lin", "den_lin", "quieto", "n"} <= set(linealidad.columns)
+    error = pd.read_parquet(zona_dir / "hp_error.parquet")
+    assert {"sse_red", "sse_din", "serie"} <= set(error.columns)
+    modos = pd.read_parquet(zona_dir / "hp_modos.parquet")
+    assert set(modos["momento"]) >= {"inicio", "1", "4"}
+    assert np.isfinite(modos["cond_P"]).all()
+    assert "test" in set(modos["ventana"])
+
+    predicciones = pd.read_parquet(zona_dir / "hp_predicciones.parquet")
+    assert set(predicciones["variante"]) == {"aprendida", "ridge", "pre"}
+    assert predicciones["combo"].nunique() == 6
+    assert set(predicciones["corte"].dropna()) == {1.0, 2.0, 3.0, 4.0}
+    assert set(config.ALL_SERIES) <= set(predicciones.columns)
+
+    curvas = json.loads((zona_dir / "hp_curvas.json").read_text(encoding="utf-8"))
+    assert len(curvas["curvas"]) == 6 * 3
+
+
+def test_zona_koopman_hp_reajuste(khp_out):
+    _busqueda, out, _campaign_path = khp_out
+    base = out / "training" / CAMPANA
+
+    _khp_archivos(base)
+    zona_dir = base / config.ZONA
+    params = json.loads((zona_dir / runner.PARAMS_FILE).read_text(encoding="utf-8"))
+    assert params["koopman_hp"]["fase"] == "reajuste"
+    assert set(params["koopman_hp"]["tiempos"]) == {"reajuste_s"}
+    configs = json.loads((zona_dir / "configs.json").read_text(encoding="utf-8"))
+    assert configs["elegida"] == KHP_ELEGIDA
+    assert len(configs["configs"]) == 1 and configs["configs"][0]["elegida"] is True
+
+    redes = sorted((zona_dir / "redes").glob("*.pt"))
+    assert len(redes) == 18
+    assert {path.name for path in redes} == {
+        koopman_hp.nombre_red(ventana, semilla, corte)
+        for ventana in ("2023-01", "2023-02")
+        for semilla in (0, 1, 2)
+        for corte in (2,)
+    } | {
+        koopman_hp.nombre_red("test", semilla, corte)
+        for semilla in (0, 1, 2)
+        for corte in (1, 2, 3, 4)
+    }
+
+    predicciones = pd.read_parquet(zona_dir / "hp_predicciones.parquet")
+    assert set(predicciones["ventana"]) == {"test"}
+    assert set(predicciones["corte"]) == {1.0, 2.0, 3.0, 4.0}
+    assert set(predicciones["variante"]) == {"aprendida", "ridge"}
+
+
+def test_khp_import_run_acepta_y_listar_incluye(khp_out):
+    """`import_run` lee la salida y Modelos lista la campana."""
+    import importlib.util
+
+    from sinca.dashboard.calc import campaigns
+    from sinca.train import aggregate
+
+    _busqueda, out, campaign = khp_out
+    dest = out / "training" / CAMPANA
+    (dest / "resumen.json").write_text(
+        json.dumps(
+            {
+                "estado": "COMPLETA",
+                "corridas": [{"run": config.ZONA, "estado": "SUCCEEDED"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    doc = json.loads(Path(campaign).read_text(encoding="utf-8"))
+
+    spec = importlib.util.spec_from_file_location(
+        "import_run_khp", ROOT / "scripts" / "import_run.py"
+    )
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+
+    runs, fallos = script.load_runs(CAMPANA, dest, doc)
+    assert not fallos
+    assert set(runs) == set(config.ALL_SERIES)
+    script.save_metricas(dest, aggregate.build(CAMPANA, runs).tabla)
 
     nombres = {item.nombre for item in campaigns.listar(str(out)).campanas}
     assert CAMPANA in nombres
