@@ -93,11 +93,11 @@ def test_seis_combos():
     }
 
 
-def test_model_pendiente():
+def test_model_pendiente_de_la_prueba():
     from sinca.train import koopman_hp
 
     with pytest.raises(NotImplementedError):
-        koopman_hp.model(None, {})
+        koopman_hp.model(None, {"prueba": True})
 
 
 # --- Perdida de prediccion ponderada (design 5) -------------------------------

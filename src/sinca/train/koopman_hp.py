@@ -8,6 +8,8 @@ el encoder.
 from __future__ import annotations
 
 import hashlib
+import json
+from pathlib import Path
 
 import numpy as np
 
@@ -1353,6 +1355,387 @@ def cargar_red(datos) -> dict:
     }
 
 
+# --- Salidas obligatorias (design 11) ------------------------------------------
+# Archivos de `zona/` de una campana `koopman_hp`, relativos a la campana.
+SALIDAS_ZONA: tuple[str, ...] = (
+    "zona/hp_curvas.json",
+    "zona/hp_linealidad.parquet",
+    "zona/hp_error.parquet",
+    "zona/hp_modos.parquet",
+    "zona/hp_predicciones.parquet",
+    "zona/configs.json",
+    "zona/params.json",
+)
+# Predicciones obligatorias de cada carpeta de serie.
+SALIDAS_SERIE: tuple[str, ...] = (
+    "predictions.parquet",
+    "predictions_ridge.parquet",
+    "predictions_pre.parquet",
+)
+# Redes del reajuste: 37 ventanas x 3 semillas en el corte elegido y el test en
+# los otros 3 cortes (design 9).
+REDES_ESPERADAS = 120
+FASES_SALIDAS: tuple[str, ...] = ("busqueda", "reajuste")
+
+
+def _claves(fuente, prefijo: str = "") -> list[str]:
+    """Rutas relativas a la campana de `fuente` (Store, carpeta o dict)."""
+    if isinstance(fuente, dict):
+        return sorted(str(clave) for clave in fuente)
+    if hasattr(fuente, "list"):
+        claves = fuente.list(prefijo)
+        return [clave[len(prefijo):] if str(clave).startswith(prefijo) else clave for clave in claves]
+    raiz = Path(fuente)
+    if not raiz.is_dir():
+        return []
+    return sorted(
+        path.relative_to(raiz).as_posix() for path in raiz.rglob("*") if path.is_file()
+    )
+
+
+def _bytes(fuente, ruta: str, prefijo: str = "") -> bytes | None:
+    """Contenido de `ruta` (o su tamano si `fuente` es un dict de tamanos)."""
+    if isinstance(fuente, dict):
+        return fuente.get(ruta)
+    if hasattr(fuente, "get"):
+        return fuente.get(f"{prefijo}{ruta}")
+    path = Path(fuente) / ruta
+    return path.read_bytes() if path.is_file() else None
+
+
+def _json_vacio(ruta: str, datos: bytes) -> bool:
+    """`{}` o, en `hp_curvas.json`, sin curvas (design 11)."""
+    try:
+        doc = json.loads(datos.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not doc:
+        return True
+    if ruta.endswith("hp_curvas.json"):
+        curvas = doc.get("curvas") if isinstance(doc, dict) else None
+        return not curvas
+    return False
+
+
+def _parquet_vacio(datos: bytes) -> bool:
+    """Un parquet de 0 filas cuenta como vacio (design 11)."""
+    import io
+
+    import pandas as pd
+
+    try:
+        return len(pd.read_parquet(io.BytesIO(datos))) == 0
+    except Exception:  # noqa: BLE001 - ilegible no es "vacio"
+        return False
+
+
+def _requeridos(fase: str) -> list[str]:
+    """Salidas obligatorias de una fase, relativas a la campana (design 11)."""
+    from .config import ALL_SERIES
+
+    requeridos = list(SALIDAS_ZONA)
+    for slug in ALL_SERIES:
+        requeridos += [f"{slug}/{nombre}" for nombre in SALIDAS_SERIE]
+    return requeridos
+
+
+def verificar_salidas(fuente, fase: str, prefijo: str = "") -> dict:
+    """Salidas obligatorias de `fase` que faltan o estan vacias (design 11).
+
+    `fuente` es un `Store`, una carpeta o un dict `{ruta: bytes}` con rutas
+    relativas a la campana; en un `Store`, `prefijo` antepone
+    `training/<campana>/`. Un parquet vacio es el de 0 filas; un JSON vacio es
+    `{}` o, en `hp_curvas.json`, sin curvas. En el reajuste, `redes/` debe traer
+    `REDES_ESPERADAS` archivos `.pt`. Devuelve `{faltan: [...], vacios: [...]}`.
+    """
+    if fase not in FASES_SALIDAS:
+        raise ValueError(f"fase desconocida: {fase!r}")
+    claves = set(_claves(fuente, prefijo))
+    requeridos = _requeridos(fase)
+    faltan = [ruta for ruta in requeridos if ruta not in claves]
+    vacios: list[str] = []
+    for ruta in requeridos:
+        if ruta in faltan:
+            continue
+        datos = _bytes(fuente, ruta, prefijo)
+        if datos is None:
+            continue
+        if not datos:
+            vacios.append(ruta)
+        elif ruta.endswith(".json") and _json_vacio(ruta, datos):
+            vacios.append(ruta)
+        elif ruta.endswith(".parquet") and _parquet_vacio(datos):
+            vacios.append(ruta)
+    if fase == "reajuste":
+        redes = [
+            clave
+            for clave in claves
+            if str(clave).startswith("zona/redes/") and str(clave).endswith(".pt")
+        ]
+        if len(redes) != REDES_ESPERADAS:
+            faltan.append(
+                f"zona/redes/ ({REDES_ESPERADAS} archivos .pt; hay {len(redes)})"
+            )
+    return {"faltan": faltan, "vacios": vacios}
+
+
+# --- Modelo `zona` (design 10) --------------------------------------------------
+def _config_hp(params: dict, d: int | None = None) -> dict:
+    """Config interna del modelo desde `params` validados (design 10)."""
+    return {
+        "h": int(params["h"]),
+        "m": int(params["m"]),
+        "d": int(params.get("d", D_HP) if d is None else d),
+        "decoder": str(params.get("decoder", "mlp")),
+        "aumentado": bool(params.get("aumentado", False)),
+        "w_lin_base": float(params.get("w_lin_base", 1.0)),
+    }
+
+
+def _arreglos_ventanas(predicciones: dict, ventanas) -> dict:
+    """`{(ventana, tramo): arreglo}` desde las predicciones de una variante."""
+    arrays: dict[tuple[str, str], np.ndarray] = {}
+    for ventana in ventanas:
+        valores = predicciones.get(ventana.nombre)
+        if valores is None:
+            continue
+        tramo = "test" if "test" in ventana.tramos else "valid"
+        if tramo in ventana.tramos:
+            arrays[(ventana.nombre, tramo)] = np.asarray(valores, dtype=float)
+    return arrays
+
+
+def _por_serie(arrays: dict, ventanas, slugs) -> dict[str, dict]:
+    """Predicciones por serie y `(ventana, tramo)` desde los arreglos del modelo."""
+    import pandas as pd
+
+    out: dict[str, dict[tuple[str, str], pd.Series]] = {slug: {} for slug in slugs}
+    for ventana in ventanas:
+        for tramo, (ini, fin) in ventana.tramos.items():
+            if tramo == "ref":
+                continue
+            valores = arrays.get((ventana.nombre, tramo))
+            if valores is None:
+                continue
+            index = ventana.index[ini : fin + 1]
+            for i, slug in enumerate(slugs):
+                out[slug][(ventana.nombre, tramo)] = pd.Series(
+                    np.asarray(valores, dtype=float)[:, i], index=index, name="y_pred"
+                )
+    return out
+
+
+def _filas_hp_predicciones(
+    ventana,
+    tramo: str,
+    semilla,
+    combo,
+    corte,
+    variante: str,
+    valores,
+    slugs,
+):
+    """Filas por hora de `hp_predicciones` con una columna por serie (design 10)."""
+    import pandas as pd
+
+    ini, fin = ventana.tramos[tramo]
+    doc = pd.DataFrame({"timestamp": ventana.index[ini : fin + 1]})
+    valores = np.asarray(valores, dtype=float)
+    for i, slug in enumerate(slugs):
+        doc[slug] = valores[:, i]
+    for nombre, valor in (
+        ("ventana", ventana.nombre),
+        ("tramo", tramo),
+        ("semilla", semilla),
+        ("combo", combo),
+        ("corte", corte),
+        ("variante", variante),
+    ):
+        doc.insert(0, nombre, valor)
+    return doc
+
+
+def _concatenar(filas: list):
+    """Concatena filas de `hp_predicciones`; vacio si no hay ninguna."""
+    import pandas as pd
+
+    return pd.concat(filas, ignore_index=True) if filas else pd.DataFrame()
+
+
+def _archivos_hp(predicciones, diagnostico: dict) -> dict:
+    """Archivos de `zona/` de la busqueda o del reajuste (design 10)."""
+    import pandas as pd
+
+    archivos = {
+        "hp_curvas": {"curvas": diagnostico["curvas"]},
+        "hp_linealidad": pd.DataFrame(diagnostico["linealidad"]),
+        "hp_error": pd.DataFrame(diagnostico["error"]),
+        "hp_modos": pd.DataFrame(diagnostico["modos"]),
+        "hp_predicciones": predicciones,
+    }
+    if diagnostico.get("redes") is not None:
+        archivos.update(
+            {f"redes/{nombre}": datos for nombre, datos in diagnostico["redes"].items()}
+        )
+    return archivos
+
+
+def _model_prueba_hp(frame, params: dict, escritor=None):
+    """Prueba corta del modelo (design 12); se implementa en el Tramo 6."""
+    raise NotImplementedError("koopman_hp: la prueba corta llega en el Tramo 6")
+
+
 def model(frame, params: dict, escritor=None):
-    """Modelo multiserie `koopman_hp` (design 10); pendiente de implementar."""
-    raise NotImplementedError("koopman_hp.model: se implementa en el Tramo 5")
+    """Run multiserie `zona` de `koopman_hp` (design 10).
+
+    `fase = "busqueda"`: `search_hp` con los 6 combos en las 12 ventanas y el
+    test, y la elegida (aprendida, `@ridge` y `@pre`) en sus predicciones. Con
+    `fase = "reajuste"`: `repass_hp` con la elegida en las 36 valid y el test,
+    con las redes de los cortes en `zona/redes/`. Devuelve `(predicciones,
+    diagnostic)` con `variantes`, `archivos`, `configs`, `elegida` y `extra`;
+    `verificar` dice la fase con que `zona.run` chequea las salidas.
+    """
+    import time
+
+    from . import partition
+    from .zona_frame import ventana_data
+
+    if params.get("prueba"):
+        return _model_prueba_hp(frame, params, escritor=escritor)
+
+    h, m = int(params["h"]), int(params["m"])
+    config = _config_hp(params)
+    nombres = [*partition.windows(), partition.TEST_WINDOW]
+    todas = [ventana_data(frame, nombre) for nombre in nombres]
+    test_ventana = todas[-1]
+    fase = str(params["fase"])
+    inicio = time.perf_counter()
+
+    if fase == "busqueda":
+        buscadas = set(aedmd.ventanas_busqueda(int(params["paso_ventanas"])))
+        ventanas = [v for v in todas[:-1] if v.nombre in buscadas]
+        resultado = search_hp(
+            ventanas,
+            test_ventana,
+            config,
+            tolerancia=float(params.get("tolerancia", 0.02)),
+        )
+        elegida = resultado["elegida"]
+        ventanas_pred = ventanas + [test_ventana]
+        arrays = {
+            variante: _arreglos_ventanas(resultado["predicciones"][variante], ventanas_pred)
+            for variante in ("aprendida", "ridge", "pre")
+        }
+        configs = resultado["rows"]
+        semilla = int(params.get("seed", 0))
+        filas = []
+        for ventana in ventanas_pred:
+            tramo = "test" if "test" in ventana.tramos else "valid"
+            for (nombre, combo, corte), dato in resultado["candidatos"].items():
+                if nombre != ventana.nombre:
+                    continue
+                for variante in ("aprendida", "ridge"):
+                    valores = dato.get(variante)
+                    if valores is not None:
+                        filas.append(
+                            _filas_hp_predicciones(
+                                ventana, tramo, semilla, combo, int(corte),
+                                variante, valores, frame.slugs,
+                            )
+                        )
+            valores_pre = resultado["pre"].get(ventana.nombre)
+            if valores_pre is not None:
+                filas.append(
+                    _filas_hp_predicciones(
+                        ventana, tramo, semilla, None, None, "pre",
+                        valores_pre, frame.slugs,
+                    )
+                )
+        diagnostico = {**resultado, "redes": None}
+        hp_predicciones = _concatenar(filas)
+    elif fase == "reajuste":
+        ventanas_pred = todas
+        resultado = repass_hp(
+            todas[:-1],
+            test_ventana,
+            config,
+            params["elegida"],
+            seed=int(params.get("seed", 0)),
+            semillas=int(params.get("semillas", 3)),
+        )
+        elegida = dict(params["elegida"])
+        arrays = {
+            variante: resultado["arrays"][variante]
+            for variante in ("aprendida", "ridge", "pre")
+        }
+        combo = combo_id(
+            {
+                "w_lin_factor": int(elegida["w_lin_factor"]),
+                "param_r": str(elegida["param_r"]),
+            }
+        )
+        configs = [
+            {
+                "combo": {
+                    "w_lin_factor": int(elegida["w_lin_factor"]),
+                    "param_r": str(elegida["param_r"]),
+                },
+                "w_lin_factor": int(elegida["w_lin_factor"]),
+                "param_r": str(elegida["param_r"]),
+                "corte": int(elegida["corte"]),
+                "elegida": True,
+            }
+        ]
+        filas = []
+        for corte in sorted(resultado["test_cortes"]):
+            for variante in ("aprendida", "ridge"):
+                valores = resultado["test_cortes"][corte].get(variante)
+                if valores is not None:
+                    filas.append(
+                        _filas_hp_predicciones(
+                            test_ventana, "test", None, combo, int(corte),
+                            variante, valores, frame.slugs,
+                        )
+                    )
+        diagnostico = dict(resultado)
+        hp_predicciones = _concatenar(filas)
+    else:
+        raise ValueError(f"fase desconocida: {fase!r}")
+
+    archivos = _archivos_hp(hp_predicciones, diagnostico)
+    tiempos = {f"{fase}_s": float(time.perf_counter() - inicio)}
+    extra = {
+        "entradas": list(params["entradas"]),
+        "dim_estado": dmdc.state_dim(todas[0], h, m),
+        "meteo": list(frame.meteo_series),
+        "control": [] if frame.calendario is None else list(frame.calendario.columns),
+        "koopman_hp": {
+            "fase": fase,
+            "aumentado": bool(params.get("aumentado", False)),
+            "decoder": str(params.get("decoder", "mlp")),
+            "w_lin_base": float(params.get("w_lin_base", 1.0)),
+            "factores": list(FACTORES_W_LIN),
+            "E0": E0_HP,
+            "cortes": list(CORTES),
+            "K": list(K_PASOS),
+            "d": int(config["d"]),
+            "tiempos": tiempos,
+        },
+    }
+    if "meteo" in params["entradas"]:
+        extra["imputacion"] = {
+            "metodo": "vecina",
+            "causal": True,
+            "fit": "train de cada ventana",
+        }
+    return _por_serie(arrays["aprendida"], ventanas_pred, frame.slugs), {
+        "configs": configs,
+        "elegida": elegida,
+        "variantes": {
+            "ridge": _por_serie(arrays["ridge"], ventanas_pred, frame.slugs),
+            "pre": _por_serie(arrays["pre"], ventanas_pred, frame.slugs),
+        },
+        "archivos": archivos,
+        "extra": extra,
+        "verificar": fase,
+    }

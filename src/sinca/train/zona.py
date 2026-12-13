@@ -32,6 +32,7 @@ METEO_TEST_FILE = "meteo_test.parquet"
 RECONSTRUCCION_FILE = "reconstruccion.parquet"
 ENTRENAMIENTO_FILE = "entrenamiento.json"
 CURVAS_FILE = "curvas.json"
+VERIFICACION_FILE = "verificacion.json"
 
 
 def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
@@ -171,7 +172,9 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
         out.write_json(f"{prefix}/{config.ZONA}/{CURVAS_FILE}", curvas)
     for nombre, contenido in (diagnostic.get("archivos") or {}).items():
         clave = f"{prefix}/{config.ZONA}/{nombre}"
-        if isinstance(contenido, pd.DataFrame):
+        if isinstance(contenido, (bytes, bytearray)):
+            out.put(clave, bytes(contenido))
+        elif isinstance(contenido, pd.DataFrame):
             out.write_parquet(f"{clave}.parquet", contenido)
         else:
             out.write_json(f"{clave}.json", contenido)
@@ -180,6 +183,17 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
         buffer = io.BytesIO()
         meteo_test.to_parquet(buffer)
         out.put(f"{prefix}/{config.ZONA}/{METEO_TEST_FILE}", buffer.getvalue())
+
+    fase_salidas = diagnostic.get("verificar")
+    if fase_salidas:
+        from . import koopman_hp
+
+        verificacion = koopman_hp.verificar_salidas(
+            out, fase_salidas, prefijo=f"{prefix}/"
+        )
+        out.write_json(
+            f"{prefix}/{config.ZONA}/{VERIFICACION_FILE}", verificacion
+        )
 
     log.info(
         "zona %s: %s series y %s configuraciones en %s",
