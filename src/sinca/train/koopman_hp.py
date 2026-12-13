@@ -325,6 +325,98 @@ def _logit(r) -> np.ndarray:
     return np.log(r / (1.0 - r))
 
 
+# --- Precalentado (design 4) ----------------------------------------------------
+def calentar_hp(pares, ventana, config: dict, seed: int, epocas: int | None = None):
+    """AE beta 0 de `E0_HP` epocas con `L_rec` (design 4).
+
+    Adam 1e-3 y lote 256, como `aedmd.fit_ae` con beta 0. Devuelve `(red, curva)`
+    con el `L_rec` medio del train por epoca (informativa).
+    """
+    import torch
+
+    h, m = int(config["h"]), int(config["m"])
+    d = int(config.get("d", D_HP))
+    aumentado = bool(config.get("aumentado", False))
+    if len(pares) == 0:
+        raise ValueError("sin pares para calentar")
+    v = v_proyeccion(pares) if aumentado else None
+    n_epocas = E0_HP if epocas is None else int(epocas)
+
+    torch.manual_seed(int(seed))
+    red = build_net_hp(
+        config.get("decoder", "mlp"), h, m, d=d, aumentado=aumentado, V=v
+    )
+    opt = torch.optim.Adam(red.parameters(), lr=aedmd.LR)
+    x0 = torch.tensor(np.asarray(pares.x0, dtype=float), dtype=torch.float32)
+    n = len(x0)
+
+    curva: list[dict] = []
+    for epoca in range(1, n_epocas + 1):
+        suma = 0.0
+        lotes = 0
+        perm = torch.randperm(n)
+        for i in range(0, n, aedmd.BATCH):
+            idx = perm[i : i + aedmd.BATCH]
+            xb = x0[idx]
+            l_rec = torch.mean((red.decode(red.encode(xb)) - xb[:, : SERIES_MP * h]) ** 2)
+            opt.zero_grad()
+            l_rec.backward()
+            opt.step()
+            suma += float(l_rec.detach())
+            lotes += 1
+        curva.append({"epoca": epoca, "rec": suma / lotes})
+    red.eval()
+    return red, curva
+
+
+def iniciar_hp(red, pares, config: dict) -> dict:
+    """Ridge sobre el latente y dinámica modal de `iniciar_modal` (design 4).
+
+    Devuelve `red`, `dinamica`, `A_r`, `B_r`, `modal` y `pre` (la variante
+    `@pre`: la red calentada con `A_r` y `B_r` sin recortar). No absorbe `P` en
+    la red; `B = B_r` en la base del encoder.
+    """
+    import torch
+
+    con_calendario = pares.c is not None and np.shape(pares.c)[1] > 0
+    with torch.no_grad():
+        x0 = torch.tensor(np.asarray(pares.x0, dtype=float), dtype=torch.float32)
+        x1 = torch.tensor(np.asarray(pares.x1, dtype=float), dtype=torch.float32)
+        z0 = red.encode(x0).numpy().astype(float)
+        z1 = red.encode(x1).numpy().astype(float)
+    c_np = np.asarray(pares.c, dtype=float) if con_calendario else None
+    a_r, b_r = aedmd.ridge_latente(z0, c_np, z1, koopman.RIDGE_KOOP)
+    modal = koopman.iniciar_modal(a_r)
+    dinamica = DinamicaHP(
+        a_r.shape[0],
+        n2=modal["n2"],
+        n1=modal["n1"],
+        param_r=config.get("param_r", "sigmoide"),
+        con_aumentado=bool(config.get("aumentado", False)),
+        P_init=modal["P"],
+        B_init=b_r,
+        r_init=modal["r"],
+        theta_init=modal["theta"],
+    )
+    return {
+        "red": red,
+        "dinamica": dinamica,
+        "A_r": a_r,
+        "B_r": b_r,
+        "modal": modal,
+        "pre": {"red": red, "A": a_r, "B": b_r},
+    }
+
+
+def medir_w_lin_hp(red, A_r, B_r, pares, ventana, config: dict) -> float:
+    """`w_lin = L_rec^0 / L_lin^0` con la `A` (y `B`) del ridge (design 4).
+
+    Misma medida que `koopman.medir_w_lin`: sin gradiente y sobre los pares del
+    train. Solo la usa la prueba corta.
+    """
+    return koopman.medir_w_lin(red, A_r, B_r, pares, ventana, config)
+
+
 def model(frame, params: dict, escritor=None):
     """Modelo multiserie `koopman_hp` (design 10); pendiente de implementar."""
     raise NotImplementedError("koopman_hp.model: se implementa en el Tramo 5")

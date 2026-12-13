@@ -456,3 +456,105 @@ def test_dinamica_hp_p_y_p_inversa_en_float64():
     assert din.inversa().dtype == torch.float64
     assert din.matriz().dtype == torch.float64
     assert np.isfinite(din.cond_P())
+
+
+# --- Precalentado (design 4) ---------------------------------------------------
+def test_calentar_hp_baja_lrec_y_crece_la_curva():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana()
+    pares = dmdc.train_pairs(v, 12, m=2)
+    _red, curva = koopman_hp.calentar_hp(pares, v, _config(), seed=0, epocas=3)
+    assert [punto["epoca"] for punto in curva] == [1, 2, 3]
+    assert curva[-1]["rec"] < curva[0]["rec"]
+
+
+def test_calentar_hp_no_cambia_la_parte_fija():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana()
+    pares = dmdc.train_pairs(v, 12, m=2)
+    red, _curva = koopman_hp.calentar_hp(
+        pares, v, _config(aumentado=True), seed=0, epocas=2
+    )
+    x = torch.tensor(np.asarray(pares.x0[:6], dtype=float), dtype=torch.float32)
+    assert torch.allclose(red.encode(x)[:, : koopman_hp.D_V], x @ red.V, atol=1e-6)
+    assert np.allclose(red.V.numpy(), koopman_hp.v_proyeccion(pares))
+
+
+def test_iniciar_hp_reproduce_la_dinamica_del_ridge():
+    import torch
+
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    class _Red:
+        def encode(self, x):
+            return x
+
+    rng = np.random.default_rng(0)
+    # `A` con autovalores 0,8 +- 0,3i (modulo 0,854): el ridge la recupera.
+    a_verdadera = np.array([[0.8, -0.3], [0.3, 0.8]])
+    x0 = rng.normal(size=(200, 2))
+    pares = dmdc.Pares(
+        x0=x0,
+        c=np.zeros((200, 6)),
+        x1=x0 @ a_verdadera.T,
+        w=np.ones(200),
+        pos=np.arange(1, 201),
+    )
+    config = {"h": 1, "m": 2, "d": 2}
+    pre = koopman_hp.iniciar_hp(_Red(), pares, config)
+    assert np.allclose(pre["A_r"], a_verdadera, atol=1e-3)
+    assert np.allclose(
+        pre["dinamica"].matriz().detach().numpy(), a_verdadera, atol=1e-3
+    )
+    assert pre["pre"]["red"] is pre["red"] and pre["pre"]["A"] is pre["A_r"]
+
+
+def test_iniciar_hp_no_toca_la_red():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana()
+    config = _config()
+    pares = dmdc.train_pairs(v, 12, m=2)
+    red, _curva = koopman_hp.calentar_hp(pares, v, config, seed=0, epocas=2)
+    x = torch.tensor(np.asarray(pares.x0, dtype=float), dtype=torch.float32)
+    with torch.no_grad():
+        antes = red.encode(x).numpy().astype(float)
+    pre = koopman_hp.iniciar_hp(red, pares, config)
+    with torch.no_grad():
+        despues = red.encode(x).numpy().astype(float)
+    assert np.allclose(antes, despues)
+    assert pre["pre"]["A"] is pre["A_r"]
+    assert pre["pre"]["red"] is red
+
+
+class _NetFalso:
+    """Red de juguete: latente = primeras 2 series; `decode` rellena con 0."""
+
+    def encode(self, x):
+        return x[:, :2]
+
+    def decode(self, z):
+        import torch
+
+        return torch.cat([z, torch.zeros(len(z), 4)], dim=1)
+
+
+def test_medir_w_lin_hp_valores_a_mano():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana(con_meteo=False)
+    config = {"h": 1, "m": 2, "d": 2}
+    pares = dmdc.train_pairs(v, 1, m=2)
+    # Con A = 0 el rollout da 0 y `L_lin` = 1; `L_rec` promedia las 6 series.
+    esperado = float(np.mean(np.asarray(pares.x0)[:, 2:6] ** 2)) * 4.0 / 6.0
+    w = koopman_hp.medir_w_lin_hp(
+        _NetFalso(), np.zeros((2, 2)), None, pares, v, config
+    )
+    assert w == pytest.approx(esperado, rel=1e-5)
