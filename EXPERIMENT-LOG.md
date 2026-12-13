@@ -932,7 +932,7 @@ Sesgo (%) por nivel de concentración de MP, relativo al umbral de episodio:
 
 ---
 
-## 2026-12-10 - koopman: Koopman con dinámica modal entrenable (en curso)
+## 2026-12-12 - koopman: Koopman con dinámica modal entrenable
 
 - **Hipótesis:** un autoencoder con estado de 144 h de MP y una dinámica latente modal `z_{t+1} = A z_t + B c_t` (A diagonal por bloques entrenable, B solo para el calendario) mejora a la persistencia y a LightGBM en `rmse_pond`. El encoder puede ser MLP o GRU.
 - **Enmienda 2026-12-10 (D57): la GRU lee solo las últimas 24 h de MP.** El estado sigue en `h` = 144 y el encoder MLP no cambia; la meteo entra igual.
@@ -941,3 +941,166 @@ Sesgo (%) por nivel de concentración de MP, relativo al umbral de episodio:
 - **Corrección 2026-12-10 (D55, D57): la GRU recorre las 144 h en 24 bloques de 6 h.** Estado y encoder MLP sin cambios; la meteo entra igual.
   - Porqué: el costo de la GRU lo pone el número de pasos. Bench por época con H 64: 144 pasos de 1 h, 59,2 s; 24 pasos de 1 h, 8,0 s; 24 bloques de 6 h (Linear 36→32 compartida por bloque), 5,3 s. Con 144 pasos la cota de la GRU daba 28,95 h por campaña; leer solo 24 h descartaba 120 h de estado.
   - La prueba GRU del lote `lote-20261210-2128` (24 pasos de 1 h) terminó `COMPLETA` en 3726 s y queda solo como referencia de tiempo. Se relanza con bloques de 6 h (lote `lote-20261210-2315`, tag `739a6d928e26`).
+- **Qué se probó:** las 4 campañas `koop-gru-cal-20261212-1155`, `koop-gru-20261212-1156`, `koop-mlp-cal-20261212-1157` y `koop-mlp-20261212-1159` (lote `lote-20261212-1154`, imagen `sinca-train:e896117ace25`, `ml.m5.2xlarge` on-demand, concurrencia 2). 6 series, 36 ventanas `valid` de 2023-01 a 2025-12, `test` 2026-01-01 a 2026-11-22 y `ref` 2026-07-01 a 2026-10-04. Horas comunes: 126 252 con las referencias y 134 070 contra los `@pre`. Detalle en `data/comparacion/koopman{,-pre,-gec,-pre-gec}.md`.
+- **Regla de lectura (D57):** se concluye con `test` y horas comunes; `valid` solo se reporta. Mejora = F1 +0,03 o más, o `rmse_pond` > 2 % mejor sin perder más de 0,03 de F1. Niveles: (1) contra el `@pre` del mismo encoder; (2) contra el DMDc meteo y meteo + calendario y el AE MLP β0 de `ae-dmd`; (3) picos contra el DMDc y LightGBM B. Comparativo: no exige ganar.
+
+### Prueba corta (D57)
+
+| encoder | `E0` | `E` | `w_lin` (64 / 128) | `inicio` | cota (sin / con calendario) |
+|---|---|---|---|---|---|
+| MLP | 30 | 15 | 0,839 / 0,846 | precalentado | 2,40 h / 2,64 h |
+| GRU | 35 | 20 | 1,985 / 1,900 | precalentado | 6,65 h / 6,60 h |
+
+`rmse_pond` de valid por caso y ventana (la prueba corre 4 ventanas en el caso modal y 1–2 en el resto):
+
+| encoder | caso | 2023-07 | 2024-01 | 2024-10 | 2025-04 | \|λ\| máx. | `cond(P)` | negativos recortados | `r` |
+|---|---|---|---|---|---|---|---|---|---|
+| MLP | modal + precalentado | 36,43 | 7,05 | 6,75 | 8,81 | 0,99939 | 397 | 0 | 0,9994 |
+| MLP | libre + precalentado | 39,31 | 3,09 | — | — | 1,0038 | — | — | — |
+| MLP | modal + neutro | 47,92 | 6,57 | — | — | — | — | — | — |
+| MLP | modal + precalentado + calendario | 40,16 | — | — | — | — | — | — | — |
+| GRU | modal + precalentado | 40,52 | 4,26 | 8,44 | 8,96 | 0,99964 | 154 | 0 | 0,9996 |
+| GRU | libre + precalentado | 44,93 | 3,40 | — | — | 1,0061 | — | — | — |
+| GRU | modal + neutro | 49,97 | 4,64 | — | — | — | — | — | — |
+| GRU | modal + precalentado + calendario | 47,84 | — | — | — | — | — | — | — |
+
+- Ningún chequeo marcó parada: libre \|λ\| 1,0038 (MLP) y 1,0061 (GRU) bajo 1,05 y finita; «modal peor que libre» 2,5 % (MLP) y −7,3 % (GRU) bajo 5 %; 0 reales negativos; `r` ≥ 0,995; curvas aplanadas antes de la época 60.
+- `usar_neutro` falso en ambos (neutro / precalentado 1,25 en MLP y 1,22 en GRU) → `inicio = precalentado` en las 4 campañas. Tiempos s/época (pre / entrenamiento / post / calendario): MLP 0,42 / 2,97 / 0,47 / 3,36; GRU 1,15 / 5,94 / 0,76 / 5,89.
+
+### Global (126 252 horas comunes; `rmse_pond`)
+
+| campaña | test | ref |
+|---|---|---|
+| koop-gru-cal | 26,36 | 26,09 |
+| koop-gru-cal `@pre` | 28,36 | 27,61 |
+| koop-gru | 28,98 | 26,35 |
+| koop-gru `@pre` | 28,33 | 27,61 |
+| koop-mlp-cal | 27,38 | 24,56 |
+| koop-mlp-cal `@pre` | 25,13 | 24,49 |
+| koop-mlp | 27,97 | 25,16 |
+| koop-mlp `@pre` | 25,19 | 24,43 |
+| persistencia | 24,90 | 26,35 |
+| LightGBM B | 23,58 | 23,82 |
+| DMDc meteo sin pesos | 24,72 | 24,20 |
+| DMDc meteo + calendario | 24,68 | 24,14 |
+| AE MLP β0 | 26,19 | 25,81 |
+
+### GEC y fuera de GEC (126 252 horas comunes; `v`/`t`/`r` = valid/test/ref)
+
+GEC = 1 abr a 15 sep por hora local.
+
+**GEC**
+
+| campaña | rmse_pond v | rmse_pond t | rmse_pond r | rmse v | rmse t | rmse r | F1 v | F1 t | F1 r |
+|---|---|---|---|---|---|---|---|---|---|
+| koop-gru-cal | 52,61 | 30,79 | 27,64 | 26,60 | 21,90 | 20,56 | 0,71 | 0,57 | 0,60 |
+| koop-gru-cal `@pre` | 46,79 | 33,22 | 29,33 | 24,06 | 21,11 | 20,70 | 0,76 | 0,63 | 0,63 |
+| koop-gru | 50,05 | 33,93 | 27,85 | 25,66 | 23,53 | 20,96 | 0,74 | 0,52 | 0,60 |
+| koop-gru `@pre` | 47,42 | 33,20 | 29,33 | 24,32 | 21,65 | 20,96 | 0,74 | 0,62 | 0,74 |
+| koop-mlp-cal | 51,69 | 31,97 | 25,99 | 26,34 | 22,39 | 19,89 | 0,72 | 0,64 | 0,67 |
+| koop-mlp-cal `@pre` | 47,56 | 29,31 | 25,96 | 25,01 | 20,32 | 19,60 | 0,77 | 0,68 | 0,64 |
+| koop-mlp | 49,49 | 32,65 | 26,59 | 25,84 | 22,42 | 20,15 | 0,72 | 0,56 | 0,57 |
+| koop-mlp `@pre` | 47,82 | 29,39 | 25,89 | 25,04 | 20,30 | 19,53 | 0,75 | 0,71 | 0,70 |
+| persistencia | 42,71 | 29,38 | 28,06 | 29,51 | 24,57 | 23,94 | 0,69 | 0,61 | 0,67 |
+| LightGBM B | 49,91 | 27,84 | 25,22 | 32,55 | 24,03 | 21,67 | 0,59 | 0,68 | 0,69 |
+| DMDc meteo sin pesos | 44,85 | 28,81 | 25,56 | 23,94 | 19,90 | 19,42 | 0,80 | 0,66 | 0,70 |
+| DMDc meteo + calendario | 44,64 | 28,77 | 25,51 | 23,88 | 19,90 | 19,37 | 0,79 | 0,65 | 0,64 |
+| AE MLP β0 | 49,16 | 30,55 | 27,31 | 25,76 | 21,03 | 20,56 | 0,77 | 0,70 | 0,70 |
+
+**Fuera de GEC**
+
+| campaña | rmse_pond v | rmse_pond t | rmse_pond r | rmse v | rmse t | rmse r | F1 v | F1 t | F1 r |
+|---|---|---|---|---|---|---|---|---|---|
+| koop-gru-cal | 10,98 | 5,52 | 6,01 | 6,78 | 5,52 | 6,01 | 0,40 | — | — |
+| koop-gru-cal `@pre` | 10,02 | 5,77 | 5,96 | 6,71 | 5,77 | 5,96 | 0,29 | — | — |
+| koop-gru | 7,44 | 6,23 | 7,43 | 6,54 | 6,23 | 7,43 | 0,86 | — | — |
+| koop-gru `@pre` | 9,57 | 5,96 | 6,35 | 6,73 | 5,96 | 6,35 | 0,50 | — | — |
+| koop-mlp-cal | 10,54 | 6,08 | 6,73 | 6,70 | 6,08 | 6,73 | 0,67 | — | — |
+| koop-mlp-cal `@pre` | 11,92 | 5,87 | 6,91 | 7,39 | 5,87 | 6,91 | 0,50 | — | — |
+| koop-mlp | 8,95 | 6,01 | 7,51 | 6,58 | 6,01 | 7,51 | 0,57 | — | — |
+| koop-mlp `@pre` | 11,54 | 5,97 | 7,19 | 7,41 | 5,97 | 7,19 | 0,50 | — | — |
+| persistencia | 11,20 | 6,07 | 7,46 | 7,56 | 6,07 | 7,46 | 0,67 | — | — |
+| LightGBM B | 10,34 | 6,00 | 6,90 | 7,62 | 6,00 | 6,90 | 0,00 | — | — |
+| DMDc meteo sin pesos | 10,83 | 6,68 | 7,81 | 8,12 | 6,68 | 7,81 | 0,75 | — | — |
+| DMDc meteo + calendario | 11,23 | 6,43 | 7,63 | 7,78 | 6,43 | 7,63 | 1,00 | — | — |
+| AE MLP β0 | 11,81 | 6,06 | 6,99 | 7,58 | 6,06 | 6,99 | 0,57 | — | — |
+
+  - Fuera de GEC hay 0–4 días con `ICAP_zona > 100` en `valid` y 0 en `test`/`ref`: el F1 de esas columnas queda nulo y el de `valid` es de apoyo.
+
+### Clasificación del `ICAP_zona` (por día, `test`, todas las filas de cada campaña)
+
+| campaña | tp | fn | fp | tn | accuracy | recall | precision | F1 |
+|---|---|---|---|---|---|---|---|---|
+| koop-gru-cal | 18 | 16 | 10 | 173 | 0,88 | 0,53 | 0,64 | 0,58 |
+| koop-gru-cal `@pre` | 18 | 16 | 5 | 178 | 0,90 | 0,53 | 0,78 | 0,63 |
+| koop-gru | 16 | 18 | 9 | 174 | 0,88 | 0,47 | 0,64 | 0,54 |
+| koop-gru `@pre` | 16 | 18 | 2 | 181 | 0,91 | 0,47 | 0,89 | 0,62 |
+| koop-mlp-cal | 22 | 12 | 10 | 173 | 0,90 | 0,65 | 0,69 | 0,67 |
+| koop-mlp-cal `@pre` | 24 | 10 | 13 | 170 | 0,89 | 0,71 | 0,65 | 0,68 |
+| koop-mlp | 18 | 16 | 11 | 172 | 0,88 | 0,53 | 0,62 | 0,57 |
+| koop-mlp `@pre` | 24 | 10 | 10 | 173 | 0,91 | 0,71 | 0,71 | 0,71 |
+| persistencia | 22 | 11 | 13 | 152 | 0,88 | 0,67 | 0,63 | 0,65 |
+| LightGBM B | 37 | 4 | 30 | 175 | 0,86 | 0,90 | 0,55 | 0,69 |
+| DMDc meteo sin pesos | 24 | 10 | 12 | 171 | 0,90 | 0,71 | 0,67 | 0,69 |
+| DMDc meteo + calendario | 24 | 10 | 13 | 170 | 0,89 | 0,71 | 0,65 | 0,68 |
+| AE MLP β0 | 25 | 9 | 10 | 173 | 0,91 | 0,74 | 0,71 | 0,72 |
+
+  - La clasificación del MLflow del baseline no trae estas filas; la fuente es `metricas.parquet`.
+
+### Picos (`test`; días/series con pico; `rmse_picos` y `sesgo_picos` en µg/m³)
+
+Media de las 3 series PM2.5 con picos en `test` (pm25-plc2, pm25-nie, pm25-enc; n = 888 / 450 / 803):
+
+| campaña | `rmse_picos` | `sesgo_picos` |
+|---|---|---|
+| koop-gru-cal | 32,5 | −20,9 |
+| koop-gru | 34,2 | −21,4 |
+| koop-mlp-cal | 33,1 | −20,1 |
+| koop-mlp | 34,0 | −23,0 |
+| persistencia | 31,8 | −14,7 |
+| LightGBM B | 26,8 | −2,5 |
+| DMDc meteo sin pesos | 28,1 | −20,1 |
+| DMDc meteo + calendario | 27,8 | −19,7 |
+| AE MLP β0 | 30,7 | −21,1 |
+
+### Linealidad y modos (`test`, variante aprendida)
+
+ρ(k) = sqrt(Σ num / Σ den), k = 1, 6, 12, 24; GEC y fuera de GEC.
+
+| campaña | ρ(1) | ρ(6) | ρ(12) | ρ(24) | fuera ρ(1) | fuera ρ(6) | fuera ρ(12) | fuera ρ(24) |
+|---|---|---|---|---|---|---|---|---|
+| koop-gru-cal | 1,11 | 0,90 | 0,86 | 1,11 | 1,02 | 0,78 | 0,77 | 1,40 |
+| koop-gru | 1,24 | 1,15 | 1,05 | 1,06 | 1,19 | 1,23 | 1,38 | 1,66 |
+| koop-mlp-cal | 1,09 | 0,82 | 0,80 | 0,95 | 1,53 | 1,48 | 1,74 | 2,43 |
+| koop-mlp | 1,14 | 0,85 | 0,86 | 0,95 | 1,73 | 1,59 | 1,92 | 2,59 |
+
+| campaña | `r` medio inicio → final | `r` peor inicio → final |
+|---|---|---|
+| koop-gru-cal | 0,9994 → 0,9994 | 0,9996 → 0,9996 |
+| koop-gru | 0,9995 → 0,9995 | 0,9997 → 0,9997 |
+| koop-mlp-cal | 0,9992 → 0,9992 | 0,9995 → 0,9995 |
+| koop-mlp | 0,9993 → 0,9993 | 0,9996 → 0,9996 |
+
+  - El espacio latente de Koopman no se compara con los modos del DMDc (bases distintas).
+
+### Elegida, `control_test` y tiempos reales
+
+| campaña | d elegida | \|λ\| máx. | `puntaje` | F1 búsqueda | `control_test` (mejor por `rmse_pond` → elegida) | tiempo real | cota | `max_runtime_s` |
+|---|---|---|---|---|---|---|---|---|
+| koop-gru-cal | 64 | 0,99935 | 19,98 | 0,762 | d 64: 26,41 / F1 0,58 → la misma | 21 952 s (6,10 h) | 6,60 h | 71 400 |
+| koop-gru | 128 | 0,99944 | 19,09 | 0,800 | d 64: 27,13 / 0,60 → elegida 28,89 / 0,54 | 24 973 s (6,94 h) | 6,65 h | 72 000 |
+| koop-mlp-cal | 128 | 0,99919 | 20,24 | 0,800 | d 128: 27,35 / 0,67 → la misma | 9 856 s (2,74 h) | 2,64 h | 28 800 |
+| koop-mlp | 128 | 0,99932 | 19,53 | 0,769 | d 128: 27,96 / 0,57 → la misma | 9 522 s (2,65 h) | 2,40 h | 26 400 |
+
+  - `w_lin`: 0,839 / 0,846 en las MLP y 1,985 / 1,900 en las GRU. Los tiempos reales caben en `max_runtime_s`; en 3 de las 4 quedan 4 %, 4 % y 10 % sobre la cota medida, sin acercarse al tope.
+
+- **Resultado (test, regla de D57 por nivel):**
+  - **Nivel 1, contra el `@pre`:** ninguna campaña mejora. `rmse_pond` aprendido / `@pre`: gru-cal 26,36 / 28,36 (7,1 % mejor, pero F1 0,58 contra 0,63, −0,05 > 0,03), gru 28,98 / 28,33 (−2,3 %), mlp-cal 27,38 / 25,13 (−8,9 %), mlp 27,97 / 25,19 (−11,0 %). F1: −0,05 / −0,08 / −0,01 / −0,14. El entrenamiento conjunto no supera al AE β0 con ridge.
+  - **Nivel 2, contra DMDc y AE:** ninguna campaña mejora. Mejor `rmse_pond` aprendido 26,36 (gru-cal) contra 24,72 / 24,68 del DMDc y 26,19 del AE MLP β0; mejor F1 0,67 (mlp-cal) contra 0,66 / 0,65 del DMDc y 0,70 del AE: +0,01 / +0,02, menos de +0,03, y con `rmse_pond` 27,38 (+10,7 % / +10,9 % frente al DMDc). Persistencia queda con mejor `rmse_pond` (24,90) y peor F1 (0,65); LightGBM B lidera `rmse_pond` (23,58) y F1 (0,69).
+  - **Nivel 3, picos:** ninguna mejora. Las 4 subestiman los picos (media PM2.5 `rmse_picos` 32,5–34,2 y `sesgo_picos` −20,1 a −23,0) frente al DMDc (27,8–28,1, −19,7 a −20,1) y a LightGBM B (26,8, −2,5).
+  - `valid` se reporta: el `@pre` gana en GEC (46,79–47,82 contra 49,49–52,61) y la aprendida mejora fuera de GEC en 3 de 4; no cambia la lectura, que se hace con `test`.
+  - `HALLAZGO:` en `test` y horas comunes la dinámica aprendida pierde contra su `@pre` en F1 en las 4 campañas (−0,05 gru-cal, −0,08 gru, −0,01 mlp-cal, −0,14 mlp) y en `rmse_pond` en 3 de 4 (solo gru-cal mejora, 26,36 contra 28,36). Entrenar A junto con la red no se traduce en mejor pronóstico que el ridge sobre el AE β0.
+  - `HALLAZGO:` el calendario baja `rmse_pond` de `test` en los 2 encoders (GRU 28,98 → 26,36, −9,0 %; MLP 27,97 → 27,38, −2,1 %) y sube F1 (GRU 0,54 → 0,58; MLP 0,57 → 0,67); no alcanza para superar al DMDc ni al AE.
+  - `HALLAZGO:` la linealidad latente se cumple en GEC (ρ(k) 0,80–1,24 para k ≤ 24) y no fuera de GEC (ρ(24) 1,40 / 1,66 / 2,43 / 2,59); la A aprendida describe la dinámica de la temporada GEC, no la del resto del año.
+  - `HALLAZGO:` los picos se subestiman en las 4 campañas (`sesgo_picos` −20,1 a −23,0 en la media PM2.5 de `test`) frente a LightGBM B (−2,5) y el DMDc (−19,7 / −20,1).
+- **Decisión / siguiente paso:** el change cierra como comparativo. En `test` (horas comunes) ninguno de los 3 niveles alcanza la regla de mejora de D57: la dinámica entrenable no supera al precalentado, al DMDc ni al AE, y los picos empeoran. El DMDc y el AE MLP β0 siguen siendo la referencia; las 4 campañas Koopman quedan como línea probada, cargan en Modelos y fuera de DMD, Diagnóstico y AE. Criterio de cierre verificado: prueba corta hecha y descartada, lote `lote-20261212-1154` `COMPLETA` dentro de `max_runtime_s`, `configs.json` de 2 con `control_test`, los 4 archivos `koopman_*`, `@ridge` y `@pre` por serie, `icap_zona` con clasificación, `make test` y `make test-real` en verde.
