@@ -539,6 +539,143 @@ def test_koopman_en_zona_valida_sin_serie():
     assert "serie" not in cfg
 
 
+# --- `koopman_hp` (D58-D60) ---------------------------------------------------
+HP = {
+    "fase": "busqueda",
+    "aumentado": True,
+    "decoder": "lineal",
+    "w_lin_base": 0.85,
+}
+HP_REAJUSTE = {
+    **HP,
+    "fase": "reajuste",
+    "elegida": {"w_lin_factor": 5, "param_r": "exp", "corte": 30},
+}
+
+
+def test_koopman_hp_registrado_y_defaults():
+    from sinca.train import koopman_hp
+
+    assert config.ZONE_MODELS["koopman_hp"] is koopman_hp.model
+    assert "koopman_hp" in config.KOOPMAN_HP_MODELS
+    assert config.validate_params("koopman_hp", HP) == {
+        **HP,
+        "entradas": ["meteo", "calendario"],
+        "h": 144,
+        "m": 24,
+        "seed": 0,
+        "paso_ventanas": 3,
+        "tolerancia": 0.02,
+        "semillas": 1,
+    }
+
+
+def test_koopman_hp_reajuste_tres_semillas_y_elegida():
+    params = config.validate_params("koopman_hp", HP_REAJUSTE)
+    assert params["semillas"] == 3
+    assert params["elegida"] == {"w_lin_factor": 5, "param_r": "exp", "corte": 30}
+
+
+def test_koopman_hp_reajuste_sin_elegida():
+    params = {k: v for k, v in HP_REAJUSTE.items() if k != "elegida"}
+    with pytest.raises(ConfigError, match="params.elegida"):
+        config.validate_params("koopman_hp", params)
+
+
+def test_koopman_hp_busqueda_rechaza_elegida():
+    with pytest.raises(ConfigError, match="params.elegida"):
+        config.validate_params(
+            "koopman_hp", {**HP, "elegida": HP_REAJUSTE["elegida"]}
+        )
+
+
+@pytest.mark.parametrize(
+    "elegida,campo",
+    [
+        ({"w_lin_factor": 3, "param_r": "exp", "corte": 30}, "params.elegida.w_lin_factor"),
+        ({"w_lin_factor": 5, "param_r": "otra", "corte": 30}, "params.elegida.param_r"),
+        ({"w_lin_factor": 5, "param_r": "exp", "corte": 20}, "params.elegida.corte"),
+        ([5, "exp", 30], "params.elegida"),
+    ],
+)
+def test_koopman_hp_elegida_invalida_nombra_el_campo(elegida, campo):
+    with pytest.raises(ConfigError, match=campo):
+        config.validate_params("koopman_hp", {**HP_REAJUSTE, "elegida": elegida})
+
+
+@pytest.mark.parametrize(
+    "cambio,campo",
+    [
+        ({"fase": "otra"}, "params.fase"),
+        ({"aumentado": "si"}, "params.aumentado"),
+        ({"decoder": "conv1d"}, "params.decoder"),
+        ({"w_lin_base": 0}, "params.w_lin_base"),
+        ({"w_lin_base": "0.85"}, "params.w_lin_base"),
+        ({"entradas": ["meteo"]}, "params.entradas"),
+        ({"entradas": ["meteo", "calendario", "otra"]}, "params.entradas"),
+        ({"h": 96}, "params.h"),
+        ({"m": 48}, "params.m"),
+        ({"tolerancia": 2}, "params.tolerancia"),
+    ],
+)
+def test_koopman_hp_invalidos_nombran_el_campo(cambio, campo):
+    with pytest.raises(ConfigError, match=campo):
+        config.validate_params("koopman_hp", {**HP, **cambio})
+
+
+@pytest.mark.parametrize(
+    "campo", ["fase", "aumentado", "decoder", "w_lin_base"]
+)
+def test_koopman_hp_obligatorios(campo):
+    params = {k: v for k, v in HP.items() if k != campo}
+    with pytest.raises(ConfigError, match=f"params.{campo}"):
+        config.validate_params("koopman_hp", params)
+
+
+def test_koopman_hp_prueba_no_pide_las_medidas():
+    params = config.validate_params("koopman_hp", {"prueba": True})
+    assert params["prueba"] is True
+    assert "fase" not in params
+    assert "aumentado" not in params
+    assert "decoder" not in params
+    assert "w_lin_base" not in params
+    assert "elegida" not in params
+
+
+@pytest.mark.parametrize(
+    "cambio,campo",
+    [
+        ({"fase": "busqueda"}, "params.fase"),
+        ({"aumentado": True}, "params.aumentado"),
+        ({"decoder": "mlp"}, "params.decoder"),
+        ({"w_lin_base": 0.85}, "params.w_lin_base"),
+        ({"elegida": HP_REAJUSTE["elegida"]}, "params.elegida"),
+    ],
+)
+def test_koopman_hp_prueba_rechaza_las_medidas(cambio, campo):
+    with pytest.raises(ConfigError, match=campo):
+        config.validate_params("koopman_hp", {**cambio, "prueba": True})
+
+
+def test_koopman_hp_rechaza_transformacion():
+    with pytest.raises(ConfigError, match="params.transformacion"):
+        config.validate_params("koopman_hp", {**HP, "transformacion": "log1p"})
+
+
+def test_koopman_hp_solo_corre_en_zona():
+    doc = _doc(modelo="koopman_hp", series=["pm25-enc"], params=HP)
+    with pytest.raises(ConfigError, match="run"):
+        run_config(doc, "pm25-enc")
+
+
+def test_koopman_hp_en_zona_valida_sin_serie():
+    doc = _doc(modelo="koopman_hp", series="zona", params=HP)
+    cfg = run_config(doc, config.ZONA)
+    assert cfg["params"]["decoder"] == "lineal"
+    assert cfg["params"]["semillas"] == 1
+    assert "serie" not in cfg
+
+
 # --- `transformacion` (D51) ---------------------------------------------------
 LOG_DMD = {
     "transformacion": "log1p",

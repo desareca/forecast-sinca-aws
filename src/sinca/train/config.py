@@ -22,7 +22,7 @@ from pathlib import Path
 import pandas as pd
 
 from ..ingest.store import Store, is_s3
-from . import aedmd, dmd, dmdc, koopman, lgbm, persistence
+from . import aedmd, dmd, dmdc, koopman, koopman_hp, lgbm, persistence
 
 # --- Series (D18) ------------------------------------------------------------
 SERIES: dict[str, tuple[str, str]] = {
@@ -46,6 +46,7 @@ ZONE_MODELS: dict = {
     "dmd_entradas": dmdc.model,
     "ae_dmd": aedmd.model,
     "koopman": koopman.model,
+    "koopman_hp": koopman_hp.model,
 }
 
 
@@ -127,6 +128,23 @@ KOOPMAN_DEFAULTS: dict = {
 KOOPMAN_ENCODERS: tuple[str, ...] = ("mlp", "gru")
 KOOPMAN_DINAMICAS: tuple[str, ...] = ("modal", "libre")
 KOOPMAN_INICIOS: tuple[str, ...] = ("precalentado", "neutro")
+
+
+# `koopman_hp` (D58-D60): una corrida de 60 epocas con cortes, dos fases y los
+# hiperparametros `w_lin`, decoder y estado aumentado. Con `prueba = true` los
+# casos y sus medidas son fijos en el codigo.
+KOOPMAN_HP_MODELS: tuple[str, ...] = ("koopman_hp",)
+KOOPMAN_HP_DEFAULTS: dict = {
+    "h": 144,
+    "m": 24,
+    "seed": 0,
+    "paso_ventanas": 3,
+    "tolerancia": 0.02,
+    "entradas": ["meteo", "calendario"],
+}
+KOOPMAN_HP_FASES: tuple[str, ...] = ("busqueda", "reajuste")
+KOOPMAN_HP_DECODERS: tuple[str, ...] = ("mlp", "lineal")
+KOOPMAN_HP_SEMILLAS: dict = {"busqueda": 1, "reajuste": 3}
 
 
 def _int_param(params: dict, name: str, minimo: int, default: int) -> int:
@@ -484,6 +502,145 @@ def _koopman_params(params: dict) -> dict:
     return validated
 
 
+def _koopman_hp_entradas(params: dict) -> list[str]:
+    """`params.entradas` de `koopman_hp`: solo `["meteo", "calendario"]`.
+
+    Se acepta ausente (queda ese valor); cualquier otro valor nombra el campo.
+    """
+    entradas = params.get("entradas", list(KOOPMAN_HP_DEFAULTS["entradas"]))
+    if not isinstance(entradas, list):
+        raise ConfigError(
+            f"campo 'params.entradas': debe ser una lista (vino {entradas!r})"
+        )
+    if entradas != list(KOOPMAN_HP_DEFAULTS["entradas"]):
+        raise ConfigError(
+            "campo 'params.entradas': debe ser ['meteo', 'calendario'] "
+            f"(vino {entradas!r})"
+        )
+    return list(entradas)
+
+
+def _koopman_hp_elegida(elegida) -> dict:
+    """`params.elegida` validada: factor de `w_lin`, `param_r` y corte."""
+    if not isinstance(elegida, dict):
+        raise ConfigError(
+            "campo 'params.elegida': debe ser "
+            "{'w_lin_factor', 'param_r', 'corte'} "
+            f"(vino {elegida!r})"
+        )
+    factor = elegida.get("w_lin_factor")
+    if isinstance(factor, bool) or factor not in koopman_hp.FACTORES_W_LIN:
+        raise ConfigError(
+            "campo 'params.elegida.w_lin_factor': debe ser uno de "
+            f"{koopman_hp.FACTORES_W_LIN} (vino {factor!r})"
+        )
+    param_r = elegida.get("param_r")
+    if param_r not in koopman_hp.PARAMS_R:
+        raise ConfigError(
+            "campo 'params.elegida.param_r': debe ser 'sigmoide' o 'exp' "
+            f"(vino {param_r!r})"
+        )
+    corte = elegida.get("corte")
+    if isinstance(corte, bool) or corte not in koopman_hp.CORTES:
+        raise ConfigError(
+            "campo 'params.elegida.corte': debe ser uno de "
+            f"{koopman_hp.CORTES} (vino {corte!r})"
+        )
+    return {"w_lin_factor": int(factor), "param_r": param_r, "corte": int(corte)}
+
+
+def _koopman_hp_params(params: dict) -> dict:
+    """Params de `koopman_hp` (D58-D60): fase, hiperparametros y elegida.
+
+    `fase`, `aumentado`, `decoder` y `w_lin_base` son obligatorios salvo con
+    `prueba = true`, que los rechaza junto con `elegida`. `elegida` es
+    obligatoria con `fase = reajuste` y no aplica en la busqueda.
+    """
+    validated = dict(params)
+
+    prueba = params.get("prueba", False)
+    if not isinstance(prueba, bool):
+        raise ConfigError(
+            f"campo 'params.prueba': debe ser booleano (vino {prueba!r})"
+        )
+    if prueba:
+        for name in ("fase", "aumentado", "decoder", "w_lin_base", "elegida"):
+            if name in params:
+                raise ConfigError(
+                    f"campo 'params.{name}': no aplica con prueba = true"
+                )
+
+    validated["entradas"] = _koopman_hp_entradas(params)
+    validated["h"] = _int_param(params, "h", 1, KOOPMAN_HP_DEFAULTS["h"])
+    if validated["h"] != 144:
+        raise ConfigError(f"campo 'params.h': debe ser 144 (vino {validated['h']!r})")
+    validated["m"] = _int_param(params, "m", 1, KOOPMAN_HP_DEFAULTS["m"])
+    if validated["m"] != 24:
+        raise ConfigError(f"campo 'params.m': debe ser 24 (vino {validated['m']!r})")
+    validated["seed"] = _int_param(params, "seed", 0, KOOPMAN_HP_DEFAULTS["seed"])
+    validated["paso_ventanas"] = _int_param(
+        params, "paso_ventanas", 1, KOOPMAN_HP_DEFAULTS["paso_ventanas"]
+    )
+    validated["tolerancia"] = _num_param(
+        params, "tolerancia", 0.0, KOOPMAN_HP_DEFAULTS["tolerancia"], maximo=1.0
+    )
+
+    if prueba:
+        validated["prueba"] = True
+        return validated
+
+    if "fase" not in params:
+        raise ConfigError("campo 'params.fase': es obligatorio")
+    fase = params["fase"]
+    if fase not in KOOPMAN_HP_FASES:
+        raise ConfigError(
+            f"campo 'params.fase': debe ser 'busqueda' o 'reajuste' (vino {fase!r})"
+        )
+    validated["fase"] = fase
+
+    if "aumentado" not in params:
+        raise ConfigError("campo 'params.aumentado': es obligatorio")
+    aumentado = params["aumentado"]
+    if not isinstance(aumentado, bool):
+        raise ConfigError(
+            f"campo 'params.aumentado': debe ser booleano (vino {aumentado!r})"
+        )
+    validated["aumentado"] = aumentado
+
+    if "decoder" not in params:
+        raise ConfigError("campo 'params.decoder': es obligatorio")
+    decoder = params["decoder"]
+    if decoder not in KOOPMAN_HP_DECODERS:
+        raise ConfigError(
+            f"campo 'params.decoder': debe ser 'mlp' o 'lineal' (vino {decoder!r})"
+        )
+    validated["decoder"] = decoder
+
+    if "w_lin_base" not in params:
+        raise ConfigError("campo 'params.w_lin_base': es obligatorio")
+    validated["w_lin_base"] = _num_param(
+        params, "w_lin_base", 1e-12, KOOPMAN_HP_DEFAULTS.get("w_lin_base", 1.0)
+    )
+
+    validated["semillas"] = _int_param(
+        params, "semillas", 1, KOOPMAN_HP_SEMILLAS[fase]
+    )
+
+    elegida = params.get("elegida")
+    if fase == "busqueda":
+        if elegida is not None:
+            raise ConfigError(
+                "campo 'params.elegida': no aplica con fase 'busqueda'"
+            )
+    elif elegida is None:
+        raise ConfigError(
+            "campo 'params.elegida': es obligatorio con fase 'reajuste'"
+        )
+    else:
+        validated["elegida"] = _koopman_hp_elegida(elegida)
+    return validated
+
+
 def validate_params(modelo: str, params: dict) -> dict:
     """Params validados del modelo, con los defaults aplicados (D22, D29, D38).
 
@@ -501,6 +658,8 @@ def validate_params(modelo: str, params: dict) -> dict:
         )
     if modelo in KOOPMAN_MODELS:
         return _koopman_params(params)
+    if modelo in KOOPMAN_HP_MODELS:
+        return _koopman_hp_params(params)
     if modelo in ENTRADAS_MODELS:
         return _entradas_params(params)
     if modelo in AE_MODELS:
