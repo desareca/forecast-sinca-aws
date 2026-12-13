@@ -1126,6 +1126,135 @@ def search_hp(
     }
 
 
+# --- Reajuste con la elegida (design 8) ----------------------------------------
+def repass_hp(
+    ventanas: list,
+    ventana_test,
+    config: dict,
+    elegida: dict,
+    seed: int = 0,
+    semillas: int = 3,
+    cortes=None,
+) -> dict:
+    """Reajuste (design 8): la elegida en las 36 valid y el test con 3 semillas.
+
+    Las valid entrenan hasta `elegida["corte"]` (`E`) y el test hasta 60 con los
+    4 cortes; el ensamble es la media de las semillas en `E`. Sin reutilizar la
+    busqueda. Guarda una red por (ventana, semilla, corte): valid solo en `E` y
+    test en los 4 cortes (120 archivos), con `<ventana>_s<semilla>_c<corte>.pt`.
+    Devuelve `arrays[variante][(ventana, tramo)]`, `redes` por nombre de archivo,
+    las predicciones del test por corte y por semilla, y las tablas de
+    diagnostico.
+    """
+    combo = {
+        "w_lin_factor": int(elegida["w_lin_factor"]),
+        "param_r": str(elegida["param_r"]),
+    }
+    E = int(elegida["corte"])
+    cortes = _cortes(cortes)
+    if E not in cortes:
+        cortes = tuple(sorted(set(cortes) | {E}))
+    arrays: dict[str, dict[tuple[str, str], np.ndarray]] = {
+        variante: {} for variante in ("aprendida", "ridge", "pre")
+    }
+    redes: dict[str, bytes] = {}
+    test_cortes: dict[int, dict] = {}
+    test_por_semilla: dict[tuple[int, int], np.ndarray] = {}
+    curvas: list[dict] = []
+    linealidad: list[dict] = []
+    error: list[dict] = []
+    modos: list[dict] = []
+
+    for ventana in list(ventanas) + [ventana_test]:
+        tramo = "test" if "test" in ventana.tramos else "valid"
+        pedidos = tuple(cortes) if tramo == "test" else (E,)
+        resultados: list[dict] = []
+        for k in range(int(semillas)):
+            semilla = int(seed) + k
+            ajuste = ajustar_hp(
+                ventana,
+                config,
+                combo,
+                seed=semilla,
+                cortes=pedidos,
+                tramo=tramo,
+                con_redes=True,
+            )
+            curvas.append(_fila_curva(ventana, semilla, combo, ajuste))
+            modos += ajuste["modos_inicio"]
+            for corte in pedidos:
+                evaluacion = ajuste["cortes"][corte]
+                linealidad += evaluacion["linealidad"]
+                error += evaluacion["error"]
+                modos += evaluacion["modos"]
+                red = evaluacion.get("red")
+                dinamica = evaluacion.get("dinamica")
+                if red is None or dinamica is None:
+                    continue
+                meta = {
+                    "ventana": ventana.nombre,
+                    "semilla": semilla,
+                    "corte": int(corte),
+                    "combo": combo_id(combo),
+                    "aumentado": bool(config.get("aumentado", False)),
+                    "decoder": str(config.get("decoder", "mlp")),
+                    "d": int(config.get("d", D_HP)),
+                    "h": int(config["h"]),
+                    "m": int(config["m"]),
+                }
+                redes[nombre_red(ventana.nombre, semilla, corte)] = serializar_red(
+                    red, dinamica, None, meta
+                )
+            resultados.append(ajuste)
+        for variante in ("aprendida", "ridge", "pre"):
+            for nombre_tramo in ("train", tramo):
+                valores = [
+                    r["cortes"][E]["predicciones"][variante].get(nombre_tramo)
+                    for r in resultados
+                ]
+                valores = [
+                    np.asarray(valor, dtype=float)
+                    for valor in valores
+                    if valor is not None and len(valor)
+                ]
+                if valores:
+                    arrays[variante][(ventana.nombre, nombre_tramo)] = np.mean(
+                        valores, axis=0
+                    )
+        if tramo != "test":
+            continue
+        for corte in cortes:
+            por_variante: dict[str, np.ndarray] = {}
+            for variante in ("aprendida", "ridge"):
+                valores = [
+                    r["cortes"][corte]["predicciones"][variante].get("test")
+                    for r in resultados
+                ]
+                valores = [
+                    np.asarray(valor, dtype=float)
+                    for valor in valores
+                    if valor is not None and len(valor)
+                ]
+                if valores:
+                    por_variante[variante] = np.mean(valores, axis=0)
+            test_cortes[int(corte)] = por_variante
+        for r in resultados:
+            pred = r["cortes"][E]["predicciones"]["aprendida"].get("test")
+            if pred is not None:
+                test_por_semilla[(int(r["semilla"]), E)] = pred
+
+    return {
+        "arrays": arrays,
+        "redes": redes,
+        "test_cortes": test_cortes,
+        "test_por_semilla": test_por_semilla,
+        "curvas": curvas,
+        "linealidad": linealidad,
+        "error": error,
+        "modos": modos,
+    }
+
+
 # --- Redes guardadas (design 9) -------------------------------------------------
 def nombre_red(ventana: str, semilla: int, corte: int) -> str:
     """Nombre del archivo de red: `<ventana>_s<semilla>_c<corte>.pt`."""
