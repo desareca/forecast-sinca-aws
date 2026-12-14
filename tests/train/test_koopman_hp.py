@@ -1277,6 +1277,59 @@ def test_search_con_semillas_el_test_no_decide(monkeypatch):
     assert uno["elegida"] == otro["elegida"]
 
 
+def test_regresion_defaults_nuevos_misma_busqueda(monkeypatch):
+    from sinca.train import koopman_hp
+
+    _puntaje_por_valor_hp(monkeypatch)
+    _conteos_por_valor_hp(monkeypatch, {20.0: (4, 1, 1, 2)})
+    valores = {
+        ("x1_sigmoide", 15): 20.0,
+        ("x5_exp", 45): 21.0,
+        ("x20_sigmoide", 60): 22.0,
+    }
+    _stub_busqueda(monkeypatch, valores)
+    ventana = _ventana_falsa_hp("w", {"train": (0, 9), "valid": (10, 19)})
+    test = _ventana_falsa_hp("test", {"train": (0, 9), "test": (10, 19)})
+    cfg = {"h": 6, "m": 2, "d": 16}
+    sin = koopman_hp.search_hp([ventana], test, cfg)
+    con = koopman_hp.search_hp(
+        [ventana],
+        test,
+        {
+            **cfg,
+            "ponderar": True,
+            "factores_w_lin": [1, 5, 20],
+            "params_r": ["sigmoide", "exp"],
+            "semillas_busqueda": [0],
+        },
+        combos=koopman_hp.combos([1, 5, 20], ["sigmoide", "exp"]),
+        semillas=[0],
+    )
+    assert len(sin["rows"]) == len(con["rows"]) == 24
+    assert sin["rows"] == con["rows"]
+    assert sin["elegida"] == con["elegida"]
+    for clave, dato in sin["candidatos"].items():
+        assert np.allclose(
+            dato["aprendida"], con["candidatos"][clave]["aprendida"], equal_nan=True
+        )
+
+
+def test_regresion_khp_mlp_valida_con_defaults_nuevos():
+    import json
+    from pathlib import Path
+
+    from sinca.train import config
+
+    root = Path(__file__).resolve().parents[2]
+    spec = json.loads((root / "campaigns" / "khp-mlp.json").read_text(encoding="utf-8"))
+    params = config.validate_params("koopman_hp", spec["params"])
+    assert params["fase"] == "busqueda"
+    assert params["ponderar"] is True
+    assert params["factores_w_lin"] == [1, 5, 20]
+    assert params["params_r"] == ["sigmoide", "exp"]
+    assert params["semillas_busqueda"] == [0]
+
+
 def test_search_dos_combos_dos_semillas_precalentados_y_entrenamientos(monkeypatch):
     pytest.importorskip("torch")
     import dataclasses
