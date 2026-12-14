@@ -167,7 +167,7 @@ Fin del tramo: **pase** al Tramo 13. Si una campaña falló o se pasó de su cot
 Fin del tramo: **pase** al Tramo 14.
 
 - [x] 13.1 `src/sinca/train/hp_analisis.py` (design 17): funciones puras para las 5 preguntas y el efecto marginal de cada hiperparámetro (F1 y `rmse_pond`, valid y test), con tests sintéticos (valores a mano de `quieto`/`den_lin`, ρ por mes, pendiente de las últimas 15 épocas, marginales). (9 tests en `tests/train/test_hp_analisis.py`)
-- [ ] 13.2 `scripts/analisis_koopman_hp.py`: lee `data/training/` de las 8 campañas y escribe `data/comparacion/koopman-hp-*.md` (una tabla por pregunta y por hiperparámetro). Sin cambios en `src/` más allá de 13.1.
+- [x] 13.2 `scripts/analisis_koopman_hp.py`: lee `data/training/` de las 8 campañas y escribe `data/comparacion/koopman-hp-*.md` (una tabla por pregunta y por hiperparámetro). Sin cambios en `src/` más allá de 13.1. (9 MD de preguntas/hiperparámetros + `semilla0`; redes de reajuste bajadas con `--con-redes` en las 4)
 - [ ] 13.3 Correr el análisis y anotar en el traspaso, con cifras, las respuestas a las 5 preguntas y el efecto de cada hiperparámetro; incluir semilla 0 búsqueda frente a reajuste (informativo). Correr `make test`.
 
 > Traspaso:
