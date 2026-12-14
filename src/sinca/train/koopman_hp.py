@@ -23,6 +23,15 @@ CORTES: tuple[int, ...] = (15, 30, 45, 60)
 # Factores de `w_lin_base` y parametrizaciones de `r` (design 1).
 FACTORES_W_LIN: tuple[int, ...] = (1, 5, 20)
 PARAMS_R: tuple[str, ...] = ("sigmoide", "exp")
+
+
+def combos(factores=FACTORES_W_LIN, params_r=PARAMS_R) -> list[dict]:
+    """Producto `factores_w_lin` x `params_r` en combos (design 2)."""
+    return [
+        {"w_lin_factor": factor, "param_r": param_r}
+        for factor in factores
+        for param_r in params_r
+    ]
 # Epocas del AE beta 0 del precalentado (design 4).
 E0_HP = 30
 # Pasos de la perdida de prediccion y de los diagnosticos (design 5).
@@ -33,11 +42,7 @@ VENTANAS_PRUEBA_HP: tuple[str, ...] = ("2023-07", "2024-01", "2024-10", "2025-04
 D_HP = 128
 D_V = 64
 # Los 6 combos: `w_lin_factor` x `param_r` (design 7).
-COMBOS_HP: list[dict] = [
-    {"w_lin_factor": factor, "param_r": param_r}
-    for factor in FACTORES_W_LIN
-    for param_r in PARAMS_R
-]
+COMBOS_HP: list[dict] = combos(FACTORES_W_LIN, PARAMS_R)
 
 
 def pesos_pred(real, umbrales) -> np.ndarray:
@@ -421,8 +426,10 @@ def medir_w_lin_hp(red, A_r, B_r, pares, ventana, config: dict) -> float:
 
 # --- Entrenamiento con cortes (design 5) ---------------------------------------
 def combo_id(combo: dict) -> str:
-    """Nombre corto del combo (`x5_exp`), para las tablas de `zona/`."""
-    return f"x{int(combo['w_lin_factor'])}_{combo['param_r']}"
+    """Nombre corto del combo (`x5_exp`, `x0.2_sigmoide`; design 2)."""
+    factor = float(combo["w_lin_factor"])
+    texto = str(int(factor)) if factor.is_integer() else str(factor)
+    return f"x{texto}_{combo['param_r']}"
 
 
 def _tensores_fit(pares, ventana, config: dict) -> dict:

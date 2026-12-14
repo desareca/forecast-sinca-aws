@@ -93,6 +93,32 @@ def test_seis_combos():
     }
 
 
+def test_combos_producto_y_defaults():
+    from sinca.train import koopman_hp
+
+    assert koopman_hp.FACTORES_W_LIN == (1, 5, 20)
+    assert koopman_hp.PARAMS_R == ("sigmoide", "exp")
+    assert koopman_hp.COMBOS_HP == koopman_hp.combos()
+    assert koopman_hp.combos([0.2, 5], ["sigmoide"]) == [
+        {"w_lin_factor": 0.2, "param_r": "sigmoide"},
+        {"w_lin_factor": 5, "param_r": "sigmoide"},
+    ]
+    assert koopman_hp.combos([1, 5], ["sigmoide", "exp"]) == [
+        {"w_lin_factor": 1, "param_r": "sigmoide"},
+        {"w_lin_factor": 1, "param_r": "exp"},
+        {"w_lin_factor": 5, "param_r": "sigmoide"},
+        {"w_lin_factor": 5, "param_r": "exp"},
+    ]
+
+
+def test_combo_id_entero_y_decimal():
+    from sinca.train import koopman_hp
+
+    assert koopman_hp.combo_id({"w_lin_factor": 1, "param_r": "sigmoide"}) == "x1_sigmoide"
+    assert koopman_hp.combo_id({"w_lin_factor": 5.0, "param_r": "exp"}) == "x5_exp"
+    assert koopman_hp.combo_id({"w_lin_factor": 0.2, "param_r": "sigmoide"}) == "x0.2_sigmoide"
+
+
 def test_model_con_prueba_sin_epochs_especificas():
     from sinca.train import koopman_hp
 
