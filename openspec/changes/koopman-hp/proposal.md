@@ -28,7 +28,7 @@ En `koopman` la dinámica entrenada no superó a su `@pre` y ρ(k) quedó cerca 
 
 1. Prueba corta hecha sin paradas (salidas completas, red reproduce su corte), `w_lin` base y cotas informados; `khp-prueba` descartada.
 2. 8 campañas `COMPLETA`, cada una dentro de su `max_runtime_s` y con cota ≤ 10 h.
-3. `verificacion.json` de las 8 sin faltantes ni vacíos; 120 redes por campaña de reajuste; una red cargada reproduce la predicción de su corte (1e-5).
+3. `verificacion.json` de las 8 sin faltantes ni vacíos; 120 redes por campaña de reajuste; una red cargada reproduce la predicción de su corte en el mismo equipo (1e-5, tests sintéticos), y en local la media de las 3 semillas de redes entrenadas en EC2 reproduce la predicción del corte (dif. máx. ≤ 1e-3 µg/m³).
 4. `EXPERIMENT-LOG` con las 5 preguntas, el efecto de cada hiperparámetro, los 3 niveles de D60 y la regla de mejora.
 5. `make test` y `make test-real` en verde.
 
