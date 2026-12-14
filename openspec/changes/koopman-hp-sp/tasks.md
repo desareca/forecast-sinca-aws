@@ -6,12 +6,12 @@ Tag al cierre: `koopman-hp-sp`. En el host no hay `make`: usar `docker compose r
 
 Fin del tramo: **pase** al Tramo 2.
 
-- [ ] 1.1 `config.py` (design 1): `ponderar`, `factores_w_lin`, `params_r` y `semillas_busqueda` con sus defaults; listas vacías, repetidas o no numéricas rechazadas con `params.<campo>`; `semillas_busqueda` rechazado con `fase = "reajuste"`; `_koopman_hp_elegida` acepta cualquier factor positivo. Tests: los escenarios de "Params del modelo `koopman_hp`"; importar `config` no importa `torch`.
-- [ ] 1.2 `koopman_hp.combos(factores, params_r)` y `combo_id` (design 2): con los defaults da los 6 de hoy y los mismos ids (`x1_sigmoide`); factor 0,2 da `x0.2_sigmoide`. Tests de producto y de id; `FACTORES_W_LIN` y `PARAMS_R` siguen existiendo como defaults.
-- [ ] 1.3 `perdida_pred(..., ponderar=True)` y `_tensores_fit` (design 3): con `ponderar = false`, `pesos` = 1. Tests: igual a `koopman.perdida_pred` con todos los `w` en 1; con `ponderar = true` sigue igual que hoy (mismo valor con valores a mano).
-- [ ] 1.4 Correr `make test`.
+- [x] 1.1 `config.py` (design 1): `ponderar`, `factores_w_lin`, `params_r` y `semillas_busqueda` con sus defaults; listas vacías, repetidas o no numéricas rechazadas con `params.<campo>`; `semillas_busqueda` rechazado con `fase = "reajuste"`; `_koopman_hp_elegida` acepta cualquier factor positivo. Tests: los escenarios de "Params del modelo `koopman_hp`"; importar `config` no importa `torch`. (3e21d65)
+- [x] 1.2 `koopman_hp.combos(factores, params_r)` y `combo_id` (design 2): con los defaults da los 6 de hoy y los mismos ids (`x1_sigmoide`); factor 0,2 da `x0.2_sigmoide`. Tests de producto y de id; `FACTORES_W_LIN` y `PARAMS_R` siguen existiendo como defaults. (df8d13c)
+- [x] 1.3 `perdida_pred(..., ponderar=True)` y `_tensores_fit` (design 3): con `ponderar = false`, `pesos` = 1. Tests: igual a `koopman.perdida_pred` con todos los `w` en 1; con `ponderar = true` sigue igual que hoy (mismo valor con valores a mano). (791178c)
+- [x] 1.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 1 completo: `config` valida `ponderar`, `factores_w_lin`, `params_r` y `semillas_busqueda` con sus defaults y rechazos; `combos`/`combo_id` (enteros sin decimal, ×0,2 como `x0.2_sigmoide`); `perdida_pred` y `_tensores_fit` con `w = 1` si `ponderar = false`. `make test` verde (1401). Sigue Tramo 2 (búsqueda con semillas, salidas y cota).
 
 ## Tramo 2 — Búsqueda con semillas, salidas y cota
 
