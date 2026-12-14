@@ -1,0 +1,18 @@
+{
+  "nombre": "khp-mlp-aug-sp",
+  "modelo": "koopman_hp",
+  "params": {
+    "fase": "busqueda",
+    "aumentado": true,
+    "decoder": "mlp",
+    "ponderar": false,
+    "factores_w_lin": [0.2, 1, 5],
+    "params_r": ["sigmoide"],
+    "semillas_busqueda": [0, 1, 2],
+    "w_lin_base": 1.1849083908987943
+  },
+  "series": "zona",
+  "instancia": "ml.m5.2xlarge",
+  "spot": false,
+  "max_runtime_s": 72600
+}
