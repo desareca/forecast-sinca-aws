@@ -567,7 +567,72 @@ def test_koopman_hp_registrado_y_defaults():
         "paso_ventanas": 3,
         "tolerancia": 0.02,
         "semillas": 1,
+        "ponderar": True,
+        "factores_w_lin": [1, 5, 20],
+        "params_r": ["sigmoide", "exp"],
+        "semillas_busqueda": [0],
     }
+
+
+def test_koopman_hp_sin_ponderacion_con_tres_semillas():
+    params = config.validate_params(
+        "koopman_hp",
+        {
+            **HP,
+            "ponderar": False,
+            "factores_w_lin": [0.2, 1, 5],
+            "params_r": ["sigmoide"],
+            "semillas_busqueda": [0, 1, 2],
+        },
+    )
+    assert params["ponderar"] is False
+    assert params["factores_w_lin"] == [0.2, 1, 5]
+    assert params["params_r"] == ["sigmoide"]
+    assert params["semillas_busqueda"] == [0, 1, 2]
+
+
+def test_koopman_hp_semillas_busqueda_por_defecto_es_seed():
+    params = config.validate_params("koopman_hp", {**HP, "seed": 7})
+    assert params["semillas_busqueda"] == [7]
+
+
+@pytest.mark.parametrize(
+    "cambio,campo",
+    [
+        ({"factores_w_lin": []}, "params.factores_w_lin"),
+        ({"factores_w_lin": [1, 1]}, "params.factores_w_lin"),
+        ({"factores_w_lin": ["1"]}, "params.factores_w_lin"),
+        ({"factores_w_lin": [0]}, "params.factores_w_lin"),
+        ({"factores_w_lin": [True]}, "params.factores_w_lin"),
+        ({"factores_w_lin": [1, 2, 3, 4, 5, 6, 7]}, "params.factores_w_lin"),
+        ({"params_r": []}, "params.params_r"),
+        ({"params_r": ["sigmoide", "sigmoide"]}, "params.params_r"),
+        ({"params_r": ["otra"]}, "params.params_r"),
+        ({"semillas_busqueda": []}, "params.semillas_busqueda"),
+        ({"semillas_busqueda": [0, 0]}, "params.semillas_busqueda"),
+        ({"semillas_busqueda": [0.5]}, "params.semillas_busqueda"),
+        ({"semillas_busqueda": [-1]}, "params.semillas_busqueda"),
+        ({"semillas_busqueda": [True]}, "params.semillas_busqueda"),
+    ],
+)
+def test_koopman_hp_listas_invalidas_nombran_el_campo(cambio, campo):
+    with pytest.raises(ConfigError, match=campo):
+        config.validate_params("koopman_hp", {**HP, **cambio})
+
+
+def test_koopman_hp_semillas_busqueda_rechazada_en_reajuste():
+    with pytest.raises(ConfigError, match="params.semillas_busqueda"):
+        config.validate_params(
+            "koopman_hp", {**HP_REAJUSTE, "semillas_busqueda": [0, 1]}
+        )
+
+
+def test_koopman_hp_elegida_acepta_cualquier_factor_positivo():
+    params = config.validate_params(
+        "koopman_hp",
+        {**HP_REAJUSTE, "elegida": {"w_lin_factor": 0.2, "param_r": "sigmoide", "corte": 15}},
+    )
+    assert params["elegida"]["w_lin_factor"] == 0.2
 
 
 def test_koopman_hp_reajuste_tres_semillas_y_elegida():
@@ -592,7 +657,7 @@ def test_koopman_hp_busqueda_rechaza_elegida():
 @pytest.mark.parametrize(
     "elegida,campo",
     [
-        ({"w_lin_factor": 3, "param_r": "exp", "corte": 30}, "params.elegida.w_lin_factor"),
+        ({"w_lin_factor": 0, "param_r": "exp", "corte": 30}, "params.elegida.w_lin_factor"),
         ({"w_lin_factor": 5, "param_r": "otra", "corte": 30}, "params.elegida.param_r"),
         ({"w_lin_factor": 5, "param_r": "exp", "corte": 20}, "params.elegida.corte"),
         ([5, "exp", 30], "params.elegida"),

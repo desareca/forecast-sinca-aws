@@ -141,6 +141,9 @@ KOOPMAN_HP_DEFAULTS: dict = {
     "paso_ventanas": 3,
     "tolerancia": 0.02,
     "entradas": ["meteo", "calendario"],
+    "ponderar": True,
+    "factores_w_lin": [1, 5, 20],
+    "params_r": ["sigmoide", "exp"],
 }
 KOOPMAN_HP_FASES: tuple[str, ...] = ("busqueda", "reajuste")
 KOOPMAN_HP_DECODERS: tuple[str, ...] = ("mlp", "lineal")
@@ -529,10 +532,14 @@ def _koopman_hp_elegida(elegida) -> dict:
             f"(vino {elegida!r})"
         )
     factor = elegida.get("w_lin_factor")
-    if isinstance(factor, bool) or factor not in koopman_hp.FACTORES_W_LIN:
+    if (
+        isinstance(factor, bool)
+        or not isinstance(factor, (int, float))
+        or float(factor) <= 0
+    ):
         raise ConfigError(
-            "campo 'params.elegida.w_lin_factor': debe ser uno de "
-            f"{koopman_hp.FACTORES_W_LIN} (vino {factor!r})"
+            "campo 'params.elegida.w_lin_factor': debe ser un numero positivo "
+            f"(vino {factor!r})"
         )
     param_r = elegida.get("param_r")
     if param_r not in koopman_hp.PARAMS_R:
@@ -546,7 +553,109 @@ def _koopman_hp_elegida(elegida) -> dict:
             "campo 'params.elegida.corte': debe ser uno de "
             f"{koopman_hp.CORTES} (vino {corte!r})"
         )
-    return {"w_lin_factor": int(factor), "param_r": param_r, "corte": int(corte)}
+    return {
+        "w_lin_factor": float(factor),
+        "param_r": param_r,
+        "corte": int(corte),
+    }
+
+
+def _koopman_hp_ponderar(params: dict) -> bool:
+    """`params.ponderar` de `koopman_hp`: booleano, true por defecto."""
+    valor = params.get("ponderar", KOOPMAN_HP_DEFAULTS["ponderar"])
+    if not isinstance(valor, bool):
+        raise ConfigError(
+            f"campo 'params.ponderar': debe ser booleano (vino {valor!r})"
+        )
+    return valor
+
+
+def _koopman_hp_factores(params: dict) -> list[float]:
+    """`params.factores_w_lin`: lista no vacia de positivos unicos (max 6)."""
+    valor = params.get("factores_w_lin", KOOPMAN_HP_DEFAULTS["factores_w_lin"])
+    if not isinstance(valor, list):
+        raise ConfigError(
+            "campo 'params.factores_w_lin': debe ser una lista de numeros "
+            f"positivos (vino {valor!r})"
+        )
+    if not valor:
+        raise ConfigError("campo 'params.factores_w_lin': no puede estar vacia")
+    salida: list[float] = []
+    for item in valor:
+        if (
+            isinstance(item, bool)
+            or not isinstance(item, (int, float))
+            or float(item) <= 0
+        ):
+            raise ConfigError(
+                "campo 'params.factores_w_lin': cada factor debe ser un numero "
+                f"positivo (vino {item!r})"
+            )
+        salida.append(float(item))
+    if len(set(salida)) != len(salida):
+        raise ConfigError("campo 'params.factores_w_lin': no admite valores repetidos")
+    if len(salida) > 6:
+        raise ConfigError(
+            f"campo 'params.factores_w_lin': maximo 6 factores (vino {len(salida)})"
+        )
+    return salida
+
+
+def _koopman_hp_params_r(params: dict) -> list[str]:
+    """`params.params_r`: lista no vacia de `sigmoide`/`exp` sin repetir."""
+    valor = params.get("params_r", KOOPMAN_HP_DEFAULTS["params_r"])
+    if not isinstance(valor, list):
+        raise ConfigError(
+            f"campo 'params.params_r': debe ser una lista (vino {valor!r})"
+        )
+    if not valor:
+        raise ConfigError("campo 'params.params_r': no puede estar vacia")
+    fuera = [item for item in valor if item not in koopman_hp.PARAMS_R]
+    if fuera:
+        raise ConfigError(
+            f"campo 'params.params_r': {fuera!r} no esta en "
+            f"{', '.join(koopman_hp.PARAMS_R)}"
+        )
+    if len(set(valor)) != len(valor):
+        raise ConfigError("campo 'params.params_r': no admite valores repetidos")
+    return list(valor)
+
+
+def _koopman_hp_semillas_busqueda(
+    params: dict, fase: str | None, seed: int
+) -> list[int] | None:
+    """`params.semillas_busqueda`: enteros >= 0 unicos; default `[seed]`.
+
+    Con `fase = 'reajuste'` se rechaza si viene en los params y no se aplica
+    default. Con `prueba = true` (`fase` = None) se comporta como busqueda.
+    """
+    if fase == "reajuste":
+        if "semillas_busqueda" in params:
+            raise ConfigError(
+                "campo 'params.semillas_busqueda': no aplica con fase 'reajuste'"
+            )
+        return None
+    valor = params.get("semillas_busqueda", [seed])
+    if not isinstance(valor, list):
+        raise ConfigError(
+            "campo 'params.semillas_busqueda': debe ser una lista de enteros "
+            f">= 0 (vino {valor!r})"
+        )
+    if not valor:
+        raise ConfigError("campo 'params.semillas_busqueda': no puede estar vacia")
+    salida: list[int] = []
+    for item in valor:
+        if isinstance(item, bool) or not isinstance(item, int) or item < 0:
+            raise ConfigError(
+                "campo 'params.semillas_busqueda': cada semilla debe ser un entero "
+                f">= 0 (vino {item!r})"
+            )
+        salida.append(item)
+    if len(set(salida)) != len(salida):
+        raise ConfigError(
+            "campo 'params.semillas_busqueda': no admite valores repetidos"
+        )
+    return salida
 
 
 def _koopman_hp_params(params: dict) -> dict:
@@ -584,8 +693,14 @@ def _koopman_hp_params(params: dict) -> dict:
     validated["tolerancia"] = _num_param(
         params, "tolerancia", 0.0, KOOPMAN_HP_DEFAULTS["tolerancia"], maximo=1.0
     )
+    validated["ponderar"] = _koopman_hp_ponderar(params)
+    validated["factores_w_lin"] = _koopman_hp_factores(params)
+    validated["params_r"] = _koopman_hp_params_r(params)
 
     if prueba:
+        validated["semillas_busqueda"] = _koopman_hp_semillas_busqueda(
+            params, None, validated["seed"]
+        )
         validated["prueba"] = True
         return validated
 
@@ -625,6 +740,11 @@ def _koopman_hp_params(params: dict) -> dict:
     validated["semillas"] = _int_param(
         params, "semillas", 1, KOOPMAN_HP_SEMILLAS[fase]
     )
+    semillas_busqueda = _koopman_hp_semillas_busqueda(
+        params, fase, validated["seed"]
+    )
+    if semillas_busqueda is not None:
+        validated["semillas_busqueda"] = semillas_busqueda
 
     elegida = params.get("elegida")
     if fase == "busqueda":
