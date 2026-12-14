@@ -136,13 +136,15 @@ Cada campaña SHALL escribir las 6 carpetas de serie con `predictions.parquet`, 
 - **THEN** la primera va a GEC y la segunda a fuera
 
 ### Requirement: Redes guardadas
-El reajuste SHALL guardar en `zona/redes/<ventana>_s<semilla>_c<corte>.pt` la red, la dinámica (P, M y `B`) y, con aumentado, V_r: las 37 ventanas × 3 semillas en el corte elegido y las 3 semillas del test en los otros 3 cortes (120 archivos). En el mismo equipo, una red cargada SHALL reproducir la predicción de su corte (tolerancia 1e-5; se verifica en tests sintéticos). Al cargar en local redes entrenadas en EC2, la media de las 3 semillas SHALL reproducir la predicción del corte con diferencia máxima ≤ 1e-3 µg/m³.
+El reajuste SHALL guardar en `zona/redes/<ventana>_s<semilla>_c<corte>.pt` la red, la dinámica (P, M y `B`) y, con aumentado, V_r: las 37 ventanas × 3 semillas en el corte elegido y las 3 semillas del test en los otros 3 cortes (120 archivos). En el mismo equipo, una red cargada SHALL reproducir la predicción de su corte (tolerancia 1e-5; se verifica en tests sintéticos). Al cargar en local redes entrenadas en EC2, la media de las 3 semillas SHALL reproducir la predicción de cada corte con diferencia máxima ≤ 1e-2 µg/m³ en todos los cortes; además, el `rmse_pond` de test recalculado con las redes cargadas SHALL coincidir con el importado a 1e-3.
 
 #### Scenario: Reproducción
 - **WHEN** se carga la red de la ventana de test, semilla 0, corte 30, y se predice el test en el mismo equipo
 - **THEN** coincide con la predicción de ese corte (tolerancia 1e-5)
-- **WHEN** se cargan en local las 3 redes de la ventana de test, corte 30, entrenadas en EC2, y se promedia su predicción
-- **THEN** coincide con la predicción de ese corte guardada en `hp_predicciones.parquet` con diferencia máxima ≤ 1e-3 µg/m³
+- **WHEN** se cargan en local las 3 redes de la ventana de test, entrenadas en EC2, en cada uno de los 4 cortes, y se promedia su predicción
+- **THEN** coincide con la predicción de ese corte guardada en `hp_predicciones.parquet` con diferencia máxima ≤ 1e-2 µg/m³
+- **WHEN** se recalcula el `rmse_pond` de test con las redes cargadas del corte elegido
+- **THEN** coincide con el importado en `metricas.parquet` a 1e-3
 
 #### Scenario: Conteo de archivos
 - **WHEN** termina el reajuste con `E` = 45

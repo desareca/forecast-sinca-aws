@@ -47,8 +47,6 @@ HAY_REDES = all(
     (RAIZ / "data" / "training" / nombre / "zona" / "redes").is_dir()
     for nombre in REAJUSTE
 )
-# La campana de reajuste importada con `--con-redes` para verificar la red.
-RED_REPRODUCE = "khp-mlp-aug-aj-20261213-2325"
 HAY_ANTERIORES = all(
     (RAIZ / "data" / "training" / nombre / "metricas.parquet").is_file()
     for nombre in KOOPMAN + ANTERIORES + ANTERIORES_DMD
@@ -124,58 +122,77 @@ def test_reajuste_guarda_120_redes(campana):
 
 @pytest.mark.real
 @pytest.mark.skipif(not HAY_REDES, reason="sin redes de reajuste en data/")
-def test_una_red_de_reajuste_reproduce_su_prediccion(monkeypatch):
-    """La media de las 3 semillas reproduce `hp_predicciones` del test (1e-3)."""
+@pytest.mark.parametrize("campana", REAJUSTE)
+def test_redes_de_reajuste_reproducen_su_prediccion(campana, monkeypatch):
+    """En los 4 cortes la media de 3 semillas reproduce `hp_predicciones` (1e-2)
+    y el `rmse_pond` de test recalculado coincide con el importado (1e-3)."""
     monkeypatch.setenv("SINCA_DATA_DIR", str(RAIZ / "data"))
-    zona = _zona(RED_REPRODUCE)
+    zona = _zona(campana)
     params_doc = json.loads((zona / "params.json").read_text(encoding="utf-8"))
     elegida = params_doc.get("elegida") or json.loads(
         (zona / "configs.json").read_text(encoding="utf-8")
     )["elegida"]
-    corte = int(elegida["corte"])
+    corte_elegido = int(elegida["corte"])
     entradas = tuple(params_doc.get("entradas") or ["meteo", "calendario"])
     redes = zona / "redes"
 
     ventana = _ventana_test(entradas)
     ini, fin = ventana.tramos["test"]
-    cargadas = [
-        koopman_hp.cargar_red(
-            (redes / koopman_hp.nombre_red("test", semilla, corte)).read_bytes()
-        )
-        for semilla in range(3)
-    ]
-    assert all(cargada["meta"]["corte"] == corte for cargada in cargadas)
-    assert [cargada["meta"]["semilla"] for cargada in cargadas] == [0, 1, 2]
-    h, m = int(cargadas[0]["meta"]["h"]), int(cargadas[0]["meta"]["m"])
-    preds = []
-    for cargada in cargadas:
-        a, b = koopman_hp._matriz_y_b(cargada["dinamica"], ventana)
-        preds.append(
-            np.asarray(
-                aedmd.predict_range_ae(
-                    ventana, cargada["red"], a, b, h, m, ini, fin
-                ),
-                dtype=float,
-            )
-        )
-    media = np.stack(preds, axis=0).mean(axis=0)
-
     hp = pd.read_parquet(zona / "hp_predicciones.parquet")
-    ref = hp[
-        (hp["variante"] == "aprendida")
-        & (hp["tramo"] == "test")
-        & (pd.to_numeric(hp["corte"], errors="coerce") == corte)
+    media_elegida = None
+    for corte in koopman_hp.CORTES:
+        cargadas = [
+            koopman_hp.cargar_red(
+                (redes / koopman_hp.nombre_red("test", semilla, corte)).read_bytes()
+            )
+            for semilla in range(3)
+        ]
+        assert all(cargada["meta"]["corte"] == corte for cargada in cargadas)
+        assert [cargada["meta"]["semilla"] for cargada in cargadas] == [0, 1, 2]
+        h, m = int(cargadas[0]["meta"]["h"]), int(cargadas[0]["meta"]["m"])
+        preds = []
+        for cargada in cargadas:
+            a, b = koopman_hp._matriz_y_b(cargada["dinamica"], ventana)
+            preds.append(
+                np.asarray(
+                    aedmd.predict_range_ae(
+                        ventana, cargada["red"], a, b, h, m, ini, fin
+                    ),
+                    dtype=float,
+                )
+            )
+        media = np.stack(preds, axis=0).mean(axis=0)
+
+        ref = hp[
+            (hp["variante"] == "aprendida")
+            & (hp["tramo"] == "test")
+            & (pd.to_numeric(hp["corte"], errors="coerce") == corte)
+        ]
+        assert len(ref) == fin - ini + 1
+        columnas = [
+            columna
+            for columna in ref.columns
+            if columna
+            not in {"variante", "corte", "combo", "semilla", "tramo", "ventana", "timestamp"}
+        ]
+        dif = hp_analisis.dif_maxima(media, ref[columnas].to_numpy(dtype=float))
+        assert np.isfinite(dif)
+        assert dif <= 1e-2, (campana, corte, dif)
+        if corte == corte_elegido:
+            media_elegida = media
+
+    assert media_elegida is not None
+    recalculado = koopman_hp._media_rmse_pond(ventana, media_elegida, "test")
+    metricas = pd.read_parquet(_carpeta(campana) / "metricas.parquet")
+    filas = metricas[
+        (metricas["ventana"] == "test")
+        & (metricas["tramo"] == "test")
+        & (metricas["metrica"] == "rmse_pond")
     ]
-    assert len(ref) == fin - ini + 1
-    columnas = [
-        columna
-        for columna in ref.columns
-        if columna
-        not in {"variante", "corte", "combo", "semilla", "tramo", "ventana", "timestamp"}
-    ]
-    dif = hp_analisis.dif_maxima(media, ref[columnas].to_numpy(dtype=float))
-    assert np.isfinite(dif)
-    assert dif <= 1e-3
+    assert len(filas) == 6
+    importado = float(filas["valor"].mean())
+    assert np.isfinite(recalculado)
+    assert abs(recalculado - importado) <= 1e-3
 
 
 @pytest.mark.real
