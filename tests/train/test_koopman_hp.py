@@ -1322,6 +1322,53 @@ def test_search_dos_combos_dos_semillas_precalentados_y_entrenamientos(monkeypat
     assert all(len(row["por_semilla"]) == 2 for row in resultado["rows"])
 
 
+def test_filas_busqueda_trae_semillas_ensamble_y_pre(monkeypatch):
+    from sinca.train import koopman_hp
+
+    _puntaje_por_valor_hp(monkeypatch)
+    _conteos_por_valor_hp(monkeypatch, {})
+    valores = {
+        ("x1_sigmoide", 15, 0): 10.0,
+        ("x1_sigmoide", 15, 1): 14.0,
+        ("x5_sigmoide", 15, 0): 20.0,
+        ("x5_sigmoide", 15, 1): 24.0,
+    }
+    _stub_busqueda_por_semilla(monkeypatch, valores)
+    ventana = _ventana_falsa_hp("w", {"train": (0, 9), "valid": (10, 19)})
+    test = _ventana_falsa_hp("test", {"train": (0, 9), "test": (10, 19)})
+    combos = koopman_hp.combos([1, 5], ["sigmoide"])
+    resultado = koopman_hp.search_hp(
+        [ventana],
+        test,
+        {"h": 6, "m": 2, "d": 16},
+        combos=combos,
+        cortes=(15,),
+        semillas=[0, 1],
+    )
+    slugs = ["s0", "s1", "s2", "s3", "s4", "s5"]
+    filas = koopman_hp._filas_busqueda(resultado, [ventana, test], slugs)
+
+    sel = filas[
+        (filas["ventana"] == "w")
+        & (filas["combo"] == "x1_sigmoide")
+        & (filas["corte"] == 15)
+        & (filas["variante"] == "aprendida")
+    ]
+    assert sorted(sel["semilla"].unique().tolist()) == [-1, 0, 1]
+    ensamble = sel[sel["semilla"] == -1]["s0"].iloc[0]
+    sem0 = sel[sel["semilla"] == 0]["s0"].iloc[0]
+    sem1 = sel[sel["semilla"] == 1]["s0"].iloc[0]
+    assert ensamble == pytest.approx(12.0)
+    assert ensamble == pytest.approx((sem0 + sem1) / 2.0)
+
+    pre = filas[filas["variante"] == "pre"]
+    bloques = pre.groupby(["ventana", "tramo", "semilla"]).size()
+    assert len(bloques) == 4  # 2 ventanas x 2 semillas
+    assert all(n == 10 for n in bloques)
+    assert sorted(pre["semilla"].unique().tolist()) == [0, 1]
+    assert pre["combo"].isna().all() and pre["corte"].isna().all()
+
+
 def test_search_conteo_78_entrenamientos_y_13_precalentados(monkeypatch):
     pytest.importorskip("torch")
     import dataclasses

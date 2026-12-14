@@ -1687,30 +1687,51 @@ def _archivos_hp(predicciones, diagnostico: dict) -> dict:
     return archivos
 
 
-def _filas_busqueda(resultado: dict, ventanas_pred, slugs, semilla: int):
-    """Filas de `hp_predicciones` de la busqueda: candidatos y `@pre` (design 7)."""
+def _filas_busqueda(resultado: dict, ventanas_pred, slugs):
+    """Filas de `hp_predicciones` de la busqueda: semillas, ensamble y `@pre`.
+
+    Cada candidato trae una fila por semilla (`semilla` = s) y la del ensamble
+    (`semilla` = -1) para `aprendida` y `ridge`; `@pre` se guarda una vez por
+    ventana y semilla (design 5).
+    """
     filas = []
+    pre_semillas = resultado.get("pre_semillas") or {}
+    semillas = [int(s) for s in (resultado.get("semillas") or [])]
     for ventana in ventanas_pred:
         tramo = "test" if "test" in ventana.tramos else "valid"
         for (nombre, combo, corte), dato in resultado["candidatos"].items():
             if nombre != ventana.nombre:
                 continue
+            por_semilla = dato.get("por_semilla") or {}
+            for s in sorted(int(clave) for clave in por_semilla):
+                for variante in ("aprendida", "ridge"):
+                    valores = por_semilla.get(s, {}).get(variante)
+                    if valores is None:
+                        valores = por_semilla.get(str(s), {}).get(variante)
+                    if valores is not None:
+                        filas.append(
+                            _filas_hp_predicciones(
+                                ventana, tramo, s, combo, int(corte),
+                                variante, valores, slugs,
+                            )
+                        )
             for variante in ("aprendida", "ridge"):
                 valores = dato.get(variante)
                 if valores is not None:
                     filas.append(
                         _filas_hp_predicciones(
-                            ventana, tramo, semilla, combo, int(corte),
+                            ventana, tramo, -1, combo, int(corte),
                             variante, valores, slugs,
                         )
                     )
-        valores_pre = resultado["pre"].get(ventana.nombre)
-        if valores_pre is not None:
-            filas.append(
-                _filas_hp_predicciones(
-                    ventana, tramo, semilla, None, None, "pre", valores_pre, slugs
+        for s in semillas:
+            valores_pre = pre_semillas.get((ventana.nombre, s))
+            if valores_pre is not None:
+                filas.append(
+                    _filas_hp_predicciones(
+                        ventana, tramo, s, None, None, "pre", valores_pre, slugs
+                    )
                 )
-            )
     return _concatenar(filas)
 
 
@@ -1864,7 +1885,7 @@ def _salidas_prueba(
             variante: _arreglos_ventanas(resultado["predicciones"][variante], ventanas_pred)
             for variante in ("aprendida", "ridge", "pre")
         }
-        predicciones = _filas_busqueda(resultado, ventanas_pred, slugs, semilla)
+        predicciones = _filas_busqueda(resultado, ventanas_pred, slugs)
         configs = resultado["rows"]
         redes: dict[str, bytes] = {}
     elif fase == "reajuste":
@@ -2372,9 +2393,7 @@ def model(frame, params: dict, escritor=None):
         configs = resultado["rows"]
         semilla = int(params.get("seed", 0))
         diagnostico = {**resultado, "redes": None}
-        hp_predicciones = _filas_busqueda(
-            resultado, ventanas_pred, frame.slugs, semilla
-        )
+        hp_predicciones = _filas_busqueda(resultado, ventanas_pred, frame.slugs)
     elif fase == "reajuste":
         ventanas_pred = todas
         resultado = repass_hp(
