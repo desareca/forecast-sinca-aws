@@ -142,14 +142,14 @@ Fin del tramo: **pase** al Tramo 11 (el reajuste se lanza sin autorización apar
 
 Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**. Reglas del Tramo 9; el lote es el de las 4 `-aj` en el orden de design 14, concurrencia 2.
 
-- [ ] 11.1 Reconfirmar las condiciones del Tramo 10 (4 búsquedas COMPLETA, sin faltantes, cota ≤ 10 h en las 4; si alguna no se cumple, **parada caso 2**) e informar el gasto esperado y el máximo (Σ `max_runtime_s` × ~0,46 USD/h) con cifras reales. Confirmar que el código no cambió desde la imagen usada (si cambió, construir y empujar una nueva).
-- [ ] 11.2 Lanzar el lote (anotar id y hora):
+- [x] 11.1 Reconfirmar las condiciones del Tramo 10 (4 búsquedas COMPLETA, sin faltantes, cota ≤ 10 h en las 4; si alguna no se cumple, **parada caso 2**) e informar el gasto esperado y el máximo (Σ `max_runtime_s` × ~0,46 USD/h) con cifras reales. Confirmar que el código no cambió desde la imagen usada (si cambió, construir y empujar una nueva). (4 búsquedas `COMPLETA` 16068/15288/11476/11656 s; `verificacion.json` `{\"faltan\": [], \"vacios\": []}` en las 4; cota reajuste 6,62/6,26/4,63/4,71 h ≤ 10; código sin cambios desde la imagen `29d88cc6a189` — solo JSON y tests; máximo 30,8 USD (67,0 h), esperado ≈ 6,8 USD (cotas con la `elegida` 20,2 h × ratio real de la búsqueda 0,73 × 0,46))
+- [x] 11.2 Lanzar el lote (anotar id y hora): (lote `lote-20261213-2325`, lanzado 13-12 23:25, concurrencia 2)
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/khp-mlp-aug-aj.json campaigns/khp-mlp-aj.json campaigns/khp-lin-aug-aj.json campaigns/khp-lin-aj.json --image-tag <sha> --concurrencia 2
   ```
-- [ ] 11.3 Unos 2 min después, **una sola** consulta con `lote-status`. Informar el id del lote, los ids de las campañas y la **hora estimada de término** = lanzamiento + (Σ cotas de reajuste) / 2. Dejar el traspaso y terminar.
+- [x] 11.3 Unos 2 min después, **una sola** consulta con `lote-status`. Informar el id del lote, los ids de las campañas y la **hora estimada de término** = lanzamiento + (Σ cotas de reajuste) / 2. Dejar el traspaso y terminar. (madre `RUNNING`; `khp-mlp-aug-aj-20261213-2325` y `khp-mlp-aj-20261213-2327` RUNNING, `khp-lin-aug-aj-20261213-2328` y `khp-lin-aj-20261213-2329` en espera; término ≈ 14-12 10:31 (Σ cotas 22,22 h / 2))
 
-> Traspaso:
+> Traspaso: Tramo 11 cerrado con parada por lote lanzado (caso 5). Reconfirmado 10.1–10.3 (4 búsquedas `COMPLETA`, sin faltantes, cota reajuste ≤ 10 h) y código igual a la imagen `29d88cc6a189`. Máximo 30,8 USD, esperado ≈ 6,8 USD. Lote `lote-20261213-2325` a las 23:25 (concurrencia 2): `khp-mlp-aug-aj` y `khp-mlp-aj` RUNNING, `khp-lin-aug-aj` y `khp-lin-aj` en espera. Término estimado 14-12 ≈ 10:31. Sigue Tramo 12 cuando el operador abra la sesión con el lote terminado.
 
 ## Tramo 12 - Resultados del reajuste (el operador abre la sesión cuando el lote terminó)
 
