@@ -1062,7 +1062,7 @@ def _stub_busqueda(monkeypatch, valores: dict, test_valores: dict | None = None)
     monkeypatch.setattr(koopman_hp, "ajustar_hp", falso)
 
 
-def _busqueda_con_valores(monkeypatch, valores: dict, test_valores=None):
+def _busqueda_con_valores(monkeypatch, valores: dict, test_valores=None, semillas=None):
     from sinca.train import koopman_hp
 
     _puntaje_por_valor_hp(monkeypatch)
@@ -1070,7 +1070,7 @@ def _busqueda_con_valores(monkeypatch, valores: dict, test_valores=None):
     ventana = _ventana_falsa_hp("w", {"train": (0, 9), "valid": (10, 19)})
     test = _ventana_falsa_hp("test", {"train": (0, 9), "test": (10, 19)})
     return koopman_hp.search_hp(
-        [ventana], test, {"h": 6, "m": 2, "d": 16}
+        [ventana], test, {"h": 6, "m": 2, "d": 16}, semillas=semillas
     )
 
 
@@ -1136,6 +1136,190 @@ def test_search_el_test_no_decide(monkeypatch):
         if row["corte"] == 15
     }
     assert filas[(1, "exp")]["test_rmse_pond"] == pytest.approx(1.0)
+
+
+def _stub_busqueda_por_semilla(
+    monkeypatch,
+    valores: dict,
+    por_defecto: float = 90.0,
+    fila_nan: tuple | None = None,
+):
+    """`ajustar_hp` falso: prediccion constante por (combo, corte, semilla)."""
+    from sinca.train import koopman_hp
+
+    def falso(
+        ventana,
+        _config,
+        combo,
+        seed=0,
+        cortes=koopman_hp.CORTES,
+        tramo="valid",
+        con_redes=False,
+    ):
+        clave = koopman_hp.combo_id(combo)
+        ini, fin = ventana.tramos[tramo]
+        filas = fin - ini + 1
+        evaluaciones = {}
+        for corte in cortes:
+            valor = valores.get((clave, int(corte), int(seed)), por_defecto)
+            arr = np.full((filas, 6), float(valor))
+            if fila_nan is not None:
+                clave_nan, fila = fila_nan
+                if (clave, int(corte), int(seed)) == clave_nan:
+                    arr[fila, :] = np.nan
+            evaluaciones[int(corte)] = {
+                "predicciones": {
+                    "aprendida": {tramo: arr},
+                    "ridge": {tramo: arr},
+                    "pre": {tramo: arr},
+                },
+                "linealidad": [],
+                "error": [],
+                "modos": [],
+            }
+        return {
+            "semilla": int(seed),
+            "cortes": evaluaciones,
+            "historial": [],
+            "curva_pre": [],
+            "modos_inicio": [],
+        }
+
+    monkeypatch.setattr(koopman_hp, "ajustar_hp", falso)
+
+
+def test_search_ensamble_es_la_media_y_configs_por_semilla(monkeypatch):
+    from sinca.train import koopman_hp
+
+    _puntaje_por_valor_hp(monkeypatch)
+    _conteos_por_valor_hp(monkeypatch, {})
+    valores = {
+        ("x1_sigmoide", 15, 0): 10.0,
+        ("x1_sigmoide", 15, 1): 12.0,
+        ("x1_sigmoide", 15, 2): 14.0,
+    }
+    _stub_busqueda_por_semilla(monkeypatch, valores)
+    ventana = _ventana_falsa_hp("w", {"train": (0, 9), "valid": (10, 19)})
+    test = _ventana_falsa_hp("test", {"train": (0, 9), "test": (10, 19)})
+    resultado = koopman_hp.search_hp(
+        [ventana],
+        test,
+        {"h": 6, "m": 2, "d": 16},
+        combos=[{"w_lin_factor": 1, "param_r": "sigmoide"}],
+        cortes=(15,),
+        semillas=[0, 1, 2],
+    )
+
+    ensamble = resultado["candidatos"][("w", "x1_sigmoide", 15)]["aprendida"]
+    assert ensamble[0, 0] == pytest.approx(12.0)
+    row = resultado["rows"][0]
+    assert row["puntaje"] == pytest.approx(12.0)
+    assert row["semillas"] == [0, 1, 2]
+    assert [d["semilla"] for d in row["por_semilla"]] == [0, 1, 2]
+    assert [d["puntaje"] for d in row["por_semilla"]] == pytest.approx(
+        [10.0, 12.0, 14.0]
+    )
+    assert all(set(d) == {"semilla", "puntaje", "f1", "tp", "fp", "fn", "dias"} for d in row["por_semilla"])
+
+
+def test_search_fila_sin_todas_las_semillas_queda_fuera(monkeypatch):
+    from sinca.train import koopman_hp
+
+    _puntaje_por_valor_hp(monkeypatch)
+    _conteos_por_valor_hp(monkeypatch, {})
+    valores = {("x1_sigmoide", 15, 0): 10.0, ("x1_sigmoide", 15, 1): 10.0}
+    _stub_busqueda_por_semilla(
+        monkeypatch, valores, fila_nan=(("x1_sigmoide", 15, 1), 0)
+    )
+    capturado: dict = {}
+    original = koopman_hp._media_rmse_pond
+
+    def capturar(ventana, pred, tramo, filas=None):
+        capturado["filas"] = None if filas is None else filas.copy()
+        return original(ventana, pred, tramo, filas=filas)
+
+    monkeypatch.setattr(koopman_hp, "_media_rmse_pond", capturar)
+    ventana = _ventana_falsa_hp("w", {"train": (0, 9), "valid": (10, 19)})
+    test = _ventana_falsa_hp("test", {"train": (0, 9), "test": (10, 19)})
+    resultado = koopman_hp.search_hp(
+        [ventana],
+        test,
+        {"h": 6, "m": 2, "d": 16},
+        combos=[{"w_lin_factor": 1, "param_r": "sigmoide"}],
+        cortes=(15,),
+        semillas=[0, 1],
+    )
+
+    ensamble = resultado["candidatos"][("w", "x1_sigmoide", 15)]["aprendida"]
+    assert np.isnan(ensamble[0]).all()
+    assert capturado["filas"] is not None
+    assert not capturado["filas"][0]
+    assert capturado["filas"][1:].all()
+
+
+def test_search_con_semillas_el_test_no_decide(monkeypatch):
+    _conteos_por_valor_hp(monkeypatch, {})
+    valores = {("x1_sigmoide", 15): 20.0, ("x1_exp", 15): 20.2}
+    uno = _busqueda_con_valores(monkeypatch, valores, semillas=[0, 1])
+    otro = _busqueda_con_valores(
+        monkeypatch,
+        valores,
+        test_valores={("x1_exp", 15): 1.0, ("x1_sigmoide", 15): 99.0},
+        semillas=[0, 1],
+    )
+    assert uno["elegida"] == otro["elegida"]
+
+
+def test_search_dos_combos_dos_semillas_precalentados_y_entrenamientos(monkeypatch):
+    pytest.importorskip("torch")
+    import dataclasses
+
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "decoder": "lineal",
+        "aumentado": False,
+        "w_lin_base": 1.0,
+    }
+    combos = koopman_hp.combos([1, 5], ["sigmoide"])
+    ventanas = [
+        dataclasses.replace(_ventana(n=80, train_fin=60), nombre=f"v{i:02d}")
+        for i in range(3)
+    ]
+    test = dataclasses.replace(
+        _ventana(n=80, train_fin=60),
+        nombre="test",
+        tramos={"train": (0, 60), "test": (61, 79)},
+    )
+    entrenamientos = {"n": 0}
+    precalentados = {"n": 0}
+    original_ajustar = koopman_hp.ajustar_hp
+    original_calentar = koopman_hp.calentar_hp
+
+    def contar_ajustar(*args, **kwargs):
+        entrenamientos["n"] += 1
+        return original_ajustar(*args, **kwargs)
+
+    def contar_calentar(*args, **kwargs):
+        precalentados["n"] += 1
+        return original_calentar(*args, **kwargs)
+
+    monkeypatch.setattr(koopman_hp, "ajustar_hp", contar_ajustar)
+    monkeypatch.setattr(koopman_hp, "calentar_hp", contar_calentar)
+    resultado = koopman_hp.search_hp(
+        ventanas, test, config, combos=combos, cortes=(1,), semillas=[0, 1]
+    )
+    assert entrenamientos["n"] == 16
+    assert precalentados["n"] == 8
+    assert len(resultado["rows"]) == 2
+    assert all(row["semillas"] == [0, 1] for row in resultado["rows"])
+    assert all(len(row["por_semilla"]) == 2 for row in resultado["rows"])
 
 
 def test_search_conteo_78_entrenamientos_y_13_precalentados(monkeypatch):

@@ -982,6 +982,22 @@ def _media_rmse_pond(ventana, pred, tramo: str, filas=None) -> float | None:
     return float(np.mean(finitos)) if finitos else None
 
 
+def _ensamble(valores: list) -> np.ndarray | None:
+    """Media sobre las semillas; NaN en las filas donde falta alguna (design 4)."""
+    arrays = [None if valor is None else np.asarray(valor, dtype=float) for valor in valores]
+    validos = [array for array in arrays if array is not None]
+    if not validos:
+        return None
+    base = validos[0]
+    pila = []
+    for array in arrays:
+        if array is None or array.shape != base.shape:
+            pila.append(np.full_like(base, np.nan))
+        else:
+            pila.append(array)
+    return np.mean(np.stack(pila, axis=0), axis=0)
+
+
 def search_hp(
     ventanas: list,
     ventana_test,
@@ -990,25 +1006,32 @@ def search_hp(
     cortes=None,
     seed: int = 0,
     tolerancia: float = 0.02,
+    semillas=None,
 ) -> dict:
-    """Busqueda (design 7): 6 combos x (12 ventanas + test), 1 semilla y 4 cortes.
+    """Busqueda (design 4 y 7): combos x (12 ventanas + test), N semillas, 4 cortes.
 
-    Cada combo corre una vez por ventana hasta el ultimo corte; las filas de
-    `configs` son los 24 pares (combo, corte) con el `rmse_pond` medio de las 12
-    ventanas en filas comunes y el F1 del `ICAP_zona` acumulado. El test solo
-    describe (`test_rmse_pond`, `test_f1`) y no entra en `dmdc.choose_elegida`.
-    Devuelve la elegida, las filas, las predicciones de la elegida (12 + test,
-    aprendida, ridge y pre), las predicciones de todos los candidatos y las
-    tablas de diagnostico.
+    Cada combo corre una vez por ventana y semilla hasta el ultimo corte; los
+    candidatos son los pares (combo, corte) y su prediccion es la media sobre
+    las semillas (`np.mean`; una fila sin todas las semillas queda en NaN y sale
+    por las filas comunes). Las filas de `configs` traen el `rmse_pond` medio de
+    las 12 ventanas en filas comunes, el F1 del `ICAP_zona` acumulado, las
+    metricas por semilla y las de test (solo descripcion: el test no entra en
+    `dmdc.choose_elegida`). Devuelve la elegida, las filas, las predicciones de
+    la elegida (12 + test, aprendida, ridge y pre), las predicciones de todos los
+    candidatos (por semilla y ensamble) y las tablas de diagnostico.
     """
     combos = [dict(c) for c in (COMBOS_HP if combos is None else combos)]
     cortes = _cortes(cortes)
+    semillas = [int(seed)] if semillas is None else [int(s) for s in semillas]
     n_cortes = len(cortes)
     total = len(combos) * n_cortes
     valores: list[list[float]] = [[] for _ in range(total)]
     conteos = [[0, 0, 0, 0] for _ in range(total)]  # tp, fp, fn, tn
+    valores_sem = {s: [[] for _ in range(total)] for s in semillas}
+    conteos_sem = {s: [[0, 0, 0, 0] for _ in range(total)] for s in semillas}
     candidatos: dict = {}
     pre: dict = {}
+    pre_semillas: dict = {}
     curvas: list[dict] = []
     linealidad: list[dict] = []
     error: list[dict] = []
@@ -1019,11 +1042,89 @@ def search_hp(
 
     for ventana in ventanas:
         preds: list = [None] * total
+        preds_sem = {s: [None] * total for s in semillas}
         for ci, combo in enumerate(combos):
+            nombre_combo = combo_id(combo)
+            por_semilla: dict[tuple[int, int], dict] = {}
+            for s in semillas:
+                ajuste = ajustar_hp(
+                    ventana, config, combo, seed=s, cortes=cortes, tramo="valid"
+                )
+                curvas.append(_fila_curva(ventana, s, combo, ajuste))
+                modos += ajuste["modos_inicio"]
+                for corte in cortes:
+                    evaluacion = ajuste["cortes"][corte]
+                    linealidad += evaluacion["linealidad"]
+                    error += evaluacion["error"]
+                    modos += evaluacion["modos"]
+                    predicciones = evaluacion["predicciones"]
+                    aprendida = predicciones["aprendida"].get("valid")
+                    por_semilla[(int(corte), int(s))] = {
+                        "aprendida": aprendida,
+                        "ridge": predicciones["ridge"].get("valid"),
+                    }
+                    preds_sem[s][indice(ci, corte)] = aprendida
+                    if (ventana.nombre, s) not in pre_semillas:
+                        valores_pre = predicciones["pre"].get("valid")
+                        pre_semillas[(ventana.nombre, s)] = valores_pre
+                        if ventana.nombre not in pre:
+                            pre[ventana.nombre] = valores_pre
+            for corte in cortes:
+                i = indice(ci, corte)
+                dato_sem = {
+                    s: por_semilla[(int(corte), s)] for s in semillas
+                }
+                ens_aprendida = _ensamble(
+                    [dato_sem[s]["aprendida"] for s in semillas]
+                )
+                candidatos[(ventana.nombre, nombre_combo, corte)] = {
+                    "aprendida": ens_aprendida,
+                    "ridge": _ensamble([dato_sem[s]["ridge"] for s in semillas]),
+                    "por_semilla": dato_sem,
+                }
+                preds[i] = ens_aprendida
+        filas = dmd.common_rows(preds)
+        if filas.size and filas.any():
+            for i, pred in enumerate(preds):
+                if pred is None:
+                    continue
+                valor = _media_rmse_pond(ventana, pred, "valid", filas=filas)
+                if valor is not None:
+                    valores[i].append(valor)
+                tp, fp, fn, tn, _dias = dmdc._icap_counts(
+                    ventana, pred, "valid", filas=filas
+                )
+                conteos[i][0] += tp
+                conteos[i][1] += fp
+                conteos[i][2] += fn
+                conteos[i][3] += tn
+        for s in semillas:
+            filas_s = dmd.common_rows(preds_sem[s])
+            if not filas_s.size or not filas_s.any():
+                continue
+            for i, pred in enumerate(preds_sem[s]):
+                if pred is None:
+                    continue
+                valor = _media_rmse_pond(ventana, pred, "valid", filas=filas_s)
+                if valor is not None:
+                    valores_sem[s][i].append(valor)
+                tp, fp, fn, tn, _dias = dmdc._icap_counts(
+                    ventana, pred, "valid", filas=filas_s
+                )
+                conteos_sem[s][i][0] += tp
+                conteos_sem[s][i][1] += fp
+                conteos_sem[s][i][2] += fn
+                conteos_sem[s][i][3] += tn
+
+    test_metricas: dict[int, dict] = {}
+    for ci, combo in enumerate(combos):
+        nombre_combo = combo_id(combo)
+        por_semilla: dict[tuple[int, int], dict] = {}
+        for s in semillas:
             ajuste = ajustar_hp(
-                ventana, config, combo, seed=seed, cortes=cortes, tramo="valid"
+                ventana_test, config, combo, seed=s, cortes=cortes, tramo="test"
             )
-            curvas.append(_fila_curva(ventana, seed, combo, ajuste))
+            curvas.append(_fila_curva(ventana_test, s, combo, ajuste))
             modos += ajuste["modos_inicio"]
             for corte in cortes:
                 evaluacion = ajuste["cortes"][corte]
@@ -1031,56 +1132,31 @@ def search_hp(
                 error += evaluacion["error"]
                 modos += evaluacion["modos"]
                 predicciones = evaluacion["predicciones"]
-                aprendida = predicciones["aprendida"].get("valid")
-                candidatos[(ventana.nombre, combo_id(combo), corte)] = {
-                    "aprendida": aprendida,
-                    "ridge": predicciones["ridge"].get("valid"),
+                por_semilla[(int(corte), int(s))] = {
+                    "aprendida": predicciones["aprendida"].get("test"),
+                    "ridge": predicciones["ridge"].get("test"),
                 }
-                if ventana.nombre not in pre:
-                    pre[ventana.nombre] = predicciones["pre"].get("valid")
-                preds[indice(ci, corte)] = aprendida
-        filas = dmd.common_rows(preds)
-        if not filas.size or not filas.any():
-            continue
-        for i, pred in enumerate(preds):
-            if pred is None:
-                continue
-            valor = _media_rmse_pond(ventana, pred, "valid", filas=filas)
-            if valor is not None:
-                valores[i].append(valor)
-            tp, fp, fn, tn, _dias = dmdc._icap_counts(
-                ventana, pred, "valid", filas=filas
-            )
-            conteos[i][0] += tp
-            conteos[i][1] += fp
-            conteos[i][2] += fn
-            conteos[i][3] += tn
-
-    test_metricas: dict[int, dict] = {}
-    for ci, combo in enumerate(combos):
-        ajuste = ajustar_hp(
-            ventana_test, config, combo, seed=seed, cortes=cortes, tramo="test"
-        )
-        curvas.append(_fila_curva(ventana_test, seed, combo, ajuste))
-        modos += ajuste["modos_inicio"]
+                if (ventana_test.nombre, s) not in pre_semillas:
+                    valores_pre = predicciones["pre"].get("test")
+                    pre_semillas[(ventana_test.nombre, s)] = valores_pre
+                    if ventana_test.nombre not in pre:
+                        pre[ventana_test.nombre] = valores_pre
         for corte in cortes:
-            evaluacion = ajuste["cortes"][corte]
-            linealidad += evaluacion["linealidad"]
-            error += evaluacion["error"]
-            modos += evaluacion["modos"]
-            predicciones = evaluacion["predicciones"]
-            pred = predicciones["aprendida"].get("test")
-            candidatos[(ventana_test.nombre, combo_id(combo), corte)] = {
-                "aprendida": pred,
-                "ridge": predicciones["ridge"].get("test"),
+            i = indice(ci, corte)
+            dato_sem = {s: por_semilla[(int(corte), s)] for s in semillas}
+            ens_aprendida = _ensamble(
+                [dato_sem[s]["aprendida"] for s in semillas]
+            )
+            candidatos[(ventana_test.nombre, nombre_combo, corte)] = {
+                "aprendida": ens_aprendida,
+                "ridge": _ensamble([dato_sem[s]["ridge"] for s in semillas]),
+                "por_semilla": dato_sem,
             }
-            if ventana_test.nombre not in pre:
-                pre[ventana_test.nombre] = predicciones["pre"].get("test")
-            if pred is None:
-                test_metricas[indice(ci, corte)] = {"rmse_pond": None, "f1": None}
+            if ens_aprendida is None:
+                test_metricas[i] = {"rmse_pond": None, "f1": None}
             else:
-                test_metricas[indice(ci, corte)] = dmdc._tramo_metrics(
-                    ventana_test, pred, "test"
+                test_metricas[i] = dmdc._tramo_metrics(
+                    ventana_test, ens_aprendida, "test"
                 )
 
     rows: list[dict] = []
@@ -1090,10 +1166,25 @@ def search_hp(
             tp, fp, fn, tn = conteos[i]
             vals = valores[i]
             datos_test = test_metricas.get(i, {})
+            por_semilla = []
+            for s in semillas:
+                tp_s, fp_s, fn_s, tn_s = conteos_sem[s][i]
+                vals_s = valores_sem[s][i]
+                por_semilla.append(
+                    {
+                        "semilla": int(s),
+                        "puntaje": float(np.mean(vals_s)) if vals_s else None,
+                        "f1": dmdc._f1_from_counts(tp_s, fp_s, fn_s),
+                        "tp": tp_s,
+                        "fp": fp_s,
+                        "fn": fn_s,
+                        "dias": tp_s + fp_s + fn_s + tn_s,
+                    }
+                )
             rows.append(
                 {
                     "combo": dict(combo),
-                    "w_lin_factor": int(combo["w_lin_factor"]),
+                    "w_lin_factor": float(combo["w_lin_factor"]),
                     "param_r": str(combo["param_r"]),
                     "corte": int(corte),
                     "puntaje": float(np.mean(vals)) if vals else None,
@@ -1105,6 +1196,8 @@ def search_hp(
                     "dias": tp + fp + fn + tn,
                     "test_rmse_pond": datos_test.get("rmse_pond"),
                     "test_f1": datos_test.get("f1"),
+                    "semillas": [int(s) for s in semillas],
+                    "por_semilla": por_semilla,
                     "en_tolerancia": False,
                     "elegida": False,
                 }
@@ -1131,6 +1224,8 @@ def search_hp(
         "predicciones": predicciones_elegida,
         "candidatos": candidatos,
         "pre": pre,
+        "pre_semillas": pre_semillas,
+        "semillas": [int(s) for s in semillas],
         "curvas": curvas,
         "linealidad": linealidad,
         "error": error,
