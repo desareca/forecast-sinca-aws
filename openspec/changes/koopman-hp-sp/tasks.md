@@ -17,12 +17,12 @@ Fin del tramo: **pase** al Tramo 2.
 
 Fin del tramo: **pase** al Tramo 3.
 
-- [ ] 2.1 `search_hp(..., semillas)` (design 4): acumula predicciones por semilla, ensambla con la media y calcula puntaje, F1 y conteos sobre el ensamble; `configs.json` suma `semillas` y `por_semilla`. Tests: con 2 combos, 2 semillas y 4 ventanas + test hay 8 precalentados y los entrenamientos esperados; el ensamble es la media (10, 12, 14 → 12); una fila sin todas las semillas queda fuera; el test no decide.
-- [ ] 2.2 `hp_predicciones` con las 3 semillas y la fila del ensamble (`semilla = -1`) y `@pre` una vez por ventana y semilla (design 5). Tests: una búsqueda sintética con 2 semillas y 2 combos trae las filas por semilla y la del ensamble; `verificar_salidas` sigue sin cambios.
-- [ ] 2.3 `cota_horas_hp(tiempos, fase, n_combos, n_semillas)` (design 6): con los defaults da la fórmula de D60; con 3 combos y 3 semillas da `39·pre + 117·(60·ent + 4·corte) + 39·v`. Tests con tiempos conocidos a mano.
-- [ ] 2.4 Correr `make test`.
+- [x] 2.1 `search_hp(..., semillas)` (design 4): acumula predicciones por semilla, ensambla con la media y calcula puntaje, F1 y conteos sobre el ensamble; `configs.json` suma `semillas` y `por_semilla`. Tests: con 2 combos, 2 semillas y 4 ventanas + test hay 8 precalentados y los entrenamientos esperados; el ensamble es la media (10, 12, 14 → 12); una fila sin todas las semillas queda fuera; el test no decide. (05835aa)
+- [x] 2.2 `hp_predicciones` con las 3 semillas y la fila del ensamble (`semilla = -1`) y `@pre` una vez por ventana y semilla (design 5). Tests: una búsqueda sintética con 2 semillas y 2 combos trae las filas por semilla y la del ensamble; `verificar_salidas` sigue sin cambios. (f2ffceb)
+- [x] 2.3 `cota_horas_hp(tiempos, fase, n_combos, n_semillas)` (design 6): con los defaults da la fórmula de D60; con 3 combos y 3 semillas da `39·pre + 117·(60·ent + 4·corte) + 39·v`. Tests con tiempos conocidos a mano. (08fe088)
+- [x] 2.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 completo: `search_hp` con semillas y ensamble (configs con `semillas` y `por_semilla`; `w_lin_factor` float), `_filas_busqueda` con filas por semilla y ensamble (`semilla = -1`) y `@pre` por ventana y semilla, `cota_horas_hp` con `n_combos`/`n_semillas`. `make test` verde (1406). Sigue Tramo 3 (modelo, campañas y regresión).
 
 ## Tramo 3 — Modelo, campañas y regresión
 
