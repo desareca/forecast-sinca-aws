@@ -1,0 +1,45 @@
+## Context
+
+`koopman-hp` (D58–D60) sobreestima: en test, fp del `ICAP_zona` 48–53 y sesgo de picos +4,7 a +12,2 µg/m³; en búsqueda, `khp-mlp` ×1 σ corte 15 da fp 81 frente a 11 de `koop-mlp-cal`. Este change aísla una causa: la ponderación de `L_pred`. Decisiones nuevas en D61 (escrita al proponer). Usa también D4, D15, D17, D23, D24, D30, D32, D45, D46, D54 y D58–D60.
+
+Reutiliza sin cambiar `koopman`, `ae_dmd`, `bc`, DMD, DMDc, LightGBM ni el dashboard: `koopman_hp` solo gana params con defaults que reproducen su comportamiento, y las campañas nuevas son `fase = "busqueda"`, que ya queda fuera de Modelos con motivo.
+
+## Goals / Non-Goals
+
+**Goals:** `ponderar = false` deja `L_pred` con `w = 1`; factores de `w_lin`, parametrizaciones de r y semillas de búsqueda por params; búsqueda con 3 semillas y ensamble; 2 campañas sin pesos; análisis pareado y regla de lectura.
+
+**Non-Goals:** reajuste (solo con orden del operador), P absorbida, dashboard, GRU y Conv1D, otras ponderaciones, cambios a la dinámica, `combinacion`, prueba corta en AWS, infraestructura nueva.
+
+## Decisions
+
+1. **Params (`config.py`, `_koopman_hp_params`).** Cuatro campos nuevos, todos con default igual al comportamiento actual: `ponderar` (bool, true), `factores_w_lin` (lista de floats positivos y únicos, máximo 6, default `[1, 5, 20]`), `params_r` (lista de `sigmoide`/`exp` únicos, non-vacía, default las dos) y `semillas_busqueda` (lista de enteros ≥ 0 únicos, non-vacía, default `[seed]`; con `fase = "reajuste"` se rechaza). `_koopman_hp_elegida` deja de exigir el factor en `FACTORES_W_LIN` y solo valida número positivo, porque las campañas pueden usar otros factores. `params.semillas` sigue siendo el conteo del reajuste (3). `torch` sigue sin importarse desde `config`.
+2. **Combos y su id.** `COMBOS_HP` pasa a calcularse con `combos(factores, params_r)` = producto; el default reproduces los 6 actuales. `combo_id` escribe el factor sin decimales si es entero: `x1_sigmoide`, `x0.2_sigmoide`. La columna `w_lin_factor` de `configs.json` pasa a float (1 → 1.0; no rompe a ningún lector: el dashboard no la usa).
+3. **Pérdida sin pesos.** `perdida_pred(pred, objetivo, pesos, mascara, ponderar=True)`; con `ponderar = false` usa `pesos = 1` (denominador = celdas válidas). `_tensores_fit` arma `pesos` con `pesos_pred` solo si `config["ponderar"]`; si no, `pesos = mascara`. `pesos_pred` no cambia. Test: con `ponderar = false`, `L_pred` es igual a `koopman.perdida_pred` con todos los `w` en 1.
+4. **Búsqueda con N semillas (`search_hp`).** Firma con `semillas: list[int]`. Por ventana: para cada combo y cada semilla, `ajustar_hp(..., seed=s)` (el precalentado se comparte entre combos por (ventana, semilla, aumentado, decoder), como hoy); se acumulan las predicciones `aprendida` y `ridge` por (combo, corte, semilla). El ensamble de un candidato es la media sobre semillas con `np.mean` (si falta una semilla en una fila queda NaN y la fila sale por las filas comunes). El puntaje, el F1 y los conteos del `ICAP_zona` de `configs.json` usan el ensamble; las filas del test también. `elegida` sigue saliendo de `dmdc.choose_elegida` sobre los ensambles.
+5. **Salidas por semilla.** `hp_predicciones.parquet` guarda, en la búsqueda, las predicciones de cada semilla (`semilla` = s) y las del ensamble (`semilla = -1`), con `combo`, `corte` y `variante` como hoy; `@pre` se guarda una vez por ventana y semilla. `configs.json` suma por fila `semillas` y `por_semilla` = lista de `{semilla, puntaje, f1, tp, fp, fn, dias}` (misma regla de filas comunes por semilla). Las métricas de cada serie en `metrics_*.json` son las del ensamble. `verificar_salidas` no cambia: las mismas rutas obligatorias.
+6. **Cota (`cota_horas_hp`).** Firma `(tiempos, fase, n_combos=6, n_semillas=1)`. Búsqueda: `13·n_semillas·pre + n_combos·13·n_semillas·(60·ent + 4·corte) + 13·n_semillas·v`; con los defaults da la fórmula de D60. Reajuste, igual que hoy. Test con la fórmula a mano.
+7. **Campañas (`campaigns/`).** `khp-mlp-sp.json` y `khp-mlp-aug-sp.json`: `modelo koopman_hp`, `series zona`, `instancia ml.m5.2xlarge`, `spot false`, `params` = `fase busqueda`, `aumentado`, `decoder mlp`, `ponderar false`, `factores_w_lin [0.2, 1, 5]`, `params_r ["sigmoide"]`, `semillas_busqueda [0, 1, 2]`, `w_lin_base` copiado de `khp-mlp` (0,8541728910192127) y `khp-mlp-aug` (1.1849083908987943), y `max_runtime_s` = cota × 3 a múltiplo de 600. Con los tiempos reales de `koopman-hp` (15288 s y 16068 s con 78 corridas) la cota da ≈ 6,4 h y ≈ 6,7 h, así que se espera `max_runtime_s` 69600 y 72600; el número final se informa antes de crear los JSON. Sin `elegida` y sin campaña de reajuste.
+8. **Smoke local.** Imagen `sinca-train:smoke`, `--cpus 8`, script desechable en `data/tmp` (no se commitea): 2 casos (aumentado sí/no), 1 ventana (2023-07), 3 épocas, cortes reducidos (1, 2), 2 combos (×0,2 y ×5 con sigmoide) y 2 semillas. Comprueba el flujo completo, que `ponderar = false` no rompe la pérdida, el ensamble y `verificar_salidas`; anota s/época. No hay prueba corta en AWS: el costo no cambia y los caminos nuevos son de configuración, ensamble y salida.
+9. **Análisis.** `src/sinca/train/hp_sp_analisis.py` con funciones puras (métricas por corte y semilla desde las predicciones y el real, filas comunes de un par, lectura de la regla por corte y factor, medias y rangos entre semillas) y `scripts/analisis_koopman_hp_sp.py`, que lee `data/training/` y escribe `data/comparacion/koopman-hp-sp-*.md`. Reutiliza `metrics`, `dmdc._icap_counts`/`_tramo_metrics`, `dmd.common_rows` y `gec.zone_mask`; no recalcula nada del job.
+10. **Regla (D61).** Pareado con semilla 0, en ×1 y ×5, en los 4 cortes, sobre los días de búsqueda del par en filas comunes: se confirma si en ≥ 3 de los 4 cortes de cada factor `fp ≤ 20` y el sesgo de picos ≤ 0. Los pesos salen de `khp-mlp` y `khp-mlp-aug` (semilla 0, mismo factor, `param_r` sigmoide, mismo corte), que ya están importadas. El sesgo medio y el corte elegido (ensamble) se informan y no deciden; `khp-mlp-aug-sp` informa y no decide. Si la regla no se cumple, parada y consulta: lo siguiente sería P absorbida, fuera de este change.
+11. **Flujo (D4, D54).** Con las llaves de `sinca-local`: `campaign.py build`, `scripts/push_image.ps1 <sha>`, `campaign.py lote campaigns/khp-mlp-sp.json campaigns/khp-mlp-aug-sp.json --concurrencia 2`, una consulta de `lote-status` y parada con la hora estimada de término. Si `lote` se niega (lote `RUNNING`), hay `AccessDenied` o un chequeo del smoke marca parada: se anota y se consulta; no se usa `--forzar`. Una campaña `FAILED` o pasada de su cota no se relanza.
+12. **Tests y `real` (D45).** Sintéticos (`make test`): params (defaults, listas vacías o repetidas, `semillas_busqueda` en reajuste, factores no enteros), combos e id, `L_pred` sin pesos, búsqueda con 2 combos y 2 semillas en espacio y ventanas reducidos (78 → conteo con los defaults y 18 entrenamientos con 2 × 2 × 4 ventanas + test, 8 precalentados, ensamble = media, filas `semilla = -1`, `por_semilla`, el test no decide), cota con la fórmula a mano, `verificar_salidas` sin cambios, `hp_sp_analisis` con valores a mano (fp, sesgo de picos, lectura de la regla en sus bordes: 3 de 4 y 2 de 4, empate de sesgo 0), y regresión: `koopman`, `ae_dmd`, `bc`, `koopman_hp` con los defaults (mismas filas de una búsqueda sintética con y sin los params nuevos explícitos). Los JSON de las 2 campañas se validan con `campaign.py`. `real` (`make test-real`, al cierre, porque el change toca el job): las 2 campañas cargan en cobertura con motivo «búsqueda»; `configs.json` con 12 filas y `por_semilla` de 3; `verificacion.json` sin faltantes; `hp_predicciones` trae `semilla = -1` y las 3 semillas.
+
+## Risks / Trade-offs
+
+- **El ensamble puede tapar el efecto por semilla.** Mitigación: se guardan las predicciones y las métricas por semilla, y el análisis 2 reporta media y rango.
+- **El pareado depende de `khp-mlp` y `khp-mlp-aug`**, que son de 1 semilla; la semilla 0 es la única comparable y así se lee la regla (D61). Si una quedara descartada en S3, se consulta.
+- **La regla se lee en búsqueda, no en test.** Mitigación: es lo fijado; el test de las campañas nuevas se informa y no decide.
+- **`configs.json` y `hp_predicciones` crecen** (3 combos × 4 cortes × 13 ventanas × 4 conjuntos). Mitigación: son parquet, y el import y el dashboard ya ignoran la búsqueda.
+- **Cota menor a la real** (en `koopman-hp` tres campañas la superaron 0,4–3,8 %). Mitigación: `max_runtime_s` = cota × 3 (regla de D60); si alguna se pasa, se anota y se consulta.
+
+## Migration Plan
+
+1. Código y tests con los defaults (reproduce `koopman-hp`).
+2. Smoke local, imagen empujada y lote de 2 campañas (parada caso 5).
+3. Import y análisis con el operador presente; lectura de la regla.
+4. Registro en `EXPERIMENT-LOG`, `make test-real` y cierre. D61 se completa al cierre solo con el resultado.
+
+## Open Questions
+
+Ninguna. El reajuste y P absorbida quedan fuera hasta que el operador los pida.
