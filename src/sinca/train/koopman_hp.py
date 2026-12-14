@@ -1596,6 +1596,7 @@ def _config_hp(params: dict, d: int | None = None) -> dict:
         "decoder": str(params.get("decoder", "mlp")),
         "aumentado": bool(params.get("aumentado", False)),
         "w_lin_base": float(params.get("w_lin_base", 1.0)),
+        "ponderar": bool(params.get("ponderar", True)),
     }
 
 
@@ -2387,6 +2388,15 @@ def model(frame, params: dict, escritor=None):
     fase = str(params["fase"])
     inicio = time.perf_counter()
 
+    factores = list(params.get("factores_w_lin", FACTORES_W_LIN))
+    params_r = list(params.get("params_r", PARAMS_R))
+    semillas_busqueda = [
+        int(s)
+        for s in (
+            params.get("semillas_busqueda")
+            or [int(params.get("seed", 0))]
+        )
+    ]
     if fase == "busqueda":
         buscadas = set(aedmd.ventanas_busqueda(int(params["paso_ventanas"])))
         ventanas = [v for v in todas[:-1] if v.nombre in buscadas]
@@ -2394,7 +2404,10 @@ def model(frame, params: dict, escritor=None):
             ventanas,
             test_ventana,
             config,
+            combos=combos(factores, params_r),
+            seed=int(params.get("seed", 0)),
             tolerancia=float(params.get("tolerancia", 0.02)),
+            semillas=semillas_busqueda,
         )
         elegida = resultado["elegida"]
         ventanas_pred = ventanas + [test_ventana]
@@ -2452,7 +2465,11 @@ def model(frame, params: dict, escritor=None):
             "aumentado": bool(params.get("aumentado", False)),
             "decoder": str(params.get("decoder", "mlp")),
             "w_lin_base": float(params.get("w_lin_base", 1.0)),
-            "factores": list(FACTORES_W_LIN),
+            "ponderar": bool(config["ponderar"]),
+            "factores": factores,
+            "factores_w_lin": factores,
+            "params_r": params_r,
+            "semillas_busqueda": semillas_busqueda if fase == "busqueda" else None,
             "E0": E0_HP,
             "cortes": list(CORTES),
             "K": list(K_PASOS),

@@ -119,6 +119,13 @@ def test_combo_id_entero_y_decimal():
     assert koopman_hp.combo_id({"w_lin_factor": 0.2, "param_r": "sigmoide"}) == "x0.2_sigmoide"
 
 
+def test_config_hp_pasa_ponderar():
+    from sinca.train import koopman_hp
+
+    assert koopman_hp._config_hp({"h": 6, "m": 2})["ponderar"] is True
+    assert koopman_hp._config_hp({"h": 6, "m": 2, "ponderar": False})["ponderar"] is False
+
+
 def test_model_con_prueba_sin_epochs_especificas():
     from sinca.train import koopman_hp
 

@@ -1169,6 +1169,10 @@ def test_zona_koopman_hp_busqueda(khp_out):
     assert hp["decoder"] == "lineal" and hp["aumentado"] is False
     assert hp["w_lin_base"] == pytest.approx(1.0)
     assert hp["factores"] == list(koopman_hp.FACTORES_W_LIN)
+    assert hp["ponderar"] is True
+    assert hp["factores_w_lin"] == list(koopman_hp.FACTORES_W_LIN)
+    assert hp["params_r"] == list(koopman_hp.PARAMS_R)
+    assert hp["semillas_busqueda"] == [0]
     assert hp["E0"] == 1
     assert hp["cortes"] == [1, 2, 3, 4]
     assert hp["K"] == list(koopman_hp.K_PASOS)
@@ -1198,6 +1202,30 @@ def test_zona_koopman_hp_busqueda(khp_out):
 
     curvas = json.loads((zona_dir / "hp_curvas.json").read_text(encoding="utf-8"))
     assert len(curvas["curvas"]) == 6 * 3
+
+    # Las metricas de cada serie salen de las predicciones del ensamble.
+    elegida = configs["elegida"]
+    combo = koopman_hp.combo_id(
+        {
+            "w_lin_factor": elegida["w_lin_factor"],
+            "param_r": elegida["param_r"],
+        }
+    )
+    ensamble = predicciones[
+        (predicciones["semilla"] == -1)
+        & (predicciones["combo"] == combo)
+        & (predicciones["corte"] == elegida["corte"])
+        & (predicciones["variante"] == "aprendida")
+    ]
+    assert not ensamble.empty
+    for slug in config.ALL_SERIES:
+        serie = pd.read_parquet(base / slug / runner.PREDICTIONS_FILE)
+        unido = serie[["ventana", "tramo", "timestamp", "y_pred"]].merge(
+            ensamble[["ventana", "tramo", "timestamp", slug]],
+            on=["ventana", "tramo", "timestamp"],
+            how="left",
+        )
+        assert np.allclose(unido["y_pred"], unido[slug], equal_nan=True)
 
 
 def test_zona_koopman_hp_reajuste(khp_out):
