@@ -149,6 +149,13 @@ def test_cota_horas_hp_con_tiempos_conocidos():
     reajuste = (111 * (2.0 + 60 * 3.0 + 10.0) + 9 * 10.0 + 37 * 5.0) / 3600
     assert koopman_hp.cota_horas_hp(tiempos, "busqueda") == pytest.approx(busqueda)
     assert koopman_hp.cota_horas_hp(tiempos, "reajuste") == pytest.approx(reajuste)
+    tres_tres = (39 * 2.0 + 117 * (60 * 3.0 + 4 * 10.0) + 39 * 5.0) / 3600
+    assert koopman_hp.cota_horas_hp(
+        tiempos, "busqueda", n_combos=3, n_semillas=3
+    ) == pytest.approx(tres_tres)
+    assert koopman_hp.cota_horas_hp(
+        tiempos, "busqueda", n_combos=3, n_semillas=3
+    ) == pytest.approx((39 * 2.0 + 117 * (180.0 + 40.0) + 39 * 5.0) / 3600)
 
 
 # --- Flujo sintetico (design 12) ------------------------------------------------
