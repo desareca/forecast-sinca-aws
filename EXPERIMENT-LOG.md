@@ -1107,3 +1107,219 @@ Movimiento de los modos entre inicio y final (pares inicio/final por ventana, se
   - `HALLAZGO:` ρ ≈ 1 significa que A no explica más que dejar el latente quieto (0 = dinámica lineal exacta, 1 = latente quieto). En GEC ρ(k) queda en 0,80–1,24 para k ≤ 24 y ρ(1) > 1 en las 4 campañas (1,09–1,24); fuera de GEC ρ(24) sube a 1,40 / 1,66 / 2,43 / 2,59. El latente no quedó lineal, ni en GEC ni fuera.
   - `HALLAZGO:` los picos se subestiman en las 4 campañas (`sesgo_picos` −20,1 a −23,0 en la media PM2.5 de `test`) frente a LightGBM B (−2,5) y el DMDc (−19,7 / −20,1).
 - **Decisión / siguiente paso:** el change cierra como comparativo. En `test` (horas comunes) ninguno de los 3 niveles alcanza la regla de mejora de D57: la dinámica entrenable no supera al precalentado, al DMDc ni al AE, y los picos empeoran. El DMDc y el AE MLP β0 siguen siendo la referencia; las 4 campañas Koopman quedan como línea probada, cargan en Modelos y fuera de DMD, Diagnóstico y AE. Criterio de cierre verificado: prueba corta hecha y descartada, lote `lote-20261212-1154` `COMPLETA` dentro de `max_runtime_s`, `configs.json` de 2 con `control_test`, los 4 archivos `koopman_*`, `@ridge` y `@pre` por serie, `icap_zona` con clasificación, `make test` y `make test-real` en verde.
+
+---
+
+## 2026-12-14 — koopman-hp: cuatro hiperparámetros de Koopman (`w_lin`, decoder, aumentado, `param_r`)
+
+- **Hipótesis:** los 4 hiperparámetros de D58 (`w_lin` ×1/×5/×20 del valor medido, decoder MLP o lineal sin bias, estado aumentado con V_r fija, parametrización de r sigmoide o exp) mueven el pronóstico de Koopman; se prueban en 24 combinaciones con una corrida de 60 épocas y cortes 15/30/45/60, con búsqueda y reajuste en campañas separadas (≤ 10 h cada una) y redes guardadas para diagnosticar sin reentrenar. Comparativo, no exige ganar.
+- **Qué se probó:** 6 series, 36 ventanas `valid` de 2023-01 a 2025-12, `test` 2026-01-01 a 2026-11-22 y `ref` 2026-07-01 a 2026-10-04. Encoder MLP 984→512→256→d con ReLU; `h` 144, `m` 24; precalentado AE β0 de 30 épocas fijas y ridge 1e-4; Adam 1e-3, lote 256, sin scheduler ni early stopping; `L_rec + L_pred` ponderada + `w_lin`·`L_lin`. Fases: búsqueda (24 candidatos = 6 combos × 4 cortes en 12 ventanas + test, 1 semilla; elección por F1 dentro del 2 % del mejor `rmse_pond`, el test no decide) y reajuste (la elegida en 37 ventanas × 3 semillas, valid hasta `E` y test a 60 épocas con los 4 cortes). 8 campañas `ml.m5.2xlarge` on-demand, importadas; detalle en `data/comparacion/koopman-hp{,-pre,-gec,-pre-gec}.md` y `koopman-hp-analisis-*.md`.
+- **Regla de lectura (D60):** se concluye con `test` y horas comunes; GEC y fuera de GEC; F1 principal; mejora = F1 +0,03, o `rmse_pond` > 2 % mejor sin perder más de 0,03 de F1. Niveles: (1) contra su `@pre` y `@ridge`; (2) contra `koop-mlp-cal`, DMDc meteo + calendario y AE MLP β0; (3) picos contra DMDc y LightGBM B. Comparativo: no exige ganar.
+
+### Prueba corta
+
+`khp-prueba` (`ml.m5.2xlarge`, `max_runtime_s` 10800): `COMPLETA` en 6270 s (`tiempo_s` = `facturable_s` = 6270), sin paradas.
+
+| aumentado | decoder | `w_lin_base` (mediana de 4 ventanas [rango]) | s/época entrenamiento | `cond_P` máx. | \|λ\| máx. |
+|---|---|---|---|---|---|
+| no | MLP | 0,854 [0,789–0,945] | 4,23 | ≤ 564 | 0,9967–0,9990 |
+| sí | MLP | 1,185 [1,083–1,285] | 4,30 | ≤ 564 | 0,9967–0,9990 |
+| no | lineal | 1,062 [0,848–1,197] | 3,67 | ≤ 564 | 0,9967–0,9990 |
+| sí | lineal | 1,697 [1,465–1,927] | 3,33 | ≤ 564 | 0,9967–0,9990 |
+
+  - Pendiente de `L_rec` en las últimas 5 épocas del precalentado entre −0,0009 y −0,0017 (no aplanada en 30 épocas). Semilla 0 búsqueda frente a reajuste (informativo): dif. 0 en la prueba; en local con las redes de reajuste, dif. máx. 0,0063 µg/m³ (lin), 0,0010 (mlp), 0,00047 (lin-aug) y 0,00017 (mlp-aug).
+
+### Elegida de cada campaña y `E` (búsqueda; `test` de búsqueda es 1 semilla y solo describe)
+
+| campaña | elegida | `E` | `rmse_pond` valid | F1 valid | `test_rmse_pond` | `test_f1` | candidatos `rmse_pond` | en tolerancia |
+|---|---|---|---|---|---|---|---|---|
+| khp-mlp | ×1 exp | 60 | 25,04 | 0,507 | 26,66 | 0,472 | 24,71–35,74 | 2 |
+| khp-mlp-aug | ×5 σ | 45 | 24,11 | 0,602 | 24,83 | 0,571 | 24,11–32,39 | 3 |
+| khp-lin | ×5 exp | 60 | 27,84 | 0,485 | 39,30 | 0,442 | 27,84–38,47 | 1 |
+| khp-lin-aug | ×1 σ | 60 | 27,95 | 0,507 | 29,48 | 0,531 | 27,95–46,49 | 1 |
+
+### Cotas y tiempos reales
+
+| campaña | cota búsqueda (prueba) | tiempo búsqueda | `max_runtime_s` búsqueda | cota reajuste (prueba) | cota reajuste (real) | tiempo reajuste | `max_runtime_s` reajuste |
+|---|---|---|---|---|---|---|---|
+| khp-mlp | 5,64 h | 15 288 s | 61 200 | 8,41 h | 6,26 h | 23 398 s | 67 800 |
+| khp-mlp-aug | 5,73 h | 16 068 s | 62 400 | 8,50 h | 6,62 h | 18 106 s | 72 000 |
+| khp-lin | 4,87 h | 11 656 s | 52 800 | 7,13 h | 4,71 h | 17 028 s | 51 000 |
+| khp-lin-aug | 4,43 h | 11 476 s | 48 000 | 6,50 h | 4,63 h | 16 749 s | 50 400 |
+
+  - Lotes `lote-20261213-1209` (búsqueda) y `lote-20261213-2325` (reajuste), `COMPLETA`. Todas las campañas dentro de `max_runtime_s`; en reajuste `mlp`, `lin-aug` y `lin` superaron su cota estimada en +3,8 %, +0,5 % y +0,4 % (todas ≤ 10 h). Gasto máximo ≈ 59,5 USD por topes (28,7 búsqueda + 30,8 reajuste); esperado ≈ 14 USD (7,2 + 6,8).
+
+### Global (`test` y `ref`, horas comunes de 126 252 filas)
+
+| base | `rmse_pond` test | `rmse_pond` ref |
+|---|---|---|
+| khp-mlp | 23,50 | 24,78 |
+| khp-mlp-aug | 23,84 | 24,73 |
+| khp-lin | 27,90 | 30,37 |
+| khp-lin-aug | 26,82 | 28,95 |
+| koop-mlp-cal | 27,38 | 24,56 |
+| DMDc meteo + calendario | 24,68 | 24,14 |
+| DMDc meteo | 24,72 | 24,20 |
+| AE MLP β0 | 26,19 | 25,81 |
+| persistencia | 24,90 | 26,35 |
+| LightGBM B | 23,58 | 23,82 |
+
+Variantes `@pre` y `@ridge` (horas comunes de 134 070 filas):
+
+| base | `rmse_pond` test | `rmse_pond` ref |
+|---|---|---|
+| khp-mlp | 23,49 | 24,81 |
+| khp-mlp @pre | 25,13 | 24,49 |
+| khp-mlp @ridge | 37,34 | 37,60 |
+| khp-mlp-aug | 23,79 | 24,84 |
+| khp-mlp-aug @pre | 25,40 | 24,75 |
+| khp-mlp-aug @ridge | 40,83 | 42,65 |
+| khp-lin | 27,88 | 30,43 |
+| khp-lin @pre | 24,71 | 23,96 |
+| khp-lin @ridge | 29,66 | 30,21 |
+| khp-lin-aug | 26,77 | 28,96 |
+| khp-lin-aug @pre | 24,42 | 23,76 |
+| khp-lin-aug @ridge | 29,35 | 28,33 |
+
+### GEC y fuera de GEC por variante (134 070 comunes; v/t/r = valid/test/ref)
+
+**GEC**
+
+| base | `rmse_pond` v | `rmse_pond` t | `rmse_pond` r | `rmse` v | `rmse` t | `rmse` r | F1 v | F1 t | F1 r |
+|---|---|---|---|---|---|---|---|---|---|
+| khp-mlp | 39,28 | 27,96 | 26,27 | 34,80 | 32,58 | 30,33 | 0,58 | 0,55 | 0,48 |
+| khp-mlp @pre | 47,56 | 29,31 | 25,96 | 25,01 | 20,32 | 19,60 | 0,77 | 0,68 | 0,64 |
+| khp-mlp @ridge | 66,54 | 43,16 | 39,43 | 30,48 | 25,11 | 24,27 | 0,60 | 0,30 | 0,43 |
+| khp-mlp-aug | 37,91 | 27,67 | 25,77 | 35,75 | 31,03 | 29,32 | 0,61 | 0,56 | 0,47 |
+| khp-mlp-aug @pre | 44,53 | 29,64 | 26,24 | 24,29 | 20,46 | 19,87 | 0,75 | 0,69 | 0,64 |
+| khp-mlp-aug @ridge | 73,74 | 47,25 | 44,76 | 34,14 | 27,16 | 26,81 | 0,08 | 0,06 | 0,17 |
+| khp-lin | 39,63 | 31,90 | 32,06 | 37,43 | 34,14 | 33,88 | 0,60 | 0,54 | 0,48 |
+| khp-lin @pre | 46,95 | 28,98 | 25,46 | 25,45 | 20,48 | 20,06 | 0,77 | 0,68 | 0,64 |
+| khp-lin @ridge | 58,11 | 33,97 | 31,67 | 28,72 | 23,06 | 23,25 | 0,72 | 0,62 | 0,67 |
+| khp-lin-aug | 38,03 | 29,49 | 30,59 | 35,00 | 31,32 | 31,23 | 0,62 | 0,56 | 0,49 |
+| khp-lin-aug @pre | 43,65 | 28,56 | 25,22 | 24,29 | 20,36 | 19,74 | 0,74 | 0,68 | 0,69 |
+| khp-lin-aug @ridge | 56,31 | 32,62 | 29,73 | 26,95 | 20,92 | 20,35 | 0,71 | 0,69 | 0,70 |
+
+**Fuera de GEC**
+
+| base | `rmse_pond` v | `rmse_pond` t | `rmse_pond` r | `rmse` v | `rmse` t | `rmse` r | F1 v | F1 t | F1 r |
+|---|---|---|---|---|---|---|---|---|---|
+| khp-mlp | 15,98 | 10,37 | 16,53 | 14,61 | 10,37 | 16,53 | 0,24 | 0,00 | 0,00 |
+| khp-mlp @pre | 11,92 | 5,87 | 6,91 | 7,39 | 5,87 | 6,91 | 0,50 | - | - |
+| khp-mlp @ridge | 13,34 | 8,04 | 10,87 | 9,65 | 8,04 | 10,87 | 0,00 | - | - |
+| khp-mlp-aug | 18,94 | 13,14 | 19,96 | 18,65 | 13,14 | 19,96 | 0,29 | 0,00 | - |
+| khp-mlp-aug @pre | 10,92 | 6,52 | 7,95 | 7,86 | 6,52 | 7,95 | 0,50 | - | - |
+| khp-mlp-aug @ridge | 19,07 | 8,19 | 12,06 | 16,12 | 8,19 | 12,06 | 0,00 | - | - |
+| khp-lin | 18,77 | 14,67 | 17,10 | 17,94 | 14,67 | 17,10 | 0,36 | 0,00 | - |
+| khp-lin @pre | 11,38 | 5,87 | 7,28 | 7,36 | 5,87 | 7,28 | 0,67 | - | - |
+| khp-lin @ridge | 20,75 | 13,87 | 13,20 | 18,44 | 13,87 | 13,20 | 0,33 | - | - |
+| khp-lin-aug | 19,05 | 15,35 | 14,62 | 18,68 | 15,35 | 14,62 | 0,26 | 0,00 | - |
+| khp-lin-aug @pre | 11,11 | 6,87 | 8,08 | 8,16 | 6,87 | 8,08 | 0,50 | - | - |
+| khp-lin-aug @ridge | 16,72 | 11,59 | 8,80 | 13,83 | 11,59 | 8,80 | 0,67 | - | - |
+
+### GEC y fuera de GEC con referencias (126 252 comunes)
+
+**GEC**
+
+| base | `rmse_pond` v | `rmse_pond` t | `rmse_pond` r | `rmse` v | `rmse` t | `rmse` r | F1 v | F1 t | F1 r |
+|---|---|---|---|---|---|---|---|---|---|
+| khp-mlp | 39,69 | 27,92 | 26,19 | 34,95 | 32,75 | 30,29 | 0,56 | 0,54 | 0,50 |
+| khp-mlp-aug | 38,29 | 27,65 | 25,66 | 35,90 | 31,09 | 29,22 | 0,60 | 0,55 | 0,49 |
+| khp-lin | 39,92 | 31,83 | 31,98 | 37,50 | 34,11 | 33,87 | 0,58 | 0,52 | 0,50 |
+| khp-lin-aug | 38,29 | 29,50 | 30,62 | 35,03 | 31,44 | 31,37 | 0,60 | 0,55 | 0,51 |
+| koop-mlp-cal | 51,69 | 31,97 | 25,99 | 26,34 | 22,39 | 19,89 | 0,72 | 0,64 | 0,67 |
+| DMDc meteo + calendario | 44,64 | 28,77 | 25,51 | 23,88 | 19,90 | 19,37 | 0,79 | 0,65 | 0,64 |
+| DMDc meteo | 44,85 | 28,81 | 25,56 | 23,94 | 19,90 | 19,42 | 0,80 | 0,66 | 0,70 |
+| AE MLP β0 | 49,16 | 30,55 | 27,31 | 25,76 | 21,03 | 20,56 | 0,77 | 0,70 | 0,70 |
+| persistencia | 42,71 | 29,38 | 28,06 | 29,51 | 24,57 | 23,94 | 0,69 | 0,61 | 0,67 |
+| LightGBM B | 49,91 | 27,84 | 25,22 | 32,55 | 24,03 | 21,67 | 0,59 | 0,68 | 0,69 |
+
+**Fuera de GEC**
+
+| base | `rmse_pond` v | `rmse_pond` t | `rmse_pond` r | `rmse` v | `rmse` t | `rmse` r | F1 v | F1 t | F1 r |
+|---|---|---|---|---|---|---|---|---|---|
+| khp-mlp | 16,05 | 10,35 | 16,19 | 14,65 | 10,35 | 16,19 | 0,22 | 0,00 | - |
+| khp-mlp-aug | 18,97 | 13,15 | 19,54 | 18,66 | 13,15 | 19,54 | 0,29 | 0,00 | - |
+| khp-lin | 18,72 | 14,69 | 16,60 | 17,86 | 14,69 | 16,60 | 0,40 | 0,00 | - |
+| khp-lin-aug | 19,05 | 15,36 | 13,89 | 18,66 | 15,36 | 13,89 | 0,27 | 0,00 | - |
+| koop-mlp-cal | 10,54 | 6,08 | 6,73 | 6,70 | 6,08 | 6,73 | 0,80 | - | - |
+| DMDc meteo + calendario | 11,23 | 6,43 | 7,63 | 7,78 | 6,43 | 7,63 | 1,00 | - | - |
+| DMDc meteo | 10,83 | 6,68 | 7,81 | 8,12 | 6,68 | 7,81 | 0,75 | - | - |
+| AE MLP β0 | 11,81 | 6,06 | 6,99 | 7,58 | 6,06 | 6,99 | 0,57 | - | - |
+| persistencia | 11,20 | 6,07 | 7,46 | 7,56 | 6,07 | 7,46 | 0,67 | - | - |
+| LightGBM B | 10,34 | 6,00 | 6,90 | 7,62 | 6,00 | 6,90 | 0,00 | - | - |
+
+### Clasificación del `ICAP_zona` (por día, `test`, horas comunes 126 252)
+
+| base | tp | fn | fp | tn | accuracy | recall | precision | F1 |
+|---|---|---|---|---|---|---|---|---|
+| khp-mlp | 29 | 0 | 52 | 103 | 0,72 | 1,00 | 0,36 | 0,53 |
+| khp-mlp-aug | 29 | 0 | 48 | 107 | 0,74 | 1,00 | 0,38 | 0,55 |
+| khp-lin | 28 | 1 | 53 | 102 | 0,71 | 0,97 | 0,35 | 0,51 |
+| khp-lin-aug | 29 | 0 | 49 | 106 | 0,73 | 1,00 | 0,37 | 0,54 |
+| koop-mlp-cal | 18 | 11 | 9 | 146 | 0,89 | 0,62 | 0,67 | 0,64 |
+| DMDc meteo + calendario | 20 | 9 | 13 | 142 | 0,88 | 0,69 | 0,61 | 0,65 |
+| DMDc meteo | 20 | 9 | 12 | 143 | 0,89 | 0,69 | 0,62 | 0,66 |
+| AE MLP β0 | 21 | 8 | 10 | 145 | 0,90 | 0,72 | 0,68 | 0,70 |
+| persistencia | 18 | 11 | 12 | 143 | 0,88 | 0,62 | 0,60 | 0,61 |
+| LightGBM B | 27 | 2 | 24 | 131 | 0,86 | 0,93 | 0,53 | 0,68 |
+
+### Picos (`test`; media de las 3 series PM2.5 con picos; horas comunes 126 252)
+
+| base | `rmse_picos` | `sesgo_picos` |
+|---|---|---|
+| khp-mlp | 26,79 | 12,24 |
+| khp-mlp-aug | 25,63 | 8,22 |
+| khp-lin | 29,04 | 6,52 |
+| khp-lin-aug | 26,31 | 4,68 |
+| koop-mlp-cal | 33,04 | -19,94 |
+| DMDc meteo + calendario | 27,84 | -19,71 |
+| DMDc meteo | 28,10 | -20,08 |
+| AE MLP β0 | 30,74 | -21,03 |
+| persistencia | 31,56 | -13,99 |
+| LightGBM B | 27,06 | -0,47 |
+
+### Las 5 preguntas (análisis sobre las 8 campañas)
+
+1. **¿ρ alto porque el latente casi no se mueve?** Búsqueda: `quieto`/`den_lin` mediana 0,014 en `valid` y 0,030 en `test` (k = 1: 0,0012; k = 24: 0,017); ρ mediana 1,30 en `valid` (0,74–5,97) y 1,16 en `test` (0,39–4,81). Reajuste: `quieto`/`den_lin` 0,011 `valid` / 0,021 `test`; ρ 1,28 / 1,37.
+2. **¿El decoder compensaba?** Mediana `rmse_red` / `rmse_din` (valid): MLP 34,6 / 36,2 (razón 0,99; `din` > `red` en 52 %), lineal 42,4 / 52,7 (razón 0,79; 92 %); en `test` 29,1 / 36,8. El error de dinámica pesa más con decoder lineal y en `test`.
+3. **¿Baja `L_lin`?** Búsqueda: `lin` mediana 1,20 → 0,015 (razón 0,0099); `num_lin` 2 036 → 944; `den_lin` 1 575 → 45 730 (razón mediana por corrida 41,8×). Reajuste: `lin` 1,61 → 0,020 (0,0125); `num_lin` 2 158 → 1 459; `den_lin` 1 348 → 35 950 (35,9×).
+4. **¿ρ cambia por mes?** Reajuste, `valid`: GEC mediana 1,18 (0,79–1,91) frente a fuera 1,48 (0,76–4,29); por mes de 0,92 (2025-06) a 2,01 (2025-12). `test`: 1,14 GEC y 1,50 fuera.
+5. **¿`L_lin` había convergido?** Pendiente de las últimas 15 épocas: mediana −1,71e-4 en búsqueda (rango −5,99e-4 a −4,2e-5) y −3,26e-4 en reajuste. Cambios medianos de `lin` entre cortes en búsqueda: 15→30 −0,0161, 30→45 −0,0058, 45→60 −0,0026; en reajuste −0,0397, −0,0159 y −0,0052. Sigue bajando al corte 60.
+6. **Semilla 0 búsqueda frente a reajuste (informativo):** dif. máx. en `test` 0,0063 µg/m³ (lin), 0,0010 (mlp), 0,00047 (lin-aug) y 0,00017 (mlp-aug).
+
+### Efecto de cada hiperparámetro (promedio por nivel sobre 96 candidatos de las 4 búsquedas)
+
+| hiperparámetro | nivel | `n` | `valid_rmse_pond` | `valid_f1` | `test_rmse_pond` | `test_f1` |
+|---|---|---|---|---|---|---|
+| `w_lin_factor` | 1 | 32 | 29,299 | 0,49355 | 31,879 | 0,49739 |
+| `w_lin_factor` | 5 | 32 | 30,385 | 0,49211 | 34,457 | 0,49671 |
+| `w_lin_factor` | 20 | 32 | 32,859 | 0,49600 | 38,393 | 0,49220 |
+| `param_r` | exp | 48 | 30,891 | 0,49287 | 34,955 | 0,49734 |
+| `param_r` | sigmoide | 48 | 30,805 | 0,49491 | 34,864 | 0,49353 |
+| decoder | MLP | 48 | 28,129 | 0,50171 | 28,460 | 0,52990 |
+| decoder | lineal | 48 | 33,566 | 0,48606 | 41,360 | 0,46097 |
+| aumentado | no | 48 | 30,372 | 0,49149 | 37,307 | 0,48503 |
+| aumentado | sí | 48 | 31,323 | 0,49628 | 32,513 | 0,50583 |
+
+  - `valid_*` = `puntaje`/F1 de las 12 ventanas; `test_*` = 1 semilla y solo describe.
+
+### Lectura por nivel (D60, `test` y horas comunes)
+
+- **Nivel 1, contra `@pre` y `@ridge` (134 070 comunes):** ninguna mejora contra su `@pre`. Las MLP aprendidas bajan `rmse_pond` frente al `@pre` (mlp 23,49 contra 25,13, −6,5 %; mlp-aug 23,79 contra 25,40, −6,4 %) pero pierden F1 (−0,144 y −0,131 > 0,03); las lineales quedan peor en `rmse_pond` (+12,8 % y +9,6 %) y en F1 (−0,144 y −0,135). Contra `@ridge`, las MLP mejoran por F1 (+0,232 mlp, +0,497 mlp-aug) junto con `rmse_pond` (−37,1 % / −41,7 %); las lineales bajan `rmse_pond` (−6,0 % / −8,8 %) pero pierden F1 (−0,089 / −0,137 > 0,03).
+- **Nivel 2, contra `koop-mlp-cal`, DMDc meteo + calendario y AE MLP β0 (126 252 comunes):** ninguna mejora. Las MLP bajan `rmse_pond` frente a los tres (mlp −14,2 % / −4,8 % / −10,3 %; mlp-aug −12,9 % / −3,4 % / −9,0 %) pero pierden F1 (0,53/0,55 contra 0,64/0,65/0,70: −0,10 a −0,17 > 0,03). lin queda peor en `rmse_pond` que los tres; lin-aug solo mejora 2,1 % a `koop-mlp-cal` y pierde F1. Frente a la persistencia, las MLP también bajan `rmse_pond` y pierden F1 > 0,03; LightGBM B lidera `rmse_pond` (23,58) y queda cerca en F1 (0,68).
+- **Nivel 3, picos contra DMDc y LightGBM B:** en `rmse_picos` las 4 mejoran al DMDc (25,6–29,0 contra 27,8/28,1), pero las 4 sobreestiman (`sesgo_picos` +4,7 a +12,2) frente a LightGBM B (−0,5) y al DMDc (−19,7 / −20,1), que subestiman; `lin` queda además peor que LightGBM B en `rmse_picos` (29,0 contra 27,1). No se cumple la regla de mejora en picos.
+
+### Hallazgos
+
+- `HALLAZGO:` el latente se mueve poco (`quieto`/`den_lin` mediana 1,4 % en `valid` y 3,0 % en `test` en búsqueda) y ρ queda > 1 (mediana 1,30 `valid`, 1,16 `test`; rango 0,39–5,97): la dinámica lineal no supera al latente quieto.
+- `HALLAZGO:` con decoder lineal el error de dinámica supera al de red en 92 % de las filas (`rmse_red`/`rmse_din` mediana 0,79 en `valid`; 42,4/52,7 µg/m³); con MLP la mediana es 0,99 (34,6/36,2) y `din` > `red` en 52 %. En `test` la mediana global es 29,1/36,8.
+- `HALLAZGO:` `L_lin` mediana baja de 1,20 a 0,015 en búsqueda y de 1,61 a 0,020 en reajuste; `num_lin` baja 53 % / 32 % mientras `den_lin` sube 29× / 27× en la mediana (1 575→45 730 y 1 348→35 950; razón mediana por corrida 42× / 36×).
+- `HALLAZGO:` ρ mediana por mes en reajuste `valid` va de 0,92 (2025-06) a 2,01 (2025-12); fuera de GEC 1,48 (0,76–4,29) frente a GEC 1,18 (0,79–1,91); en `test` 1,14 GEC y 1,50 fuera.
+- `HALLAZGO:` `L_lin` no converge a 60 épocas: pendiente mediana −1,71e-4 en búsqueda y −3,26e-4 en reajuste; el cambio mediano en las últimas 15 épocas es −0,0026 (búsqueda) y −0,0052 (reajuste).
+- `HALLAZGO:` el decoder MLP mejora al lineal en `valid` (28,13 contra 33,57 de `rmse_pond`; F1 0,502 contra 0,486) y en `test` (28,46 contra 41,36; F1 0,530 contra 0,461). `w_lin` ×1 es mejor en `rmse_pond` que ×20 en `valid` (29,30 contra 32,86) y `test` (31,88 contra 38,39) con F1 casi plano; `param_r` y `aumentado` mueven poco (`param_r` test 34,96/34,86; `aumentado` sube `valid` 30,37→31,32 y baja `test` 37,31→32,51).
+- `HALLAZGO:` en `test` las 4 aprendidas tienen recall del `ICAP_zona` de 0,97–1,00 y precision 0,35–0,38 (F1 0,51–0,55; tp 28–29, fp 48–53, fn 0–1); su `@pre` tiene F1 0,68–0,69 (fp 12–14, fn 9–10) y LightGBM B 0,68.
+- `HALLAZGO:` fuera de GEC en `test` el `rmse_pond` de las 4 es 10,4–15,4 frente a 6,0–6,7 de DMDc/AE/LightGBM (y 5,9–6,9 de su `@pre`); en GEC es 27,7–31,8 frente a 27,8–28,8 del DMDc/LightGBM (salvo lin 31,8).
+- `HALLAZGO:` las 4 sobreestiman los picos en `test` (`sesgo_picos` +4,7 a +12,2, `rmse_picos` 25,6–29,0) frente a LightGBM B (−0,5; 27,1) y al DMDc (−19,7/−20,1; 27,8/28,1) que subestiman.
+- `HALLAZGO:` en `test` las 4 mejoran al `@ridge` en `rmse_pond` (6–42 %), pero solo las MLP mejoran por F1; frente a su `@pre` las MLP bajan `rmse_pond` 6,4–6,5 % y pierden F1 0,13–0,14, y las lineales quedan peor en ambas.
+- **Decisión / siguiente paso:** el change cierra como comparativo. Ninguno de los 3 niveles de D60 cumple la regla de mejora: las 4 campañas quedan atrás de su `@pre` en F1 y de las referencias del nivel 2 en F1 (aunque las MLP bajan `rmse_pond`), y en picos sobreestiman. Criterio de cierre: prueba corta sin paradas y descartada, 8 campañas `COMPLETA` dentro de `max_runtime_s` (3 de reajuste sobre su cota en ≤ 3,8 %, todas ≤ 10 h), `verificacion.json` sin faltantes en las 8, 120 redes por reajuste, la media de las 3 semillas de `khp-mlp-aug-aj` reproduce su corte en `test` con dif. máx. 1,3e-4 µg/m³, y `make test` y `make test-real` en verde. `dashboard-koopman` sigue pendiente y no se toca.
