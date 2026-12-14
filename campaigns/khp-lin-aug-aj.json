@@ -1,0 +1,19 @@
+{
+  "nombre": "khp-lin-aug-aj",
+  "modelo": "koopman_hp",
+  "params": {
+    "fase": "reajuste",
+    "aumentado": true,
+    "decoder": "lineal",
+    "w_lin_base": 1.6968738839791047,
+    "elegida": {
+      "w_lin_factor": 1,
+      "param_r": "sigmoide",
+      "corte": 60
+    }
+  },
+  "series": "zona",
+  "instancia": "ml.m5.2xlarge",
+  "spot": false,
+  "max_runtime_s": 50400
+}

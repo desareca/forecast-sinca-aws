@@ -1,0 +1,19 @@
+{
+  "nombre": "khp-mlp-aug-aj",
+  "modelo": "koopman_hp",
+  "params": {
+    "fase": "reajuste",
+    "aumentado": true,
+    "decoder": "mlp",
+    "w_lin_base": 1.1849083908987943,
+    "elegida": {
+      "w_lin_factor": 5,
+      "param_r": "sigmoide",
+      "corte": 45
+    }
+  },
+  "series": "zona",
+  "instancia": "ml.m5.2xlarge",
+  "spot": false,
+  "max_runtime_s": 72000
+}

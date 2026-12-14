@@ -1,0 +1,19 @@
+{
+  "nombre": "khp-mlp-aj",
+  "modelo": "koopman_hp",
+  "params": {
+    "fase": "reajuste",
+    "aumentado": false,
+    "decoder": "mlp",
+    "w_lin_base": 0.8541728910192127,
+    "elegida": {
+      "w_lin_factor": 1,
+      "param_r": "exp",
+      "corte": 60
+    }
+  },
+  "series": "zona",
+  "instancia": "ml.m5.2xlarge",
+  "spot": false,
+  "max_runtime_s": 67800
+}
