@@ -50,14 +50,14 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
   python scripts/campaign.py build
   pwsh -File scripts/push_image.ps1 <sha>
   ```
-- [ ] 4.4 Lanzar el lote (anotar id y hora) y, unos 2 min después, **una sola** consulta:
+- [x] 4.4 Lanzar el lote (anotar id y hora) y, unos 2 min después, **una sola** consulta: (lote `lote-20261214-2035` lanzado 14-12 20:35, concurrencia 2; `khp-mlp-sp-20261214-2035` y `khp-mlp-aug-sp-20261214-2036` RUNNING con job `zona` InProgress; término estimado 15-12 ≈ 03:07, Σ cotas 13,06 h / 2)
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/khp-mlp-sp.json campaigns/khp-mlp-aug-sp.json --image-tag <sha> --concurrencia 2
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
   Verificar la madre `RUNNING` y una campaña con su job creado. Informar ids y la hora estimada de término = lanzamiento + (Σ cotas) / 2. Dejar el traspaso y terminar.
 
-> Traspaso:
+> Traspaso: Tramo 4 cerrado con parada por lote lanzado (caso 5). Smoke 4.1 ok: 2 casos, ≈6,2/6,7 s/época, sin inf/NaN en JSON, `verificar_salidas` sin faltantes, ensamble = media. Imagen `93bea5fec752` (digest `sha256:6a0a8be4…9393a`) empujada; lote `lote-20261214-2035` a las 20:35, `khp-mlp-sp-20261214-2035` y `khp-mlp-aug-sp-20261214-2036` RUNNING, término ≈ 15-12 03:07 (máximo ≈ 18,1 USD, esperado ≈ 6,0 USD). Sigue Tramo 5 cuando el operador abra la sesión con el lote terminado.
 
 ## Tramo 5 — Resultados e import (el operador abre la sesión cuando el lote terminó)
 Fin del tramo: **pase** al Tramo 6. **Parada (caso 2)** solo si una campaña queda `FAILED` o se pasa de su `max_runtime_s`: no relanzar ni subir el tope; anotar y consultar. Pasarse de la cota estimada (la del 4.2) se anota y el tramo sigue.
