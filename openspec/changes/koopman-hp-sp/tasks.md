@@ -28,12 +28,12 @@ Fin del tramo: **pase** al Tramo 3.
 
 Fin del tramo: **pase** al Tramo 4.
 
-- [ ] 3.1 `model`/`_config_hp` (design 1 y 5): los params nuevos llegan al `extra` de `params.json`; las métricas de cada serie son las del ensamble. Test de integración sintético de `zona.run` con `fase = "busqueda"`: 6 carpetas con sus predicciones, `configs.json` con las filas de (combo, corte), `hp_*` y `verificacion.json` sin faltantes.
-- [ ] 3.2 `campaigns/khp-mlp-sp.json` y `campaigns/khp-mlp-aug-sp.json` (design 7) con `max_runtime_s` = cota × 3 a múltiplo de 600 (informar la cifra de antes de crearlos) y test que los valida con `campaign.py` (3 combos, 3 semillas, `ponderar false`, sin `elegida`).
-- [ ] 3.3 Test de regresión (design 12): una búsqueda sintética con 1 semilla, 6 combos y los defaults nuevos explícitos da las mismas filas que sin ellos; `koopman`, `ae_dmd` y `bc` siguen verdes; `koopman_hp` con `params` de `khp-mlp` valida igual que antes.
-- [ ] 3.4 Correr `make test`.
+- [x] 3.1 `model`/`_config_hp` (design 1 y 5): los params nuevos llegan al `extra` de `params.json`; las métricas de cada serie son las del ensamble. Test de integración sintético de `zona.run` con `fase = "busqueda"`: 6 carpetas con sus predicciones, `configs.json` con las filas de (combo, corte), `hp_*` y `verificacion.json` sin faltantes. (110d6d0)
+- [x] 3.2 `campaigns/khp-mlp-sp.json` y `campaigns/khp-mlp-aug-sp.json` (design 7) con `max_runtime_s` = cota × 3 a múltiplo de 600 (informar la cifra de antes de crearlos) y test que los valida con `campaign.py` (3 combos, 3 semillas, `ponderar false`, sin `elegida`). (292f98f)
+- [x] 3.3 Test de regresión (design 12): una búsqueda sintética con 1 semilla, 6 combos y los defaults nuevos explícitos da las mismas filas que sin ellos; `koopman`, `ae_dmd` y `bc` siguen verdes; `koopman_hp` con `params` de `khp-mlp` valida igual que antes. (eb5c509)
+- [x] 3.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 3 completo: `model`/`_config_hp` pasan `ponderar`, `factores_w_lin`, `params_r` y `semillas_busqueda` al `extra` de `params.json`, y las métricas de serie salen del ensamble; campañas `khp-mlp-sp` (cota ≈ 6,4 h, `max_runtime_s` 69 600) y `khp-mlp-aug-sp` (cota ≈ 6,7 h, 72 600); regresión con defaults nuevos y `khp-mlp` en verde. `make test` verde (1411). Sigue Tramo 4 (smoke local, imagen y lote; termina en parada caso 5).
 
 ## Tramo 4 — Smoke local, push y lote (implementador, con las llaves de `sinca-local`)
 
