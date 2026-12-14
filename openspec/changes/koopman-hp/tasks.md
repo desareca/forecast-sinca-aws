@@ -155,7 +155,7 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**. Reglas del Tramo 
 
 Fin del tramo: **pase** al Tramo 13. Si una campaña falló o se pasó de su cota, no relanzar: anotar y consultar (caso 2).
 
-- [ ] 12.1 Verificar el lote y las campañas `COMPLETA`; anotar `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota.
+- [x] 12.1 Verificar el lote y las campañas `COMPLETA`; anotar `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota. (lote `COMPLETA`; `tiempo_s` = `facturable_s`: mlp-aug 18106 (máx 72000, cota 23832), mlp 23398 (67800, 22536), lin-aug 16749 (50400, 16668), lin 17028 (51000, 16956); todas bajo max_runtime_s; **mlp, lin-aug y lin pasaron su cota** → parada caso 2 antes de 12.2)
 - [ ] 12.2 Importar las 4 y verificar: 7 runs, `icap_zona` con clasificación, 3 predicciones por serie, archivos `hp_*`, `verificacion.json` sin faltantes. Importar una con `--con-redes` y comprobar que trae 120 archivos y que una red cargada reproduce la predicción de su corte (1e-5) en el test.
 - [ ] 12.3 Comparar por horas comunes (D23, D32, D60) en 3 corridas: (1) las 4 con sus `@pre` y `@ridge` (`--nombre koopman-hp-pre`); (2) las 4 más `koop-mlp-cal-20261212-1157`, `dmda-meteo-cal-sin-pesos-20261205-1959`, `dmda-meteo-sin-pesos-20261205-1958`, `aedmd-meteo-mlp-b0-20261206-0213`, `persistencia-20261127-2352` y `lightgbm-b-20261128-1128` (`--nombre koopman-hp`); (3) las mismas de (2) para picos.
 - [ ] 12.4 Partir en GEC y fuera de GEC las mismas listas (`split_gec.py`). Correr `make test`.
@@ -183,3 +183,5 @@ Fin del tramo: **parada de cierre** (caso 6: el último tramo no pasa; `/opsx-ar
 > Traspaso:
 
 ## Notas de implementación
+
+- 12.1: lote `lote-20261213-2325` `COMPLETA`; las 4 campañas `COMPLETA`, `tiempo_s` = `facturable_s` y bajo `max_runtime_s`. Tres superaron su cota estimada (E=60): mlp 23398 s vs 22536 s (+3,8 %); lin-aug 16749 s vs 16668 s (+0,5 %); lin 17028 s vs 16956 s (+0,4 %). mlp-aug 18106 s ≤ 23832 s (E=45). Todas bajo 10 h y con salidas por verificar. Parada caso 2: no se importó ni se siguió con 12.2; se consulta al operador.
