@@ -44,7 +44,7 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
   docker build -f docker/train.Dockerfile --build-arg GIT_SHA=smoke -t sinca-train:smoke .
   docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_khp_sp.py
   ```
-- [ ] 4.2 Cota por campaña con los tiempos reales de `koopman-hp` (`cota_horas_hp` con 3 combos y 3 semillas) y `max_runtime_s` (cota × 3, múltiplo de 600, mínimo 3600); informar cota, gasto esperado (~13 h de jobs, ~6 USD) y máximo (Σ `max_runtime_s` × ~0,46 USD/h).
+- [x] 4.2 Cota por campaña con los tiempos reales de `koopman-hp` (`cota_horas_hp` con 3 combos y 3 semillas) y `max_runtime_s` (cota × 3, múltiplo de 600, mínimo 3600); informar cota, gasto esperado (~13 h de jobs, ~6 USD) y máximo (Σ `max_runtime_s` × ~0,46 USD/h). (cota mlp 6,37 h (15288 s × 117/78) y mlp-aug 6,69 h (16068 s × 117/78); `max_runtime_s` 69 600 y 72 600 como en los JSON; esperado ≈ 13,1 h ≈ 6,0 USD; máximo 141 600 s = 39,3 h ≈ 18,1 USD)
 - [ ] 4.3 Con el árbol limpio, construir la imagen, anotar el tag y empujarla (la contraseña no se imprime); anotar el digest:
   ```powershell
   python scripts/campaign.py build
