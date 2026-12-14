@@ -111,7 +111,7 @@ Fin del tramo: **parada `[OPERADOR]`** en 8.5 (autoriza el lote de búsqueda). *
   ```powershell
   docker compose run --rm dev python scripts/campaign.py descartar <campaña de prueba> --motivo "prueba corta de koopman-hp"
   ```
-- [ ] 8.5 **[OPERADOR]** Con el informe de 8.2–8.3, autoriza el lote de búsqueda (cotas, gasto esperado y máximo). El comando lo corre el implementador en el Tramo 9.
+- [x] 8.5 **[OPERADOR]** Con el informe de 8.2–8.3, autoriza el lote de búsqueda (cotas, gasto esperado y máximo). El comando lo corre el implementador en el Tramo 9. (autorizado; `lote-20261213-1209` lanzado en el Tramo 9)
 
 > Traspaso: Tramo 8 sin paradas de D60: prueba `COMPLETA` en 6270 s (tope 10800), `w_lin_base` y cotas informados (búsqueda ≤ 5,73 h, reajuste ≤ 8,50 h), prueba descartada y 4 JSON de búsqueda creados con test (`make test` 1365). Parada `[OPERADOR]` en 8.5: falta la autorización del lote de búsqueda (máximo 28,7 USD; esperado ≈ 7,2 USD con E=45). Sigue Tramo 9 con la orden del operador.
 
