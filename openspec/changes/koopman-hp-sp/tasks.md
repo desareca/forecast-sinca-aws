@@ -1,6 +1,6 @@
 Tag al cierre: `koopman-hp-sp`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test` y `docker compose run --rm dev pytest -q -m real` como `make test-real`. Detalle en `design.md` (numeración de los puntos) y en D61 de `decisions.md`. `koopman`, `ae_dmd`, `bc`, DMD, DMDc, LightGBM y el dashboard no cambian de resultado: todo cambio a código compartido (`config`, `koopman_hp`, `campaigns`) lleva test de regresión. Durante un tramo, correr solo los tests de lo que se tocó y `make test` completo al final (D45). Un commit por tarea. El build, el push, el lote y el import son del implementador (D4); las paradas `[OPERADOR]` son consultas.
 
-**Pase automático.** Cada tramo termina con `make test` en verde y su `> Traspaso:`, y pasa al siguiente con `siguiente_tramo` si se cumplen las condiciones de AGENTS. Cada tramo dice cómo termina: **pase** o **parada**. Paradas previstas: Tramo 4 (lote lanzado, caso 5), Tramo 5 (lo abre el operador con el lote terminado), Tramo 6 (lo abre el operador con las campañas importadas; **parada (caso 2)** si la regla de D61 no se cumple) y Tramo 7 (cierre). Cualquier otra duda es el caso 2 (anotar en `## Notas de implementación` y consultar).
+**Pase automático.** Cada tramo termina con `make test` en verde y su `> Traspaso:`, y pasa al siguiente con `siguiente_tramo` si se cumplen las condiciones de AGENTS. Cada tramo dice cómo termina: **pase** o **parada**. Paradas previstas: Tramo 4 (lote lanzado, caso 5) y Tramo 7 (cierre). El Tramo 5 lo abre el operador cuando el lote terminó y pasa al 6 con el pase normal; **parada (caso 2)** solo si una campaña queda `FAILED` o se pasa de su `max_runtime_s` (pasarse de la cota estimada se anota y sigue). **Parada (caso 2)** en el Tramo 6 si la regla de D61 no se cumple. Cualquier otra duda es el caso 2 (anotar en `## Notas de implementación` y consultar).
 
 ## Tramo 1 — Params y pérdida sin pesos
 
@@ -60,8 +60,7 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
 > Traspaso:
 
 ## Tramo 5 — Resultados e import (el operador abre la sesión cuando el lote terminó)
-
-Fin del tramo: **pase** al Tramo 6 si ambas campañas quedan `COMPLETA` dentro de su `max_runtime_s`. **Parada (caso 2)** si alguna falla o se pasa de su cota: no relanzar ni subir `max_runtime_s`; anotar y consultar.
+Fin del tramo: **pase** al Tramo 6. **Parada (caso 2)** solo si una campaña queda `FAILED` o se pasa de su `max_runtime_s`: no relanzar ni subir el tope; anotar y consultar. Pasarse de la cota estimada (la del 4.2) se anota y el tramo sigue.
 
 - [ ] 5.1 Verificar el lote (`lote-status` y `status`); anotar `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota.
 - [ ] 5.2 Importar las 2 (`docker compose up -d mlflow` si hace falta) y verificar por campaña: `configs.json` con 12 filas, `por_semilla` con 3, los archivos `hp_*` y `verificacion.json` sin faltantes; `hp_predicciones` con `semilla = -1` y las 3 semillas.
@@ -72,7 +71,7 @@ Fin del tramo: **pase** al Tramo 6 si ambas campañas quedan `COMPLETA` dentro d
 
 > Traspaso:
 
-## Tramo 6 — Análisis y regla (el operador abre la sesión con las campañas importadas)
+## Tramo 6 — Análisis y regla
 
 Fin del tramo: **pase** al Tramo 7 si la regla de D61 se cumple. **Parada (caso 2)** si no se cumple: dejar las tablas en `## Notas de implementación`, anotar la lectura y consultar; el implementador no lanza nada más.
 
