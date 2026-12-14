@@ -39,7 +39,7 @@ Fin del tramo: **pase** al Tramo 4.
 
 Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene. Si el smoke falla (error, NaN, `verificar_salidas` con faltantes), **parada (caso 2)** antes del push. Si `lote` se niega por un lote `RUNNING` (D54) o hay `AccessDenied`, **parada (caso 2)**; no usa `--forzar`.
 
-- [ ] 4.1 Smoke local (design 8): 2 casos (aumentado sí/no), 1 ventana (2023-07), 3 épocas, cortes reducidos, 2 combos (×0,2 y ×5) y 2 semillas, con script desechable en `data/tmp`. Sin inf/NaN, `verificar_salidas` sin faltantes; anotar s/época y que el ensamble sale de la media.
+- [x] 4.1 Smoke local (design 8): 2 casos (aumentado sí/no), 1 ventana (2023-07), 3 épocas, cortes reducidos, 2 combos (×0,2 y ×5) y 2 semillas, con script desechable en `data/tmp`. Sin inf/NaN, `verificar_salidas` sin faltantes; anotar s/época y que el ensamble sale de la media. (ok: 2 casos, 173/187 s, ≈6,2/6,7 s/época, 4 filas en `configs.json`, semillas -1/0/1, ensamble = media dif 0, JSON sin inf/NaN, `verificacion.json` `{\"faltan\": [], \"vacios\": []}`)
   ```powershell
   docker build -f docker/train.Dockerfile --build-arg GIT_SHA=smoke -t sinca-train:smoke .
   docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_khp_sp.py
