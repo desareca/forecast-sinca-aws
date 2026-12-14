@@ -201,6 +201,65 @@ def test_perdida_pred_con_pesos_uno_igual_a_koopman():
     assert float(nuevo) == pytest.approx(float(viejo))
 
 
+def test_perdida_pred_sin_ponderar_es_media_de_e2():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman, koopman_hp
+
+    rng = np.random.default_rng(4)
+    pred = torch.tensor(rng.normal(size=(4, 3, 6)), dtype=torch.float32)
+    objetivo = torch.tensor(rng.normal(size=(4, 3, 6)), dtype=torch.float32)
+    mascara = np.array([1.0, 1.0, 0.0, 1.0])
+    pesos = np.full((4, 3, 6), 101.0)
+    sin_pesos = koopman_hp.perdida_pred(
+        pred, objetivo, pesos, mascara, ponderar=False
+    )
+    viejo = koopman.perdida_pred(pred, objetivo, torch.tensor(mascara))
+    assert float(sin_pesos) == pytest.approx(float(viejo))
+    err = (pred - objetivo) ** 2
+    esperado = (err * torch.tensor(mascara)[:, None, None]).sum() / (
+        mascara.sum() * err.shape[1] * err.shape[2]
+    )
+    assert float(sin_pesos) == pytest.approx(float(esperado))
+
+
+def test_perdida_pred_sin_ponderar_valores_a_mano():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    real = np.array([[[150.0]], [[10.0]]])
+    pred = np.array([[[151.0]], [[12.0]]])
+    pesos = koopman_hp.pesos_pred(real, np.array([50.0]))
+    valor = koopman_hp.perdida_pred(
+        torch.tensor(pred, dtype=torch.float32),
+        torch.tensor(real, dtype=torch.float32),
+        pesos,
+        np.ones(2),
+        ponderar=False,
+    )
+    assert float(valor) == pytest.approx((1.0 + 4.0) / 2.0)
+
+
+def test_tensores_fit_sin_ponderar_pesos_igual_a_mascara():
+    import numpy as np
+
+    from sinca.train import dmdc, koopman_hp
+
+    v = _ventana()
+    pares = dmdc.train_pairs(v, 1, m=2)
+    datos = koopman_hp._tensores_fit(
+        pares, v, {"h": 1, "m": 2, "ponderar": False}
+    )
+    mascara = datos["mascara"]
+    pesos = datos["pesos"]
+    assert pesos.shape == (len(mascara), len(koopman_hp.K_PASOS), 6)
+    assert np.all(pesos[mascara] == 1.0)
+    assert np.all(pesos[~mascara] == 0.0)
+
+
 # --- Linealidad (design 5) ----------------------------------------------------
 def test_perdida_lin_igual_a_koopman():
     import numpy as np

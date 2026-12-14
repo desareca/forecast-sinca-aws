@@ -50,18 +50,22 @@ def pesos_pred(real, umbrales) -> np.ndarray:
     return metrics.weights(np.asarray(real, dtype=float), np.asarray(umbrales, dtype=float))
 
 
-def perdida_pred(pred, objetivo, pesos, mascara):
-    """`L_pred` ponderada: `sum(w e^2) / sum(w)` en las filas de la mascara.
+def perdida_pred(pred, objetivo, pesos, mascara, ponderar: bool = True):
+    """`L_pred`: `sum(w e^2) / sum(w)` en las filas de la mascara.
 
     `pred` y `objetivo` son `(n, |K|, 6)`; `pesos` `(n, |K|, 6)`; `mascara`
-    `(n,)` vale 1 en las filas evaluables.
+    `(n,)` vale 1 en las filas evaluables. Con `ponderar = false` todos los `w`
+    valen 1: la perdida es la media de `e^2` de las celdas validas (design 3).
     """
     import torch
 
     err = (pred - objetivo) ** 2
-    peso = torch.as_tensor(np.asarray(pesos, dtype=float), dtype=err.dtype)
     sel = torch.as_tensor(np.asarray(mascara, dtype=float), dtype=err.dtype)
-    w = peso * sel[:, None, None]
+    if ponderar:
+        peso = torch.as_tensor(np.asarray(pesos, dtype=float), dtype=err.dtype)
+        w = peso * sel[:, None, None]
+    else:
+        w = sel[:, None, None].expand_as(err)
     return (w * err).sum() / w.sum().clamp(min=1e-12)
 
 
@@ -469,8 +473,11 @@ def _tensores_fit(pares, ventana, config: dict) -> dict:
         ok_c = np.ones(n, dtype=bool)
     mascara = fila_ok & ok_x.all(axis=1) & ok_mp.all(axis=1) & ok_raw.all(axis=1) & ok_c
     umbrales = np.asarray(ventana.umbrales, dtype=float)[:SERIES_MP]
-    pesos = pesos_pred(np.nan_to_num(raw_obj), umbrales)
-    pesos = pesos * mascara[:, None, None]
+    if bool(config.get("ponderar", True)):
+        pesos = pesos_pred(np.nan_to_num(raw_obj), umbrales)
+        pesos = pesos * mascara[:, None, None]
+    else:
+        pesos = np.broadcast_to(mascara[:, None, None], raw_obj.shape).astype(float)
     return {
         "mascara": mascara,
         "pesos": pesos,
@@ -550,7 +557,13 @@ def fit_hp(
             pred = net.decode(zhat.reshape(-1, zhat.shape[-1])).reshape(
                 len(idx), len(datos["ks_t"]), -1
             )
-            l_pred = perdida_pred(pred[:, :, :SERIES_MP], mp_t[idx], pesos[idx_np], mb)
+            l_pred = perdida_pred(
+                pred[:, :, :SERIES_MP],
+                mp_t[idx],
+                pesos[idx_np],
+                mb,
+                ponderar=bool(config.get("ponderar", True)),
+            )
             objetivo = net.encode(xk_t[idx].reshape(-1, xk_t.shape[-1])).reshape(
                 len(idx), len(datos["ks_t"]), -1
             )
