@@ -87,8 +87,8 @@ Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo co
 
 - [x] 7.1 Escribir la entrada de `EXPERIMENT-LOG.md`: hipótesis, campañas y params, cotas y tiempos reales, la tabla pareada del análisis 1, la del análisis 2 y la lectura de la regla. `HALLAZGO:` solo con cifras, sin recomendaciones.
 - [x] 7.2 Tests `real` nuevos (design 12) y correr `make test-real` (D45: el change toca el job). (8 tests en `tests/dashboard/test_koopman_hp_sp_real.py`; `pytest -q -m real` 147 passed, 1420 deselected)
-- [ ] 7.3 Verificar el criterio de cierre de `proposal.md` y anotarlo en el traspaso. Correr `make test`.
+- [x] 7.3 Verificar el criterio de cierre de `proposal.md` y anotarlo en el traspaso. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 7 completo. `EXPERIMENT-LOG.md` con hipótesis, campañas/params, cotas y tiempos, análisis 1 y 2, lectura de la regla D61 (se confirma) y hallazgos; `real` nuevos en `tests/dashboard/test_koopman_hp_sp_real.py` (8 tests); criterio de cierre de `proposal.md` verificado: (1) regresión y `L_pred` sin pesos = media de `e²`, (2) smoke sin inf/NaN ni faltantes, (3) 2 campañas `COMPLETA` dentro de `max_runtime_s` (22 896 s ≤ 69 600; 24 256 s ≤ 72 600), (4) importadas con `configs.json` 12 filas, `por_semilla` 3, `verificacion.json` sin faltantes, (5) `data/comparacion/koopman-hp-sp-*.md` con análisis y regla, (6) `pytest -q` 1420 passed y `pytest -q -m real` 147 passed. Change cerrado; queda la parada de cierre (caso 6): archivar con `/opsx-archive`, tag `koopman-hp-sp` y push solo con orden del operador.
 
 ## Notas de implementación
