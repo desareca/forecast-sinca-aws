@@ -1323,3 +1323,134 @@ Variantes `@pre` y `@ridge` (horas comunes de 134 070 filas):
 - `HALLAZGO:` las 4 sobreestiman los picos en `test` (`sesgo_picos` +4,7 a +12,2, `rmse_picos` 25,6–29,0) frente a LightGBM B (−0,5; 27,1) y al DMDc (−19,7/−20,1; 27,8/28,1) que subestiman.
 - `HALLAZGO:` en `test` las 4 mejoran al `@ridge` en `rmse_pond` (6–42 %), pero solo las MLP mejoran por F1; frente a su `@pre` las MLP bajan `rmse_pond` 6,4–6,5 % y pierden F1 0,13–0,14, y las lineales quedan peor en ambas.
 - **Decisión / siguiente paso:** el change cierra como comparativo. Ninguno de los 3 niveles de D60 cumple la regla de mejora: las 4 campañas quedan atrás de su `@pre` en F1 y de las referencias del nivel 2 en F1 (aunque las MLP bajan `rmse_pond`), y en picos sobreestiman. Criterio de cierre: prueba corta sin paradas y descartada, 8 campañas `COMPLETA` dentro de `max_runtime_s` (3 de reajuste sobre su cota en ≤ 3,8 %, todas ≤ 10 h), `verificacion.json` sin faltantes en las 8, 120 redes por reajuste, la media de las 3 semillas de `khp-mlp-aug-aj` reproduce su corte en `test` con dif. máx. 1,3e-4 µg/m³, y `make test` y `make test-real` en verde. `dashboard-koopman` sigue pendiente y no se toca.
+
+## 2026-12-15 — koopman-hp-sp: búsqueda sin ponderación de `L_pred` con 3 semillas
+
+- **Hipótesis:** la ponderación de `L_pred` (`w = 1 + max(0, y − umbral)`) empuja la predicción hacia arriba y explica el exceso de falsos positivos del `ICAP_zona` y el sesgo positivo de picos de `koopman-hp` (48–53 fp en `test`, +4,7 a +12,2 µg/m³). Se prueba apagando la ponderación con `ponderar = false` (`L_pred` = media de `e²`), búsqueda con 3 semillas y ensamble por media, y análisis pareado frente a `khp-mlp` y `khp-mlp-aug` (D61).
+- **Qué se probó:** 2 campañas de búsqueda `koopman_hp`, run `zona`, `ml.m5.2xlarge` on-demand: `khp-mlp-sp` (`aumentado = false`, `w_lin_base` 0,8542) y `khp-mlp-aug-sp` (`aumentado = true`, `w_lin_base` 1,1849). Params: `fase = busqueda`, `decoder = mlp`, `ponderar = false`, `factores_w_lin = [0.2, 1, 5]`, `params_r = ["sigmoide"]`, `semillas_busqueda = [0, 1, 2]`, cortes 15/30/45/60, 12 ventanas de búsqueda (~220 días) + test. 3 combos × 4 cortes = 12 candidatos por campaña; 117 entrenamientos de 60 épocas y 39 precalentados por campaña. Sin reajuste. Análisis en `data/comparacion/koopman-hp-sp-pareado.md` y `data/comparacion/koopman-hp-sp-semisillas.md`.
+- **Regla de lectura (D61, fijada antes de lanzar):** pareada con semilla 0, en ×1 y ×5, en los 4 cortes, sobre los días de búsqueda (~220) en filas comunes; se confirma si en ≥ 3 de los 4 cortes de cada factor `fp ≤ 20` y `sesgo_picos ≤ 0`. El sesgo medio y el corte elegido (ensamble de 3 semillas) se informan y no deciden; `khp-mlp-aug-sp` informa y no decide.
+
+### Smoke local y flujo
+
+Imagen `sinca-train:smoke`, `--cpus 8`: 2 casos (aumentado sí/no), 1 ventana (2023-07), 3 épocas, cortes reducidos, 2 combos (×0,2 y ×5) y 2 semillas. 173/187 s (≈ 6,2/6,7 s/época), 4 filas en `configs.json`, semillas -1/0/1, ensamble = media (dif. 0), JSON sin inf/NaN, `verificacion.json` `{"faltan": [], "vacios": []}`. Imagen `93bea5fec752` (digest `sha256:6a0a8be4…9393a`); lote `lote-20261214-2035` (concurrencia 2) `COMPLETA`.
+
+### Cotas y tiempos reales
+
+| campaña | cota búsqueda | tiempo real | `max_runtime_s` |
+|---|---|---|---|
+| khp-mlp-sp-20261214-2035 | 6,37 h (22 932 s) | 22 896 s (−0,2 %) | 69 600 |
+| khp-mlp-aug-sp-20261214-2036 | 6,69 h (24 102 s) | 24 256 s (+0,6 %) | 72 600 |
+
+  - Cotas con los tiempos reales de `koopman-hp` y `cota_horas_hp` con 3 combos y 3 semillas; `max_runtime_s` = cota × 3 a múltiplo de 600. Gasto esperado ≈ 13,1 h de jobs (≈ 6,0 USD); máximo por topes 141 600 s (39,3 h, ≈ 18,1 USD). Importadas las 2: 2 874 filas en `metricas.parquet`, `configs.json` con 12 filas y `por_semilla` con 3, `verificacion.json` sin faltantes, `hp_predicciones` con semillas -1/0/1/2.
+
+### Lectura de la regla (análisis 1)
+
+Pareado con semilla 0 en ×1 y ×5, 4 cortes, filas comunes del par por ventana (`ICAP_zona` y métricas medias de las 6 series).
+
+- **×1:** 4/4 cortes cumplen; c15 fp 14, sesgo_picos −32,44; c30 fp 12, −34,31; c45 fp 14, −33,30; c60 fp 12, −34,68 → cumple.
+- **×5:** 4/4 cortes cumplen; c15 fp 10, sesgo_picos −35,61; c30 fp 11, −32,50; c45 fp 16, −31,96; c60 fp 16, −28,51 → cumple.
+
+**Regla: se confirma.** Sesgo medio sin pesos entre −3,03 y +1,99 µg/m³ (×1 −0,60 a +0,19; ×5 −3,03 a +1,99) frente a 12,37–23,12 con pesos. `khp-mlp-aug-sp` informa y no decide.
+
+### Corte elegido de cada campaña (ensamble de 3 semillas)
+
+Solo informa; no decide. `test_*` describe test.
+
+| campaña | combo | corte | tp | fp | fn | tn | dias | sesgo | sesgo_picos | rmse_pond | f1 | test_rmse_pond | test_f1 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| khp-mlp-sp-20261214-2035 | x5_sigmoide | 45 | 35 | 13 | 5 | 167 | 220 | 2,09 | −27,46 | 18,89 | 0,7955 | 27,55 | 0,5862 |
+| khp-mlp-aug-sp-20261214-2036 | x5_sigmoide | 60 | 36 | 10 | 4 | 170 | 220 | 0,3613 | −32,55 | 19,34 | 0,8372 | 27,94 | 0,6154 |
+
+### Análisis 1: pareado sin pesos frente a con pesos
+
+**Corte 15**
+
+| aumentado | factor | pesos | campaña | tp | fp | fn | tn | dias | sesgo | sesgo_picos | rmse_pond | f1 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| no | 1 | sin | khp-mlp-sp | 31 | 14 | 9 | 166 | 220 | −0,5971 | −32,44 | 20,18 | 0,7294 |
+| no | 1 | con | khp-mlp | 40 | 81 | 0 | 99 | 220 | 23,12 | 20,69 | 29,94 | 0,4969 |
+| no | 5 | sin | khp-mlp-sp | 15 | 10 | 25 | 170 | 220 | −3,034 | −35,61 | 22,38 | 0,4615 |
+| no | 5 | con | khp-mlp | 40 | 87 | 0 | 93 | 220 | 20,86 | 17,80 | 30,70 | 0,4790 |
+| sí | 1 | sin | khp-mlp-aug-sp | 34 | 13 | 6 | 167 | 220 | 0,3662 | −31,61 | 19,70 | 0,7816 |
+| sí | 1 | con | khp-mlp-aug | 39 | 59 | 1 | 121 | 220 | 21,21 | 11,86 | 28,43 | 0,5652 |
+| sí | 5 | sin | khp-mlp-aug-sp | 21 | 7 | 19 | 173 | 220 | −1,413 | −33,82 | 20,96 | 0,6176 |
+| sí | 5 | con | khp-mlp-aug | 40 | 61 | 0 | 119 | 220 | 21,17 | 8,843 | 26,66 | 0,5674 |
+
+**Corte 30**
+
+| aumentado | factor | pesos | campaña | tp | fp | fn | tn | dias | sesgo | sesgo_picos | rmse_pond | f1 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| no | 1 | sin | khp-mlp-sp | 32 | 12 | 8 | 168 | 220 | 0,1854 | −34,31 | 21,12 | 0,7619 |
+| no | 1 | con | khp-mlp | 40 | 97 | 0 | 83 | 220 | 18,26 | 5,747 | 28,46 | 0,4520 |
+| no | 5 | sin | khp-mlp-sp | 33 | 11 | 7 | 169 | 220 | 0,1425 | −32,50 | 20,10 | 0,7857 |
+| no | 5 | con | khp-mlp | 40 | 94 | 0 | 86 | 220 | 19,12 | 4,299 | 28,89 | 0,4598 |
+| sí | 1 | sin | khp-mlp-aug-sp | 34 | 13 | 6 | 167 | 220 | 0,5004 | −29,58 | 20,07 | 0,7816 |
+| sí | 1 | con | khp-mlp-aug | 38 | 75 | 2 | 105 | 220 | 15,12 | 3,098 | 27,20 | 0,4967 |
+| sí | 5 | sin | khp-mlp-aug-sp | 33 | 8 | 7 | 172 | 220 | 0,6578 | −34,21 | 20,48 | 0,8148 |
+| sí | 5 | con | khp-mlp-aug | 39 | 96 | 1 | 84 | 220 | 16,00 | 0,2270 | 27,81 | 0,4457 |
+
+**Corte 45**
+
+| aumentado | factor | pesos | campaña | tp | fp | fn | tn | dias | sesgo | sesgo_picos | rmse_pond | f1 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| no | 1 | sin | khp-mlp-sp | 33 | 14 | 7 | 166 | 220 | 0,0676 | −33,30 | 20,78 | 0,7586 |
+| no | 1 | con | khp-mlp | 40 | 81 | 0 | 99 | 220 | 15,28 | 0,5428 | 26,91 | 0,4969 |
+| no | 5 | sin | khp-mlp-sp | 36 | 16 | 4 | 164 | 220 | 1,939 | −31,96 | 20,89 | 0,7826 |
+| no | 5 | con | khp-mlp | 40 | 99 | 0 | 81 | 220 | 20,73 | 5,394 | 28,74 | 0,4469 |
+| sí | 1 | sin | khp-mlp-aug-sp | 35 | 16 | 5 | 164 | 220 | 1,366 | −28,03 | 20,00 | 0,7692 |
+| sí | 1 | con | khp-mlp-aug | 39 | 67 | 1 | 113 | 220 | 16,87 | 3,952 | 24,59 | 0,5342 |
+| sí | 5 | sin | khp-mlp-aug-sp | 33 | 12 | 7 | 168 | 220 | 0,9783 | −30,92 | 20,17 | 0,7765 |
+| sí | 5 | con | khp-mlp-aug | 40 | 53 | 0 | 127 | 220 | 14,86 | −3,602 | 24,11 | 0,6015 |
+
+**Corte 60**
+
+| aumentado | factor | pesos | campaña | tp | fp | fn | tn | dias | sesgo | sesgo_picos | rmse_pond | f1 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| no | 1 | sin | khp-mlp-sp | 32 | 12 | 8 | 168 | 220 | −0,8377 | −34,68 | 21,57 | 0,7619 |
+| no | 1 | con | khp-mlp | 40 | 68 | 0 | 112 | 220 | 12,37 | 4,618 | 25,47 | 0,5405 |
+| no | 5 | sin | khp-mlp-sp | 33 | 16 | 7 | 164 | 220 | 1,993 | −28,51 | 21,07 | 0,7416 |
+| no | 5 | con | khp-mlp | 40 | 84 | 0 | 96 | 220 | 13,50 | 2,164 | 25,40 | 0,4878 |
+| sí | 1 | sin | khp-mlp-aug-sp | 36 | 22 | 4 | 158 | 220 | 1,795 | −25,53 | 20,78 | 0,7347 |
+| sí | 1 | con | khp-mlp-aug | 40 | 78 | 0 | 102 | 220 | 14,85 | 4,117 | 24,62 | 0,5063 |
+| sí | 5 | sin | khp-mlp-aug-sp | 34 | 11 | 6 | 169 | 220 | −0,1719 | −32,72 | 20,14 | 0,8000 |
+| sí | 5 | con | khp-mlp-aug | 39 | 75 | 1 | 105 | 220 | 19,94 | 8,953 | 32,39 | 0,5065 |
+
+### Análisis 2: aumentado y `w_lin` con 3 semillas (media [rango])
+
+12 ventanas de búsqueda (~220 días), `ICAP_zona` y métricas medias de las 6 series; filas comunes de los 12 candidatos por ventana y semilla. Media y rango entre semillas 0, 1 y 2.
+
+| aumentado | factor | corte | tp | fp | fn | tn | sesgo | sesgo_picos | rmse_pond | f1 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| no | x0.2 | 15 | 32,67 [1] | 12,67 [3] | 7,33 [1] | 167,3 [3] | 0,3833 [1,494] | −31,87 [9,841] | 20,29 [0,6546] | 0,7657 [0,0125] |
+| no | x0.2 | 30 | 31,00 [4] | 14,33 [8] | 9,00 [4] | 165,7 [8] | 0,3249 [1,778] | −34,35 [2,414] | 20,34 [1,138] | 0,7268 [0,0133] |
+| no | x0.2 | 45 | 32,67 [4] | 16,33 [7] | 7,33 [4] | 163,7 [7] | −0,0724 [1,844] | −33,56 [5,877] | 20,49 [1,051] | 0,7343 [0,0584] |
+| no | x0.2 | 60 | 31,33 [4] | 15,67 [14] | 8,67 [4] | 164,3 [14] | 0,3686 [1,455] | −33,19 [6,645] | 20,44 [0,9685] | 0,7246 [0,1687] |
+| no | x1 | 15 | 33,00 [3] | 12,67 [4] | 7,00 [3] | 167,3 [4] | 0,2705 [1,511] | −30,36 [4,909] | 20,18 [0,5276] | 0,7706 [0,0801] |
+| no | x1 | 30 | 33,33 [2] | 15,00 [6] | 6,67 [2] | 165,0 [6] | 0,8251 [1,498] | −32,90 [4,042] | 21,10 [1,704] | 0,7550 [0,0249] |
+| no | x1 | 45 | 33,33 [3] | 14,67 [8] | 6,67 [3] | 165,3 [8] | 0,7642 [1,718] | −31,39 [4,584] | 20,08 [1,276] | 0,7581 [0,0264] |
+| no | x1 | 60 | 31,67 [7] | 13,33 [6] | 8,33 [7] | 166,7 [6] | −0,0800 [1,437] | −34,22 [0,9032] | 21,13 [1,189] | 0,7439 [0,0530] |
+| no | x5 | 15 | 27,00 [20] | 13,00 [5] | 13,00 [20] | 167,0 [5] | 0,5257 [5,826] | −28,86 [13,09] | 20,68 [2,622] | 0,6563 [0,325] |
+| no | x5 | 30 | 31,00 [10] | 12,33 [3] | 9,00 [10] | 167,7 [3] | −0,0743 [1,478] | −33,13 [5,260] | 20,29 [0,8771] | 0,7411 [0,1717] |
+| no | x5 | 45 | 33,00 [6] | 20,67 [10] | 7,00 [6] | 159,3 [10] | 2,09 [0,8227] | −27,46 [10,93] | 19,99 [1,659] | 0,7058 [0,1576] |
+| no | x5 | 60 | 34,67 [3] | 18,00 [3] | 5,33 [3] | 162,0 [3] | 1,857 [1,608] | −29,44 [1,790] | 20,32 [1,693] | 0,7480 [0,0163] |
+| sí | x0.2 | 15 | 31,33 [6] | 12,33 [7] | 8,67 [6] | 167,7 [7] | −0,2512 [0,7953] | −32,49 [1,829] | 19,82 [1,182] | 0,7484 [0,0635] |
+| sí | x0.2 | 30 | 32,67 [5] | 10,00 [5] | 7,33 [5] | 170,0 [5] | −0,2385 [0,6255] | −33,44 [5,271] | 19,70 [2,227] | 0,7899 [0,0357] |
+| sí | x0.2 | 45 | 32,67 [4] | 13,67 [1] | 7,33 [4] | 166,3 [1] | 0,0463 [0,8076] | −32,33 [2,372] | 19,81 [0,892] | 0,7561 [0,0498] |
+| sí | x0.2 | 60 | 32,67 [2] | 12,33 [5] | 7,33 [2] | 167,7 [5] | −0,2937 [0,9953] | −32,52 [2,058] | 20,04 [1,618] | 0,7690 [0,0459] |
+| sí | x1 | 15 | 32,00 [3] | 13,00 [4] | 8,00 [3] | 167,0 [4] | 0,0307 [1,861] | −32,18 [3,266] | 19,94 [0,8454] | 0,7529 [0,0607] |
+| sí | x1 | 30 | 32,67 [3] | 12,33 [4] | 7,33 [3] | 167,7 [4] | 0,6381 [0,512] | −30,59 [2,453] | 20,09 [1,191] | 0,7687 [0,0658] |
+| sí | x1 | 45 | 32,33 [5] | 12,33 [8] | 7,67 [5] | 167,7 [8] | −0,6145 [3,120] | −32,39 [7,539] | 20,51 [1,386] | 0,7640 [0,0771] |
+| sí | x1 | 60 | 33,33 [6] | 14,67 [13] | 6,67 [6] | 165,3 [13] | 0,3588 [2,580] | −31,43 [9,982] | 20,44 [1,050] | 0,7586 [0,0469] |
+| sí | x5 | 15 | 29,67 [14] | 7,67 [1] | 10,33 [14] | 172,3 [1] | −0,3774 [2,775] | −32,90 [11,54] | 20,56 [1,931] | 0,7586 [0,2257] |
+| sí | x5 | 30 | 31,67 [4] | 9,67 [4] | 8,33 [4] | 170,3 [4] | 0,0561 [1,466] | −34,35 [1,589] | 20,88 [1,102] | 0,7786 [0,0988] |
+| sí | x5 | 45 | 31,33 [3] | 16,00 [8] | 8,67 [3] | 164,0 [8] | 0,4615 [1,041] | −32,34 [3,900] | 20,71 [1,142] | 0,7186 [0,1098] |
+| sí | x5 | 60 | 34,33 [5] | 13,67 [4] | 5,67 [5] | 166,3 [4] | 0,3613 [2,830] | −32,55 [10,81] | 20,17 [2,299] | 0,7800 [0,0687] |
+
+### Hallazgos
+
+- `HALLAZGO:` la regla D61 se confirma en ×1 y ×5 (4/4 cortes cada uno): `fp` 10–16 y `sesgo_picos` −35,61 a −28,51 sin pesos, frente a `fp` 53–99 y `sesgo_picos` −3,60 a +20,69 con pesos. `rmse_pond` sin pesos 19,99–22,38 frente a 24,11–32,39 con pesos; F1 0,4615–0,8148 frente a 0,4457–0,6015.
+- `HALLAZGO:` el sesgo medio sin pesos queda entre −3,03 y +1,99 µg/m³ (×1 −0,60 a +0,19; ×5 −3,03 a +1,99) frente a 12,37–23,12 con pesos.
+- `HALLAZGO:` con 3 semillas (análisis 2) `rmse_pond` medio por (aumentado, factor, corte) va de 19,70 a 21,13 y F1 medio de 0,6563 a 0,7899; `sesgo_picos` medio entre −34,35 y −27,46; el rango entre semillas llega a 2,622 de `rmse_pond` (×5 sin aug c15) y 0,325 de F1 (×5 sin aug c15).
+- `HALLAZGO:` corte elegido (ensamble): `khp-mlp-sp` c45 ×5 sigmoide (`rmse_pond` 18,89, F1 0,7955, `sesgo_picos` −27,46; test 27,55 / 0,5862); `khp-mlp-aug-sp` c60 ×5 sigmoide (`rmse_pond` 19,34, F1 0,8372, `sesgo_picos` −32,55; test 27,94 / 0,6154).
+- `HALLAZGO:` tiempos reales: mlp 22 896 s ≤ cota 22 932 s y max 69 600 s; mlp-aug 24 256 s (+0,6 %) sobre cota 24 102 s y ≤ max 72 600 s.
+- **Decisión / siguiente paso:** la regla D61 se confirma; el change cumple el criterio de cierre (regresión con defaults, pérdida sin ponderación = media de `e²`, smoke sin faltantes, 2 campañas `COMPLETA` dentro de `max_runtime_s`, importadas con `configs.json` de 12 filas, `por_semilla` 3 y `verificacion.json` sin faltantes, análisis en `data/comparacion/koopman-hp-sp-*.md` con la lectura de la regla, y `make test` y `make test-real` en verde). Cierre con orden del operador; D61 se completa con este resultado.
