@@ -67,9 +67,9 @@ Fin del tramo: **pase** al Tramo 6. **Parada (caso 2)** solo si una campaña que
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña>
   ```
-- [ ] 5.3 Informar por campaña el corte elegido (ensamble de 3 semillas) con su `rmse_pond` y F1, y las métricas de test (solo descripción; el corte elegido y el test no deciden). Correr `make test`.
+- [x] 5.3 Informar por campaña el corte elegido (ensamble de 3 semillas) con su `rmse_pond` y F1, y las métricas de test (solo descripción; el corte elegido y el test no deciden). Correr `make test`. (mlp: corte 45 ×5, `rmse_pond` 18,893, F1 0,795 (tp35/fp13/fn5), test 27,554 / 0,586; mlp-aug: corte 60 ×5, `rmse_pond` 19,344, F1 0,837 (tp36/fp10/fn4), test 27,941 / 0,615; `pytest -q` 1411 passed)
 
-> Traspaso:
+> Traspaso: Tramo 5 completo: lote `lote-20261214-2035` COMPLETA; mlp 22 896 s (≤ cota 22 932) y mlp-aug 24 256 s (+0,6 % sobre cota 24 102, ≤ max 72 600); importadas las 2 a MLflow con `configs.json` de 12 filas, `por_semilla` 3, `verificacion.json` sin faltantes y `hp_predicciones` con semillas -1/0/1/2. Corte elegido: mlp corte 45 ×5 (`rmse_pond` 18,893, F1 0,795; test 27,554 / 0,586) y mlp-aug corte 60 ×5 (`rmse_pond` 19,344, F1 0,837; test 27,941 / 0,615). `pytest -q` verde (1411). Sigue Tramo 6 (análisis y regla).
 
 ## Tramo 6 — Análisis y regla
 
