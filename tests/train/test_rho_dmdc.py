@@ -1,0 +1,165 @@
+"""Tests sinteticos de `rho_dmdc` (tramo 1: design 3-8, D62)."""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from sinca.train import dmdc, gec, rho_dmdc as rd, zona_frame
+
+TZ = "America/Santiago"
+
+
+def _ortonormal(dim: int, r: int, seed: int = 0) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    q, _ = np.linalg.qr(rng.normal(size=(dim, r)))
+    return q
+
+
+def _trayectoria(
+    n: int,
+    K: np.ndarray,
+    B: np.ndarray | None,
+    control: np.ndarray | None,
+    seed: int = 1,
+) -> np.ndarray:
+    """Estados reducidos `z_0 .. z_(n-1)` con la dinamica exacta."""
+    rng = np.random.default_rng(seed)
+    r = K.shape[0]
+    z = np.empty((n, r))
+    z[0] = rng.normal(size=r)
+    for i in range(n - 1):
+        z[i + 1] = z[i] @ K.T
+        if B is not None:
+            z[i + 1] += control[i] @ B.T
+    return z
+
+
+# --- 1.1 Rollout y medidas (design 3 y 5) ------------------------------------
+@pytest.mark.parametrize("con_b", [False, True])
+def test_rho_cero_con_dinamica_exacta(con_b):
+    r, dim, n, q = 3, 10, 8, 2
+    rng = np.random.default_rng(5)
+    K = rng.normal(size=(r, r)) * 0.4
+    B = rng.normal(size=(r, q)) * 0.3 if con_b else None
+    U = _ortonormal(dim, r, seed=2)
+    control_flat = rng.normal(size=(n + rd.MAX_K, q))
+    z = _trayectoria(
+        n + rd.MAX_K,
+        K,
+        B,
+        control_flat if con_b else None,
+        seed=3,
+    )
+    states = z[:n] @ U.T
+    control = (
+        rd.control_pasos(control_flat, np.arange(n), rd.MAX_K) if con_b else None
+    )
+
+    salida = rd.rollout(states, K, U, B=B, control=control)
+    num_mp = quieto_mp = 0.0
+    for k in rd.K_PASOS:
+        futuro = z[k : k + n] @ U.T
+        assert np.allclose(salida[k], futuro, atol=1e-10)
+        medidas = rd.medidas(states, salida[k], futuro)
+        num, quieto = medidas["mp"]
+        num_mp += float(num.sum())
+        quieto_mp += float(quieto.sum())
+    assert rd.rho_valor(num_mp, quieto_mp) == pytest.approx(0.0, abs=1e-12)
+
+
+def test_rho_uno_con_k_identidad_sin_control():
+    r, dim, n = 4, 8, 6
+    rng = np.random.default_rng(7)
+    U = _ortonormal(dim, r, seed=4)
+    z = rng.normal(size=(n, r))
+    states = z @ U.T
+    futuro = rng.normal(size=(n, dim))
+    K = np.eye(r)
+
+    salida = rd.rollout(states, K, U, B=None, control=None)
+    for k in rd.K_PASOS:
+        x_hat = salida[k]
+        medidas = rd.medidas(states, x_hat, futuro)
+        for version in rd.VERSIONES:
+            num, quieto = medidas[version]
+            assert np.allclose(num, quieto)
+            assert rd.rho_valor(float(num.sum()), float(quieto.sum())) == pytest.approx(
+                1.0
+            )
+
+
+def test_medidas_a_mano_y_bloque_mp_solo_primeras_seis():
+    x_t = np.array([[1.0, 0, 0, 0, 0, 0, 10.0, 20.0]])
+    x_futuro = np.array([[2.0, 0, 0, 0, 0, 0, 12.0, 25.0]])
+    x_hat = np.array([[1.5, 0, 0, 0, 0, 0, 11.0, 22.0]])
+
+    medidas = rd.medidas(x_t, x_hat, x_futuro)
+    num_mp, quieto_mp = medidas["mp"]
+    num_full, quieto_full = medidas["completo"]
+    assert num_mp[0] == pytest.approx(0.25)
+    assert quieto_mp[0] == pytest.approx(1.0)
+    assert num_full[0] == pytest.approx(10.25)
+    assert quieto_full[0] == pytest.approx(30.0)
+
+    # Cambiar columnas fuera del bloque MP no altera la version MP.
+    x_hat_otro = x_hat.copy()
+    x_hat_otro[0, 6:] += 100.0
+    medidas_otro = rd.medidas(x_t, x_hat_otro, x_futuro)
+    assert medidas_otro["mp"][0][0] == pytest.approx(num_mp[0])
+    assert medidas_otro["mp"][1][0] == pytest.approx(quieto_mp[0])
+    assert medidas_otro["completo"][0][0] != pytest.approx(num_full[0])
+
+    # El bloque MP de `states_in` son las 6 primeras columnas: el instante t.
+    index = pd.date_range("2025-01-01", periods=6, freq="h", tz=TZ)
+    z = np.arange(36, dtype=float).reshape(6, 6)
+    ventana = zona_frame.Ventana(
+        nombre="sintetica",
+        index=index,
+        z=z,
+        raw=z,
+        observado=np.ones(z.shape, dtype=bool),
+        target=z,
+        media=np.zeros(6),
+        desv=np.ones(6),
+        umbrales=np.ones(6),
+        tramos={},
+    )
+    estados = dmdc.states_in(ventana, h=2, ini=1, fin=4)
+    assert np.array_equal(estados[:, : rd.MP_SERIES], z[1:5])
+    assert rd.MP_SERIES == 6
+
+
+def test_paso_k_coincide_con_dmdc_rollout_regressors():
+    r, dim, n, q = 3, 8, 5, 2
+    rng = np.random.default_rng(11)
+    A = rng.normal(size=(r, r)) * 0.5
+    B = rng.normal(size=(r, q)) * 0.5
+    U = _ortonormal(dim, r, seed=8)
+    states = rng.normal(size=(n, dim))
+    control_flat = rng.normal(size=(n + rd.MAX_K, q))
+    control = rd.control_pasos(control_flat, np.arange(n), rd.MAX_K)
+
+    todos = rd.rollout(states, A, U, B=B, control=control, pasos=tuple(range(1, 25)))
+    reducido = states @ U
+    for k in range(1, rd.MAX_K + 1):
+        manual = reducido @ np.linalg.matrix_power(A, k).T
+        for j in range(k):
+            manual += (
+                control[:, j]
+                @ B.T
+                @ np.linalg.matrix_power(A, k - 1 - j).T
+            )
+        assert np.allclose(todos[k], manual @ U.T, atol=1e-10)
+
+        # La media de los pasos 1..k es el predict de dmdc (P y Q_j).
+        P, Q = dmdc.rollout_regressors(A, B, steps=k)
+        red = reducido @ P.T
+        for j in range(k):
+            red += control[:, j] @ Q[j].T
+        media_pasos = np.mean([todos[s] for s in range(1, k + 1)], axis=0)
+        assert np.allclose(media_pasos, red @ U.T, atol=1e-10)
+
+
