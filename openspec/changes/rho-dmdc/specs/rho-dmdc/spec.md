@@ -41,7 +41,7 @@ El script SHALL armar las ventanas con el código del job (`zona_frame.load`, `z
 - **THEN** la columna `khp-mlp-sp` aparece rotulada "latente, solo referencia" y no entra en la regla
 
 ### Requirement: Regla D62
-El veredicto SHALL usar `dmda-meteo-cal-sin-pesos`, bloque MP, k ∈ {4, 8, 12, 16, 20, 24}: `M_test` = mediana de ρ_test(k) (GEC y fuera juntos) y `M_valid` = mediana de la mediana entre las 36 ventanas valid. Con ambas < 1, la línea Koopman sigue; con ambas ≥ 1, se cierra y `dashboard-koopman` se descarta; si quedan a lados distintos de 1, SHALL haber parada y consulta. El script SHALL imprimir y escribir `M_test`, `M_valid` y el veredicto.
+El veredicto SHALL usar `dmda-meteo-cal-sin-pesos`, bloque MP, k ∈ {4, 8, 12, 16, 20, 24}: `M_test` = mediana de ρ_test(k) (GEC y fuera juntos) y `M_valid` = mediana sobre esos k de la mediana de ρ(k) entre las 36 ventanas valid. Con ambas < 1, la línea Koopman sigue; con ambas ≥ 1, se cierra y `dashboard-koopman` se descarta; si quedan a lados distintos de 1, SHALL haber parada y consulta. El script SHALL imprimir y escribir `M_test`, `M_valid` y el veredicto.
 
 #### Scenario: Lados distintos
 - **WHEN** `M_test = 0,97` y `M_valid = 1,04`
