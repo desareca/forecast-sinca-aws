@@ -1,13 +1,26 @@
 """Tests sinteticos de `rho_dmdc` (tramo 1: design 3-8, D62)."""
 from __future__ import annotations
 
+import importlib.util
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from sinca.train import dmdc, gec, rho_dmdc as rd, zona_frame
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _cargar_script():
+    path = ROOT / "scripts" / "rho_dmdc.py"
+    spec = importlib.util.spec_from_file_location("rho_dmdc_script", path)
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
 
 TZ = "America/Santiago"
 
@@ -326,3 +339,194 @@ def test_d62_ignora_estado_completo():
     assert resultado["veredicto"] == rd.VEREDICTO_SIGUE
     assert resultado["m_test"] == pytest.approx(0.92)
     assert resultado["m_valid"] == pytest.approx(0.95)
+
+
+# --- 2.2 Referencia khp-mlp-sp y tabla ---------------------------------------
+def _linealidad_fila(**overrides) -> dict:
+    fila = {
+        "ventana": "2023-02",
+        "tramo": "valid",
+        "semilla": 0,
+        "combo": "x5_sigmoide",
+        "corte": 45,
+        "zona": "gec",
+        "variante": "aprendida",
+        "k": 4,
+        "num_lin": 4.0,
+        "den_lin": 10.0,
+        "quieto": 16.0,
+        "n": 10,
+    }
+    fila.update(overrides)
+    return fila
+
+
+def test_referencia_filtra_semilla_aprendida_elegida_y_suma(tmp_path):
+    script = _cargar_script()
+    zona = tmp_path / "zona"
+    zona.mkdir()
+    (zona / "configs.json").write_text(
+        json.dumps(
+            {"elegida": {"w_lin_factor": 5.0, "param_r": "sigmoide", "corte": 45}}
+        ),
+        encoding="utf-8",
+    )
+    filas = [
+        _linealidad_fila(num_lin=4.0, quieto=16.0, n=10),
+        _linealidad_fila(num_lin=1.0, quieto=4.0, n=5),
+        _linealidad_fila(semilla=1, num_lin=99.0),
+        _linealidad_fila(variante="ridge", num_lin=88.0),
+        _linealidad_fila(combo="x1_sigmoide", num_lin=77.0),
+        _linealidad_fila(corte=30, num_lin=66.0),
+        _linealidad_fila(k=2, num_lin=55.0),
+    ]
+    pd.DataFrame(filas).to_parquet(
+        zona / "hp_linealidad.parquet", index=False
+    )
+    ref = script.leer_referencia(zona)
+    assert len(ref) == 1
+    fila = ref.iloc[0]
+    assert fila["campana"] == "khp-mlp-sp"
+    assert fila["version"] == "latente"
+    assert fila["num"] == pytest.approx(5.0)
+    assert fila["quieto"] == pytest.approx(20.0)
+    assert fila["n"] == 15
+
+
+def test_referencia_sin_elegida_usa_menor_puntaje(tmp_path):
+    script = _cargar_script()
+    zona = tmp_path / "zona"
+    zona.mkdir()
+    (zona / "configs.json").write_text(
+        json.dumps(
+            {
+                "configs": [
+                    {
+                        "w_lin_factor": 1.0,
+                        "param_r": "sigmoide",
+                        "corte": 15,
+                        "puntaje": 3.0,
+                    },
+                    {
+                        "w_lin_factor": 5.0,
+                        "param_r": "sigmoide",
+                        "corte": 30,
+                        "puntaje": 1.0,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    filas = [
+        _linealidad_fila(combo="x1_sigmoide", corte=15, num_lin=9.0),
+        _linealidad_fila(combo="x5_sigmoide", corte=30, num_lin=2.0),
+    ]
+    pd.DataFrame(filas).to_parquet(
+        zona / "hp_linealidad.parquet", index=False
+    )
+    ref = script.leer_referencia(zona)
+    assert len(ref) == 1
+    assert ref.iloc[0]["num"] == pytest.approx(2.0)
+
+
+def test_referencia_sin_archivo_se_detiene(tmp_path):
+    script = _cargar_script()
+    with pytest.raises(script.FaltaDato):
+        script.leer_referencia(tmp_path)
+
+
+def test_tabla_y_render_incluyen_referencia_rotulada():
+    script = _cargar_script()
+    ventanas_valid = ["2023-01", "2023-02", "2023-03"]
+    filas = []
+    for campana, rho_mp in (("c1", 0.9), ("c2", 1.2)):
+        for version, rho in (("completo", 2.0), ("mp", rho_mp)):
+            for ventana in [*ventanas_valid, "test"]:
+                tramo = "test" if ventana == "test" else "valid"
+                for k in rd.K_PASOS:
+                    for zona in (gec.ZONA_GEC, gec.ZONA_FUERA):
+                        filas.append(
+                            {
+                                "campana": campana,
+                                "ventana": ventana,
+                                "tramo": tramo,
+                                "k": k,
+                                "zona": zona,
+                                "version": version,
+                                "num": rho**2,
+                                "quieto": 1.0,
+                                "n": 1,
+                            }
+                        )
+    sumas = pd.DataFrame(filas)
+    ref_filas = []
+    for ventana in ["2023-01", "test"]:
+        tramo = "test" if ventana == "test" else "valid"
+        for k in rd.K_PASOS:
+            for zona in (gec.ZONA_GEC, gec.ZONA_FUERA):
+                ref_filas.append(
+                    {
+                        "campana": "khp-mlp-sp",
+                        "ventana": ventana,
+                        "tramo": tramo,
+                        "k": k,
+                        "zona": zona,
+                        "version": "latente",
+                        "num": 1.3**2,
+                        "quieto": 1.0,
+                        "n": 1,
+                    }
+                )
+    ref = pd.DataFrame(ref_filas)
+    tabla = script.tabla_rho(
+        sumas,
+        ref,
+        campanas=["c1", "c2"],
+        ventanas_busqueda=["2023-01"],
+    )
+    assert script.REF_COL in tabla.columns
+    assert "latente, solo referencia" in script.REF_COL
+    assert tabla["rho"].notna().all()
+
+    def _buscar(**filtros):
+        mask = pd.Series(True, index=tabla.index)
+        for col, valor in filtros.items():
+            mask &= tabla[col] == valor
+        return tabla[mask].iloc[0]
+
+    assert _buscar(
+        campana="c1", version="mp", tramo="valid", zona="juntos", k=4
+    )["rho"] == pytest.approx(0.9)
+    assert math.isnan(
+        _buscar(
+            campana="c1", version="mp", tramo="valid", zona="juntos", k=4
+        )[script.REF_COL]
+    )
+    assert _buscar(
+        campana="c1", version="mp", tramo="valid_busqueda", zona="juntos", k=4
+    )[script.REF_COL] == pytest.approx(1.3)
+    assert _buscar(
+        campana="c1", version="mp", tramo="test", zona="juntos", k=4
+    )[script.REF_COL] == pytest.approx(1.3)
+
+    md = script.render_md(
+        tabla,
+        {"m_test": 0.9, "m_valid": 0.95, "veredicto": rd.VEREDICTO_SIGUE},
+        ["c1", "c2"],
+        decide="c1",
+    )
+    assert "c1" in md and "c2" in md
+    assert "valid_busqueda" in md
+    assert script.REF_COL in md
+    assert "Koopman sigue" in md
+    assert "NaN" not in md and "nan" not in md
+
+
+def test_main_sin_datos_no_escribe_tabla(tmp_path):
+    script = _cargar_script()
+    data_dir = tmp_path / "training"
+    data_dir.mkdir()
+    out_dir = tmp_path / "out"
+    assert script.main(["--data", str(data_dir), "--out", str(out_dir)]) == 1
+    assert not out_dir.exists()
