@@ -62,8 +62,8 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
 ## Tramo 5 — Resultados e import (el operador abre la sesión cuando el lote terminó)
 Fin del tramo: **pase** al Tramo 6. **Parada (caso 2)** solo si una campaña queda `FAILED` o se pasa de su `max_runtime_s`: no relanzar ni subir el tope; anotar y consultar. Pasarse de la cota estimada (la del 4.2) se anota y el tramo sigue.
 
-- [ ] 5.1 Verificar el lote (`lote-status` y `status`); anotar `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota.
-- [ ] 5.2 Importar las 2 (`docker compose up -d mlflow` si hace falta) y verificar por campaña: `configs.json` con 12 filas, `por_semilla` con 3, los archivos `hp_*` y `verificacion.json` sin faltantes; `hp_predicciones` con `semilla = -1` y las 3 semillas.
+- [x] 5.1 Verificar el lote (`lote-status` y `status`); anotar `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota. (lote COMPLETA; mlp `tiempo_s`/`facturable_s` 22896 ≤ cota 22932 y max 69600; mlp-aug 24256 > cota 24102 (+0,6 %) y ≤ max 72600)
+- [x] 5.2 Importar las 2 (`docker compose up -d mlflow` si hace falta) y verificar por campaña: `configs.json` con 12 filas, `por_semilla` con 3, los archivos `hp_*` y `verificacion.json` sin faltantes; `hp_predicciones` con `semilla = -1` y las 3 semillas. (ok: importadas las 2; 2874 filas en `metricas.parquet`; `configs.json` 12 filas y `por_semilla` 3; `verificacion.json` `{\"faltan\": [], \"vacios\": []}`; `hp_predicciones` con semillas -1/0/1/2)
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña>
   ```
