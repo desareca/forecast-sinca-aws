@@ -209,3 +209,120 @@ def test_zona_gec_y_fuera_por_hora_local_de_t():
     assert list(zonas) == [gec.ZONA_GEC, gec.ZONA_FUERA]
 
 
+# --- 1.3 Agregacion y regla D62 (design 6 y 8) -------------------------------
+def test_sumas_y_rho_a_mano_zonas_separadas_y_juntas():
+    medidas = {
+        "mp": (np.array([4.0, 9.0]), np.array([16.0, 4.0])),
+        "completo": (np.array([8.0, 3.0]), np.array([32.0, 9.0])),
+    }
+    valida = np.array([True, True])
+    zona = np.array([gec.ZONA_GEC, gec.ZONA_FUERA])
+
+    filas = rd.sumas_celda(
+        medidas, valida, zona, ventana="2023-05", tramo="valid", k=4, campana="c1"
+    )
+    sumas = pd.DataFrame(filas)
+    assert set(sumas["version"]) == {"mp", "completo"}
+    assert set(sumas["zona"]) == {gec.ZONA_GEC, gec.ZONA_FUERA}
+
+    mp_gec = sumas[
+        (sumas["version"] == "mp") & (sumas["zona"] == gec.ZONA_GEC)
+    ].iloc[0]
+    assert mp_gec["num"] == pytest.approx(4.0)
+    assert mp_gec["quieto"] == pytest.approx(16.0)
+    assert mp_gec["n"] == 1
+
+    gec_rho = rd.rho_por_ventana(sumas, zona=gec.ZONA_GEC)
+    fuera_rho = rd.rho_por_ventana(sumas, zona=gec.ZONA_FUERA)
+    juntas = rd.rho_por_ventana(sumas, zona=None)
+    assert gec_rho.loc[gec_rho["version"] == "mp", "rho"].iloc[0] == pytest.approx(
+        0.5
+    )
+    assert fuera_rho.loc[fuera_rho["version"] == "mp", "rho"].iloc[0] == pytest.approx(
+        1.5
+    )
+    assert juntas.loc[juntas["version"] == "mp", "rho"].iloc[0] == pytest.approx(
+        math.sqrt((4.0 + 9.0) / (16.0 + 4.0))
+    )
+
+
+def test_mediana_entre_ventanas():
+    sumas = pd.DataFrame(
+        [
+            {"campana": "c1", "ventana": "2023-01", "tramo": "valid", "k": 4,
+             "zona": "gec", "version": "mp", "num": 0.64, "quieto": 1.0, "n": 1},
+            {"campana": "c1", "ventana": "2023-02", "tramo": "valid", "k": 4,
+             "zona": "gec", "version": "mp", "num": 1.44, "quieto": 1.0, "n": 1},
+            {"campana": "c1", "ventana": "2023-03", "tramo": "valid", "k": 4,
+             "zona": "gec", "version": "mp", "num": 4.0, "quieto": 1.0, "n": 1},
+        ]
+    )
+    mediana = rd.mediana_rho(
+        sumas,
+        zona=None,
+        claves=("campana", "tramo", "k", "version"),
+    )
+    assert mediana.iloc[0]["rho"] == pytest.approx(1.2)
+
+
+def _sumas_escenario(
+    r_test: float, r_valid: float, con_completo: bool = False
+) -> pd.DataFrame:
+    """Sumas sinteticas que dan `M_test` y `M_valid` exactos (GEC y fuera)."""
+    filas: list[dict] = []
+    for k in rd.K_REGLA:
+        for zona in (gec.ZONA_GEC, gec.ZONA_FUERA):
+            if con_completo:
+                filas.append(
+                    {"campana": "c1", "ventana": "test", "tramo": "test", "k": k,
+                     "zona": zona, "version": "completo", "num": 100.0,
+                     "quieto": 1.0, "n": 1}
+                )
+            filas.append(
+                {"campana": "c1", "ventana": "test", "tramo": "test", "k": k,
+                 "zona": zona, "version": "mp", "num": r_test**2,
+                 "quieto": 1.0, "n": 1}
+            )
+            for ventana in ("2023-01", "2023-02", "2023-03"):
+                if con_completo:
+                    filas.append(
+                        {"campana": "c1", "ventana": ventana, "tramo": "valid",
+                         "k": k, "zona": zona, "version": "completo", "num": 100.0,
+                         "quieto": 1.0, "n": 1}
+                    )
+                filas.append(
+                    {"campana": "c1", "ventana": ventana, "tramo": "valid",
+                     "k": k, "zona": zona, "version": "mp", "num": r_valid**2,
+                     "quieto": 1.0, "n": 1}
+                )
+    return pd.DataFrame(filas)
+
+
+def test_d62_ambos_bajo_uno_sigue():
+    resultado = rd.regla_d62(_sumas_escenario(0.92, 0.95), campana="c1")
+    assert resultado["m_test"] == pytest.approx(0.92)
+    assert resultado["m_valid"] == pytest.approx(0.95)
+    assert resultado["veredicto"] == rd.VEREDICTO_SIGUE
+
+
+def test_d62_ambos_sobre_uno_se_cierra():
+    resultado = rd.regla_d62(_sumas_escenario(1.04, 1.02), campana="c1")
+    assert resultado["m_test"] == pytest.approx(1.04)
+    assert resultado["m_valid"] == pytest.approx(1.02)
+    assert resultado["veredicto"] == rd.VEREDICTO_CIERRA
+
+
+def test_d62_lados_distintos_parada():
+    resultado = rd.regla_d62(_sumas_escenario(0.97, 1.04), campana="c1")
+    assert resultado["m_test"] == pytest.approx(0.97)
+    assert resultado["m_valid"] == pytest.approx(1.04)
+    assert resultado["veredicto"] == rd.VEREDICTO_PARADA
+
+
+def test_d62_ignora_estado_completo():
+    resultado = rd.regla_d62(
+        _sumas_escenario(0.92, 0.95, con_completo=True), campana="c1"
+    )
+    assert resultado["veredicto"] == rd.VEREDICTO_SIGUE
+    assert resultado["m_test"] == pytest.approx(0.92)
+    assert resultado["m_valid"] == pytest.approx(0.95)

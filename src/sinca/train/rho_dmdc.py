@@ -163,3 +163,168 @@ def zona_de(timestamps) -> np.ndarray:
     return np.where(gec.zone_mask(timestamps), gec.ZONA_GEC, gec.ZONA_FUERA)
 
 
+# --- Agregacion (design 6 y 8) -----------------------------------------------
+def sumas_celda(
+    medidas_fila: dict[str, tuple[np.ndarray, np.ndarray]],
+    valida: np.ndarray,
+    zona: np.ndarray,
+    ventana: str,
+    tramo: str,
+    k: int,
+    campana: str | None = None,
+) -> list[dict]:
+    """Sumas por (version, zona) de una ventana, tramo y `k`.
+
+    Solo devuelve celdas con `n > 0` (sin filas no hay celda).
+    """
+    valida = np.asarray(valida, dtype=bool)
+    zona = np.asarray(zona)
+    filas: list[dict] = []
+    for version in VERSIONES:
+        num, quieto = medidas_fila[version]
+        num = np.asarray(num, dtype=float)
+        quieto = np.asarray(quieto, dtype=float)
+        for z in ZONAS:
+            mask = valida & (zona == z)
+            n = int(mask.sum())
+            if n == 0:
+                continue
+            fila = {
+                "ventana": str(ventana),
+                "tramo": str(tramo),
+                "k": int(k),
+                "zona": z,
+                "version": version,
+                "num": float(num[mask].sum()),
+                "quieto": float(quieto[mask].sum()),
+                "n": n,
+            }
+            if campana is not None:
+                fila["campana"] = str(campana)
+            filas.append(fila)
+    return filas
+
+
+def rho_valor(num: float, quieto: float, n: int = 1) -> float:
+    """`sqrt(num / quieto)`; NaN si no hay filas o `quieto <= 0`."""
+    if n <= 0 or not np.isfinite(num) or not np.isfinite(quieto) or quieto <= 0:
+        return float("nan")
+    return float(np.sqrt(max(float(num), 0.0) / float(quieto)))
+
+
+def rho_por_ventana(
+    sumas: pd.DataFrame,
+    zona: str | None = None,
+    claves: tuple[str, ...] | list[str] = CLAVES_VENTANA,
+) -> pd.DataFrame:
+    """`rho = sqrt(sum num / sum quieto)` por ventana y claves.
+
+    Con `zona = None` suma las zonas juntas; con una zona, filtra esa zona.
+    """
+    base = sumas
+    if zona is not None and "zona" in base.columns:
+        base = base[base["zona"] == zona]
+    claves = [c for c in claves if c in base.columns]
+    columnas = [*claves, "num", "quieto", "n", "rho"]
+    if base.empty:
+        return pd.DataFrame(columns=columnas)
+    sums = (
+        base.groupby(claves, dropna=False, sort=True)[["num", "quieto", "n"]]
+        .sum()
+        .reset_index()
+    )
+    sums["rho"] = [
+        rho_valor(a, b, int(n))
+        for a, b, n in zip(sums["num"], sums["quieto"], sums["n"])
+    ]
+    return sums[columnas]
+
+
+def mediana_rho(
+    sumas: pd.DataFrame,
+    zona: str | None = None,
+    claves: tuple[str, ...] | list[str] = CLAVES_MEDIANA,
+    ventanas: tuple[str, ...] | list[str] | None = None,
+) -> pd.DataFrame:
+    """Mediana entre ventanas de `rho` por las claves pedidas."""
+    base = sumas
+    if ventanas is not None and "ventana" in base.columns:
+        base = base[base["ventana"].isin([str(v) for v in ventanas])]
+    claves = [c for c in claves if c in base.columns]
+    columnas = [*claves, "rho"]
+    if base.empty:
+        return pd.DataFrame(columns=columnas)
+    claves_ventana = list(claves)
+    if "ventana" in base.columns and "ventana" not in claves_ventana:
+        claves_ventana.append("ventana")
+    por_ventana = rho_por_ventana(base, zona=zona, claves=claves_ventana)
+    if por_ventana.empty:
+        return pd.DataFrame(columns=columnas)
+    mediana = (
+        por_ventana.groupby(claves, dropna=False, sort=True)["rho"]
+        .median()
+        .reset_index()
+    )
+    return mediana[columnas]
+
+
+def veredicto_d62(m_test: float, m_valid: float) -> str:
+    """Regla D62 (design 8): sigue / se cierra / parada y consulta."""
+    if not (np.isfinite(m_test) and np.isfinite(m_valid)):
+        return VEREDICTO_PARADA
+    if m_test < 1.0 and m_valid < 1.0:
+        return VEREDICTO_SIGUE
+    if m_test >= 1.0 and m_valid >= 1.0:
+        return VEREDICTO_CIERRA
+    return VEREDICTO_PARADA
+
+
+def _serie_por_k(tabla: pd.DataFrame) -> dict[int, float]:
+    """Mapa `k -> rho` de una tabla con columna `k` y `rho`."""
+    if tabla.empty or "k" not in tabla.columns:
+        return {}
+    return {
+        int(fila.k): float(fila.rho)
+        for fila in tabla.itertuples(index=False)
+    }
+
+
+def regla_d62(
+    sumas: pd.DataFrame,
+    campana: str | None = None,
+    version: str = "mp",
+    k_valores: tuple[int, ...] = K_REGLA,
+) -> dict:
+    """Calcula `M_test`, `M_valid` y el veredicto con la regla D62.
+
+    `M_test` = mediana de `rho_test(k)` con GEC y fuera juntos; `M_valid` =
+    mediana sobre `k` de la mediana de `rho(k)` entre las ventanas valid.
+    """
+    base = sumas
+    if campana is not None and "campana" in base.columns:
+        base = base[base["campana"] == campana]
+    if "version" in base.columns:
+        base = base[base["version"] == version]
+
+    test = base[base["tramo"] == "test"] if "tramo" in base.columns else base.iloc[0:0]
+    valid = base[base["tramo"] == "valid"] if "tramo" in base.columns else base.iloc[0:0]
+
+    med_test = mediana_rho(test, zona=None, claves=CLAVES_MEDIANA)
+    rho_test = _serie_por_k(med_test)
+    valores_test = [rho_test.get(int(k), float("nan")) for k in k_valores]
+
+    med_valid = mediana_rho(valid, zona=None, claves=CLAVES_MEDIANA)
+    rho_valid = _serie_por_k(med_valid)
+    valores_valid = [rho_valid.get(int(k), float("nan")) for k in k_valores]
+
+    finitos_test = [v for v in valores_test if np.isfinite(v)]
+    finitos_valid = [v for v in valores_valid if np.isfinite(v)]
+    m_test = float(np.median(finitos_test)) if finitos_test else float("nan")
+    m_valid = float(np.median(finitos_valid)) if finitos_valid else float("nan")
+    return {
+        "m_test": m_test,
+        "m_valid": m_valid,
+        "veredicto": veredicto_d62(m_test, m_valid),
+        "rho_test": rho_test,
+        "rho_valid": rho_valid,
+    }
