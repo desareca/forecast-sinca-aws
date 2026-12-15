@@ -20,9 +20,9 @@ Fin del tramo: **pase** al Tramo 3.
 - [x] 2.1 `scripts/rho_dmdc.py` (design 1, 2 y 9): lee `params.json` y `operadores.npz` de las 2 campañas, arma las ventanas con `zona_frame.load` y `ventana_data` (meteo de test desde `meteo_test.parquet`) y llama a las funciones de 1.1-1.3; se detiene con mensaje claro si falta algo (sin tabla parcial).
 - [x] 2.2 Columna `khp-mlp-sp` (design 7): ρ desde `hp_linealidad.parquet` (semilla 0, aprendida, combo y corte de la elegida) y render de `data/comparacion/rho-dmdc.md` + `.parquet` (design 6 y 9). Test con un `hp_linealidad` sintético.
 - [x] 2.3 Test `real` que reproduce a mano una ventana (una fila de `valid` y una de `test`) de la campaña con calendario. No corre en `make test`.
-- [ ] 2.4 Correr `make test`.
+- [x] 2.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 listo: `scripts/rho_dmdc.py` con lectura y validacion de las 2 campanas, ventanas del job (`meteo_test.parquet`), rho, referencia `khp-mlp-sp` y salida `.md` + `.parquet`; tests sinteticos y test `real` a mano (una fila de valid y una de test). `make test` en verde (1438 passed). Sigue el Tramo 3: corrida en contenedor (`--cpus 8`), revision de la tabla, `test-real` de 2.3, entrada en `EXPERIMENT-LOG.md` y parada `[OPERADOR]`. Sin desvios.
 
 ## Tramo 3 - Corrida, registro y cierre
 
