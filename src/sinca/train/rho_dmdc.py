@@ -122,3 +122,44 @@ def medidas(
     }
 
 
+# --- Seleccion de filas y zona (design 4) ------------------------------------
+def mascara_filas(
+    t_pos: np.ndarray,
+    lo: int,
+    fin: int,
+    k: int,
+    estado_t: np.ndarray,
+    estado_tk: np.ndarray,
+    observado_t: np.ndarray,
+    observado_tk: np.ndarray,
+    real_mp_tk: np.ndarray,
+    control: np.ndarray | None = None,
+) -> np.ndarray:
+    """Filas que entran para un `k` (design 4).
+
+    `t` en `[lo, fin - k]`; estado completo finito y observado en `t` y `t+k`;
+    control de `t .. t+k-1` finito (si hay `control` `(n, >=k, q)` o
+    `(n, >=k)`); real de MP en `t+k` finito.
+    """
+    t_pos = np.asarray(t_pos, dtype=int)
+    k = int(k)
+    ok = (t_pos >= int(lo)) & (t_pos <= int(fin) - k)
+    ok &= dmd.state_mask(estado_t, observado_t)
+    ok &= dmd.state_mask(estado_tk, observado_tk)
+    if control is not None:
+        ctrl = np.asarray(control, dtype=float)
+        if ctrl.ndim == 2:
+            ctrl = ctrl[:, :, None]
+        if ctrl.shape[1] < k:
+            raise ValueError(f"control con {ctrl.shape[1]} pasos; se piden {k}")
+        ok &= np.isfinite(ctrl[:, :k]).all(axis=(1, 2))
+    real_mp_tk = np.asarray(real_mp_tk, dtype=float)
+    ok &= np.isfinite(real_mp_tk).all(axis=1)
+    return ok
+
+
+def zona_de(timestamps) -> np.ndarray:
+    """Zona de cada fila por la hora local de `t`: `gec` o `fuera` (D50)."""
+    return np.where(gec.zone_mask(timestamps), gec.ZONA_GEC, gec.ZONA_FUERA)
+
+

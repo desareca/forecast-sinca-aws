@@ -163,3 +163,49 @@ def test_paso_k_coincide_con_dmdc_rollout_regressors():
         assert np.allclose(media_pasos, red @ U.T, atol=1e-10)
 
 
+# --- 1.2 Seleccion de filas y zona (design 4) --------------------------------
+def test_mascara_filas_y_borde_fin_menos_k():
+    n, dim, lo, fin, k = 11, 8, 1, 10, 2
+    t_pos = np.arange(n)
+    estado_t = np.ones((n, dim))
+    estado_tk = np.ones((n, dim))
+    observado_t = np.ones((n, 6), dtype=bool)
+    observado_tk = np.ones((n, 6), dtype=bool)
+    real_mp_tk = np.ones((n, 6))
+    control = np.ones((n, k, 1))
+
+    estado_t[2, 0] = np.nan
+    observado_t[3, 0] = False
+    estado_tk[4, 1] = np.nan
+    observado_tk[5, 0] = False
+    control[6, 1, 0] = np.nan
+    real_mp_tk[7, 0] = np.nan
+
+    mask = rd.mascara_filas(
+        t_pos,
+        lo,
+        fin,
+        k,
+        estado_t,
+        estado_tk,
+        observado_t,
+        observado_tk,
+        real_mp_tk,
+        control=control,
+    )
+    esperada = np.zeros(n, dtype=bool)
+    esperada[1] = True  # fila valida
+    esperada[8] = True  # borde fin - k = 8
+    np.testing.assert_array_equal(mask, esperada)
+    assert mask[8]
+    assert not mask[9]
+
+
+def test_zona_gec_y_fuera_por_hora_local_de_t():
+    stamps = pd.DatetimeIndex(
+        ["2025-05-15 12:00", "2025-01-15 12:00"], tz=TZ
+    )
+    zonas = rd.zona_de(stamps)
+    assert list(zonas) == [gec.ZONA_GEC, gec.ZONA_FUERA]
+
+
