@@ -76,7 +76,7 @@ Fin del tramo: **pase** al Tramo 6. **Parada (caso 2)** solo si una campaña que
 Fin del tramo: **pase** al Tramo 7 si la regla de D61 se cumple. **Parada (caso 2)** si no se cumple: dejar las tablas en `## Notas de implementación`, anotar la lectura y consultar; el implementador no lanza nada más.
 
 - [x] 6.1 `src/sinca/train/hp_sp_analisis.py` (design 9): funciones puras de métricas por corte y semilla, filas comunes de un par, lectura de la regla por corte y factor, media y rango entre semillas. Tests sintéticos con valores a mano (fp, sesgo de picos, regla en 3 de 4 y en 2 de 4, sesgo de picos 0, empate de `rmse_pond`). (9 tests en `tests/train/test_hp_sp_analisis.py`)
-- [ ] 6.2 `scripts/analisis_koopman_hp_sp.py` (design 9 y 10): lee `data/training/` de `khp-mlp-sp`, `khp-mlp-aug-sp`, `khp-mlp` y `khp-mlp-aug` y escribe `data/comparacion/koopman-hp-sp-*.md` con el análisis 1 (pareado semilla 0, ×1 y ×5, 4 cortes, días de búsqueda) y el 2 (aumentado y `w_lin` con 3 semillas: media y rango).
+- [x] 6.2 `scripts/analisis_koopman_hp_sp.py` (design 9 y 10): lee `data/training/` de `khp-mlp-sp`, `khp-mlp-aug-sp`, `khp-mlp` y `khp-mlp-aug` y escribe `data/comparacion/koopman-hp-sp-*.md` con el análisis 1 (pareado semilla 0, ×1 y ×5, 4 cortes, días de búsqueda) y el 2 (aumentado y `w_lin` con 3 semillas: media y rango). (escribe `koopman-hp-sp-pareado.md` y `koopman-hp-sp-semisillas.md`)
 - [ ] 6.3 Correr el análisis, anotar en el traspaso la lectura de la regla por factor (fp y sesgo de picos en los 4 cortes), el sesgo medio, el corte elegido de cada campaña y las cifras del análisis 2. Correr `make test`.
 
 > Traspaso:
