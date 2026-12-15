@@ -1460,8 +1460,9 @@ Solo informa; no decide. `test_*` describe test.
 ## 2026-12-15 - rho-dmdc: ρ del DMDc para decidir la línea Koopman
 
 - **Hipótesis:** si un modelo lineal simple (DMDc, D38/D46) también pierde contra "quieto" en horizontes de 4 a 24 h (ρ ≥ 1), el problema es del estado o del horizonte y no de Koopman; se mide ρ del DMDc ya ajustado y se decide con D62, fijada antes de correr.
-- **Qué se probó:** 2 campañas DMDc ya ajustadas, local, sin AWS ni campañas: `dmda-meteo-cal-sin-pesos-20261205-1959` (decide) y `dmda-meteo-sin-pesos-20261205-1958` (informa). `scripts/rho_dmdc.py` lee `zona/operadores.npz` (`K`, `U`, `B`) y `zona/params.json` de cada campaña, arma las ventanas con el código del job (`zona_frame.load`, `zona_frame.ventana_data`, `dmdc.states_in`, `dmd.state_mask`; meteo de test desde `meteo_test.parquet`), avanza k = 1, 4, 8, 12, 16, 20, 24 con control y mide `num = ‖x̂_{t+k} − x_{t+k}‖²` y `quieto = ‖x_t − x_{t+k}‖²` en estado completo y en el bloque MP (6 primeras columnas), por ventana, tramo (`valid` en las 36 ventanas, `valid_busqueda` en las 12 de `ventanas_busqueda(3)` y `test` en la 37.ª) y zona (GEC / fuera por la hora local de `t`). Tabla completa en `data/comparacion/rho-dmdc.md` y sumas por celda en `data/comparacion/rho-dmdc.parquet`. Sin NaN fuera de celdas sin filas; `n` por celda: valid 77-736 por ventana y 181-717 por zona GEC, test 3083-3230.
-- **Regla D62 (fijada antes de correr):** decide `dmda-meteo-cal-sin-pesos`, versión bloque MP, k ∈ {4, 8, 12, 16, 20, 24}, GEC y fuera juntos en test y mediana entre las 36 ventanas en valid. `M_test = 0,6806`, `M_valid = 0,7161`. Veredicto: **Koopman sigue**. El estado completo, GEC / fuera, la otra campaña y `khp-mlp-sp` informan y no deciden.
+- **Qué se probó:** 2 campañas DMDc ya ajustadas, local, sin AWS ni campañas: `dmda-meteo-cal-sin-pesos-20261205-1959` (decide) y `dmda-meteo-sin-pesos-20261205-1958` (informa). `scripts/rho_dmdc.py` lee `zona/operadores.npz` (`K`, `U`, `B`) y `zona/params.json` de cada campaña, arma las ventanas con el código del job (`zona_frame.load`, `zona_frame.ventana_data`, `dmdc.states_in`, `dmd.state_mask`; meteo de test desde `meteo_test.parquet`), avanza k = 1, 4, 8, 12, 16, 20, 24 con control y mide `num = ‖x̂_{t+k} − x_{t+k}‖²` y `quieto = ‖x_t − x_{t+k}‖²` en estado completo y en el bloque MP (6 primeras columnas), por ventana, tramo (`valid` en las 36 ventanas, 35 con filas, `valid_busqueda` en las 12 de `ventanas_busqueda(3)` y `test` en la 37.ª) y zona (GEC / fuera por la hora local de `t`). Tabla completa en `data/comparacion/rho-dmdc.md` y sumas por celda en `data/comparacion/rho-dmdc.parquet`. Sin NaN fuera de celdas sin filas; `n` por celda: valid 77-736 por ventana y 181-717 por zona GEC, test 3083-3230.
+- **Ventanas valid con filas:** 35 de 36; `2023-01` queda fuera porque Las Encinas no tiene datos desde fines de dic-2022 hasta ~20-ene-2023 y el estado pide 144 h.
+- **Regla D62 (fijada antes de correr):** decide `dmda-meteo-cal-sin-pesos`, versión bloque MP, k ∈ {4, 8, 12, 16, 20, 24}, GEC y fuera juntos en test y mediana entre las ventanas valid con filas en valid. `M_test = 0,6806`, `M_valid = 0,7161`. Veredicto: **Koopman sigue**. El estado completo, GEC / fuera, la otra campaña y `khp-mlp-sp` informan y no deciden.
 
 ### Resultados del bloque MP (decide)
 
@@ -1535,5 +1536,11 @@ Semilla 0, `variante = aprendida`, combo y corte de la elegida de `configs.json`
 | test | juntos | 1,1313 | 0,7028 | 0,5349 | 0,5149 | 0,5249 | 0,5726 | 0,6049 |
 | test | gec | 1,1086 | 0,6791 | 0,5108 | 0,4914 | 0,5029 | 0,5513 | 0,5841 |
 | test | fuera | 1,6230 | 1,2616 | 1,1384 | 1,1386 | 1,1468 | 1,2495 | 1,4231 |
+
+### Hallazgos
+
+- `HALLAZGO:` DMDc, bloque MP: ρ < 1 en todo k; mejor entre 8 y 16 h; en k = 24, 0,83 valid y 0,82 test, con 6 de 35 ventanas en ρ ≥ 1.
+- `HALLAZGO:` con y sin calendario, casi igual: `M_test` 0,681 y 0,682.
+- `HALLAZGO:` `khp-mlp-sp` (latente, solo referencia), test: GEC 0,49-0,68 y fuera 1,14-1,42 en k ≥ 4; k = 1 > 1 en ambas zonas.
 
 - **Decisión / siguiente paso:** la regla D62 da **Koopman sigue**: `M_test = 0,6806 < 1` y `M_valid = 0,7161 < 1` en `dmda-meteo-cal-sin-pesos`, bloque MP (k = 4, 8, 12, 16, 20, 24, GEC y fuera juntos). El estado completo, GEC / fuera, la otra campaña y `khp-mlp-sp` se informan y no deciden. Cierre con orden del operador; D62 se completa con este resultado.
