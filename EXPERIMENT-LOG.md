@@ -1454,3 +1454,169 @@ Solo informa; no decide. `test_*` describe test.
 - `HALLAZGO:` corte elegido (ensamble): `khp-mlp-sp` c45 ×5 sigmoide (`rmse_pond` 18,89, F1 0,7955, `sesgo_picos` −27,46; test 27,55 / 0,5862); `khp-mlp-aug-sp` c60 ×5 sigmoide (`rmse_pond` 19,34, F1 0,8372, `sesgo_picos` −32,55; test 27,94 / 0,6154).
 - `HALLAZGO:` tiempos reales: mlp 22 896 s ≤ cota 22 932 s y max 69 600 s; mlp-aug 24 256 s (+0,6 %) sobre cota 24 102 s y ≤ max 72 600 s.
 - **Decisión / siguiente paso:** la regla D61 se confirma; el change cumple el criterio de cierre (regresión con defaults, pérdida sin ponderación = media de `e²`, smoke sin faltantes, 2 campañas `COMPLETA` dentro de `max_runtime_s`, importadas con `configs.json` de 12 filas, `por_semilla` 3 y `verificacion.json` sin faltantes, análisis en `data/comparacion/koopman-hp-sp-*.md` con la lectura de la regla, y `make test` y `make test-real` en verde). Cierre con orden del operador; D61 se completa con este resultado.
+
+---
+
+## 2026-12-15 - rho-dmdc: ρ del DMDc para decidir la línea Koopman
+
+- **Hipótesis:** si el DMDc ya ajustado también da ρ ≥ 1 contra "quieto" en horizontes de 4 a 24 h, el problema es del estado o del horizonte y no de Koopman. Se mide ρ = √(Σ`num`/Σ`quieto`) por ventana, tramo, k y zona (D62).
+- **Qué se probó:** `rho` del DMDc con `scripts/rho_dmdc.py` sobre las 2 campañas `dmda-meteo-cal-sin-pesos-20261205-1959` (con calendario; decide) y `dmda-meteo-sin-pesos-20261205-1958` (sin calendario; informa), k ∈ {1, 4, 8, 12, 16, 20, 24}, versiones estado completo y bloque MP, valid (mediana entre las 36 ventanas), `busq` (las 12 ventanas de `ventanas_busqueda(3)`) y test, zonas GEC / fuera / juntos. Referencia `khp-mlp-sp` (semilla 0, aprendida, latente de 128 dimensiones, solo referencia; su valid es `busq`). Detalle en `data/comparacion/rho-dmdc.md` y `.parquet`.
+- **Regla D62 (fijada antes de correr):** decide `dmda-meteo-cal-sin-pesos`, versión bloque MP, k ∈ {4, 8, 12, 16, 20, 24}. `M_test` = mediana de los 6 ρ_test(k) (GEC y fuera juntos); `M_valid` = mediana sobre esos k de la mediana de ρ(k) entre las 36 ventanas valid. Ambas < 1: Koopman sigue; ambas ≥ 1: se cierra y `dashboard-koopman` se descarta; lados distintos: parada y consulta.
+- **Resultado:** `M_test` = 0,6806, `M_valid` = 0,7161. Veredicto: **Koopman sigue**. El estado completo, GEC / fuera, la otra campaña y `khp-mlp-sp` informan y no deciden.
+
+### Bloque MP, juntos
+
+| k | cal valid | cal busq | cal test | sin cal valid | sin cal busq | sin cal test | khp valid | khp test |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0,9483 | 0,9214 | 0,8952 | 0,9464 | 0,9223 | 0,8922 | 1,665 | 1,131 |
+| 4 | 0,7406 | 0,7309 | 0,7023 | 0,7634 | 0,7354 | 0,7022 | 1,217 | 0,7028 |
+| 8 | 0,686 | 0,6816 | 0,638 | 0,6887 | 0,6868 | 0,6401 | 1,019 | 0,5349 |
+| 12 | 0,6896 | 0,6521 | 0,6428 | 0,6842 | 0,6664 | 0,6458 | 0,9567 | 0,5149 |
+| 16 | 0,6996 | 0,7008 | 0,659 | 0,7008 | 0,7046 | 0,6621 | 1,005 | 0,5249 |
+| 20 | 0,7325 | 0,7266 | 0,7281 | 0,733 | 0,7277 | 0,7315 | 1,043 | 0,5726 |
+| 24 | 0,8317 | 0,834 | 0,8229 | 0,8169 | 0,8026 | 0,8268 | 1,115 | 0,6049 |
+
+### Bloque MP, GEC
+
+| k | cal valid | cal busq | cal test | sin cal valid | sin cal busq | sin cal test | khp valid | khp test |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0,914 | 0,9023 | 0,8896 | 0,9104 | 0,8956 | 0,8872 | 1,619 | 1,109 |
+| 4 | 0,7132 | 0,7168 | 0,6936 | 0,7099 | 0,7123 | 0,694 | 1,108 | 0,6791 |
+| 8 | 0,6563 | 0,6582 | 0,6286 | 0,6515 | 0,6539 | 0,6309 | 0,8648 | 0,5108 |
+| 12 | 0,6658 | 0,6737 | 0,6335 | 0,6593 | 0,6664 | 0,6363 | 0,7816 | 0,4914 |
+| 16 | 0,6558 | 0,6614 | 0,6518 | 0,6534 | 0,6535 | 0,6543 | 0,7828 | 0,5029 |
+| 20 | 0,7148 | 0,7148 | 0,7233 | 0,7053 | 0,7024 | 0,7256 | 0,7781 | 0,5513 |
+| 24 | 0,8075 | 0,815 | 0,8175 | 0,7988 | 0,7928 | 0,8201 | 0,7898 | 0,5841 |
+
+### Bloque MP, fuera
+
+| k | cal valid | cal busq | cal test | sin cal valid | sin cal busq | sin cal test | khp valid | khp test |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0,9821 | 0,9527 | 0,9511 | 0,9767 | 0,9481 | 0,9426 | 2,368 | 1,623 |
+| 4 | 0,8353 | 0,7726 | 0,8281 | 0,8463 | 0,7789 | 0,8205 | 1,602 | 1,262 |
+| 8 | 0,775 | 0,6951 | 0,7864 | 0,7699 | 0,6941 | 0,7847 | 1,224 | 1,138 |
+| 12 | 0,7356 | 0,6491 | 0,7897 | 0,7262 | 0,6687 | 0,7959 | 1,107 | 1,139 |
+| 16 | 0,7355 | 0,7202 | 0,7695 | 0,7356 | 0,7202 | 0,7825 | 1,156 | 1,147 |
+| 20 | 0,808 | 0,767 | 0,7971 | 0,8045 | 0,7985 | 0,8145 | 1,284 | 1,25 |
+| 24 | 0,897 | 0,86 | 0,8983 | 0,9041 | 0,9028 | 0,9218 | 1,52 | 1,423 |
+
+### Estado completo, juntos
+
+| k | cal valid | cal busq | cal test | sin cal valid | sin cal busq | sin cal test | khp valid | khp test |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0,4475 | 0,416 | 0,3932 | 0,4171 | 0,3959 | 0,3717 | 1,665 | 1,131 |
+| 4 | 0,3662 | 0,3654 | 0,3773 | 0,3751 | 0,3579 | 0,3665 | 1,217 | 0,7028 |
+| 8 | 0,3688 | 0,37 | 0,3793 | 0,3768 | 0,3695 | 0,3767 | 1,019 | 0,5349 |
+| 12 | 0,3887 | 0,3922 | 0,4091 | 0,4126 | 0,4075 | 0,4123 | 0,9567 | 0,5149 |
+| 16 | 0,423 | 0,4257 | 0,4399 | 0,4491 | 0,4322 | 0,4433 | 1,005 | 0,5249 |
+| 20 | 0,5006 | 0,4969 | 0,5207 | 0,5329 | 0,528 | 0,524 | 1,043 | 0,5726 |
+| 24 | 0,6249 | 0,625 | 0,6154 | 0,6529 | 0,6456 | 0,6212 | 1,115 | 0,6049 |
+
+### Estado completo, GEC
+
+| k | cal valid | cal busq | cal test | sin cal valid | sin cal busq | sin cal test | khp valid | khp test |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0,3488 | 0,3552 | 0,3718 | 0,3295 | 0,3358 | 0,3528 | 1,619 | 1,109 |
+| 4 | 0,3597 | 0,3621 | 0,366 | 0,3477 | 0,352 | 0,3542 | 1,108 | 0,6791 |
+| 8 | 0,3808 | 0,3749 | 0,3756 | 0,3743 | 0,3695 | 0,3681 | 0,8648 | 0,5108 |
+| 12 | 0,4131 | 0,4138 | 0,4102 | 0,4075 | 0,4075 | 0,4059 | 0,7816 | 0,4914 |
+| 16 | 0,4352 | 0,434 | 0,4377 | 0,4334 | 0,4301 | 0,4349 | 0,7828 | 0,5029 |
+| 20 | 0,4983 | 0,4969 | 0,5124 | 0,5005 | 0,5018 | 0,5116 | 0,7781 | 0,5513 |
+| 24 | 0,5829 | 0,5832 | 0,6005 | 0,5872 | 0,5876 | 0,6036 | 0,7898 | 0,5841 |
+
+### Estado completo, fuera
+
+| k | cal valid | cal busq | cal test | sin cal valid | sin cal busq | sin cal test | khp valid | khp test |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0,4797 | 0,4723 | 0,5069 | 0,4854 | 0,4854 | 0,4958 | 2,368 | 1,623 |
+| 4 | 0,4038 | 0,3975 | 0,4404 | 0,4149 | 0,4183 | 0,46 | 1,602 | 1,262 |
+| 8 | 0,3623 | 0,3545 | 0,3975 | 0,4092 | 0,3959 | 0,4369 | 1,224 | 1,138 |
+| 12 | 0,3635 | 0,3556 | 0,4042 | 0,413 | 0,403 | 0,4534 | 1,107 | 1,139 |
+| 16 | 0,4156 | 0,4065 | 0,4504 | 0,4707 | 0,4572 | 0,5009 | 1,156 | 1,147 |
+| 20 | 0,519 | 0,5116 | 0,5652 | 0,5672 | 0,5662 | 0,6133 | 1,284 | 1,25 |
+| 24 | 0,7037 | 0,7236 | 0,7027 | 0,7666 | 0,7477 | 0,7539 | 1,52 | 1,423 |
+
+- **Decisión / siguiente paso:** veredicto de D62: **Koopman sigue** (`M_test` = 0,6806 y `M_valid` = 0,7161, ambos < 1). El arquitecto agrega el resultado a D62; cierre pendiente de revisión del operador.
+
+---
+
+## 2026-12-15 - rho-dmdc: ρ del DMDc para decidir la línea Koopman
+
+- **Hipótesis:** si un modelo lineal simple (DMDc, D38/D46) también pierde contra "quieto" en horizontes de 4 a 24 h (ρ ≥ 1), el problema es del estado o del horizonte y no de Koopman; se mide ρ del DMDc ya ajustado y se decide con D62, fijada antes de correr.
+- **Qué se probó:** 2 campañas DMDc ya ajustadas, local, sin AWS ni campañas: `dmda-meteo-cal-sin-pesos-20261205-1959` (decide) y `dmda-meteo-sin-pesos-20261205-1958` (informa). `scripts/rho_dmdc.py` lee `zona/operadores.npz` (`K`, `U`, `B`) y `zona/params.json` de cada campaña, arma las ventanas con el código del job (`zona_frame.load`, `zona_frame.ventana_data`, `dmdc.states_in`, `dmd.state_mask`; meteo de test desde `meteo_test.parquet`), avanza k = 1, 4, 8, 12, 16, 20, 24 con control y mide `num = ‖x̂_{t+k} − x_{t+k}‖²` y `quieto = ‖x_t − x_{t+k}‖²` en estado completo y en el bloque MP (6 primeras columnas), por ventana, tramo (`valid` en las 36 ventanas, `valid_busqueda` en las 12 de `ventanas_busqueda(3)` y `test` en la 37.ª) y zona (GEC / fuera por la hora local de `t`). Tabla completa en `data/comparacion/rho-dmdc.md` y sumas por celda en `data/comparacion/rho-dmdc.parquet`. Sin NaN fuera de celdas sin filas; `n` por celda: valid 77-736 por ventana y 181-717 por zona GEC, test 3083-3230.
+- **Regla D62 (fijada antes de correr):** decide `dmda-meteo-cal-sin-pesos`, versión bloque MP, k ∈ {4, 8, 12, 16, 20, 24}, GEC y fuera juntos en test y mediana entre las 36 ventanas en valid. `M_test = 0,6806`, `M_valid = 0,7161`. Veredicto: **Koopman sigue**. El estado completo, GEC / fuera, la otra campaña y `khp-mlp-sp` informan y no deciden.
+
+### Resultados del bloque MP (decide)
+
+#### `dmda-meteo-cal-sin-pesos-20261205-1959` (decide)
+
+| tramo | zona | k=1 | k=4 | k=8 | k=12 | k=16 | k=20 | k=24 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| valid | juntos | 0,9483 | 0,7406 | 0,6860 | 0,6896 | 0,6996 | 0,7325 | 0,8317 |
+| valid | gec | 0,9140 | 0,7132 | 0,6563 | 0,6658 | 0,6558 | 0,7148 | 0,8075 |
+| valid | fuera | 0,9821 | 0,8353 | 0,7750 | 0,7356 | 0,7355 | 0,8080 | 0,8970 |
+| valid_busqueda | juntos | 0,9214 | 0,7309 | 0,6816 | 0,6521 | 0,7008 | 0,7266 | 0,8340 |
+| valid_busqueda | gec | 0,9023 | 0,7168 | 0,6582 | 0,6737 | 0,6614 | 0,7148 | 0,8150 |
+| valid_busqueda | fuera | 0,9527 | 0,7726 | 0,6951 | 0,6491 | 0,7202 | 0,7670 | 0,8600 |
+| test | juntos | 0,8952 | 0,7023 | 0,6380 | 0,6428 | 0,6590 | 0,7281 | 0,8229 |
+| test | gec | 0,8896 | 0,6936 | 0,6286 | 0,6335 | 0,6518 | 0,7233 | 0,8175 |
+| test | fuera | 0,9511 | 0,8281 | 0,7864 | 0,7897 | 0,7695 | 0,7971 | 0,8983 |
+
+#### `dmda-meteo-sin-pesos-20261205-1958` (informa)
+
+| tramo | zona | k=1 | k=4 | k=8 | k=12 | k=16 | k=20 | k=24 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| valid | juntos | 0,9464 | 0,7634 | 0,6887 | 0,6842 | 0,7008 | 0,7330 | 0,8169 |
+| valid | gec | 0,9104 | 0,7099 | 0,6515 | 0,6593 | 0,6534 | 0,7053 | 0,7988 |
+| valid | fuera | 0,9767 | 0,8463 | 0,7699 | 0,7262 | 0,7356 | 0,8045 | 0,9041 |
+| valid_busqueda | juntos | 0,9223 | 0,7354 | 0,6868 | 0,6664 | 0,7046 | 0,7277 | 0,8026 |
+| valid_busqueda | gec | 0,8956 | 0,7123 | 0,6539 | 0,6664 | 0,6535 | 0,7024 | 0,7928 |
+| valid_busqueda | fuera | 0,9481 | 0,7789 | 0,6941 | 0,6687 | 0,7202 | 0,7985 | 0,9028 |
+| test | juntos | 0,8922 | 0,7022 | 0,6401 | 0,6458 | 0,6621 | 0,7315 | 0,8268 |
+| test | gec | 0,8872 | 0,6940 | 0,6309 | 0,6363 | 0,6543 | 0,7256 | 0,8201 |
+| test | fuera | 0,9426 | 0,8205 | 0,7847 | 0,7959 | 0,7825 | 0,8145 | 0,9218 |
+
+### Estado completo (informa)
+
+#### `dmda-meteo-cal-sin-pesos-20261205-1959`
+
+| tramo | zona | k=1 | k=4 | k=8 | k=12 | k=16 | k=20 | k=24 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| valid | juntos | 0,4475 | 0,3662 | 0,3688 | 0,3887 | 0,4230 | 0,5006 | 0,6249 |
+| valid | gec | 0,3488 | 0,3597 | 0,3808 | 0,4131 | 0,4352 | 0,4983 | 0,5829 |
+| valid | fuera | 0,4797 | 0,4038 | 0,3623 | 0,3635 | 0,4156 | 0,5190 | 0,7037 |
+| valid_busqueda | juntos | 0,4160 | 0,3654 | 0,3700 | 0,3922 | 0,4257 | 0,4969 | 0,6250 |
+| valid_busqueda | gec | 0,3552 | 0,3621 | 0,3749 | 0,4138 | 0,4340 | 0,4969 | 0,5832 |
+| valid_busqueda | fuera | 0,4723 | 0,3975 | 0,3545 | 0,3556 | 0,4065 | 0,5116 | 0,7236 |
+| test | juntos | 0,3932 | 0,3773 | 0,3793 | 0,4091 | 0,4399 | 0,5207 | 0,6154 |
+| test | gec | 0,3718 | 0,3660 | 0,3756 | 0,4102 | 0,4377 | 0,5124 | 0,6005 |
+| test | fuera | 0,5069 | 0,4404 | 0,3975 | 0,4042 | 0,4504 | 0,5652 | 0,7027 |
+
+#### `dmda-meteo-sin-pesos-20261205-1958`
+
+| tramo | zona | k=1 | k=4 | k=8 | k=12 | k=16 | k=20 | k=24 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| valid | juntos | 0,4171 | 0,3751 | 0,3768 | 0,4126 | 0,4491 | 0,5329 | 0,6529 |
+| valid | gec | 0,3295 | 0,3477 | 0,3743 | 0,4075 | 0,4334 | 0,5005 | 0,5872 |
+| valid | fuera | 0,4854 | 0,4149 | 0,4092 | 0,4130 | 0,4707 | 0,5672 | 0,7666 |
+| valid_busqueda | juntos | 0,3959 | 0,3579 | 0,3695 | 0,4075 | 0,4322 | 0,5280 | 0,6456 |
+| valid_busqueda | gec | 0,3358 | 0,3520 | 0,3695 | 0,4075 | 0,4301 | 0,5018 | 0,5876 |
+| valid_busqueda | fuera | 0,4854 | 0,4183 | 0,3959 | 0,4030 | 0,4572 | 0,5662 | 0,7477 |
+| test | juntos | 0,3717 | 0,3665 | 0,3767 | 0,4123 | 0,4433 | 0,5240 | 0,6212 |
+| test | gec | 0,3528 | 0,3542 | 0,3681 | 0,4059 | 0,4349 | 0,5116 | 0,6036 |
+| test | fuera | 0,4958 | 0,4600 | 0,4369 | 0,4534 | 0,5009 | 0,6133 | 0,7539 |
+
+### Referencia `khp-mlp-sp` (latente, solo referencia)
+
+Semilla 0, `variante = aprendida`, combo y corte de la elegida de `configs.json`; no entra en la regla.
+
+| tramo | zona | k=1 | k=4 | k=8 | k=12 | k=16 | k=20 | k=24 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| valid_busqueda | juntos | 1,6653 | 1,2172 | 1,0193 | 0,9567 | 1,0051 | 1,0427 | 1,1149 |
+| valid_busqueda | gec | 1,6192 | 1,1076 | 0,8648 | 0,7816 | 0,7828 | 0,7781 | 0,7898 |
+| valid_busqueda | fuera | 2,3682 | 1,6016 | 1,2244 | 1,1069 | 1,1563 | 1,2838 | 1,5200 |
+| test | juntos | 1,1313 | 0,7028 | 0,5349 | 0,5149 | 0,5249 | 0,5726 | 0,6049 |
+| test | gec | 1,1086 | 0,6791 | 0,5108 | 0,4914 | 0,5029 | 0,5513 | 0,5841 |
+| test | fuera | 1,6230 | 1,2616 | 1,1384 | 1,1386 | 1,1468 | 1,2495 | 1,4231 |
+
+- **Decisión / siguiente paso:** la regla D62 da **Koopman sigue**: `M_test = 0,6806 < 1` y `M_valid = 0,7161 < 1` en `dmda-meteo-cal-sin-pesos`, bloque MP (k = 4, 8, 12, 16, 20, 24, GEC y fuera juntos). El estado completo, GEC / fuera, la otra campaña y `khp-mlp-sp` se informan y no deciden. Cierre con orden del operador; D62 se completa con este resultado.

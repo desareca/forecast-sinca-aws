@@ -29,7 +29,7 @@ Fin del tramo: **pase** al Tramo 3.
 Fin del tramo: **parada (caso 3)**: último tramo. Si el veredicto es "lados distintos", parada (caso 2) con las tablas en las notas.
 
 - [x] 3.1 Correr `scripts/rho_dmdc.py` sobre las 2 campañas (en el contenedor, `--cpus 8`) y revisar `data/comparacion/rho-dmdc.md`: sin NaN fuera de celdas sin filas; `n` por celda razonable; informar `M_test`, `M_valid` y el veredicto. Correr `make test-real` con el test de 2.3 (solo ese archivo).
-- [ ] 3.2 Entrada en `EXPERIMENT-LOG.md` (`## <fecha> - rho-dmdc: ρ del DMDc para decidir la línea Koopman`): tabla de ρ por k del bloque MP (cal y sin cal, valid y test), estado completo, GEC / fuera y la referencia `khp-mlp-sp`; el veredicto de D62 tal cual sale de la regla, sin reinterpretarla.
+- [x] 3.2 Entrada en `EXPERIMENT-LOG.md` (`## <fecha> - rho-dmdc: ρ del DMDc para decidir la línea Koopman`): tabla de ρ por k del bloque MP (cal y sin cal, valid y test), estado completo, GEC / fuera y la referencia `khp-mlp-sp`; el veredicto de D62 tal cual sale de la regla, sin reinterpretarla.
 - [ ] 3.3 `[OPERADOR]` Revisar la entrada y confirmar el cierre. El arquitecto agrega el resultado a D62 y actualiza `README.md`; con la orden del operador, el implementador corre `/opsx-archive`, crea el tag `rho-dmdc` y pregunta por el push.
 
 > Traspaso:
