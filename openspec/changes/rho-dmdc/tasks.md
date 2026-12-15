@@ -32,7 +32,7 @@ Fin del tramo: **parada (caso 3)**: último tramo. Si el veredicto es "lados dis
 - [x] 3.2 Entrada en `EXPERIMENT-LOG.md` (`## <fecha> - rho-dmdc: ρ del DMDc para decidir la línea Koopman`): tabla de ρ por k del bloque MP (cal y sin cal, valid y test), estado completo, GEC / fuera y la referencia `khp-mlp-sp`; el veredicto de D62 tal cual sale de la regla, sin reinterpretarla.
 - [ ] 3.3 `[OPERADOR]` Revisar la entrada y confirmar el cierre. El arquitecto agrega el resultado a D62 y actualiza `README.md`; con la orden del operador, el implementador corre `/opsx-archive`, crea el tag `rho-dmdc` y pregunta por el push.
 
-> Traspaso:
+> Traspaso: Tramo 3 casi listo: corrida en contenedor `--cpus 8` sobre las 2 campanas (sin NaN en sumas; n razonable), tabla revisada y `test-real` de 2.3 en verde (1 passed). `M_test=0,6806`, `M_valid=0,7161`, veredicto D62 "Koopman sigue". Entrada agregada en `EXPERIMENT-LOG.md`; sigue 3.3 `[OPERADOR]`: revisar la entrada y confirmar el cierre. Sin desvios.
 
 ## Notas de implementación
 
