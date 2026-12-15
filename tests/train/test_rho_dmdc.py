@@ -523,6 +523,62 @@ def test_tabla_y_render_incluyen_referencia_rotulada():
     assert "NaN" not in md and "nan" not in md
 
 
+def test_ventanas_valid_con_filas_y_render_sin_ventana():
+    script = _cargar_script()
+    filas = []
+    for campana in ("c1", "c2"):
+        for ventana in ("2023-01", "2023-03"):
+            filas.append(
+                {
+                    "campana": campana,
+                    "ventana": ventana,
+                    "tramo": "valid",
+                    "k": 4,
+                    "zona": "gec",
+                    "version": "mp",
+                    "num": 1.0,
+                    "quieto": 1.0,
+                    "n": 10,
+                }
+            )
+        filas.append(
+            {
+                "campana": campana,
+                "ventana": "test",
+                "tramo": "test",
+                "k": 4,
+                "zona": "gec",
+                "version": "mp",
+                "num": 1.0,
+                "quieto": 1.0,
+                "n": 10,
+            }
+        )
+    sumas = pd.DataFrame(filas)
+    ventanas = ["2023-01", "2023-02", "2023-03"]
+    resumen = script.ventanas_valid_con_filas(sumas, ["c1", "c2"], ventanas)
+    for campana in ("c1", "c2"):
+        assert resumen[campana]["total"] == 3
+        assert resumen[campana]["con_filas"] == ["2023-01", "2023-03"]
+        assert resumen[campana]["sin_filas"] == ["2023-02"]
+
+    tabla = pd.DataFrame(
+        columns=["campana", "version", "tramo", "zona", "k", "rho",
+                 script.REF_COL]
+    )
+    md = script.render_md(
+        tabla,
+        {"m_test": 0.9, "m_valid": 0.95, "veredicto": rd.VEREDICTO_SIGUE},
+        ["c1", "c2"],
+        decide="c1",
+        resumen_valid=resumen,
+    )
+    assert "## Ventanas valid con filas" in md
+    assert "`c1`: 2 de 3 con filas; sin filas: `2023-02`." in md
+    assert "`c2`: 2 de 3 con filas; sin filas: `2023-02`." in md
+    assert "36" not in md
+
+
 def test_main_sin_datos_no_escribe_tabla(tmp_path):
     script = _cargar_script()
     data_dir = tmp_path / "training"

@@ -359,6 +359,34 @@ def _medir_campana(
 
 
 # --- Tabla y regla ------------------------------------------------------------
+def ventanas_valid_con_filas(
+    sumas: pd.DataFrame,
+    campanas: list[str],
+    ventanas: tuple[str, ...] | list[str],
+) -> dict[str, dict]:
+    """Ventanas valid con y sin filas por campana, en el orden pedido."""
+    ventanas = tuple(str(v) for v in ventanas)
+    salida: dict[str, dict] = {}
+    for campana in campanas:
+        base = sumas[
+            (sumas["campana"].astype(str) == str(campana))
+            & (sumas["tramo"] == "valid")
+        ]
+        presentes = set(base["ventana"].astype(str))
+        salida[str(campana)] = {
+            "total": len(ventanas),
+            "con_filas": [v for v in ventanas if v in presentes],
+            "sin_filas": [v for v in ventanas if v not in presentes],
+        }
+    return salida
+
+
+def _sin_filas_txt(ventanas: list[str]) -> str:
+    if not ventanas:
+        return "ninguna"
+    return ", ".join(f"`{v}`" for v in ventanas)
+
+
 def _mapa_rho(
     base: pd.DataFrame,
     claves: tuple[str, ...],
@@ -482,13 +510,15 @@ def render_md(
     regla: dict,
     campanas: list[str],
     decide: str,
+    resumen_valid: dict[str, dict] | None = None,
 ) -> str:
     lineas = [
         "# rho-dmdc: rho del DMDc por k y zona",
         "",
         "DMDc en z-score (estado de `dmdc.states_in`), k = 1, 4, 8, 12, 16, "
         "20, 24. `rho = sqrt(sum num / sum quieto)`.",
-        "`valid`: mediana entre las 36 ventanas; `valid_busqueda`: mediana "
+        "`valid`: mediana entre las ventanas valid con filas (ver "
+        "`Ventanas valid con filas`); `valid_busqueda`: mediana "
         "entre las 12 ventanas de `ventanas_busqueda(3)` (las de "
         "`khp-mlp-sp`); `test`: la ventana test.",
         "`juntos`: GEC y fuera juntos; `gec` y `fuera`: por la hora local "
@@ -497,6 +527,22 @@ def render_md(
         "en el latente de 128 dimensiones; solo referencia, no entra en la "
         "regla.",
         "",
+    ]
+    if resumen_valid is not None:
+        lineas.append("## Ventanas valid con filas")
+        lineas.append("")
+        for campana in campanas:
+            info = resumen_valid.get(str(campana))
+            if info is None:
+                continue
+            sin_filas = info["sin_filas"]
+            lineas.append(
+                f"- `{campana}`: {len(info['con_filas'])} de "
+                f"{info['total']} con filas; sin filas: "
+                f"{_sin_filas_txt(sin_filas)}."
+            )
+        lineas.append("")
+    lineas.extend([
         "## Regla D62",
         "",
         f"- Campana que decide: `{decide}`, version `mp` (bloque MP).",
@@ -507,7 +553,7 @@ def render_md(
         "El estado completo, GEC / fuera, la otra campana y la columna "
         "`khp-mlp-sp` informan y no deciden.",
         "",
-    ]
+    ])
     for campana in campanas:
         lineas.append(f"## {campana}")
         lineas.append("")
@@ -580,6 +626,9 @@ def main(argv: list[str] | None = None) -> int:
         ]
         regla = rd.regla_d62(sumas_dmdc, campana=decide, version="mp")
         tabla = tabla_rho(sumas_dmdc, sumas_ref, campanas=campanas)
+        resumen_valid = ventanas_valid_con_filas(
+            sumas_dmdc, campanas, partition.windows()
+        )
 
         out_dir.mkdir(parents=True, exist_ok=True)
         sumas_parquet = pd.concat(
@@ -589,12 +638,24 @@ def main(argv: list[str] | None = None) -> int:
         sumas_parquet.to_parquet(path_parquet, index=False)
         path_md = out_dir / "rho-dmdc.md"
         path_md.write_text(
-            render_md(tabla, regla, campanas, decide), encoding="utf-8"
+            render_md(
+                tabla, regla, campanas, decide,
+                resumen_valid=resumen_valid,
+            ),
+            encoding="utf-8",
         )
     except FaltaDato as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
+    for campana in campanas:
+        info = resumen_valid[campana]
+        sin_filas = ", ".join(info["sin_filas"]) or "ninguna"
+        print(
+            f"ventanas valid con filas: {campana} "
+            f"{len(info['con_filas'])}/{info['total']}; "
+            f"sin filas: {sin_filas}"
+        )
     print(
         f"M_test={_fmt(regla['m_test'])} "
         f"M_valid={_fmt(regla['m_valid'])}"
