@@ -9,9 +9,9 @@ Fin del tramo: **pase** al Tramo 2.
 - [x] 1.1 `rho_dmdc.py` (design 3 y 5): rollout reducido con control hasta k = 24 (guarda los pasos de K = {1, 4, 8, 12, 16, 20, 24}), `x̂ = U x̃`, bloque MP = 6 primeras columnas y `num`/`quieto` por fila en las dos versiones. Tests: ρ = 0 con dinámica exacta (con y sin `B`), ρ = 1 con `K = I` sin control, valores a mano, bloque MP = instante `t`, paso k igual a `dmdc.rollout_regressors`.
 - [x] 1.2 Selección de filas y zona (design 4): máscara por estado finito y observado en `t` y `t+k`, control finito, real finito en `t+k`, `t ∈ [lo, fin−k]`; zona por `gec.zone_mask` de `t`. Tests con arreglos sintéticos (fila con NaN fuera; borde `fin−k`; una fila en GEC y otra fuera).
 - [x] 1.3 Agregación (design 6 y 8): sumas por (ventana, tramo, k, zona, versión), ρ = √(Σnum/Σquieto), mediana entre ventanas, `M_test`, `M_valid` y veredicto (sigue / se cierra / parada). Tests: los dos escenarios de D62 y el de lados distintos.
-- [ ] 1.4 Correr `make test`.
+- [x] 1.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 1 listo: rollout, medidas, seleccion, zona, agregacion y regla D62 en `src/sinca/train/rho_dmdc.py` con tests sinteticos; `make test` en verde (1433 passed). Sigue el Tramo 2: `scripts/rho_dmdc.py`, columna `khp-mlp-sp`, render y test `real`. Sin desvios.
 
 ## Tramo 2 - Script y tabla
 
