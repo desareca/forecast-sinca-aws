@@ -86,7 +86,7 @@ Fin del tramo: **pase** al Tramo 7 si la regla de D61 se cumple. **Parada (caso 
 Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo con la orden del operador).
 
 - [x] 7.1 Escribir la entrada de `EXPERIMENT-LOG.md`: hipótesis, campañas y params, cotas y tiempos reales, la tabla pareada del análisis 1, la del análisis 2 y la lectura de la regla. `HALLAZGO:` solo con cifras, sin recomendaciones.
-- [ ] 7.2 Tests `real` nuevos (design 12) y correr `make test-real` (D45: el change toca el job).
+- [x] 7.2 Tests `real` nuevos (design 12) y correr `make test-real` (D45: el change toca el job). (8 tests en `tests/dashboard/test_koopman_hp_sp_real.py`; `pytest -q -m real` 147 passed, 1420 deselected)
 - [ ] 7.3 Verificar el criterio de cierre de `proposal.md` y anotarlo en el traspaso. Correr `make test`.
 
 > Traspaso:
