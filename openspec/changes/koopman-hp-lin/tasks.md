@@ -40,7 +40,7 @@ Fin del tramo: **pase** al Tramo 4. **Parada (caso 2)** si `w_lin_base` no es fi
   docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_khp_lc.py
   ```
 - [ ] 3.3 Cota con los tiempos reales de `khp-mlp-sp` (`cota_horas_hp` con 3 combos y 3 semillas) y `max_runtime_s` = cota × 3, múltiplo de 600, mínimo 3600. Informar cota, gasto esperado (~6,4 h, ~3 USD) y máximo (`max_runtime_s` × ~0,46 USD/h) antes de crear el JSON: (cota: …; `max_runtime_s`: …)
-- [ ] 3.4 `campaigns/khp-mlp-lc.json` (design 7) con el `w_lin_base` de 3.1 y `max_runtime_s` de 3.3. Test que lo valida con `campaign.py` (3 combos, 3 semillas, `ponderar false`, `l_lin centrada`, sin `elegida`, nombre ≤ 40 caracteres con fecha).
+- [x] 3.4 `campaigns/khp-mlp-lc.json` (design 7) con el `w_lin_base` de 3.1 y `max_runtime_s` de 3.3. Test que lo valida con `campaign.py` (3 combos, 3 semillas, `ponderar false`, `l_lin centrada`, sin `elegida`, nombre ≤ 40 caracteres con fecha).
 - [ ] 3.5 Correr `make test`.
 
 > Traspaso:
