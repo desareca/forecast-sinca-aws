@@ -22,9 +22,9 @@ Fin del tramo: **pase** al Tramo 3.
 - [x] 2.2 `verificar_salidas` con `redes_esperadas` en la búsqueda (design 6). Tests: faltan redes, redes completas y búsqueda sin redes pedidas (igual que antes).
 - [x] 2.3 `model` y `_config_hp`: `l_lin` y `redes_busqueda` llegan a `config` y al `extra` de `params.json`; `diagnostico["redes"]` de la búsqueda llega a `zona/redes/` y a `verificar_salidas` con el conteo esperado. Test de integración sintético de `zona.run` con `fase = "busqueda"`, `l_lin = "centrada"` y `redes_busqueda`: carpetas, `configs.json`, redes y `verificacion.json` sin faltantes.
 - [x] 2.4 Test de regresión (design 11): una búsqueda sintética con 1 semilla, 6 combos y los defaults nuevos explícitos (`l_lin = "z2"`, sin `redes_busqueda`) da las mismas filas que sin ellos; `koopman`, `ae_dmd` y `bc` siguen verdes.
-- [ ] 2.5 Correr `make test`.
+- [x] 2.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 hecho: `search_hp` guarda redes con `nombre_red_busqueda`, `verificar_salidas` acepta `redes_esperadas` en búsqueda, `l_lin` y `redes_busqueda` llegan a config, params.json y `zona/redes/`; regresión de defaults y `make test` verde (1467 passed). Sigue Tramo 3 (medir `w_lin_base`, smoke, cota y campaña). Sin desvíos.
 
 ## Tramo 3 - `w_lin_base`, smoke y campaña
 
