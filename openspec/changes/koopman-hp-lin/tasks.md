@@ -49,7 +49,7 @@ Fin del tramo: **pase** al Tramo 4. **Parada (caso 2)** si `w_lin_base` no es fi
 
 Fin del tramo: **parada por campaña lanzada (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene. Si `start` se niega o hay `AccessDenied`, **parada (caso 2)**; no usa `--forzar`.
 
-- [ ] 4.1 Con el árbol limpio, construir la imagen, anotar el tag y empujarla (la contraseña no se imprime); anotar el digest: (tag …, digest …)
+- [x] 4.1 Con el árbol limpio, construir la imagen, anotar el tag y empujarla (la contraseña no se imprime); anotar el digest: (tag f6e881965cfe, digest sha256:0ae67bc6722b56a06d7c58b56e0391faa6d1d689d02913722d0e856b418988f3)
   ```powershell
   python scripts/campaign.py build
   pwsh -File scripts/push_image.ps1 <sha>
