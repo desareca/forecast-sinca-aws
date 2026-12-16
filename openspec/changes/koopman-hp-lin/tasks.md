@@ -18,7 +18,7 @@ Fin del tramo: **pase** al Tramo 2.
 
 Fin del tramo: **pase** al Tramo 3.
 
-- [ ] 2.1 `search_hp(..., redes=None)` y `nombre_red_busqueda` (design 6): `ajustar_hp` con `con_redes` solo en las (ventana, semilla) pedidas; serializa con `serializar_red` en cada corte y no acumula copias. Tests: búsqueda sintética con 2 combos, cortes (1, 2) y `redes_busqueda` guarda 8 archivos con el nombre nuevo; sin él, ninguno; una red cargada reproduce la predicción de su corte (1e-5).
+- [x] 2.1 `search_hp(..., redes=None)` y `nombre_red_busqueda` (design 6): `ajustar_hp` con `con_redes` solo en las (ventana, semilla) pedidas; serializa con `serializar_red` en cada corte y no acumula copias. Tests: búsqueda sintética con 2 combos, cortes (1, 2) y `redes_busqueda` guarda 8 archivos con el nombre nuevo; sin él, ninguno; una red cargada reproduce la predicción de su corte (1e-5).
 - [ ] 2.2 `verificar_salidas` con `redes_esperadas` en la búsqueda (design 6). Tests: faltan redes, redes completas y búsqueda sin redes pedidas (igual que antes).
 - [ ] 2.3 `model` y `_config_hp`: `l_lin` y `redes_busqueda` llegan a `config` y al `extra` de `params.json`; `diagnostico["redes"]` de la búsqueda llega a `zona/redes/` y a `verificar_salidas` con el conteo esperado. Test de integración sintético de `zona.run` con `fase = "busqueda"`, `l_lin = "centrada"` y `redes_busqueda`: carpetas, `configs.json`, redes y `verificacion.json` sin faltantes.
 - [ ] 2.4 Test de regresión (design 11): una búsqueda sintética con 1 semilla, 6 combos y los defaults nuevos explícitos (`l_lin = "z2"`, sin `redes_busqueda`) da las mismas filas que sin ellos; `koopman`, `ae_dmd` y `bc` siguen verdes.

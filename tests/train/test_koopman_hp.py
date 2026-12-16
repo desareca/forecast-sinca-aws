@@ -1514,6 +1514,81 @@ def test_regresion_defaults_nuevos_misma_busqueda(monkeypatch):
         )
 
 
+def test_search_redes_busqueda_guarda_ocho_y_sin_pedirlas_ninguna(monkeypatch):
+    pytest.importorskip("torch")
+    import dataclasses
+
+    from sinca.train import aedmd, koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "decoder": "lineal",
+        "aumentado": False,
+        "w_lin_base": 1.0,
+    }
+    ventana = dataclasses.replace(_ventana(n=80, train_fin=60), nombre="v00")
+    test = dataclasses.replace(
+        _ventana(n=80, train_fin=60),
+        nombre="test",
+        tramos={"train": (0, 60), "test": (61, 79)},
+    )
+    combos = koopman_hp.combos([1, 5], ["sigmoide"])
+    con = koopman_hp.search_hp(
+        [ventana],
+        test,
+        config,
+        combos=combos,
+        cortes=(1, 2),
+        semillas=[0],
+        redes={"ventanas": ["v00", "test"], "semillas": [0]},
+    )
+    esperadas = {
+        koopman_hp.nombre_red_busqueda(v, c, 0, corte)
+        for v in ("v00", "test")
+        for c in ("x1_sigmoide", "x5_sigmoide")
+        for corte in (1, 2)
+    }
+    assert set(con["redes"]) == esperadas
+    assert len(con["redes"]) == 8
+
+    nombre = koopman_hp.nombre_red_busqueda("test", "x5_sigmoide", 0, 2)
+    cargada = koopman_hp.cargar_red(con["redes"][nombre])
+    assert cargada["meta"]["combo"] == "x5_sigmoide"
+    A, B = koopman_hp._matriz_y_b(cargada["dinamica"], test)
+    ini, fin = test.tramos["test"]
+    pred = aedmd.predict_range_ae(
+        test, cargada["red"], A, B, 6, 2, ini, fin
+    )
+    esperado = con["candidatos"][("test", "x5_sigmoide", 2)]["aprendida"]
+    assert np.allclose(pred, esperado, atol=1e-5, equal_nan=True)
+
+    sin = koopman_hp.search_hp(
+        [ventana], test, config, combos=combos[:1], cortes=(1,), semillas=[0]
+    )
+    assert sin["redes"] is None
+
+
+def test_search_redes_busqueda_ventana_desconocida_falla():
+    from sinca.train import koopman_hp
+
+    ventana = _ventana_falsa_hp("w", {"train": (0, 9), "valid": (10, 19)})
+    test = _ventana_falsa_hp("test", {"train": (0, 9), "test": (10, 19)})
+    with pytest.raises(ValueError, match="2023-07"):
+        koopman_hp.search_hp(
+            [ventana],
+            test,
+            {"h": 6, "m": 2, "d": 16},
+            combos=[{"w_lin_factor": 1, "param_r": "sigmoide"}],
+            cortes=(15,),
+            redes={"ventanas": ["2023-07"], "semillas": [0]},
+        )
+
+
 def test_regresion_khp_mlp_valida_con_defaults_nuevos():
     import json
     from pathlib import Path

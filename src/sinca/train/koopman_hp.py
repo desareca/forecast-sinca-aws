@@ -1102,6 +1102,7 @@ def search_hp(
     seed: int = 0,
     tolerancia: float = 0.02,
     semillas=None,
+    redes=None,
 ) -> dict:
     """Busqueda (design 4 y 7): combos x (12 ventanas + test), N semillas, 4 cortes.
 
@@ -1118,6 +1119,41 @@ def search_hp(
     combos = [dict(c) for c in (COMBOS_HP if combos is None else combos)]
     cortes = _cortes(cortes)
     semillas = [int(seed)] if semillas is None else [int(s) for s in semillas]
+    quiere_redes = redes is not None
+    ventanas_redes: set[str] = set()
+    semillas_redes: set[int] = set()
+    if quiere_redes:
+        ventanas_redes = {str(v) for v in (redes.get("ventanas") or [])}
+        semillas_redes = {int(s) for s in (redes.get("semillas") or [])}
+        conocidas = {v.nombre for v in list(ventanas) + [ventana_test]}
+        for nombre in sorted(ventanas_redes - conocidas):
+            raise ValueError(f"redes_busqueda: ventana desconocida: {nombre!r}")
+    redes_guardadas: dict[str, bytes] = {}
+
+    def guardar_redes(ventana, nombre_combo: str, semilla: int, ajuste: dict) -> None:
+        """Serializa en el acto las redes de los cortes y las quita del ajuste."""
+        for corte in cortes:
+            evaluacion = ajuste["cortes"][int(corte)]
+            red = evaluacion.pop("red", None)
+            dinamica = evaluacion.pop("dinamica", None)
+            if red is None or dinamica is None:
+                continue
+            meta = {
+                "ventana": ventana.nombre,
+                "semilla": int(semilla),
+                "corte": int(corte),
+                "combo": nombre_combo,
+                "aumentado": bool(config.get("aumentado", False)),
+                "decoder": str(config.get("decoder", "mlp")),
+                "d": int(config.get("d", D_HP)),
+                "h": int(config["h"]),
+                "m": int(config["m"]),
+            }
+            nombre = nombre_red_busqueda(
+                ventana.nombre, nombre_combo, semilla, corte
+            )
+            redes_guardadas[nombre] = serializar_red(red, dinamica, None, meta)
+
     n_cortes = len(cortes)
     total = len(combos) * n_cortes
     valores: list[list[float]] = [[] for _ in range(total)]
@@ -1142,8 +1178,19 @@ def search_hp(
             nombre_combo = combo_id(combo)
             por_semilla: dict[tuple[int, int], dict] = {}
             for s in semillas:
+                guardar = (
+                    quiere_redes
+                    and ventana.nombre in ventanas_redes
+                    and int(s) in semillas_redes
+                )
                 ajuste = ajustar_hp(
-                    ventana, config, combo, seed=s, cortes=cortes, tramo="valid"
+                    ventana,
+                    config,
+                    combo,
+                    seed=s,
+                    cortes=cortes,
+                    tramo="valid",
+                    con_redes=guardar,
                 )
                 curvas.append(_fila_curva(ventana, s, combo, ajuste))
                 modos += ajuste["modos_inicio"]
@@ -1164,6 +1211,8 @@ def search_hp(
                         pre_semillas[(ventana.nombre, s)] = valores_pre
                         if ventana.nombre not in pre:
                             pre[ventana.nombre] = valores_pre
+                if guardar:
+                    guardar_redes(ventana, nombre_combo, s, ajuste)
             for corte in cortes:
                 i = indice(ci, corte)
                 dato_sem = {
@@ -1216,8 +1265,19 @@ def search_hp(
         nombre_combo = combo_id(combo)
         por_semilla: dict[tuple[int, int], dict] = {}
         for s in semillas:
+            guardar = (
+                quiere_redes
+                and ventana_test.nombre in ventanas_redes
+                and int(s) in semillas_redes
+            )
             ajuste = ajustar_hp(
-                ventana_test, config, combo, seed=s, cortes=cortes, tramo="test"
+                ventana_test,
+                config,
+                combo,
+                seed=s,
+                cortes=cortes,
+                tramo="test",
+                con_redes=guardar,
             )
             curvas.append(_fila_curva(ventana_test, s, combo, ajuste))
             modos += ajuste["modos_inicio"]
@@ -1236,6 +1296,8 @@ def search_hp(
                     pre_semillas[(ventana_test.nombre, s)] = valores_pre
                     if ventana_test.nombre not in pre:
                         pre[ventana_test.nombre] = valores_pre
+            if guardar:
+                guardar_redes(ventana_test, nombre_combo, s, ajuste)
         for corte in cortes:
             i = indice(ci, corte)
             dato_sem = {s: por_semilla[(int(corte), s)] for s in semillas}
@@ -1325,6 +1387,7 @@ def search_hp(
         "linealidad": linealidad,
         "error": error,
         "modos": modos,
+        "redes": redes_guardadas if quiere_redes else None,
     }
 
 
@@ -1461,6 +1524,11 @@ def repass_hp(
 def nombre_red(ventana: str, semilla: int, corte: int) -> str:
     """Nombre del archivo de red: `<ventana>_s<semilla>_c<corte>.pt`."""
     return f"{ventana}_s{int(semilla)}_c{int(corte)}.pt"
+
+
+def nombre_red_busqueda(ventana: str, combo: str, semilla: int, corte: int) -> str:
+    """Nombre del archivo de red de la busqueda: `<ventana>_<combo>_s<semilla>_c<corte>.pt`."""
+    return f"{ventana}_{combo}_s{int(semilla)}_c{int(corte)}.pt"
 
 
 def serializar_red(red, dinamica, V=None, meta: dict | None = None) -> bytes:
