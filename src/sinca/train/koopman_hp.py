@@ -88,6 +88,35 @@ def perdida_lin(zhat, objetivo, mascara):
     return num_lin, den_lin, num_lin / den_lin.clamp(min=1e-12)
 
 
+def perdida_lin_centrada(zhat, z8, mascara):
+    """`L_lin` centrada en la trayectoria de cada fila (D63, design 2).
+
+    `zhat` es `(n, |K|, d)`; `z8` `(n, 8, d)` con `z8[:, 0] = z_t` y
+    `z8[:, 1:] = z_{t+k}`; `mascara` `(n,)` vale 1 en las filas validas.
+    Devuelve `(num, den, eps, lin)` con `lin = num / (den + eps)` calculado
+    despues de promediar el lote. El gradiente pasa por `num`, `den`, `zbar` y
+    `eps` (sin `detach`).
+    """
+    import torch
+
+    sel = torch.as_tensor(np.asarray(mascara, dtype=float), dtype=z8.dtype)
+    w = sel[:, None, None]
+    cnt = sel.sum().clamp(min=1.0)
+    zbar = z8.mean(dim=1, keepdim=True)
+    num = (((zhat - z8[:, 1:]) ** 2).sum(dim=2) * sel[:, None]).sum() / (
+        cnt * zhat.shape[1]
+    ).clamp(min=1.0)
+    den = ((((z8 - zbar) ** 2).sum(dim=2)) * sel[:, None]).sum() / (
+        cnt * z8.shape[1]
+    ).clamp(min=1.0)
+    celdas = (cnt * z8.shape[1]).clamp(min=1.0)
+    media_d = (z8 * w).sum(dim=(0, 1)) / celdas
+    var_d = (((z8 - media_d) ** 2) * w).sum(dim=(0, 1)) / celdas
+    eps = 1e-3 * var_d.sum()
+    lin = num / (den + eps).clamp(min=1e-12)
+    return num, den, eps, lin
+
+
 # --- Red y estado aumentado (design 2) -----------------------------------------
 # SVD de `pares.x0ᵀ` por ventana: la matriz `V` no cambia dentro del job.
 _CACHE_V: dict = {}

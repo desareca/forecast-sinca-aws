@@ -340,6 +340,135 @@ def test_perdida_lin_gradiente_por_las_dos_vias():
     assert float(g_den.abs().sum()) > 0
 
 
+# --- Perdida `L_lin` centrada (D63, design 2) ---------------------------------
+def test_perdida_lin_centrada_prediccion_exacta_es_cero():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    rng = np.random.default_rng(4)
+    z8 = torch.tensor(rng.normal(size=(6, 8, 5)), dtype=torch.float64)
+    num, den, eps, lin = koopman_hp.perdida_lin_centrada(
+        z8[:, 1:].clone(), z8, np.ones(6)
+    )
+    assert float(num) == pytest.approx(0.0, abs=1e-12)
+    assert float(den) > 0
+    assert float(eps) >= 0
+    assert float(lin) == pytest.approx(0.0, abs=1e-12)
+
+
+def test_perdida_lin_centrada_escala_y_desplazamiento():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    rng = np.random.default_rng(5)
+    z8 = torch.tensor(rng.normal(size=(7, 8, 4)), dtype=torch.float64)
+    zhat = torch.tensor(rng.normal(size=(7, 7, 4)), dtype=torch.float64)
+    mascara = np.array([1, 0, 1, 1, 0, 1, 1], dtype=float)
+    _n, _d, _e, base = koopman_hp.perdida_lin_centrada(zhat, z8, mascara)
+    a, b = 2.5, -1.7
+    _n2, _d2, _e2, movido = koopman_hp.perdida_lin_centrada(
+        a * zhat + b, a * z8 + b, mascara
+    )
+    assert float(movido) == pytest.approx(float(base), rel=1e-6)
+
+
+def test_perdida_lin_centrada_ruido_puro_aprox_ocho_septimos():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    torch.manual_seed(0)
+    z8 = torch.randn(4000, 8, 8, dtype=torch.float64)
+    zhat = torch.zeros(4000, 7, 8, dtype=torch.float64)
+    _num, _den, _eps, lin = koopman_hp.perdida_lin_centrada(
+        zhat, z8, np.ones(4000)
+    )
+    assert 1.05 < float(lin) < 1.2
+
+
+def test_perdida_lin_centrada_latente_constante_es_finito():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    z8 = torch.full((4, 8, 3), 2.0, dtype=torch.float64, requires_grad=True)
+    zhat = torch.zeros(4, 7, 3, dtype=torch.float64, requires_grad=True)
+    num, den, eps, lin = koopman_hp.perdida_lin_centrada(
+        zhat, z8, np.ones(4)
+    )
+    assert float(den) == pytest.approx(0.0, abs=1e-12)
+    assert float(eps) == pytest.approx(0.0, abs=1e-12)
+    assert float(num) > 0
+    assert torch.isfinite(lin)
+    lin.backward()
+    assert torch.isfinite(zhat.grad).all()
+    assert torch.isfinite(z8.grad).all()
+    z88 = torch.full((4, 8, 3), 2.0, dtype=torch.float64)
+    _n, _d, _e, exacto = koopman_hp.perdida_lin_centrada(
+        z88[:, 1:], z88, np.ones(4)
+    )
+    assert float(exacto) == pytest.approx(0.0, abs=1e-12)
+
+
+def test_perdida_lin_centrada_gradientes():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    rng = np.random.default_rng(6)
+    z8 = torch.tensor(
+        rng.normal(size=(5, 8, 4)), dtype=torch.float64, requires_grad=True
+    )
+    zhat = torch.tensor(
+        rng.normal(size=(5, 7, 4)), dtype=torch.float64, requires_grad=True
+    )
+    _num, _den, _eps, lin = koopman_hp.perdida_lin_centrada(
+        zhat, z8, np.ones(5)
+    )
+    lin.backward()
+    assert zhat.grad is not None and torch.isfinite(zhat.grad).all()
+    assert float(zhat.grad.abs().sum()) > 0
+    assert z8.grad is not None and torch.isfinite(z8.grad).all()
+    assert float(z8.grad[:, 0].abs().sum()) > 0
+    assert float(z8.grad[:, 1:].abs().sum()) > 0
+
+
+def test_perdida_lin_centrada_valores_a_mano():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    z8 = torch.tensor(
+        [
+            [[float(i)] for i in range(8)],
+            [[0.0] for _ in range(8)],
+        ],
+        dtype=torch.float64,
+    )
+    zhat = torch.tensor(
+        [
+            [[float(i - 1)] for i in range(1, 8)],
+            [[1.0] for _ in range(7)],
+        ],
+        dtype=torch.float64,
+    )
+    num, den, eps, lin = koopman_hp.perdida_lin_centrada(
+        zhat, z8, np.ones(2)
+    )
+    assert float(num) == pytest.approx(1.0)
+    assert float(den) == pytest.approx(42.0 / 16.0)
+    assert float(eps) == pytest.approx(1e-3 * 91.0 / 16.0)
+    assert float(lin) == pytest.approx(1.0 / (42.0 / 16.0 + 1e-3 * 91.0 / 16.0))
+
+
 # --- Red y estado aumentado (design 2) ----------------------------------------
 def _config(decoder: str = "mlp", aumentado: bool = False) -> dict:
     return {"h": 12, "m": 2, "decoder": decoder, "aumentado": aumentado}
