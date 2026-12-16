@@ -82,9 +82,9 @@ Fin del tramo: **pase** al Tramo 7 si la regla de D63 da mejora. **Parada (caso 
 
 - [x] 6.1 `src/sinca/train/hp_lin_analisis.py` (design 10): funciones puras de `M_rho` por semilla, ρ de (factor, corte) como mediana de 3 semillas, lectura de (a1), (a2), (b) y (c) y pareado por factor y corte, reutilizando `hp_sp_analisis` y `rho_dmdc`. Tests con valores a mano (ρ por k, mediana entre ventanas y de 3 semillas con 1,03 / 1,09 / 0,98 → 1,03; bordes: ρ = 1 en (a1), (a2) con 3 de 4 y con 2 de 4 cortes, F1 −0,03, `rmse_pond` +2 %).
 - [x] 6.2 `scripts/analisis_koopman_hp_lin.py` (design 10): lee `data/training/` de `khp-mlp-lc` y `khp-mlp-sp` y escribe `data/comparacion/koopman-hp-lin-*.md` con la regla (elegida de cada campaña), el pareado y, solo informados, ρ de `@ridge` y F1 y `rmse_pond` de `@ridge` y `@pre` de las dos campañas. Control: la elegida de `khp-mlp-sp` debe dar ρ = 1,03 con la mediana de 3 semillas; si no, parada (caso 2).
-- [ ] 6.3 Correr el análisis y anotar en el traspaso: ρ (mediana de 3 semillas), F1 y `rmse_pond` de las dos elegidas, el veredicto de (a1), (a2), (b) y (c), y lo informado (test, GEC / fuera, sesgo de picos, `@ridge` y `@pre`, pareado por factor y corte). Correr `make test`.
+- [x] 6.3 Correr el análisis y anotar en el traspaso: ρ (mediana de 3 semillas), F1 y `rmse_pond` de las dos elegidas, el veredicto de (a1), (a2), (b) y (c), y lo informado (test, GEC / fuera, sesgo de picos, `@ridge` y `@pre`, pareado por factor y corte). Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 6 hecho: control sp ρ 1,031 ok; elegida lc x5 c15 ρ 0,3447, F1 0,7826, rmse_pond 19,20; elegida sp x5 c45 ρ 1,031, F1 0,7955, rmse_pond 18,89; veredicto D63: (a1) sí (ρ<1), (a2) sí (4/4 cortes del factor x5), (b) sí (F1 −0,013), (c) sí (rmse +1,6 %) → hay mejora. Informados: test lc F1 0,6269/rmse 25,51 vs sp 0,5862/27,55; GEC lc 0,809/31,46 vs sp 0,8046/31,27, fuera lc 0/6,938 vs sp 0/6,515; sesgo_picos valid lc −29,85 vs sp −27,46; @ridge lc ρ 0,1945 F1 0,7727 rmse 19,82 vs sp ρ 0,7897 F1 0,625 rmse 23,33; @pre ambos F1 0,7727 rmse 18,59; pareado por factor y corte en `data/comparacion/koopman-hp-lin-pareado.md` y regla en `...-regla.md`. `make test` verde (1481 passed). Sigue Tramo 7 (registro, real y cierre).
 
 ## Tramo 7 - Registro y cierre
 
