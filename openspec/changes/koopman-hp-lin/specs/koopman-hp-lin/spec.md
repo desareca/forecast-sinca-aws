@@ -67,20 +67,28 @@ El change SHALL correr una campaña de búsqueda con `koopman_hp`, run `zona`, `
 - **THEN** da ≈ 6,4 h (≤ 10 h) y `max_runtime_s` = cota × 3, múltiplo de 600
 
 ### Requirement: Análisis pareado y regla de lectura
-`scripts/analisis_koopman_hp_lin.py` SHALL leer `data/training/` de `khp-mlp-lc` y `khp-mlp-sp` y escribir `data/comparacion/koopman-hp-lin-*.md`. La regla, fijada antes de lanzar (D63), SHALL leerse en valid con la elegida de cada campaña y SHALL dar "mejora" solo si se cumplen las tres: (a) `M_rho` < 1 y `M_rho` < el de `khp-mlp-sp`, con `M_rho` = mediana sobre k ∈ {4, 8, 12, 16, 20, 24} de la mediana de ρ(k) entre las 12 ventanas de búsqueda (semilla 0, GEC y fuera juntos, ρ = √(Σ num / Σ quieto) de `hp_linealidad`); (b) F1 del `ICAP_zona` del ensamble de las 3 semillas no baja más de 0,03; (c) `rmse_pond` del ensamble no empeora más de 2 %, en filas comunes de las dos. El `M_rho` de `khp-mlp-sp` SHALL reproducir 1,03. El pareado por factor y corte (ρ, F1, `rmse_pond`, tp/fp/fn/tn), el test, GEC / fuera y el sesgo de picos SHALL informarse y NO decidir. Si no hay mejora, el implementador SHALL detenerse y consultar, sin lanzar nada más.
+`scripts/analisis_koopman_hp_lin.py` SHALL leer `data/training/` de `khp-mlp-lc` y `khp-mlp-sp` y escribir `data/comparacion/koopman-hp-lin-*.md`. ρ = √(Σ num / Σ quieto) de `hp_linealidad` (valid, GEC y fuera juntos). `M_rho(s)` SHALL ser la mediana sobre k ∈ {4, 8, 12, 16, 20, 24} de la mediana de ρ(k) entre las 12 ventanas de búsqueda, para la semilla s; el ρ de un (factor, corte) SHALL ser la mediana de `M_rho(0)`, `M_rho(1)` y `M_rho(2)`. La regla, fijada antes de lanzar (D63), SHALL leerse en valid con la elegida de cada campaña y SHALL dar "mejora" solo si se cumplen las cuatro: (a1) la elegida de `khp-mlp-lc` tiene ρ < 1; (a2) en el factor de esa elegida, ρ de `khp-mlp-lc` es menor que el de `khp-mlp-sp` en al menos 3 de los 4 cortes; (b) F1 del `ICAP_zona` del ensamble de las 3 semillas no baja más de 0,03; (c) `rmse_pond` del ensamble no empeora más de 2 %, en filas comunes de las dos. Control: la elegida de `khp-mlp-sp` SHALL dar ρ = 1,03 (dos decimales) con la mediana de 3 semillas; si no, el análisis SHALL detenerse. SHALL informarse y NO decidir: el pareado por factor y corte (ρ, F1, `rmse_pond`, tp/fp/fn/tn), el test, GEC / fuera, el sesgo de picos, ρ de `@ridge` y F1 y `rmse_pond` de `@ridge` y `@pre`, para las dos campañas. Si no hay mejora, el implementador SHALL detenerse y consultar, sin lanzar nada más.
 
 #### Scenario: Bordes
-- **WHEN** F1 baja exactamente 0,03, `rmse_pond` sube exactamente 2 % y `M_rho` es 0,99 y menor que el de `khp-mlp-sp`
+- **WHEN** F1 baja exactamente 0,03, `rmse_pond` sube exactamente 2 %, la elegida de `khp-mlp-lc` tiene ρ = 0,99 y su ρ es menor que el de `khp-mlp-sp` en 3 de los 4 cortes de su factor
 - **THEN** la regla da mejora
 
 #### Scenario: ρ no baja de 1
-- **WHEN** `M_rho` de `khp-mlp-lc` es 1,00
-- **THEN** (a) falla y el análisis lo anota como parada y consulta
+- **WHEN** ρ de la elegida de `khp-mlp-lc` es 1,00
+- **THEN** (a1) falla y el análisis lo anota como parada y consulta
 
-#### Scenario: Referencia
-- **WHEN** el análisis lee `khp-mlp-sp`
-- **THEN** su `M_rho` coincide con 1,03 (dos decimales); si no, el análisis se detiene
+#### Scenario: Menos de 3 cortes
+- **WHEN** ρ de `khp-mlp-lc` es menor que el de `khp-mlp-sp` en solo 2 de los 4 cortes del factor elegido
+- **THEN** (a2) falla y el análisis lo anota como parada y consulta
+
+#### Scenario: Mediana de 3 semillas
+- **WHEN** las 3 semillas de un (factor, corte) dan `M_rho` 1,03 / 1,09 / 0,98
+- **THEN** su ρ es 1,03
+
+#### Scenario: Control
+- **WHEN** el análisis lee la elegida de `khp-mlp-sp`
+- **THEN** su ρ con la mediana de 3 semillas es 1,03 (dos decimales); si no, el análisis se detiene
 
 #### Scenario: Lo informado no decide
-- **WHEN** el sesgo de picos o el test empeoran pero (a), (b) y (c) se cumplen
-- **THEN** la regla da mejora y esas cifras se informan
+- **WHEN** el sesgo de picos, el test, ρ de `@ridge` o F1 y `rmse_pond` de `@ridge` y `@pre` son mejores o peores
+- **THEN** la regla se lee solo con (a1), (a2), (b) y (c) y esas cifras se informan

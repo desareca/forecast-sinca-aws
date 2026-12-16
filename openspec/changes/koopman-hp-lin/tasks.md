@@ -34,7 +34,7 @@ Fin del tramo: **pase** al Tramo 4. **Parada (caso 2)** si `w_lin_base` no es fi
   ```powershell
   docker compose run --rm dev python data/tmp/medir_w_lin_lc.py
   ```
-- [ ] 3.2 Smoke local (design 8): 1 caso, 1 ventana (2023-07) + test, 3 épocas, cortes (1, 2), 2 combos, 2 semillas, `l_lin = "centrada"` y `redes_busqueda`. Anotar s/época, el peso real por red y el conteo de redes. (resultado: …)
+- [ ] 3.2 Smoke local (design 8): 1 caso, 1 ventana (2023-07) + test, 3 épocas, cortes (1, 2), 2 combos, 2 semillas, `l_lin = "centrada"` y `redes_busqueda = {ventanas: ["2023-07", "test"], semillas: [0]}`. Esperadas 8 redes (2 ventanas × 2 combos × 2 cortes). Anotar s/época, el peso real por red y el conteo de redes. (resultado: …)
   ```powershell
   docker build -f docker/train.Dockerfile --build-arg GIT_SHA=smoke -t sinca-train:smoke .
   docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_khp_lc.py
@@ -72,7 +72,7 @@ Fin del tramo: **pase** al Tramo 6. **Parada (caso 2)** solo si la campaña qued
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña>
   ```
-- [ ] 5.3 Informar el corte elegido (ensamble de 3 semillas) con su `rmse_pond` y F1, y las métricas de test (solo descripción). Anotar `eps_lin` frente a `den_lin` en las últimas épocas (si `eps_lin` domina, `HALLAZGO:` con cifras). Correr `make test`.
+- [ ] 5.3 Informar el corte elegido (ensamble de 3 semillas) con su `rmse_pond` y F1, y las métricas de test (solo descripción). Anotar `eps_lin` frente a `den_lin` en las últimas épocas (si `eps_lin` pasa de ~20 % de `den_lin`, `HALLAZGO:` con cifras). Correr `make test`.
 
 > Traspaso:
 
@@ -80,9 +80,9 @@ Fin del tramo: **pase** al Tramo 6. **Parada (caso 2)** solo si la campaña qued
 
 Fin del tramo: **pase** al Tramo 7 si la regla de D63 da mejora. **Parada (caso 2)** si no: dejar las tablas en `## Notas de implementación`, anotar la lectura y consultar; el implementador no lanza nada más.
 
-- [ ] 6.1 `src/sinca/train/hp_lin_analisis.py` (design 10): funciones puras de `M_rho`, lectura de (a), (b) y (c) y pareado por factor y corte, reutilizando `hp_sp_analisis` y `rho_dmdc`. Tests con valores a mano (ρ por k y mediana; bordes: F1 −0,03, `rmse_pond` +2 %, ρ = 1).
-- [ ] 6.2 `scripts/analisis_koopman_hp_lin.py` (design 10): lee `data/training/` de `khp-mlp-lc` y `khp-mlp-sp` y escribe `data/comparacion/koopman-hp-lin-*.md` con la regla (elegida de cada campaña) y el pareado. Comprobar que `M_rho` de `khp-mlp-sp` da 1,03; si no, parada (caso 2).
-- [ ] 6.3 Correr el análisis y anotar en el traspaso: `M_rho`, F1 y `rmse_pond` de las dos elegidas, el veredicto de (a), (b) y (c), y lo informado (test, GEC / fuera, sesgo de picos, pareado por factor y corte). Correr `make test`.
+- [ ] 6.1 `src/sinca/train/hp_lin_analisis.py` (design 10): funciones puras de `M_rho` por semilla, ρ de (factor, corte) como mediana de 3 semillas, lectura de (a1), (a2), (b) y (c) y pareado por factor y corte, reutilizando `hp_sp_analisis` y `rho_dmdc`. Tests con valores a mano (ρ por k, mediana entre ventanas y de 3 semillas con 1,03 / 1,09 / 0,98 → 1,03; bordes: ρ = 1 en (a1), (a2) con 3 de 4 y con 2 de 4 cortes, F1 −0,03, `rmse_pond` +2 %).
+- [ ] 6.2 `scripts/analisis_koopman_hp_lin.py` (design 10): lee `data/training/` de `khp-mlp-lc` y `khp-mlp-sp` y escribe `data/comparacion/koopman-hp-lin-*.md` con la regla (elegida de cada campaña), el pareado y, solo informados, ρ de `@ridge` y F1 y `rmse_pond` de `@ridge` y `@pre` de las dos campañas. Control: la elegida de `khp-mlp-sp` debe dar ρ = 1,03 con la mediana de 3 semillas; si no, parada (caso 2).
+- [ ] 6.3 Correr el análisis y anotar en el traspaso: ρ (mediana de 3 semillas), F1 y `rmse_pond` de las dos elegidas, el veredicto de (a1), (a2), (b) y (c), y lo informado (test, GEC / fuera, sesgo de picos, `@ridge` y `@pre`, pareado por factor y corte). Correr `make test`.
 
 > Traspaso:
 
