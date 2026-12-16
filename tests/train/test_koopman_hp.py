@@ -1515,13 +1515,16 @@ def test_regresion_defaults_nuevos_misma_busqueda(monkeypatch):
             "factores_w_lin": [1, 5, 20],
             "params_r": ["sigmoide", "exp"],
             "semillas_busqueda": [0],
+            "l_lin": "z2",
         },
         combos=koopman_hp.combos([1, 5, 20], ["sigmoide", "exp"]),
         semillas=[0],
+        redes=None,
     )
     assert len(sin["rows"]) == len(con["rows"]) == 24
     assert sin["rows"] == con["rows"]
     assert sin["elegida"] == con["elegida"]
+    assert sin["redes"] is None and con["redes"] is None
     for clave, dato in sin["candidatos"].items():
         assert np.allclose(
             dato["aprendida"], con["candidatos"][clave]["aprendida"], equal_nan=True
