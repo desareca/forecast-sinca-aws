@@ -375,7 +375,7 @@ def main(argv: list[str] | None = None) -> int:
             "pre": _indexar_pre(df_pre, vents),
         }
         print(
-            f"campana {CAMPANAS[clave][1]}: "
+            f"campana {dict(CAMPANAS)[clave]}: "
             f"{len(preds[clave]['aprendida'])} series aprendidas indexadas"
         )
 
