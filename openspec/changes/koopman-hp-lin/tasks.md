@@ -92,9 +92,9 @@ Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo co
 
 - [x] 7.1 Escribir la entrada de `EXPERIMENT-LOG.md`: hipótesis, campaña y params, `w_lin_base` medido, cota y tiempo real, la regla con sus cifras y el pareado. `HALLAZGO:` solo con cifras, sin recomendaciones.
 - [x] 7.2 Tests `real` nuevos (design 11) y correr `make test-real` (D45: el change toca el job).
-- [ ] 7.3 Verificar el criterio de cierre de `proposal.md` y anotarlo en el traspaso. Correr `make test`.
+- [x] 7.3 Verificar el criterio de cierre de `proposal.md` y anotarlo en el traspaso. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 7 hecho: entrada en `EXPERIMENT-LOG.md` con D63, cifras y pareado; tests `real` de `khp-mlp-lc` (6) y `make test-real` verde (154 passed); criterio de cierre de `proposal.md` verificado 1-6 (regresión con `z2`; `w_lin_base` 0,4580 y smoke sin faltantes; `khp-mlp-lc` `COMPLETA` en 24 356 s dentro de 69 600; import con 12 filas, `por_semilla` 3, 60 redes y `verificacion.json` sin faltantes; `data/comparacion/koopman-hp-lin-*.md` con regla y pareado; `make test` 1481 passed y `make test-real` 154 passed). Sin tareas pendientes: parada de cierre (caso 6); `/opsx-archive`, tag `koopman-hp-lin` y push solo con orden del operador.
 
 ## Notas de implementación
 
