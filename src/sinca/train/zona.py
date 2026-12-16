@@ -189,7 +189,10 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
         from . import koopman_hp
 
         verificacion = koopman_hp.verificar_salidas(
-            out, fase_salidas, prefijo=f"{prefix}/"
+            out,
+            fase_salidas,
+            prefijo=f"{prefix}/",
+            redes_esperadas=diagnostic.get("redes_esperadas"),
         )
         out.write_json(
             f"{prefix}/{config.ZONA}/{VERIFICACION_FILE}", verificacion

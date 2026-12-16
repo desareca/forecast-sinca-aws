@@ -126,6 +126,20 @@ def test_config_hp_pasa_ponderar():
     assert koopman_hp._config_hp({"h": 6, "m": 2, "ponderar": False})["ponderar"] is False
 
 
+def test_config_hp_pasa_l_lin_y_redes_busqueda():
+    from sinca.train import koopman_hp
+
+    base = koopman_hp._config_hp({"h": 6, "m": 2})
+    assert base["l_lin"] == "z2"
+    assert base["redes_busqueda"] is None
+    redes = {"ventanas": ["2023-07", "test"], "semillas": [0]}
+    config = koopman_hp._config_hp(
+        {"h": 6, "m": 2, "l_lin": "centrada", "redes_busqueda": redes}
+    )
+    assert config["l_lin"] == "centrada"
+    assert config["redes_busqueda"] == redes
+
+
 def test_model_con_prueba_sin_epochs_especificas():
     from sinca.train import koopman_hp
 

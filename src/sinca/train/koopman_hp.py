@@ -1761,6 +1761,8 @@ def _config_hp(params: dict, d: int | None = None) -> dict:
         "aumentado": bool(params.get("aumentado", False)),
         "w_lin_base": float(params.get("w_lin_base", 1.0)),
         "ponderar": bool(params.get("ponderar", True)),
+        "l_lin": str(params.get("l_lin", "z2")),
+        "redes_busqueda": params.get("redes_busqueda"),
     }
 
 
@@ -2572,6 +2574,7 @@ def model(frame, params: dict, escritor=None):
             seed=int(params.get("seed", 0)),
             tolerancia=float(params.get("tolerancia", 0.02)),
             semillas=semillas_busqueda,
+            redes=config.get("redes_busqueda"),
         )
         elegida = resultado["elegida"]
         ventanas_pred = ventanas + [test_ventana]
@@ -2581,7 +2584,10 @@ def model(frame, params: dict, escritor=None):
         }
         configs = resultado["rows"]
         semilla = int(params.get("seed", 0))
-        diagnostico = {**resultado, "redes": None}
+        redes = resultado.get("redes")
+        diagnostico = {**resultado, "redes": redes}
+        if redes is not None:
+            diagnostico["redes_esperadas"] = len(redes)
         hp_predicciones = _filas_busqueda(resultado, ventanas_pred, frame.slugs)
     elif fase == "reajuste":
         ventanas_pred = todas
@@ -2638,6 +2644,8 @@ def model(frame, params: dict, escritor=None):
             "cortes": list(CORTES),
             "K": list(K_PASOS),
             "d": int(config["d"]),
+            "l_lin": str(config.get("l_lin", "z2")),
+            "redes_busqueda": config.get("redes_busqueda"),
             "tiempos": tiempos,
         },
     }

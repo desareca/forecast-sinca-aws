@@ -1260,6 +1260,57 @@ def test_zona_koopman_hp_reajuste(khp_out):
     assert set(predicciones["variante"]) == {"aprendida", "ridge"}
 
 
+def test_zona_koopman_hp_busqueda_l_lin_centrada_y_redes(khp_validated):
+    monkeypatch = _khp_monkeypatch()
+    try:
+        campaign = _campaign(khp_validated, "koopman_hp", KHP_CONFIG)
+        out = khp_validated / "out-khp-lin"
+        redes = {"ventanas": ["2023-01", "test"], "semillas": [0]}
+        zona.run(
+            {
+                "campana": CAMPANA,
+                "modelo": "koopman_hp",
+                "params": {
+                    **KHP_CONFIG,
+                    "fase": "busqueda",
+                    "semillas": 1,
+                    "factores_w_lin": [1],
+                    "params_r": ["sigmoide"],
+                    "l_lin": "centrada",
+                    "redes_busqueda": redes,
+                },
+                "series": config.ZONA,
+                "image_tag": "test",
+            },
+            str(khp_validated / "data"),
+            str(out),
+            campaign,
+        )
+    finally:
+        monkeypatch.undo()
+
+    base = out / "training" / CAMPANA
+    _khp_archivos(base)
+    zona_dir = base / config.ZONA
+    configs = json.loads((zona_dir / "configs.json").read_text(encoding="utf-8"))
+    assert len(configs["configs"]) == 4
+    params = json.loads((zona_dir / runner.PARAMS_FILE).read_text(encoding="utf-8"))
+    assert params["koopman_hp"]["l_lin"] == "centrada"
+    assert params["koopman_hp"]["redes_busqueda"] == redes
+    archivos_red = sorted((zona_dir / "redes").glob("*.pt"))
+    assert {path.name for path in archivos_red} == {
+        koopman_hp.nombre_red_busqueda("2023-01", "x1_sigmoide", 0, corte)
+        for corte in (1, 2, 3, 4)
+    } | {
+        koopman_hp.nombre_red_busqueda("test", "x1_sigmoide", 0, corte)
+        for corte in (1, 2, 3, 4)
+    }
+    verificacion = json.loads(
+        (zona_dir / "verificacion.json").read_text(encoding="utf-8")
+    )
+    assert verificacion == {"faltan": [], "vacios": []}
+
+
 def test_khp_import_run_acepta_y_listar_incluye(khp_out):
     """`import_run` lee la salida y Modelos lista la campana."""
     import importlib.util
