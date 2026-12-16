@@ -90,7 +90,7 @@ Fin del tramo: **pase** al Tramo 7 si la regla de D63 da mejora. **Parada (caso 
 
 Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo con la orden del `[OPERADOR]`).
 
-- [ ] 7.1 Escribir la entrada de `EXPERIMENT-LOG.md`: hipótesis, campaña y params, `w_lin_base` medido, cota y tiempo real, la regla con sus cifras y el pareado. `HALLAZGO:` solo con cifras, sin recomendaciones.
+- [x] 7.1 Escribir la entrada de `EXPERIMENT-LOG.md`: hipótesis, campaña y params, `w_lin_base` medido, cota y tiempo real, la regla con sus cifras y el pareado. `HALLAZGO:` solo con cifras, sin recomendaciones.
 - [ ] 7.2 Tests `real` nuevos (design 11) y correr `make test-real` (D45: el change toca el job).
 - [ ] 7.3 Verificar el criterio de cierre de `proposal.md` y anotarlo en el traspaso. Correr `make test`.
 

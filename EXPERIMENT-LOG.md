@@ -1544,3 +1544,56 @@ Semilla 0, `variante = aprendida`, combo y corte de la elegida de `configs.json`
 - `HALLAZGO:` `khp-mlp-sp` (latente, solo referencia), test: GEC 0,49-0,68 y fuera 1,14-1,42 en k ≥ 4; k = 1 > 1 en ambas zonas.
 
 - **Decisión / siguiente paso:** la regla D62 da **Koopman sigue**: `M_test = 0,6806 < 1` y `M_valid = 0,7161 < 1` en `dmda-meteo-cal-sin-pesos`, bloque MP (k = 4, 8, 12, 16, 20, 24, GEC y fuera juntos). El estado completo, GEC / fuera, la otra campaña y `khp-mlp-sp` se informan y no deciden. Cierre con orden del operador; D62 se completa con este resultado.
+
+---
+
+## 2026-12-16 - koopman-hp-lin: `L_lin` centrada en la trayectoria de cada fila
+
+- **Hipótesis:** `L_lin` divide por ‖z‖², y como el latente es grande y casi no se mueve en 24 h, la pérdida sale baja aunque la dinámica pierda contra "nada cambia" (ρ mediano 1,03 en `khp-mlp-sp`). Centrar `L_lin` en la trayectoria de cada fila (D63) debería hacer que el latente aprendido baje de ρ = 1.
+- **Qué se probó:** 1 campaña de búsqueda `koopman_hp`, run `zona`, `ml.m5.2xlarge` on-demand: `khp-mlp-lc-20261215-2228`. Params iguales a `khp-mlp-sp` (`fase = busqueda`, `aumentado = false`, `decoder = mlp`, `ponderar = false`, `factores_w_lin = [0.2, 1, 5]`, `params_r = ["sigmoide"]`, `semillas_busqueda = [0, 1, 2]`, cortes 15/30/45/60, 12 ventanas de búsqueda + test) salvo `l_lin = "centrada"`, `w_lin_base` medido (0,4580) y `redes_busqueda = {ventanas: [2023-07, 2024-01, 2024-10, 2025-04, test], semillas: [0]}` (60 redes). 3 combos × 4 cortes = 12 candidatos; 117 entrenamientos y 39 precalentados. Sin reajuste. Análisis en `data/comparacion/koopman-hp-lin-analisis.md`, `...-regla.md` y `...-pareado.md`.
+- **`w_lin_base` medido (local, semilla 0, MLP, E0 = 30):** 2023-07 0,4476; 2024-01 0,4682; 2024-10 0,5091; 2025-04 0,4477; mediana **0,4580** (0,54 × 0,854 de `khp-mlp`).
+- **Smoke local:** 177,1 s (6,33 s/época), 8 redes de 5,00 MB, 4 filas en `configs.json`, 16 épocas de historial con `eps_lin` finito, `verificacion.json` sin faltantes, predicciones sin NaN/inf.
+- **Cota y tiempo real:** cota 6,37 h (22 932 s, la de `khp-mlp-sp`), `max_runtime_s` 69 600 (cota × 3). Tiempo real `tiempo_s = facturable_s = 24 356 s` (+6,2 % sobre la cota, 35,0 % de `max_runtime_s`). Importada: 12 filas en `configs.json`, `por_semilla` de 3, 5 `hp_*`, `verificacion.json` sin faltantes, 60 `.pt` en `zona/redes/` (314,7 MB), `hp_predicciones` con semillas -1/0/1/2.
+- **Regla D63 (fijada antes de lanzar):** en valid, con la elegida de cada campaña, ρ = √(Σ num / Σ quieto) de `hp_linealidad` (GEC y fuera juntos, k ∈ {4, 8, 12, 16, 20, 24}), mediana sobre k de la mediana entre las 12 ventanas y mediana de las 3 semillas; F1 y `rmse_pond` del ensamble de 3 semillas en filas comunes. Control `khp-mlp-sp` (×5 c45): ρ = 1,03 (1,03 / 1,09 / 0,98) -> cumple.
+  - **Elegida `khp-mlp-lc`: x5 sigmoide c15**, ρ 0,3447 (s0 0,3447 / s1 0,3747 / s2 0,294), tp 36, fp 16, fn 4, tn 164, `rmse_pond` 19,20, F1 0,7826, `sesgo_picos` −29,85; test `rmse_pond` 25,51, F1 0,6269.
+  - **Elegida `khp-mlp-sp`: x5 sigmoide c45**, ρ 1,031 (1,03 / 1,09 / 0,98), tp 35, fp 13, fn 5, tn 167, `rmse_pond` 18,89, F1 0,7955, `sesgo_picos` −27,46; test `rmse_pond` 27,55, F1 0,5862.
+  - (a1) ρ lc 0,3447 < 1: cumple. (a2) factor ×5, ρ lc < ρ sp en 4/4 cortes (c15 0,345 vs 1,181; c30 0,245 vs 1,107; c45 0,217 vs 1,031; c60 0,194 vs 0,969): cumple. (b) F1 lc 0,7826 ≥ sp 0,7955 − 0,03: cumple. (c) `rmse_pond` lc 19,20 ≤ 1,02 × 18,89 = 19,27: cumple. **Lectura: hay mejora.**
+- **Informado (no decide):** test lc 0,6269 / 25,51 vs sp 0,5862 / 27,55; GEC lc F1 0,809 / `rmse_pond` 31,46 vs sp 0,8046 / 31,27, fuera lc 0 / 6,938 vs sp 0 / 6,515; `sesgo_picos` valid lc −29,85 vs sp −27,46; `@ridge` lc ρ 0,1945, F1 0,7727, `rmse_pond` 19,82 vs sp ρ 0,7897, F1 0,625, `rmse_pond` 23,33; `@pre` ambos F1 0,7727, `rmse_pond` 18,59 (media de semillas 0, 1 y 2).
+
+### Pareado por factor y corte (ensamble, valid, filas comunes)
+
+| factor | corte | campaña | ρ | tp | fp | fn | tn | sesgo | sesgo_picos | rmse_pond | f1 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.2 | 15 | khp-mlp-lc | 0,7121 | 34 | 15 | 6 | 165 | 0,46 | −33,59 | 20,05 | 0,7640 |
+| 0.2 | 15 | khp-mlp-sp | 1,574 | 33 | 8 | 7 | 172 | 0,3833 | −31,87 | 19,49 | 0,8148 |
+| 0.2 | 30 | khp-mlp-lc | 0,6026 | 36 | 15 | 4 | 165 | 0,635 | −32,67 | 20,11 | 0,7912 |
+| 0.2 | 30 | khp-mlp-sp | 1,434 | 31 | 12 | 9 | 168 | 0,3249 | −34,35 | 19,60 | 0,7470 |
+| 0.2 | 45 | khp-mlp-lc | 0,5073 | 34 | 18 | 6 | 162 | 0,666 | −32,64 | 20,45 | 0,7391 |
+| 0.2 | 45 | khp-mlp-sp | 1,398 | 32 | 13 | 8 | 167 | −0,0724 | −33,56 | 19,45 | 0,7529 |
+| 0.2 | 60 | khp-mlp-lc | 0,4606 | 33 | 13 | 7 | 167 | 0,1726 | −34,85 | 20,19 | 0,7674 |
+| 0.2 | 60 | khp-mlp-sp | 1,371 | 32 | 12 | 8 | 168 | 0,3686 | −33,19 | 19,52 | 0,7619 |
+| 1 | 15 | khp-mlp-lc | 0,4973 | 35 | 14 | 5 | 166 | 0,8265 | −32,13 | 19,75 | 0,7865 |
+| 1 | 15 | khp-mlp-sp | 1,356 | 33 | 13 | 7 | 167 | 0,2705 | −30,36 | 19,39 | 0,7674 |
+| 1 | 30 | khp-mlp-lc | 0,3828 | 35 | 11 | 5 | 169 | 1,084 | −32,80 | 20,16 | 0,8140 |
+| 1 | 30 | khp-mlp-sp | 1,254 | 34 | 11 | 6 | 169 | 0,8251 | −32,90 | 20,39 | 0,8000 |
+| 1 | 45 | khp-mlp-lc | 0,3245 | 36 | 14 | 4 | 166 | 0,8644 | −33,17 | 20,00 | 0,8000 |
+| 1 | 45 | khp-mlp-sp | 1,216 | 35 | 15 | 5 | 165 | 0,7642 | −31,39 | 19,19 | 0,7778 |
+| 1 | 60 | khp-mlp-lc | 0,3005 | 34 | 12 | 6 | 168 | 0,5943 | −34,43 | 20,06 | 0,7907 |
+| 1 | 60 | khp-mlp-sp | 1,173 | 33 | 12 | 7 | 168 | −0,07995 | −34,22 | 20,40 | 0,7765 |
+| 5 | 15 | khp-mlp-lc | 0,3447 | 36 | 16 | 4 | 164 | 1,403 | −29,85 | 19,20 | 0,7826 |
+| 5 | 15 | khp-mlp-sp | 1,181 | 30 | 9 | 10 | 171 | 0,5257 | −28,86 | 19,29 | 0,7595 |
+| 5 | 30 | khp-mlp-lc | 0,2451 | 36 | 13 | 4 | 167 | 1,688 | −29,99 | 19,73 | 0,8090 |
+| 5 | 30 | khp-mlp-sp | 1,107 | 34 | 10 | 6 | 170 | −0,07432 | −33,13 | 19,55 | 0,8095 |
+| 5 | 45 | khp-mlp-lc | 0,2169 | 34 | 17 | 6 | 163 | 0,9297 | −32,27 | 19,72 | 0,7473 |
+| 5 | 45 | khp-mlp-sp | 1,031 | 35 | 13 | 5 | 167 | 2,09 | −27,46 | 18,89 | 0,7955 |
+| 5 | 60 | khp-mlp-lc | 0,1945 | 34 | 14 | 6 | 166 | 0,9623 | −32,96 | 19,87 | 0,7727 |
+| 5 | 60 | khp-mlp-sp | 0,9695 | 35 | 16 | 5 | 164 | 1,857 | −29,44 | 19,39 | 0,7692 |
+
+### Hallazgos
+
+- `HALLAZGO:` con `L_lin` centrada, ρ de la elegida baja de 1,031 a 0,3447; en los 12 (factor, corte) queda en 0,1945–0,7121 frente a 0,9695–1,574 en `khp-mlp-sp`.
+- `HALLAZGO:` `F1` y `rmse_pond` de las elegidas quedan cerca: lc 0,7826 / 19,20 vs sp 0,7955 / 18,89 (lc pierde 0,013 de F1 y sube 1,6 % de `rmse_pond`); test lc 0,6269 / 25,51 vs sp 0,5862 / 27,55.
+- `HALLAZGO:` `@ridge` ρ lc 0,1945 vs sp 0,7897; `@pre` igual en ambas (F1 0,7727, `rmse_pond` 18,59).
+- `HALLAZGO:` `eps_lin` / `den_lin` en la última época llega como máximo a 0,11 % (umbral de aviso ~20 %).
+- `HALLAZGO:` `w_lin_base` medido con la pérdida centrada 0,4580 = 0,54 × 0,8542; tiempo real 24 356 s = cota 22 932 s + 6,2 % y 35,0 % del `max_runtime_s` 69 600.
+- **Decisión / siguiente paso:** la regla D63 da **mejora**: (a1) ρ 0,3447 < 1, (a2) 4/4 cortes del factor ×5, (b) F1 −0,013, (c) `rmse_pond` +1,6 %. El change cumple el criterio de cierre (regresión con el default `z2`, medición de `w_lin_base`, smoke sin faltantes, `khp-mlp-lc` `COMPLETA` dentro de `max_runtime_s`, import con 12 filas, `por_semilla` 3, 60 redes y `verificacion.json` sin faltantes, análisis en `data/comparacion/koopman-hp-lin-*.md`, y `make test` y `make test-real` en verde). Cierre con orden del operador; D63 se completa con este resultado.
