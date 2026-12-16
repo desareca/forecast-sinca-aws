@@ -6,7 +6,7 @@ Tag al cierre: `koopman-hp-lin`. En el host no hay `make`: usar `docker compose 
 
 Fin del tramo: **pase** al Tramo 2.
 
-- [ ] 1.1 `config.py` (design 1): `l_lin` y `redes_busqueda` con sus defaults y rechazos con `params.<campo>`; `redes_busqueda` rechazado con `fase = "reajuste"` y con semillas fuera de `semillas_busqueda`; importar `config` no importa `torch`. Tests: los escenarios de "Params del modelo `koopman_hp`".
+- [x] 1.1 `config.py` (design 1): `l_lin` y `redes_busqueda` con sus defaults y rechazos con `params.<campo>`; `redes_busqueda` rechazado con `fase = "reajuste"` y con semillas fuera de `semillas_busqueda`; importar `config` no importa `torch`. Tests: los escenarios de "Params del modelo `koopman_hp`".
 - [ ] 1.2 `perdida_lin_centrada` (design 2), sin tocar `perdida_lin`. Tests de "Pérdida `L_lin` centrada": predicción exacta = 0, escala y desplazamiento, ruido puro ≈ 8/7, latente constante finito, gradientes, valor a mano de 2 filas con d = 1.
 - [ ] 1.3 `fit_hp` con `l_lin` (design 3): con `"centrada"` arma `z8` y suma `eps_lin` al historial; con `"z2"` nada cambia. Tests: historial finito con `eps_lin`; regresión: un `fit_hp` sintético sin `l_lin` y con `"z2"` da el mismo historial.
 - [ ] 1.4 `medir_w_lin_hp` con la misma pérdida (design 4). Tests: con `"z2"` igual a `koopman.medir_w_lin`; con `"centrada"` finito y positivo sobre pares sintéticos.
@@ -98,4 +98,5 @@ Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo co
 
 ## Notas de implementación
 
-(vacío)
+- Tramo 6 (indicación del operador): `@pre` no tiene `semilla = -1` en `hp_predicciones`; calcular su ensamble como media de las semillas 0, 1 y 2.
+- Tramo 6 (indicación del operador): `rho_dmdc.leer_referencia` filtra semilla 0 y la elegida; leer `hp_linealidad` con las 3 semillas y los 4 cortes en `hp_lin_analisis`, sin cambiar `leer_referencia`.

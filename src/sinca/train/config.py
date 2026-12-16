@@ -144,9 +144,11 @@ KOOPMAN_HP_DEFAULTS: dict = {
     "ponderar": True,
     "factores_w_lin": [1, 5, 20],
     "params_r": ["sigmoide", "exp"],
+    "l_lin": "z2",
 }
 KOOPMAN_HP_FASES: tuple[str, ...] = ("busqueda", "reajuste")
 KOOPMAN_HP_DECODERS: tuple[str, ...] = ("mlp", "lineal")
+KOOPMAN_HP_LIN: tuple[str, ...] = ("z2", "centrada")
 KOOPMAN_HP_SEMILLAS: dict = {"busqueda": 1, "reajuste": 3}
 
 
@@ -658,6 +660,73 @@ def _koopman_hp_semillas_busqueda(
     return salida
 
 
+def _koopman_hp_l_lin(params: dict) -> str:
+    """`params.l_lin` de `koopman_hp`: `z2` (por defecto) o `centrada`."""
+    valor = params.get("l_lin", KOOPMAN_HP_DEFAULTS["l_lin"])
+    if valor not in KOOPMAN_HP_LIN:
+        raise ConfigError(
+            "campo 'params.l_lin': debe ser 'z2' o 'centrada' "
+            f"(vino {valor!r})"
+        )
+    return valor
+
+
+def _koopman_hp_redes_busqueda(
+    params: dict, semillas_busqueda: list[int] | None
+) -> dict | None:
+    """`params.redes_busqueda`: `{ventanas, semillas}` validado o ausente."""
+    if "redes_busqueda" not in params:
+        return None
+    valor = params["redes_busqueda"]
+    if not isinstance(valor, dict):
+        raise ConfigError(
+            "campo 'params.redes_busqueda': debe ser "
+            "{'ventanas': [...], 'semillas': [...]} "
+            f"(vino {valor!r})"
+        )
+    ventanas = valor.get("ventanas")
+    if not isinstance(ventanas, list) or not ventanas:
+        raise ConfigError(
+            "campo 'params.redes_busqueda': 'ventanas' debe ser una lista no "
+            f"vacia de nombres (vino {ventanas!r})"
+        )
+    if any(not isinstance(v, str) or not v for v in ventanas):
+        raise ConfigError(
+            "campo 'params.redes_busqueda': cada ventana debe ser un nombre "
+            f"(vino {ventanas!r})"
+        )
+    if len(set(ventanas)) != len(ventanas):
+        raise ConfigError(
+            "campo 'params.redes_busqueda': 'ventanas' no admite valores repetidos"
+        )
+    semillas = valor.get("semillas")
+    if not isinstance(semillas, list) or not semillas:
+        raise ConfigError(
+            "campo 'params.redes_busqueda': 'semillas' debe ser una lista no "
+            f"vacia de enteros >= 0 (vino {semillas!r})"
+        )
+    salida: list[int] = []
+    for item in semillas:
+        if isinstance(item, bool) or not isinstance(item, int) or item < 0:
+            raise ConfigError(
+                "campo 'params.redes_busqueda': cada semilla debe ser un entero "
+                f">= 0 (vino {item!r})"
+            )
+        salida.append(item)
+    if len(set(salida)) != len(salida):
+        raise ConfigError(
+            "campo 'params.redes_busqueda': 'semillas' no admite valores repetidos"
+        )
+    if semillas_busqueda is not None:
+        fuera = [s for s in salida if s not in semillas_busqueda]
+        if fuera:
+            raise ConfigError(
+                "campo 'params.redes_busqueda': semillas fuera de "
+                f"semillas_busqueda: {fuera!r}"
+            )
+    return {"ventanas": list(ventanas), "semillas": salida}
+
+
 def _koopman_hp_params(params: dict) -> dict:
     """Params de `koopman_hp` (D58-D60): fase, hiperparametros y elegida.
 
@@ -696,8 +765,13 @@ def _koopman_hp_params(params: dict) -> dict:
     validated["ponderar"] = _koopman_hp_ponderar(params)
     validated["factores_w_lin"] = _koopman_hp_factores(params)
     validated["params_r"] = _koopman_hp_params_r(params)
+    validated["l_lin"] = _koopman_hp_l_lin(params)
 
     if prueba:
+        if "redes_busqueda" in params:
+            raise ConfigError(
+                "campo 'params.redes_busqueda': no aplica con prueba = true"
+            )
         validated["semillas_busqueda"] = _koopman_hp_semillas_busqueda(
             params, None, validated["seed"]
         )
@@ -745,6 +819,14 @@ def _koopman_hp_params(params: dict) -> dict:
     )
     if semillas_busqueda is not None:
         validated["semillas_busqueda"] = semillas_busqueda
+
+    if fase == "reajuste" and "redes_busqueda" in params:
+        raise ConfigError(
+            "campo 'params.redes_busqueda': no aplica con fase 'reajuste'"
+        )
+    redes_busqueda = _koopman_hp_redes_busqueda(params, semillas_busqueda)
+    if redes_busqueda is not None:
+        validated["redes_busqueda"] = redes_busqueda
 
     elegida = params.get("elegida")
     if fase == "busqueda":

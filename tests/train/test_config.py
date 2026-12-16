@@ -571,6 +571,7 @@ def test_koopman_hp_registrado_y_defaults():
         "factores_w_lin": [1, 5, 20],
         "params_r": ["sigmoide", "exp"],
         "semillas_busqueda": [0],
+        "l_lin": "z2",
     }
 
 
@@ -624,6 +625,62 @@ def test_koopman_hp_semillas_busqueda_rechazada_en_reajuste():
     with pytest.raises(ConfigError, match="params.semillas_busqueda"):
         config.validate_params(
             "koopman_hp", {**HP_REAJUSTE, "semillas_busqueda": [0, 1]}
+        )
+
+
+def test_koopman_hp_l_lin_centrada_y_redes():
+    params = config.validate_params(
+        "koopman_hp",
+        {
+            **HP,
+            "l_lin": "centrada",
+            "semillas_busqueda": [0, 1, 2],
+            "redes_busqueda": {"ventanas": ["2023-07", "test"], "semillas": [0]},
+        },
+    )
+    assert params["l_lin"] == "centrada"
+    assert params["redes_busqueda"] == {
+        "ventanas": ["2023-07", "test"],
+        "semillas": [0],
+    }
+
+
+def test_koopman_hp_sin_redes_busqueda():
+    params = config.validate_params("koopman_hp", HP)
+    assert params["l_lin"] == "z2"
+    assert "redes_busqueda" not in params
+
+
+@pytest.mark.parametrize(
+    "cambio,campo",
+    [
+        ({"l_lin": "rho2"}, "params.l_lin"),
+        ({"redes_busqueda": "no"}, "params.redes_busqueda"),
+        ({"redes_busqueda": {"ventanas": [], "semillas": [0]}}, "params.redes_busqueda"),
+        ({"redes_busqueda": {"ventanas": ["w", "w"], "semillas": [0]}}, "params.redes_busqueda"),
+        ({"redes_busqueda": {"ventanas": [1], "semillas": [0]}}, "params.redes_busqueda"),
+        ({"redes_busqueda": {"ventanas": ["w"], "semillas": []}}, "params.redes_busqueda"),
+        ({"redes_busqueda": {"ventanas": ["w"], "semillas": [0, 0]}}, "params.redes_busqueda"),
+        ({"redes_busqueda": {"ventanas": ["w"], "semillas": [-1]}}, "params.redes_busqueda"),
+        ({"redes_busqueda": {"ventanas": ["w"], "semillas": [3]}}, "params.redes_busqueda"),
+    ],
+)
+def test_koopman_hp_l_lin_o_redes_invalidos(cambio, campo):
+    with pytest.raises(ConfigError, match=campo):
+        config.validate_params(
+            "koopman_hp",
+            {**HP, "semillas_busqueda": [0, 1, 2], **cambio},
+        )
+
+
+def test_koopman_hp_redes_busqueda_rechazada_en_reajuste():
+    with pytest.raises(ConfigError, match="params.redes_busqueda"):
+        config.validate_params(
+            "koopman_hp",
+            {
+                **HP_REAJUSTE,
+                "redes_busqueda": {"ventanas": ["w"], "semillas": [0]},
+            },
         )
 
 
