@@ -2,7 +2,7 @@
 
 Pronóstico a 24 h de material particulado (MP2.5 y MP10) y del índice de calidad del aire (`ICAP_zona`) en la zona saturada de Temuco y Padre Las Casas, con datos públicos de SINCA. Ingesta local, entrenamiento en AWS (SageMaker + Step Functions) y análisis en un dashboard local.
 
-**Estado:** en desarrollo. La etapa de modelado comparativo está cerrada (persistencia, LightGBM, DMD/DMDc y autoencoder + DMD). Lo siguiente es Koopman con dinámica entrenable y GRU. La puesta en producción está pendiente.
+**Estado:** en desarrollo. La etapa de modelado comparativo está cerrada (persistencia, LightGBM, DMD/DMDc y autoencoder + DMD). El diagnóstico `rho-dmdc` mostró que el DMDc predice mejor que "quieto" (ρ mediana 0,68 en test y 0,72 en valid), así que la línea Koopman con dinámica entrenable y GRU sigue. La puesta en producción está pendiente.
 
 ## El problema
 
