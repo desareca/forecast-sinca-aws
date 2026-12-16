@@ -67,14 +67,14 @@ Fin del tramo: **parada por campaña lanzada (caso 5, sin pase)**: verifica que 
 
 Fin del tramo: **pase** al Tramo 6. **Parada (caso 2)** solo si la campaña quedó `FAILED` o se pasó de su `max_runtime_s`: no relanzar ni subir el tope; anotar y consultar. Pasarse de la cota estimada se anota y el tramo sigue.
 
-- [ ] 5.1 Verificar la campaña (`status`); anotar `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota.
-- [ ] 5.2 Importar (`docker compose up -d mlflow` si hace falta) y verificar: `configs.json` con 12 filas y `por_semilla` con 3, los archivos `hp_*`, `verificacion.json` sin faltantes, 60 `.pt` en `zona/redes/` y `hp_predicciones` con `semilla = -1` y las 3 semillas.
+- [x] 5.1 Verificar la campaña (`status`); anotar `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota. (SUCCEEDED; tiempo_s = facturable_s = 24 356 s; 35,0 % de `max_runtime_s` 69 600; 6,2 % sobre la cota de 22 932 s)
+- [x] 5.2 Importar (`docker compose up -d mlflow` si hace falta) y verificar: `configs.json` con 12 filas y `por_semilla` con 3, los archivos `hp_*`, `verificacion.json` sin faltantes, 60 `.pt` en `zona/redes/` y `hp_predicciones` con `semilla = -1` y las 3 semillas. (importado con `--con-redes`: 12 filas, `por_semilla` 3, 5 `hp_*`, `verificacion.json` `faltan []`/`vacios []`, 60 `.pt` = 314,7 MB, semillas -1/0/1/2)
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña>
   ```
-- [ ] 5.3 Informar el corte elegido (ensamble de 3 semillas) con su `rmse_pond` y F1, y las métricas de test (solo descripción). Anotar `eps_lin` frente a `den_lin` en las últimas épocas (si `eps_lin` pasa de ~20 % de `den_lin`, `HALLAZGO:` con cifras). Correr `make test`.
+- [x] 5.3 Informar el corte elegido (ensamble de 3 semillas) con su `rmse_pond` y F1, y las métricas de test (solo descripción). Anotar `eps_lin` frente a `den_lin` en las últimas épocas (si `eps_lin` pasa de ~20 % de `den_lin`, `HALLAZGO:` con cifras). Correr `make test`. (elegida ×5 sigmoide c15: valid `rmse_pond` 19,20, F1 0,783; test `rmse_pond` 25,51, F1 0,627; `eps_lin`/`den_lin` última época máx 0,11 %; `make test` verde, 1468 passed)
 
-> Traspaso:
+> Traspaso: Tramo 5 hecho: campaña `SUCCEEDED` en 24 356 s (facturable igual; 35 % de 69 600 y 6,2 % sobre la cota), importada con `--con-redes` (12 filas, `por_semilla` 3, 60 redes de 314,7 MB, `verificacion.json` sin faltantes, semillas -1/0/1/2). Elegida ×5 sigmoide c15: valid `rmse_pond` 19,20 y F1 0,783; test 25,51 y 0,627; `eps_lin`/`den_lin` último ~0,11 %; `make test` verde (1468). Sigue Tramo 6 (análisis y regla).
 
 ## Tramo 6 - Análisis y regla
 
