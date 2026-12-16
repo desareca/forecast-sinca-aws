@@ -1715,7 +1715,8 @@ def verificar_salidas(fuente, fase: str, prefijo: str = "", redes_esperadas=None
     `training/<campana>/`. Un parquet vacio es el de 0 filas; un JSON vacio es
     `{}` o, en `hp_curvas.json`, sin curvas. En el reajuste, `redes/` debe traer
     `REDES_ESPERADAS` archivos `.pt` (o los que diga `redes_esperadas`, para las
-    salidas reducidas de la prueba). Devuelve `{faltan: [...], vacios: [...]}`.
+    salidas reducidas de la prueba). En la busqueda, `redes/` solo se exige si
+    se pasa `redes_esperadas`. Devuelve `{faltan: [...], vacios: [...]}`.
     """
     if fase not in FASES_SALIDAS:
         raise ValueError(f"fase desconocida: {fase!r}")
@@ -1735,7 +1736,7 @@ def verificar_salidas(fuente, fase: str, prefijo: str = "", redes_esperadas=None
             vacios.append(ruta)
         elif ruta.endswith(".parquet") and _parquet_vacio(datos):
             vacios.append(ruta)
-    if fase == "reajuste":
+    if fase == "reajuste" or redes_esperadas is not None:
         redes = [
             clave
             for clave in claves

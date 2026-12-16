@@ -110,6 +110,25 @@ def test_busqueda_no_pide_redes():
     assert koopman_hp.verificar_salidas(fuente, "busqueda")["faltan"] == []
 
 
+def test_busqueda_con_redes_completas():
+    fuente = _fuente("busqueda")
+    fuente.update({f"zona/redes/{i}.pt": b"red" for i in range(8)})
+
+    assert koopman_hp.verificar_salidas(
+        fuente, "busqueda", redes_esperadas=8
+    ) == {"faltan": [], "vacios": []}
+
+
+def test_busqueda_con_redes_faltantes():
+    fuente = _fuente("busqueda")
+    fuente.update({f"zona/redes/{i}.pt": b"red" for i in range(6)})
+
+    doc = koopman_hp.verificar_salidas(fuente, "busqueda", redes_esperadas=8)
+
+    assert doc["vacios"] == []
+    assert doc["faltan"] == ["zona/redes/ (8 archivos .pt; hay 6)"]
+
+
 def test_fase_desconocida_falla():
     with pytest.raises(ValueError):
         koopman_hp.verificar_salidas({}, "otra")
