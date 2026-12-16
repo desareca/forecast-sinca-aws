@@ -30,20 +30,20 @@ Fin del tramo: **pase** al Tramo 3.
 
 Fin del tramo: **pase** al Tramo 4. **Parada (caso 2)** si `w_lin_base` no es finito o es ≤ 0, si el smoke da inf/NaN o `verificar_salidas` con faltantes, o si una red pesa más de 8 MB.
 
-- [ ] 3.1 Medir `w_lin_base` en local (design 5): script desechable en `data/tmp` (no se commitea), con la imagen de desarrollo. Anotar aquí los 4 valores, la mediana y la comparación con 0,854: (valores: …; mediana: …)
+- [x] 3.1 Medir `w_lin_base` en local (design 5): script desechable en `data/tmp` (no se commitea), con la imagen de desarrollo. Anotar aquí los 4 valores, la mediana y la comparación con 0,854: (valores: 2023-07 0,4476; 2024-01 0,4682; 2024-10 0,5091; 2025-04 0,4477; mediana: 0,4580; 0,54 × 0,854)
   ```powershell
   docker compose run --rm dev python data/tmp/medir_w_lin_lc.py
   ```
-- [ ] 3.2 Smoke local (design 8): 1 caso, 1 ventana (2023-07) + test, 3 épocas, cortes (1, 2), 2 combos, 2 semillas, `l_lin = "centrada"` y `redes_busqueda = {ventanas: ["2023-07", "test"], semillas: [0]}`. Esperadas 8 redes (2 ventanas × 2 combos × 2 cortes). Anotar s/época, el peso real por red y el conteo de redes. (resultado: …)
+- [x] 3.2 Smoke local (design 8): 1 caso, 1 ventana (2023-07) + test, 3 épocas, cortes (1, 2), 2 combos, 2 semillas, `l_lin = "centrada"` y `redes_busqueda = {ventanas: ["2023-07", "test"], semillas: [0]}`. Esperadas 8 redes (2 ventanas × 2 combos × 2 cortes). Anotar s/época, el peso real por red y el conteo de redes. (resultado: 177,1 s, 6,33 s/época; 8 redes de 5,00 MB; 4 filas en `configs.json`; 16 épocas de historial con `eps_lin` finito; `verificacion.json` sin faltantes; predicciones por serie sin NaN/inf)
   ```powershell
   docker build -f docker/train.Dockerfile --build-arg GIT_SHA=smoke -t sinca-train:smoke .
   docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_khp_lc.py
   ```
-- [ ] 3.3 Cota con los tiempos reales de `khp-mlp-sp` (`cota_horas_hp` con 3 combos y 3 semillas) y `max_runtime_s` = cota × 3, múltiplo de 600, mínimo 3600. Informar cota, gasto esperado (~6,4 h, ~3 USD) y máximo (`max_runtime_s` × ~0,46 USD/h) antes de crear el JSON: (cota: …; `max_runtime_s`: …)
+- [x] 3.3 Cota con los tiempos reales de `khp-mlp-sp` (`cota_horas_hp` con 3 combos y 3 semillas) y `max_runtime_s` = cota × 3, múltiplo de 600, mínimo 3600. Informar cota, gasto esperado (~6,4 h, ~3 USD) y máximo (`max_runtime_s` × ~0,46 USD/h) antes de crear el JSON: (cota: 6,37 h (22 932 s, la de `khp-mlp-sp`); `max_runtime_s`: 69 600; esperado ~ 6,4 h ~ 3,0 USD; máximo 8,9 USD)
 - [x] 3.4 `campaigns/khp-mlp-lc.json` (design 7) con el `w_lin_base` de 3.1 y `max_runtime_s` de 3.3. Test que lo valida con `campaign.py` (3 combos, 3 semillas, `ponderar false`, `l_lin centrada`, sin `elegida`, nombre ≤ 40 caracteres con fecha).
-- [ ] 3.5 Correr `make test`.
+- [x] 3.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 3 hecho: `w_lin_base` 0,4580 (mediana de 0,4476/0,4682/0,5091/0,4477); smoke ok (177,1 s, 6,33 s/época, 8 redes de 5,00 MB, `eps_lin` finito, sin faltantes); cota 6,37 h y `max_runtime_s` 69 600; `campaigns/khp-mlp-lc.json` creado y validado; `make test` verde (1468). Sigue Tramo 4 (imagen y lanzamiento).
 
 ## Tramo 4 - Imagen y lanzamiento (implementador, con las llaves de `sinca-local`)
 
