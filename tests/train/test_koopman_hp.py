@@ -868,6 +868,49 @@ def test_fit_hp_historial_sesenta_epocas():
         )
 
 
+def test_fit_hp_con_l_lin_centrada_historial_finito():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana()
+    config = {"h": 6, "m": 2, "d": 16, "l_lin": "centrada"}
+    pares, red, dinamica, _pre = _ajuste_base(v, config)
+    ajuste = koopman_hp.fit_hp(
+        red, dinamica, pares, v, config, 3, 0, w_lin=1.0, cortes=(3,)
+    )
+    historial = ajuste["historial"]
+    assert len(historial) == 3
+    for punto in historial:
+        assert {"rec", "pred", "lin", "num_lin", "den_lin", "eps_lin"} <= set(punto)
+        for clave, valor in punto.items():
+            assert np.isfinite(valor), clave
+
+
+def test_fit_hp_regresion_sin_l_lin_vs_z2():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana()
+    base = {"h": 6, "m": 2, "d": 16}
+    pares_a, red_a, din_a, _pre = _ajuste_base(v, base)
+    pares_b, red_b, din_b, _pre = _ajuste_base(v, base)
+    sin = koopman_hp.fit_hp(
+        red_a, din_a, pares_a, v, base, 2, 0, w_lin=1.0, cortes=(2,)
+    )
+    con = koopman_hp.fit_hp(
+        red_b, din_b, pares_b, v, {**base, "l_lin": "z2"}, 2, 0, w_lin=1.0, cortes=(2,)
+    )
+    assert len(sin["historial"]) == len(con["historial"]) == 2
+    for fila_sin, fila_con in zip(sin["historial"], con["historial"]):
+        assert set(fila_sin) == set(fila_con)
+        for clave, valor in fila_sin.items():
+            assert valor == pytest.approx(fila_con[clave])
+    for nombre, valor in sin["net"].state_dict().items():
+        assert float((valor - con["net"].state_dict()[nombre]).abs().max()) < 1e-6
+
+
 def test_fit_hp_corte_igual_a_corrida_corta():
     pytest.importorskip("torch")
     from sinca.train import koopman_hp

@@ -565,9 +565,13 @@ def fit_hp(
     cortes = tuple(sorted(int(c) for c in cortes))
     historial: list[dict] = []
     evaluaciones: dict[int, dict] = {}
+    centrada = str(config.get("l_lin", "z2")) == "centrada"
 
     for epoca in range(1, int(epocas) + 1):
         suma = {"rec": 0.0, "pred": 0.0, "num_lin": 0.0, "den_lin": 0.0}
+        if centrada:
+            suma["lin"] = 0.0
+            suma["eps_lin"] = 0.0
         lotes = 0
         perm = torch.randperm(n)
         for i in range(0, n, aedmd.BATCH):
@@ -596,7 +600,11 @@ def fit_hp(
             objetivo = net.encode(xk_t[idx].reshape(-1, xk_t.shape[-1])).reshape(
                 len(idx), len(datos["ks_t"]), -1
             )
-            num, den, lin = perdida_lin(zhat, objetivo, mb)
+            if centrada:
+                z8 = torch.cat([z0[:, None], objetivo], dim=1)
+                num, den, eps, lin = perdida_lin_centrada(zhat, z8, mb)
+            else:
+                num, den, lin = perdida_lin(zhat, objetivo, mb)
             loss = l_rec + l_pred + float(w_lin) * lin
             opt.zero_grad()
             loss.backward()
@@ -605,9 +613,13 @@ def fit_hp(
             suma["pred"] += float(l_pred.detach())
             suma["num_lin"] += float(num.detach())
             suma["den_lin"] += float(den.detach())
+            if centrada:
+                suma["lin"] += float(lin.detach())
+                suma["eps_lin"] += float(eps.detach())
             lotes += 1
         medias = {clave: valor / lotes for clave, valor in suma.items()}
-        medias["lin"] = medias["num_lin"] / max(medias["den_lin"], 1e-12)
+        if not centrada:
+            medias["lin"] = medias["num_lin"] / max(medias["den_lin"], 1e-12)
         historial.append({"epoca": epoca, **medias})
         if epoca in cortes:
             copia_red = copy.deepcopy(net).eval()
