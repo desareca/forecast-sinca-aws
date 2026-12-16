@@ -451,10 +451,64 @@ def iniciar_hp(red, pares, config: dict) -> dict:
 def medir_w_lin_hp(red, A_r, B_r, pares, ventana, config: dict) -> float:
     """`w_lin = L_rec^0 / L_lin^0` con la `A` (y `B`) del ridge (design 4).
 
-    Misma medida que `koopman.medir_w_lin`: sin gradiente y sobre los pares del
-    train. Solo la usa la prueba corta.
+    Con `l_lin = "z2"` (por defecto) es `koopman.medir_w_lin`. Con `"centrada"`
+    promedia `lin` de `perdida_lin_centrada` sobre lotes de 256 de los pares del
+    train en orden aleatorio con la semilla del caso, sin gradiente; `z8` y la
+    mascara salen de `_tensores_fit`. Solo la usa la prueba corta.
     """
-    return koopman.medir_w_lin(red, A_r, B_r, pares, ventana, config)
+    if str(config.get("l_lin", "z2")) != "centrada":
+        return koopman.medir_w_lin(red, A_r, B_r, pares, ventana, config)
+    import torch
+
+    h = int(config["h"])
+    if len(pares) == 0:
+        return float("nan")
+    datos = _tensores_fit(pares, ventana, config)
+    n = len(pares)
+    x0 = torch.tensor(datos["x0"], dtype=torch.float32)
+    xk_t = torch.tensor(np.nan_to_num(datos["xk"]), dtype=torch.float32)
+    con_calendario = bool(datos["con_calendario"])
+    cseq = torch.tensor(np.nan_to_num(datos["cseq"]), dtype=torch.float32)
+    ks_t = torch.tensor(datos["ks_t"], dtype=torch.long)
+    mascara = datos["mascara"]
+    A_t = torch.tensor(np.asarray(A_r, dtype=float), dtype=torch.float32)
+    B_t = (
+        None
+        if B_r is None
+        else torch.tensor(np.asarray(B_r, dtype=float), dtype=torch.float32)
+    )
+    usa_b = con_calendario and B_t is not None
+    torch.manual_seed(int(config.get("seed", 0)))
+    with torch.no_grad():
+        z = red.encode(x0)
+        rec = red.decode(z).reshape(len(x0), h, SERIES_MP)[:, 0, :]
+        l_rec = float(torch.mean((rec - x0[:, :SERIES_MP]) ** 2))
+        perm = torch.randperm(n)
+        total = 0.0
+        lotes = 0
+        for i in range(0, n, aedmd.BATCH):
+            idx = perm[i : i + aedmd.BATCH]
+            idx_np = idx.numpy()
+            z0 = red.encode(x0[idx])
+            zs = aedmd.rollout_latente(
+                z0,
+                A_t,
+                B_t if usa_b else None,
+                cseq[idx] if usa_b else None,
+                aedmd.HORIZONTE,
+            )
+            zhat = zs[:, ks_t]
+            objetivo = red.encode(
+                xk_t[idx].reshape(-1, xk_t.shape[-1])
+            ).reshape(len(idx), len(datos["ks_t"]), -1)
+            z8 = torch.cat([z0[:, None], objetivo], dim=1)
+            _num, _den, _eps, lin = perdida_lin_centrada(zhat, z8, mascara[idx_np])
+            total += float(lin)
+            lotes += 1
+    if lotes == 0:
+        return float("nan")
+    l_lin = total / lotes
+    return l_rec / l_lin if l_lin > 0 else float("nan")
 
 
 # --- Entrenamiento con cortes (design 5) ---------------------------------------

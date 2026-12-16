@@ -783,6 +783,34 @@ def test_medir_w_lin_hp_valores_a_mano():
     assert w == pytest.approx(esperado, rel=1e-5)
 
 
+def test_medir_w_lin_hp_z2_igual_a_koopman():
+    pytest.importorskip("torch")
+    from sinca.train import koopman, koopman_hp
+
+    v = _ventana(con_meteo=False)
+    config = {"h": 1, "m": 2, "d": 2, "l_lin": "z2"}
+    pares = dmdc.train_pairs(v, 1, m=2)
+    red = _NetFalso()
+    A = np.zeros((2, 2))
+    hp = koopman_hp.medir_w_lin_hp(red, A, None, pares, v, config)
+    base = koopman.medir_w_lin(red, A, None, pares, v, config)
+    assert hp == pytest.approx(base, rel=1e-6)
+
+
+def test_medir_w_lin_hp_centrada_finito_y_positivo():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana(con_meteo=False)
+    config = {"h": 1, "m": 2, "d": 2, "l_lin": "centrada", "seed": 0}
+    pares = dmdc.train_pairs(v, 1, m=2)
+    w = koopman_hp.medir_w_lin_hp(
+        _NetFalso(), np.zeros((2, 2)), None, pares, v, config
+    )
+    assert np.isfinite(w)
+    assert w > 0
+
+
 # --- Entrenamiento con cortes (design 5) ---------------------------------------
 def _ajuste_base(v, config: dict, param_r: str = "sigmoide", epocas_pre: int = 2):
     """Precalentado corto y dinamica modal lista para `fit_hp`."""
