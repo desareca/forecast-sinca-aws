@@ -54,14 +54,14 @@ Fin del tramo: **parada por campaña lanzada (caso 5, sin pase)**: verifica que 
   python scripts/campaign.py build
   pwsh -File scripts/push_image.ps1 <sha>
   ```
-- [ ] 4.2 Lanzar la campaña (anotar nombre y hora) y, unos 2 min después, **una sola** consulta: (campaña …, lanzada …; término estimado = lanzamiento + cota)
+- [x] 4.2 Lanzar la campaña (anotar nombre y hora) y, unos 2 min después, **una sola** consulta: (campaña khp-mlp-lc-20261215-2228, lanzada 2026-12-15 22:28; término estimado ≈ 2026-12-16 04:50)
   ```powershell
   docker compose run --rm dev python scripts/campaign.py start campaigns/khp-mlp-lc.json --image-tag <sha>
   docker compose run --rm dev python scripts/campaign.py status <campaña>
   ```
   Verificar la ejecución `RUNNING` y el job `zona` creado. Informar el nombre y la hora estimada de término. Dejar el traspaso y terminar.
 
-> Traspaso:
+> Traspaso: Tramo 4 hecho: imagen `f6e881965cfe` (digest `sha256:0ae67bc6722b56a06d7c58b56e0391faa6d1d689d02913722d0e856b418988f3`) empujada; campaña `khp-mlp-lc-20261215-2228` lanzada 2026-12-15 22:28, `RUNNING` con job `zona` `InProgress` a los 2 min; término estimado ≈ 2026-12-16 04:50 (cota 6,37 h). Parada por campaña lanzada (caso 5): el operador abre Tramo 5 cuando termine.
 
 ## Tramo 5 - Resultados e import (`[OPERADOR]` abre la sesión cuando la campaña terminó)
 
