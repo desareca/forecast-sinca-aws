@@ -1,0 +1,101 @@
+Tag al cierre: `koopman-hp-lin`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test` y `docker compose run --rm dev pytest -q -m real` como `make test-real`. Detalle en `design.md` (numeración de los puntos) y en D63 de `decisions.md`. `koopman`, `ae_dmd`, `bc`, DMD, DMDc, LightGBM y el dashboard no cambian de resultado: todo cambio a código compartido (`config`, `koopman_hp`, `campaigns`) lleva test de regresión. Durante un tramo, correr solo los tests de lo que se tocó y `make test` completo al final (D45). Un commit por tarea. El build, el push, la campaña y el import son del implementador (D4); las paradas `[OPERADOR]` son consultas. Sin `terraform apply`.
+
+**Pase automático.** Cada tramo termina con `make test` en verde y su `> Traspaso:`, y pasa al siguiente con `siguiente_tramo` si se cumplen las condiciones de AGENTS. Cada tramo dice cómo termina: **pase** o **parada**. Paradas previstas: Tramo 4 (campaña lanzada, caso 5) y Tramo 7 (cierre). El Tramo 5 lo abre el operador cuando la campaña terminó y pasa al 6 con el pase normal; **parada (caso 2)** solo si la campaña queda `FAILED` o se pasa de su `max_runtime_s` (pasarse de la cota estimada se anota y sigue). **Parada (caso 2)** en el Tramo 6 si la regla de D63 no da mejora. Cualquier otra duda es el caso 2 (anotar en `## Notas de implementación` y consultar).
+
+## Tramo 1 - Params y pérdida centrada
+
+Fin del tramo: **pase** al Tramo 2.
+
+- [ ] 1.1 `config.py` (design 1): `l_lin` y `redes_busqueda` con sus defaults y rechazos con `params.<campo>`; `redes_busqueda` rechazado con `fase = "reajuste"` y con semillas fuera de `semillas_busqueda`; importar `config` no importa `torch`. Tests: los escenarios de "Params del modelo `koopman_hp`".
+- [ ] 1.2 `perdida_lin_centrada` (design 2), sin tocar `perdida_lin`. Tests de "Pérdida `L_lin` centrada": predicción exacta = 0, escala y desplazamiento, ruido puro ≈ 8/7, latente constante finito, gradientes, valor a mano de 2 filas con d = 1.
+- [ ] 1.3 `fit_hp` con `l_lin` (design 3): con `"centrada"` arma `z8` y suma `eps_lin` al historial; con `"z2"` nada cambia. Tests: historial finito con `eps_lin`; regresión: un `fit_hp` sintético sin `l_lin` y con `"z2"` da el mismo historial.
+- [ ] 1.4 `medir_w_lin_hp` con la misma pérdida (design 4). Tests: con `"z2"` igual a `koopman.medir_w_lin`; con `"centrada"` finito y positivo sobre pares sintéticos.
+- [ ] 1.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 2 - Redes de la búsqueda y plomería
+
+Fin del tramo: **pase** al Tramo 3.
+
+- [ ] 2.1 `search_hp(..., redes=None)` y `nombre_red_busqueda` (design 6): `ajustar_hp` con `con_redes` solo en las (ventana, semilla) pedidas; serializa con `serializar_red` en cada corte y no acumula copias. Tests: búsqueda sintética con 2 combos, cortes (1, 2) y `redes_busqueda` guarda 8 archivos con el nombre nuevo; sin él, ninguno; una red cargada reproduce la predicción de su corte (1e-5).
+- [ ] 2.2 `verificar_salidas` con `redes_esperadas` en la búsqueda (design 6). Tests: faltan redes, redes completas y búsqueda sin redes pedidas (igual que antes).
+- [ ] 2.3 `model` y `_config_hp`: `l_lin` y `redes_busqueda` llegan a `config` y al `extra` de `params.json`; `diagnostico["redes"]` de la búsqueda llega a `zona/redes/` y a `verificar_salidas` con el conteo esperado. Test de integración sintético de `zona.run` con `fase = "busqueda"`, `l_lin = "centrada"` y `redes_busqueda`: carpetas, `configs.json`, redes y `verificacion.json` sin faltantes.
+- [ ] 2.4 Test de regresión (design 11): una búsqueda sintética con 1 semilla, 6 combos y los defaults nuevos explícitos (`l_lin = "z2"`, sin `redes_busqueda`) da las mismas filas que sin ellos; `koopman`, `ae_dmd` y `bc` siguen verdes.
+- [ ] 2.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 3 - `w_lin_base`, smoke y campaña
+
+Fin del tramo: **pase** al Tramo 4. **Parada (caso 2)** si `w_lin_base` no es finito o es ≤ 0, si el smoke da inf/NaN o `verificar_salidas` con faltantes, o si una red pesa más de 8 MB.
+
+- [ ] 3.1 Medir `w_lin_base` en local (design 5): script desechable en `data/tmp` (no se commitea), con la imagen de desarrollo. Anotar aquí los 4 valores, la mediana y la comparación con 0,854: (valores: …; mediana: …)
+  ```powershell
+  docker compose run --rm dev python data/tmp/medir_w_lin_lc.py
+  ```
+- [ ] 3.2 Smoke local (design 8): 1 caso, 1 ventana (2023-07) + test, 3 épocas, cortes (1, 2), 2 combos, 2 semillas, `l_lin = "centrada"` y `redes_busqueda`. Anotar s/época, el peso real por red y el conteo de redes. (resultado: …)
+  ```powershell
+  docker build -f docker/train.Dockerfile --build-arg GIT_SHA=smoke -t sinca-train:smoke .
+  docker run --rm --cpus 8 -v "${PWD}/data:/app/data" --entrypoint python sinca-train:smoke data/tmp/smoke_khp_lc.py
+  ```
+- [ ] 3.3 Cota con los tiempos reales de `khp-mlp-sp` (`cota_horas_hp` con 3 combos y 3 semillas) y `max_runtime_s` = cota × 3, múltiplo de 600, mínimo 3600. Informar cota, gasto esperado (~6,4 h, ~3 USD) y máximo (`max_runtime_s` × ~0,46 USD/h) antes de crear el JSON: (cota: …; `max_runtime_s`: …)
+- [ ] 3.4 `campaigns/khp-mlp-lc.json` (design 7) con el `w_lin_base` de 3.1 y `max_runtime_s` de 3.3. Test que lo valida con `campaign.py` (3 combos, 3 semillas, `ponderar false`, `l_lin centrada`, sin `elegida`, nombre ≤ 40 caracteres con fecha).
+- [ ] 3.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 4 - Imagen y lanzamiento (implementador, con las llaves de `sinca-local`)
+
+Fin del tramo: **parada por campaña lanzada (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene. Si `start` se niega o hay `AccessDenied`, **parada (caso 2)**; no usa `--forzar`.
+
+- [ ] 4.1 Con el árbol limpio, construir la imagen, anotar el tag y empujarla (la contraseña no se imprime); anotar el digest: (tag …, digest …)
+  ```powershell
+  python scripts/campaign.py build
+  pwsh -File scripts/push_image.ps1 <sha>
+  ```
+- [ ] 4.2 Lanzar la campaña (anotar nombre y hora) y, unos 2 min después, **una sola** consulta: (campaña …, lanzada …; término estimado = lanzamiento + cota)
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py start campaigns/khp-mlp-lc.json --image-tag <sha>
+  docker compose run --rm dev python scripts/campaign.py status <campaña>
+  ```
+  Verificar la ejecución `RUNNING` y el job `zona` creado. Informar el nombre y la hora estimada de término. Dejar el traspaso y terminar.
+
+> Traspaso:
+
+## Tramo 5 - Resultados e import (`[OPERADOR]` abre la sesión cuando la campaña terminó)
+
+Fin del tramo: **pase** al Tramo 6. **Parada (caso 2)** solo si la campaña quedó `FAILED` o se pasó de su `max_runtime_s`: no relanzar ni subir el tope; anotar y consultar. Pasarse de la cota estimada se anota y el tramo sigue.
+
+- [ ] 5.1 Verificar la campaña (`status`); anotar `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota.
+- [ ] 5.2 Importar (`docker compose up -d mlflow` si hace falta) y verificar: `configs.json` con 12 filas y `por_semilla` con 3, los archivos `hp_*`, `verificacion.json` sin faltantes, 60 `.pt` en `zona/redes/` y `hp_predicciones` con `semilla = -1` y las 3 semillas.
+  ```powershell
+  docker compose run --rm dev python scripts/import_run.py <campaña>
+  ```
+- [ ] 5.3 Informar el corte elegido (ensamble de 3 semillas) con su `rmse_pond` y F1, y las métricas de test (solo descripción). Anotar `eps_lin` frente a `den_lin` en las últimas épocas (si `eps_lin` domina, `HALLAZGO:` con cifras). Correr `make test`.
+
+> Traspaso:
+
+## Tramo 6 - Análisis y regla
+
+Fin del tramo: **pase** al Tramo 7 si la regla de D63 da mejora. **Parada (caso 2)** si no: dejar las tablas en `## Notas de implementación`, anotar la lectura y consultar; el implementador no lanza nada más.
+
+- [ ] 6.1 `src/sinca/train/hp_lin_analisis.py` (design 10): funciones puras de `M_rho`, lectura de (a), (b) y (c) y pareado por factor y corte, reutilizando `hp_sp_analisis` y `rho_dmdc`. Tests con valores a mano (ρ por k y mediana; bordes: F1 −0,03, `rmse_pond` +2 %, ρ = 1).
+- [ ] 6.2 `scripts/analisis_koopman_hp_lin.py` (design 10): lee `data/training/` de `khp-mlp-lc` y `khp-mlp-sp` y escribe `data/comparacion/koopman-hp-lin-*.md` con la regla (elegida de cada campaña) y el pareado. Comprobar que `M_rho` de `khp-mlp-sp` da 1,03; si no, parada (caso 2).
+- [ ] 6.3 Correr el análisis y anotar en el traspaso: `M_rho`, F1 y `rmse_pond` de las dos elegidas, el veredicto de (a), (b) y (c), y lo informado (test, GEC / fuera, sesgo de picos, pareado por factor y corte). Correr `make test`.
+
+> Traspaso:
+
+## Tramo 7 - Registro y cierre
+
+Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo con la orden del `[OPERADOR]`).
+
+- [ ] 7.1 Escribir la entrada de `EXPERIMENT-LOG.md`: hipótesis, campaña y params, `w_lin_base` medido, cota y tiempo real, la regla con sus cifras y el pareado. `HALLAZGO:` solo con cifras, sin recomendaciones.
+- [ ] 7.2 Tests `real` nuevos (design 11) y correr `make test-real` (D45: el change toca el job).
+- [ ] 7.3 Verificar el criterio de cierre de `proposal.md` y anotarlo en el traspaso. Correr `make test`.
+
+> Traspaso:
+
+## Notas de implementación
+
+(vacío)
