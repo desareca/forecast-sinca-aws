@@ -518,6 +518,62 @@ def test_net_hp_decoder_lineal_sin_bias():
     assert tuple(red.dec.weight.shape) == (6 * 12, koopman_hp.D_HP)
 
 
+def test_net_hp_defaults_iguales():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    torch.manual_seed(0)
+    red = koopman_hp.build_net_hp("mlp", 12, 2)
+    nombres = list(red.state_dict())
+    assert nombres == [
+        "enc.0.weight", "enc.0.bias",
+        "enc.2.weight", "enc.2.bias",
+        "enc.4.weight", "enc.4.bias",
+        "dec.0.weight", "dec.0.bias",
+        "dec.2.weight", "dec.2.bias",
+        "dec.4.weight", "dec.4.bias",
+    ]
+    dim = 6 * 12 + 5 * 2
+    assert tuple(red.enc[0].weight.shape) == (512, dim)
+    assert tuple(red.enc[2].weight.shape) == (256, 512)
+    assert tuple(red.enc[4].weight.shape) == (koopman_hp.D_HP, 256)
+    assert tuple(red.dec[0].weight.shape) == (256, koopman_hp.D_HP)
+    assert tuple(red.dec[2].weight.shape) == (512, 256)
+    assert tuple(red.dec[4].weight.shape) == (6 * 12, 512)
+    assert not any(isinstance(m, torch.nn.Dropout) for m in red.modules())
+
+
+def test_net_hp_dropout_solo_en_capas_internas():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    red = koopman_hp.build_net_hp("mlp", 12, 2, dropout=0.5)
+    assert isinstance(red.enc[-1], torch.nn.Linear)
+    assert isinstance(red.dec[-1], torch.nn.Linear)
+    assert sum(isinstance(m, torch.nn.Dropout) for m in red.modules()) == 4
+    x = torch.randn(4, 6 * 12 + 5 * 2)
+    red.eval()
+    assert torch.allclose(red.encode(x), red.encode(x))
+    assert torch.allclose(red.decode(red.encode(x)), red.decode(red.encode(x)))
+    red.train()
+    assert not torch.allclose(red.encode(x), red.encode(x))
+
+
+def test_net_hp_capas_y_d_cambian_formas():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    red = koopman_hp.build_net_hp("mlp", 12, 2, d=64, capas=[128, 64], dropout=0.1)
+    assert red.capas == [128, 64]
+    assert red.dropout == 0.1
+    assert tuple(red.enc[0].weight.shape) == (128, 6 * 12 + 5 * 2)
+    assert tuple(red.enc[-1].weight.shape) == (64, 64)
+    assert tuple(red.dec[0].weight.shape) == (64, 64)
+    assert tuple(red.dec[-1].weight.shape) == (6 * 12, 128)
+    lineal = koopman_hp.build_net_hp("lineal", 12, 2, d=64, capas=[128, 64])
+    assert tuple(lineal.enc[-1].weight.shape) == (64, 64)
+
+
 def test_net_hp_v_fuera_de_los_parametros():
     torch = pytest.importorskip("torch")
     from sinca.train import koopman_hp

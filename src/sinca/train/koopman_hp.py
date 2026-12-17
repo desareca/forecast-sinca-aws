@@ -170,6 +170,8 @@ def build_net_hp(
     d: int = D_HP,
     aumentado: bool = False,
     V=None,
+    capas=None,
+    dropout: float = 0.0,
 ):
     """Red `NetHP` (design 2): encoder MLP, decoder MLP o lineal sin bias.
 
@@ -182,6 +184,13 @@ def build_net_hp(
 
     h, m, d = int(h), int(m), int(d)
     dim = SERIES_MP * h + SERIES_METEO * m
+    capas = [512, 256] if capas is None else [int(c) for c in capas]
+    if len(capas) != 2 or any(c < 1 for c in capas):
+        raise ValueError(f"build_net_hp: capas debe ser 2 enteros >= 1 (vino {capas!r})")
+    c1, c2 = capas
+    dropout = float(dropout)
+    if not 0.0 <= dropout < 1.0:
+        raise ValueError(f"build_net_hp: dropout fuera de [0, 1) (vino {dropout!r})")
     d_enc = d - D_V if aumentado else d
     if d_enc <= 0:
         raise ValueError(f"build_net_hp: d={d} no alcanza para el estado aumentado")
@@ -195,23 +204,27 @@ def build_net_hp(
             super().__init__()
             self.h, self.m = h, m
             self.d, self.d_enc = d, d_enc
+            self.capas = list(capas)
+            self.dropout = dropout
             self.kind = decoder
             self.aumentado = bool(aumentado)
-            self.enc = nn.Sequential(
-                nn.Linear(dim, 512),
-                nn.ReLU(),
-                nn.Linear(512, 256),
-                nn.ReLU(),
-                nn.Linear(256, d_enc),
-            )
+            enc = [nn.Linear(dim, c1), nn.ReLU()]
+            if dropout > 0:
+                enc.append(nn.Dropout(dropout))
+            enc += [nn.Linear(c1, c2), nn.ReLU()]
+            if dropout > 0:
+                enc.append(nn.Dropout(dropout))
+            enc.append(nn.Linear(c2, d_enc))
+            self.enc = nn.Sequential(*enc)
             if decoder == "mlp":
-                self.dec = nn.Sequential(
-                    nn.Linear(d, 256),
-                    nn.ReLU(),
-                    nn.Linear(256, 512),
-                    nn.ReLU(),
-                    nn.Linear(512, SERIES_MP * h),
-                )
+                dec = [nn.Linear(d, c2), nn.ReLU()]
+                if dropout > 0:
+                    dec.append(nn.Dropout(dropout))
+                dec += [nn.Linear(c2, c1), nn.ReLU()]
+                if dropout > 0:
+                    dec.append(nn.Dropout(dropout))
+                dec.append(nn.Linear(c1, SERIES_MP * h))
+                self.dec = nn.Sequential(*dec)
             else:
                 self.dec = nn.Linear(d, SERIES_MP * h, bias=False)
             if aumentado:
@@ -384,7 +397,14 @@ def calentar_hp(pares, ventana, config: dict, seed: int, epocas: int | None = No
 
     torch.manual_seed(int(seed))
     red = build_net_hp(
-        config.get("decoder", "mlp"), h, m, d=d, aumentado=aumentado, V=v
+        config.get("decoder", "mlp"),
+        h,
+        m,
+        d=d,
+        aumentado=aumentado,
+        V=v,
+        capas=config.get("capas"),
+        dropout=float(config.get("dropout", 0.0)),
     )
     opt = torch.optim.Adam(red.parameters(), lr=aedmd.LR)
     x0 = torch.tensor(np.asarray(pares.x0, dtype=float), dtype=torch.float32)
