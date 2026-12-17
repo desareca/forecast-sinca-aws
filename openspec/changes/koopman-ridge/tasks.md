@@ -77,9 +77,9 @@ Fin del tramo: **pase** al Tramo 7. **Parada (caso 2)** solo si una campaña que
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña> --con-redes
   ```
-- [ ] 6.3 Informar por campaña la elegida (ensamble de 3 semillas) con su `rmse_pond` y F1 en valid, y `recortes` por corte. Correr `make test`.
+- [x] 6.3 Informar por campaña la elegida (ensamble de 3 semillas) con su `rmse_pond` y F1 en valid, y `recortes` por corte. Correr `make test`. (elegidas: A x5_sigmoide c5 rmse_pond 19,9803 F1 0,8000; B x5_sigmoide c30 20,5071 / 0,8049; C x1_sigmoide c5 18,0270 / 0,8090; D x5_sigmoide c30 20,1370 / 0,8434; `recortes` 0 en los cortes 5/10/15/30 de las 4, `rho_ridge` max 0,9982/0,9975/0,9992/0,9988; `make test` en verde 1540 passed)
 
-> Traspaso:
+> Traspaso: Tramo 6 listo: lote `khp-rid-20261216-2350` COMPLETA, las 4 `zona` dentro de max y cota; importadas con `--con-redes`: 8 filas y `por_semilla` 3, `hp_*` y `hp_corte` (312 filas), `verificacion.json` sin faltantes, 40 `.pt`, semillas -1/0/1/2. Elegidas valid: A x5_sigmoide c5 (19,9803; F1 0,8000), B x5_sigmoide c30 (20,5071; 0,8049), C x1_sigmoide c5 (18,0270; 0,8090), D x5_sigmoide c30 (20,1370; 0,8434); `recortes` 0 en 5/10/15/30. `make test` en verde (1540 passed). Sigue el Tramo 7: análisis y regla.
 
 ## Tramo 7 - Análisis y regla
 
