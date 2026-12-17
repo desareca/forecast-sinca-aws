@@ -46,9 +46,9 @@ Fin del tramo: **pase** al Tramo 5. **Parada (caso 2)** si algún `w_lin_base` n
 - [x] 4.2 Smoke local por campaña (design 11): imagen `sinca-train:smoke`, `--cpus 8`, script desechable en `data/tmp`. Anotar por campaña: s/época con ridge, tiempo de corte con el RMSE de train, precalentado, peso de las redes y `recortes`: (valores: A: pre 3,8 s (1,26 s/ep), ent 4,85 s/ep, corte 1,2 s, redes 5,00 MB, recortes 0; B: pre 2,5 s (0,83), ent 5,57, corte 1,2, redes 5,00 MB, recortes 0; C: pre 0,9 s (0,29), ent 1,84, corte 0,9, redes 1,04 MB, recortes 0; D: pre 1,6 s (0,52), ent 3,36, corte 1,2, redes 1,04 MB, recortes 0; 8 redes/campaña, hp_corte 16 filas, sin inf/NaN en JSON/hp_corte, |λ|máx < 1 en cada red guardada, `verificacion.json` sin faltantes)
 - [x] 4.3 Cota por campaña con los tiempos de 4.2 (design 10): anotar las 4 cotas, su suma, el `max_runtime_s` de cada una (cota × 3, múltiplo de 600), el gasto esperado y el máximo. Si la suma pasa de 18 h, parada. (valores: A 3,6682 h, max_runtime_s 40200; B 3,9953 h, 43200; C 1,3715 h, 15000; D 2,4613 h, 27000; suma 11,4963 h < 18 h; gasto esperado 5,29 USD; máximo 16,02 USD)
 - [x] 4.4 `campaigns/khp-rid-a.json` a `khp-rid-d.json` (design 8) con su `w_lin_base` de 4.1 y su `max_runtime_s` de 4.3. Test que los valida con `campaign.py` (spec "Campañas `khp-rid-a` a `khp-rid-d`").
-- [ ] 4.5 Correr `make test`.
+- [x] 4.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 4 listo: `w_lin_base` A 0,4579791, B 0,8021046, C 0,9009985, D 1,3544789; smoke local sin inf/NaN ni faltantes (8 redes/campaña, |λ|<1, pesos 5,00/5,00/1,04/1,04 MB); cotas 3,6682/3,9953/1,3715/2,4613 h (suma 11,4963 h < 18 h, gasto esperado 5,29 USD, máximo 16,02 USD); `campaigns/khp-rid-a..d.json` creadas y test OK; `make test` en verde (1540 passed). Sigue el Tramo 5: build, push y lote (parada por lote lanzado). Sin desvios.
 
 ## Tramo 5 - Imagen y lanzamiento (implementador, con las llaves de `sinca-local`)
 
