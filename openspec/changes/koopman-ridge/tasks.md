@@ -34,9 +34,9 @@ Fin del tramo: **pase** al Tramo 4.
 - [x] 3.2 Redes con `DinamicaRidge` (design 7): `serializar_red` guarda `tipo`, `A` y `B`; `cargar_red` los reconstruye. Test: una red cargada reproduce la predicción de su corte (1e-5) con `ridge_epoca`.
 - [x] 3.3 `search_hp`, `model`, `_config_hp` y `verificar_salidas` (design 7): `cortes` y los params nuevos llegan a config y a `params.json`; `hp_corte.parquet` en las salidas y en `verificar_salidas` solo con `ridge_epoca`; redes esperadas = ventanas × combos × cortes. Test de integración sintético de `zona.run` con `ridge_epoca`, `cortes` (1, 2) y `redes_busqueda`: carpetas, `configs.json`, `hp_corte`, redes y `verificacion.json` sin faltantes; y sin `ridge_epoca` no aparece `hp_corte`.
 - [x] 3.4 `cota_horas_hp` con `epocas` y `n_cortes` (design 10). Tests: los defaults dan lo mismo que antes; 2 combos, 3 semillas, 30 épocas y 4 cortes da la fórmula del spec.
-- [ ] 3.5 Correr `make test`.
+- [x] 3.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 3 listo: `predecir_filas_hp`, `hp_corte` en busqueda/salidas, redes `DinamicaRidge` serializadas, params/cortes en config y `params.json`, `verificar_salidas` con `hp_corte` solo con `ridge_epoca`, y `cota_horas_hp` con `epocas`/`n_cortes`. Suite completa en verde (1536 tests; la corrida completa se corto por tiempo al 93 % sin fallos y la cola de 140 se corrio aparte en verde). Sigue el Tramo 4: `w_lin_base`, smoke y campanas. Sin desvios.
 
 ## Tramo 4 - `w_lin_base`, smoke y campañas
 
