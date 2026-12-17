@@ -1,0 +1,106 @@
+Tag al cierre: `koopman-ridge`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test` y `docker compose run --rm dev pytest -q -m real` como `make test-real`. Detalle en `design.md` (numeración de los puntos) y en D64 de `decisions.md`. `koopman`, `ae_dmd`, `bc`, DMD, DMDc, LightGBM y el dashboard no cambian de resultado: todo cambio a código compartido (`config`, `koopman_hp`, `campaigns`) lleva test de regresión con los defaults. Durante un tramo, correr solo los tests de lo que se tocó y `make test` completo al final (D45). Un commit por tarea. El build, el push, el lote y el import son del implementador (D4); las paradas son consultas. Sin `terraform apply`.
+
+**Pase automático.** Cada tramo termina con `make test` en verde y su `> Traspaso:`, y pasa al siguiente con `siguiente_tramo` si se cumplen las condiciones de AGENTS. Cada tramo dice cómo termina: **pase** o **parada**. Paradas previstas: Tramo 5 (lote lanzado, caso 5) y Tramo 8 (cierre). El Tramo 6 lo abre el operador cuando el lote terminó y pasa al 7 con el pase normal; **parada (caso 2)** solo si una campaña queda `FAILED` o se pasa de su `max_runtime_s` (pasarse de la cota estimada se anota y sigue). **Parada (caso 2)** en el Tramo 7 si ninguna campaña mejora (D64), con la propuesta de cerrar la línea Koopman. Cualquier otra duda es el caso 2 (anotar en `## Notas de implementación` y consultar).
+
+## Tramo 1 - Params, red y optimizador
+
+Fin del tramo: **pase** al Tramo 2.
+
+- [ ] 1.1 `config.py` (design 1): `dinamica`, `capas`, `d`, `dropout`, `weight_decay` y `cortes` con sus defaults y rechazos con `params.<campo>` (solo `busqueda` y sin `prueba`; `ridge_epoca` con aumentado rechazado); `torch` sigue sin importarse. Tests: los escenarios de "Params del modelo `koopman_hp`".
+- [ ] 1.2 `build_net_hp` con `capas` y `dropout` (design 2): `Dropout` solo tras cada ReLU y nunca sobre `z`; con `dropout = 0` el `state_dict` no cambia. Tests de "Red regularizada" (defaults iguales, dropout solo interno, formas con `capas` y `d`).
+- [ ] 1.3 Optimizador y modos (design 3): `Adam` con decay 0, `AdamW` con decay > 0 solo sobre la red; `net.train()` / `net.eval()` en `calentar_hp` y `fit_hp`; `capas`, `dropout` y `weight_decay` en `_llave_pre`. Tests: decay encoge los pesos de la red y no los de la dinámica; con 0 nada cambia; el cache distingue `dropout`.
+- [ ] 1.4 `serializar_red` y `cargar_red` con `capas` y `dropout` en el `meta` (design 2). Test: red de `capas = [128, 64]`, `d = 64`, `dropout = 0,1` guardada y cargada reproduce su predicción (1e-5); una red antigua (sin esas claves) carga con los defaults.
+- [ ] 1.5 Test de regresión (design 14): con los defaults, un `fit_hp`, `medir_w_lin_hp` y una búsqueda sintética dan lo mismo que antes. Correr `make test`.
+
+> Traspaso:
+
+## Tramo 2 - Dinámica por ridge en cada época
+
+Fin del tramo: **pase** al Tramo 3.
+
+- [ ] 2.1 `estabilizar(A)` (design 4), función pura. Tests de "Estabilidad de A": autovalor real 1,05, par complejo 1,02, sin recorte (idéntica), cuenta de recortes y `rho_ridge`.
+- [ ] 2.2 `DinamicaRidge` (design 4): `actualizar`, `matriz`, `parametros` vacía, `modos`, `cond_P`, `lambda_max`. Tests: recupera una `A` y `B` conocidas (1e-6); `A` y `B` sin gradiente; `modos` da `d` autovalores.
+- [ ] 2.3 `fit_hp` con `DinamicaRidge` (design 5): ridge al inicio de cada época con la red en `eval`, `A` y `B` fijas en la época, historial con `recortes` y `rho_ridge`, y recálculo en cada corte antes de copiar. Tests: `A` y `B` idénticas en los lotes de una época; el optimizador no ve la dinámica; la `A` del corte es el ridge de la red del corte (1e-9); historial finito.
+- [ ] 2.4 `ajustar_hp` y `evaluar_corte` (design 5 y 6): con `ridge_epoca` arma `DinamicaRidge` (inicio = ridge del precalentado estabilizado); `aprendida` = la del corte, `@ridge` sin recortar, `@pre` igual. Tests: con `recortes = 0`, `aprendida` y `@ridge` coinciden; con `modal`, regresión del historial y las predicciones (design 14).
+- [ ] 2.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 3 - Salidas, redes y cota
+
+Fin del tramo: **pase** al Tramo 4.
+
+- [ ] 3.1 `predecir_filas_hp` y `hp_corte` (design 6): predicción restringida a las filas pedidas (solo identidad; `log1p` da error), RMSE de `aprendida` (media de 6 series de `metrics.rmse`), `rmse_train` con una de cada 6 horas y `rmse_eval` con todo el tramo. Tests de "RMSE de train y de valid por corte": valor a mano, coincidencia con `predict_range_ae` en las filas pedidas, 16 filas en la búsqueda sintética.
+- [ ] 3.2 Redes con `DinamicaRidge` (design 7): `serializar_red` guarda `tipo`, `A` y `B`; `cargar_red` los reconstruye. Test: una red cargada reproduce la predicción de su corte (1e-5) con `ridge_epoca`.
+- [ ] 3.3 `search_hp`, `model`, `_config_hp` y `verificar_salidas` (design 7): `cortes` y los params nuevos llegan a config y a `params.json`; `hp_corte.parquet` en las salidas y en `verificar_salidas` solo con `ridge_epoca`; redes esperadas = ventanas × combos × cortes. Test de integración sintético de `zona.run` con `ridge_epoca`, `cortes` (1, 2) y `redes_busqueda`: carpetas, `configs.json`, `hp_corte`, redes y `verificacion.json` sin faltantes; y sin `ridge_epoca` no aparece `hp_corte`.
+- [ ] 3.4 `cota_horas_hp` con `epocas` y `n_cortes` (design 10). Tests: los defaults dan lo mismo que antes; 2 combos, 3 semillas, 30 épocas y 4 cortes da la fórmula del spec.
+- [ ] 3.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 4 - `w_lin_base`, smoke y campañas
+
+Fin del tramo: **pase** al Tramo 5. **Parada (caso 2)** si algún `w_lin_base` no es finito o es ≤ 0, si el smoke da inf/NaN, `|λ| ≥ 1` después de recortar o `verificar_salidas` con faltantes, si una red pesa más de 8 MB, o si la suma de las 4 cotas pasa de 18 h.
+
+- [ ] 4.1 Medir `w_lin_base` de A, B, C y D en local (design 9): script desechable en `data/tmp` (no se commitea), con la imagen de desarrollo. Anotar aquí los 4 valores de cada campaña, las medianas y la comparación con 0,458: (valores: )
+- [ ] 4.2 Smoke local por campaña (design 11): imagen `sinca-train:smoke`, `--cpus 8`, script desechable en `data/tmp`. Anotar por campaña: s/época con ridge, tiempo de corte con el RMSE de train, precalentado, peso de las redes y `recortes`: (valores: )
+- [ ] 4.3 Cota por campaña con los tiempos de 4.2 (design 10): anotar las 4 cotas, su suma, el `max_runtime_s` de cada una (cota × 3, múltiplo de 600), el gasto esperado y el máximo. Si la suma pasa de 18 h, parada. (valores: )
+- [ ] 4.4 `campaigns/khp-rid-a.json` a `khp-rid-d.json` (design 8) con su `w_lin_base` de 4.1 y su `max_runtime_s` de 4.3. Test que los valida con `campaign.py` (spec "Campañas `khp-rid-a` a `khp-rid-d`").
+- [ ] 4.5 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 5 - Imagen y lanzamiento (implementador, con las llaves de `sinca-local`)
+
+Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene. Si `lote` se niega o hay `AccessDenied`, **parada (caso 2)**; no usa `--forzar`.
+
+- [ ] 5.1 Con el árbol limpio, construir la imagen, anotar el tag y empujarla (la contraseña no se imprime); anotar el digest: (tag, digest)
+  ```powershell
+  python scripts/campaign.py build
+  pwsh -File scripts/push_image.ps1 <sha>
+  ```
+- [ ] 5.2 Lanzar el lote (anotar nombre y hora) y, unos 2 min después, **una sola** consulta:
+  ```powershell
+  docker compose run --rm dev python scripts/campaign.py lote campaigns/khp-rid-b.json campaigns/khp-rid-a.json campaigns/khp-rid-d.json campaigns/khp-rid-c.json --image-tag <sha> --concurrencia 2 --nombre khp-rid
+  docker compose run --rm dev python scripts/campaign.py lote-status <lote>
+  ```
+  Verificar la ejecución `RUNNING` y los 2 primeros jobs `zona` creados. Informar el nombre y la hora estimada de término (~6 h). Dejar el traspaso y terminar.
+
+> Traspaso:
+
+## Tramo 6 - Resultados e import (el operador abre la sesión cuando el lote terminó)
+
+Fin del tramo: **pase** al Tramo 7. **Parada (caso 2)** solo si una campaña quedó `FAILED` o se pasó de su `max_runtime_s`: no relanzar ni subir el tope; anotar y consultar. Pasarse de la cota estimada se anota y el tramo sigue.
+
+- [ ] 6.1 Verificar el lote (`lote-status`); anotar por campaña `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota.
+- [ ] 6.2 Importar las 4 con `--con-redes` (`docker compose up -d mlflow` si hace falta) y verificar: `configs.json` con 8 filas y `por_semilla` de 3, los archivos `hp_*` y `hp_corte.parquet`, `verificacion.json` sin faltantes, 40 `.pt` en `zona/redes/` y `hp_predicciones` con `semilla = -1` y las 3 semillas.
+  ```powershell
+  docker compose run --rm dev python scripts/import_run.py <campaña> --con-redes
+  ```
+- [ ] 6.3 Informar por campaña la elegida (ensamble de 3 semillas) con su `rmse_pond` y F1 en valid, y `recortes` por corte. Correr `make test`.
+
+> Traspaso:
+
+## Tramo 7 - Análisis y regla
+
+Fin del tramo: **pase** al Tramo 8 si alguna campaña mejora según D64. **Parada (caso 2)** si ninguna: dejar las tablas en `## Notas de implementación`, anotar la lectura, proponer cerrar la línea Koopman y consultar; el implementador no lanza nada más.
+
+- [ ] 7.1 `src/sinca/train/hp_rid_analisis.py` (design 13): funciones puras de la elegida por campaña, la referencia `@pre` (media de 3 semillas), las filas comunes, la regla (i) / (ii), la brecha `rmse_train` / `rmse_eval` y el pareado A contra `lc`, reutilizando `hp_sp_analisis`, `hp_lin_analisis` y `dmdc.choose_elegida`. Tests con valores a mano (bordes: −0,03 de F1, +2 % y −2 % de `rmse_pond`, +0,03 de F1; filas comunes; `@pre` por media).
+- [ ] 7.2 `scripts/analisis_koopman_ridge.py` (design 13): escribe `data/comparacion/koopman-ridge-*.md` con la regla, el pareado y lo informado (puntos 1 a 9). Control: con las filas de `khp-mlp-lc`, `@pre` debe dar F1 0,77 y `rmse_pond` 18,59; si no, parada.
+- [ ] 7.3 Diagnóstico de ρ sin las 2 direcciones principales (design 13, punto 7): script desechable en `data/tmp` con las redes guardadas (no se commitea); anotar el resultado en las tablas.
+- [ ] 7.4 Correr el análisis y anotar en el traspaso, por campaña: elegida, `rmse_pond`, F1, veredicto (i) / (ii), y lo informado (A contra `lc`, DMDc cal, test, brecha, sesgo de picos, ρ a 24 h y sin 2 direcciones, recortes, control `@pre`). Correr `make test`.
+
+> Traspaso:
+
+## Tramo 8 - Registro y cierre
+
+Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo con la orden del operador).
+
+- [ ] 8.1 Escribir la entrada de `EXPERIMENT-LOG.md`: hipótesis, campañas y params, `w_lin_base` medidos, cotas y tiempos reales, la regla con sus cifras y lo informado. `HALLAZGO:` solo con cifras, sin recomendaciones.
+- [ ] 8.2 Tests `real` nuevos (design 14) y correr `make test-real` (D45: el change toca el job).
+- [ ] 8.3 Verificar el criterio de cierre de `proposal.md` y anotarlo en el traspaso. Correr `make test`.
+
+> Traspaso:
+
+## Notas de implementación
+
