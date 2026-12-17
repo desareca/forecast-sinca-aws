@@ -1596,4 +1596,7 @@ Semilla 0, `variante = aprendida`, combo y corte de la elegida de `configs.json`
 - `HALLAZGO:` `@ridge` ρ lc 0,1945 vs sp 0,7897; `@pre` igual en ambas (F1 0,7727, `rmse_pond` 18,59).
 - `HALLAZGO:` `eps_lin` / `den_lin` en la última época llega como máximo a 0,11 % (umbral de aviso ~20 %).
 - `HALLAZGO:` `w_lin_base` medido con la pérdida centrada 0,4580 = 0,54 × 0,8542; tiempo real 24 356 s = cota 22 932 s + 6,2 % y 35,0 % del `max_runtime_s` 69 600.
+- `HALLAZGO:` la baja de ρ viene en su mayor parte de un ciclo diario: 2 direcciones concentran ~96 % de la varianza del latente. Sin ellas, ρ (mediana k = 4 a 24; semilla 0, ×5 c15) es 0,84 en 4 ventanas valid y 0,76 en test.
+- `HALLAZGO:` sin mejora de pronóstico frente a `@pre`. Test, filas comunes (F1 / `rmse_pond` / RMSE): lc 0,627 / 25,9 / 16,1; `@pre` 0,676 / 25,5 / 15,3; DMDc cal 0,676 / 24,9 / 15,1.
+- `HALLAZGO:` memoriza. Semilla 0, ×5 c15, RMSE train / test: aprendida 9,6 / 17,0; `@ridge` 13,6 / 15,2; DMDc cal 16,1 / 15,1.
 - **Decisión / siguiente paso:** la regla D63 da **mejora**: (a1) ρ 0,3447 < 1, (a2) 4/4 cortes del factor ×5, (b) F1 −0,013, (c) `rmse_pond` +1,6 %. El change cumple el criterio de cierre (regresión con el default `z2`, medición de `w_lin_base`, smoke sin faltantes, `khp-mlp-lc` `COMPLETA` dentro de `max_runtime_s`, import con 12 filas, `por_semilla` 3, 60 redes y `verificacion.json` sin faltantes, análisis en `data/comparacion/koopman-hp-lin-*.md`, y `make test` y `make test-real` en verde). Cierre con orden del operador; D63 se completa con este resultado.
