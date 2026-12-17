@@ -1,0 +1,30 @@
+{
+  "nombre": "khp-rid-a",
+  "modelo": "koopman_hp",
+  "params": {
+    "fase": "busqueda",
+    "aumentado": false,
+    "decoder": "mlp",
+    "ponderar": false,
+    "entradas": ["meteo", "calendario"],
+    "l_lin": "centrada",
+    "dinamica": "ridge_epoca",
+    "capas": [512, 256],
+    "d": 128,
+    "dropout": 0,
+    "weight_decay": 0,
+    "cortes": [5, 10, 15, 30],
+    "factores_w_lin": [1, 5],
+    "params_r": ["sigmoide"],
+    "semillas_busqueda": [0, 1, 2],
+    "w_lin_base": 0.4579790994,
+    "redes_busqueda": {
+      "ventanas": ["2023-07", "2024-01", "2024-10", "2025-04", "test"],
+      "semillas": [0]
+    }
+  },
+  "series": "zona",
+  "instancia": "ml.m5.2xlarge",
+  "spot": false,
+  "max_runtime_s": 40200
+}
