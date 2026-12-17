@@ -751,6 +751,61 @@ def test_dinamica_hp_p_y_p_inversa_en_float64():
     assert np.isfinite(din.cond_P())
 
 
+# --- Estabilidad de A (design 4) ------------------------------------------------
+def test_estabilizar_autovalor_real_fuera_del_disco():
+    from sinca.train import koopman_hp
+
+    A = np.diag([1.05, 0.5, 0.3])
+    est = koopman_hp.estabilizar(A)
+    assert est["recortes"] == 1
+    assert est["rho_ridge"] == pytest.approx(1.05)
+    valores = np.linalg.eigvals(est["A"])
+    assert float(np.abs(valores).max()) == pytest.approx(0.999)
+    assert np.allclose(np.sort(np.abs(valores)), [0.3, 0.5, 0.999])
+
+
+def test_estabilizar_par_complejo_fuera_del_disco():
+    from sinca.train import koopman_hp
+
+    theta = 0.7
+    A = _bloque(1.02, theta)
+    est = koopman_hp.estabilizar(A)
+    assert est["recortes"] == 2
+    assert est["rho_ridge"] == pytest.approx(1.02)
+    a_est = est["A"]
+    assert np.isrealobj(a_est)
+    valores = np.linalg.eigvals(a_est)
+    modulos = np.abs(valores)
+    assert np.allclose(modulos, 0.999)
+    angulos = np.sort(np.angle(valores))
+    assert np.allclose(angulos, [-theta, theta])
+
+
+def test_estabilizar_sin_recorte_devuelve_la_misma_matriz():
+    from sinca.train import koopman_hp
+
+    A = _bloque(0.8, 0.4)
+    est = koopman_hp.estabilizar(A)
+    assert est["recortes"] == 0
+    assert est["A"] is A
+    assert est["rho_ridge"] == pytest.approx(0.8)
+    assert np.isfinite(est["cond_V"])
+
+
+def test_estabilizar_cuenta_recortes_y_rho():
+    from sinca.train import koopman_hp
+
+    A = np.zeros((4, 4))
+    A[:2, :2] = _bloque(1.02, 0.5)
+    A[2, 2] = 1.05
+    A[3, 3] = 0.3
+    est = koopman_hp.estabilizar(A)
+    assert est["recortes"] == 3
+    assert est["rho_ridge"] == pytest.approx(1.05)
+    assert np.isfinite(est["cond_V"])
+    assert float(np.abs(np.linalg.eigvals(est["A"])).max()) <= 0.999 + 1e-12
+
+
 # --- Precalentado (design 4) ---------------------------------------------------
 def test_calentar_hp_baja_lrec_y_crece_la_curva():
     pytest.importorskip("torch")

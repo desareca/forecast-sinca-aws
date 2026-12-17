@@ -378,6 +378,42 @@ def _logit(r) -> np.ndarray:
     return np.log(r / (1.0 - r))
 
 
+# --- Dinamica por ridge en cada epoca (D64, design 4) -------------------------
+def estabilizar(A) -> dict:
+    """Deja `A` con todos los autovalores de modulo < 1 (design 4).
+
+    Si todos los modulos son < 1 devuelve `A` sin tocarla. Si no, cada
+    autovalor con modulo >= 1 pasa a modulo 0.999 con el mismo angulo y
+    devuelve `Re(V Λ' V⁻¹)` (los pares conjugados se conservan, asi que la
+    matriz es real). Informa `recortes`, `rho_ridge` (modulo maximo antes de
+    recortar) y `cond_V`.
+    """
+    A = np.asarray(A, dtype=float)
+    valores, vectores = np.linalg.eig(A)
+    modulos = np.abs(valores)
+    rho_ridge = float(modulos.max()) if modulos.size else 0.0
+    cond_v = float(np.linalg.cond(vectores)) if modulos.size else float("nan")
+    recortes = modulos >= 1.0
+    n_recortes = int(recortes.sum())
+    if n_recortes == 0:
+        return {
+            "A": A,
+            "recortes": 0,
+            "rho_ridge": rho_ridge,
+            "cond_V": cond_v,
+        }
+    nuevos = valores.copy()
+    angulos = np.angle(valores[recortes])
+    nuevos[recortes] = 0.999 * np.exp(1j * angulos)
+    a_est = np.real(vectores @ np.diag(nuevos) @ np.linalg.inv(vectores))
+    return {
+        "A": np.asarray(a_est, dtype=float),
+        "recortes": n_recortes,
+        "rho_ridge": rho_ridge,
+        "cond_V": cond_v,
+    }
+
+
 def _optimizador_hp(red, params_dinamica, weight_decay: float = 0.0):
     """`Adam` con decay 0; `AdamW` con decay solo en la red (design 3)."""
     import torch
