@@ -8,7 +8,10 @@ Los pesos usan `alpha = 0.02` (constante propia, no la de `metrics`).
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
+import pandas as pd
 
 # Constantes de la calibracion (design 1 y 2).
 ALPHA = 0.02
@@ -16,6 +19,13 @@ EPOCAS_IDENTIDAD = 3
 RHO = 0.3
 B_MIN = 0.5
 B_MAX = 2.0
+
+# Bloques apartados: semanas de 168 h desde el inicio del train; la semana `i`
+# es bloque si `i % 14` esta en {6, 7} (2 semanas por ciclo, ~14 %).
+SEMANA = 168
+CICLO_SEMANAS = 14
+SEMANAS_BLOQUE = (6, 7)
+HORIZONTE = 24
 
 
 # --- Formula de calibracion (design 1) ---------------------------------------
@@ -86,3 +96,101 @@ def actualizar(
     b = (1.0 - rho) * float(b_prev) + rho * float(b_aj)
     b = min(max(b, float(b_min)), float(b_max))
     return float(a), float(b)
+
+
+# --- Bloques apartados (design 2) --------------------------------------------
+@dataclass
+class Bloques:
+    """Bloques de 2 semanas apartados del train de una ventana.
+
+    `rangos` son `[ini, fin]` inclusivos en posiciones de la grilla.
+    `entrenamiento` es la mascara por posicion base del par (`t`): `True` si el
+    par puede entrar al ajuste de la red (`[t-h+1, t+24]` no cruza un bloque).
+    `calibracion` es la mascara de filas de calibracion (`t` en bloque con
+    estado completo). `registro` trae el % de pares de train perdidos, las
+    filas de calibracion y los dias con episodio por serie en los bloques.
+    """
+
+    rangos: list[tuple[int, int]]
+    entrenamiento: np.ndarray
+    calibracion: np.ndarray
+    registro: dict
+
+    def mascara_pares(self, pos) -> np.ndarray:
+        """Mascara sobre posiciones de par (`pos = t + 1`) sin cruzar un bloque."""
+        pos = np.asarray(pos, dtype=int)
+        return self.entrenamiento[pos - 1]
+
+
+def bloques(ventana, h: int) -> Bloques:
+    """Aparta los bloques del `train` de la ventana y arma mascaras y registro.
+
+    `ventana` es una `zona_frame.Ventana`: el train va de `tramos["train"]`;
+    las semanas son de 168 h contadas desde su inicio y se aparta la semana
+    `i` si `i % 14` esta en {6, 7}. Los pares con base `t` cuyo recorrido
+    `[t-h+1, t+24]` cruza un bloque quedan fuera del ajuste.
+    """
+    from . import config, dmdc, partition
+
+    n = len(ventana.index)
+    ini, fin = ventana.tramos["train"]
+    entrenamiento = np.ones(n, dtype=bool)
+    calibracion = np.zeros(n, dtype=bool)
+    en_bloque = np.zeros(n, dtype=bool)
+    rangos: list[tuple[int, int]] = []
+
+    i = 0
+    while ini + i * SEMANA <= fin:
+        inicio = ini + i * SEMANA
+        if i % CICLO_SEMANAS in SEMANAS_BLOQUE:
+            final = min(ini + (i + 1) * SEMANA - 1, fin)
+            if rangos and rangos[-1][1] + 1 == inicio:
+                rangos[-1] = (rangos[-1][0], final)
+            else:
+                rangos.append((inicio, final))
+        i += 1
+
+    for b_ini, b_fin in rangos:
+        en_bloque[b_ini : b_fin + 1] = True
+        excl_ini = max(b_ini - HORIZONTE, 0)
+        excl_fin = min(b_fin + h - 1, n - 1)
+        entrenamiento[excl_ini : excl_fin + 1] = False
+        cal_ini = max(b_ini, h - 1)
+        if cal_ini <= b_fin:
+            calibracion[cal_ini : b_fin + 1] = True
+
+    pares = dmdc.train_pairs(ventana, h)
+    base = np.asarray(pares.pos, dtype=int) - 1
+    total = int(len(pares))
+    perdidos = int(np.sum(~entrenamiento[base])) if total else 0
+    pct = 100.0 * perdidos / total if total else 0.0
+
+    target = np.asarray(ventana.target, dtype=float)
+    umbrales = np.asarray(ventana.umbrales, dtype=float)
+    slugs = list(config.ALL_SERIES)
+    local = ventana.index
+    if getattr(local, "tz", None) is not None:
+        local = local.tz_convert(partition.TZ)
+    fechas = np.asarray(pd.DatetimeIndex(local).date)
+    filas_calibracion: dict[str, int] = {}
+    dias_episodio: dict[str, int] = {}
+    for s in range(target.shape[1]):
+        nombre = slugs[s] if s < len(slugs) else str(s)
+        col = target[:, s]
+        filas_calibracion[nombre] = int(np.sum(calibracion & np.isfinite(col)))
+        episodio = en_bloque & np.isfinite(col) & (col > umbrales[s])
+        dias_episodio[nombre] = int(len(set(fechas[episodio].tolist())))
+
+    registro = {
+        "pares_train": total,
+        "pares_perdidos": perdidos,
+        "pares_perdidos_pct": float(pct),
+        "filas_calibracion": filas_calibracion,
+        "dias_episodio": dias_episodio,
+    }
+    return Bloques(
+        rangos=rangos,
+        entrenamiento=entrenamiento,
+        calibracion=calibracion,
+        registro=registro,
+    )

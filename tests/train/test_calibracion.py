@@ -1,10 +1,17 @@
 """Tests de la calibracion local y los bloques apartados (D65, design 1 y 2)."""
 from __future__ import annotations
 
+import subprocess
+import sys
+
 import numpy as np
+import pandas as pd
 import pytest
 
-from sinca.train import calibracion
+from sinca.train import calibracion, config, dmdc
+from sinca.train.zona_frame import Ventana
+
+TZ = "America/Santiago"
 
 
 # --- Formula de calibracion ---------------------------------------------------
@@ -82,3 +89,103 @@ def test_actualizar_acota_b() -> None:
         for ajustado in (-10.0, 0.0, 3.0, 100.0):
             _, b = calibracion.actualizar((0.0, vigente), (0.0, ajustado), 9)
             assert 0.5 <= b <= 2.0
+
+
+# --- Bloques apartados --------------------------------------------------------
+SEMANAS_TRAIN = 42
+N = SEMANAS_TRAIN * calibracion.SEMANA
+H = 144
+
+
+def _ventana_sintetica() -> Ventana:
+    index = pd.date_range("2021-01-01", periods=N, freq="h", tz=TZ)
+    z = np.zeros((N, 6), dtype=float)
+    raw = np.full((N, 6), 10.0, dtype=float)
+    observado = np.ones((N, 6), dtype=bool)
+    target = np.full((N, 6), 10.0, dtype=float)
+    # Episodios: dos dias para la serie 0 (mismo dia en 1100/1101 y otro en 3600)
+    # y uno para la serie 1 (umbral MP10 = 150).
+    target[1100, 0] = 60.0
+    target[1101, 0] = 80.0
+    target[3600, 0] = 55.0
+    target[1100, 1] = 160.0
+    # Tres filas sin y finito dentro del primer bloque.
+    target[1010:1013, 0] = np.nan
+    umbrales = np.array([50.0, 150.0, 50.0, 150.0, 50.0, 150.0])
+    return Ventana(
+        nombre="sintetica",
+        index=index,
+        z=z,
+        raw=raw,
+        observado=observado,
+        target=target,
+        media=np.zeros(6),
+        desv=np.ones(6),
+        umbrales=umbrales,
+        tramos={"train": (0, N - 1), "valid": (N - 1, N - 1)},
+    )
+
+
+def test_bloques_fraccion_y_rangos() -> None:
+    ventana = _ventana_sintetica()
+    b = calibracion.bloques(ventana, H)
+    esperados = [
+        (6 * 168, 8 * 168 - 1),
+        (20 * 168, 22 * 168 - 1),
+        (34 * 168, 36 * 168 - 1),
+    ]
+    assert b.rangos == esperados
+    horas = sum(fin - ini + 1 for ini, fin in b.rangos)
+    assert horas == 6 * 168
+    assert horas / N == pytest.approx(0.14, abs=0.01)
+    assert horas / N == pytest.approx(1 / 7)
+
+
+def test_bloques_sin_fuga() -> None:
+    ventana = _ventana_sintetica()
+    b = calibracion.bloques(ventana, H)
+    pares = dmdc.train_pairs(ventana, H)
+    base = np.asarray(pares.pos, dtype=int) - 1
+    mask = b.mascara_pares(pares.pos)
+    assert mask.tolist() == b.entrenamiento[base].tolist()
+    quedan = base[mask]
+    assert len(quedan) > 0
+    for b_ini, b_fin in b.rangos:
+        cruza = (quedan + calibracion.HORIZONTE >= b_ini) & (
+            quedan - H + 1 <= b_fin
+        )
+        assert not cruza.any()
+    # Las filas de calibracion solo caen dentro de los bloques.
+    dentro = np.zeros(N, dtype=bool)
+    for b_ini, b_fin in b.rangos:
+        dentro[b_ini : b_fin + 1] = True
+    assert not (b.calibracion & ~dentro).any()
+    assert np.flatnonzero(b.calibracion).min() >= H - 1
+
+
+def test_bloques_registro_a_mano() -> None:
+    ventana = _ventana_sintetica()
+    b = calibracion.bloques(ventana, H)
+    registro = b.registro
+    # Pares base t en [h-1, N-2]: 6912. Cada bloque excluye 503 bases:
+    # [b_ini-24, b_fin+h-1] = [b_ini-24, b_ini+478].
+    assert registro["pares_train"] == N - 1 - (H - 1)
+    assert registro["pares_perdidos"] == 3 * 503
+    assert registro["pares_perdidos_pct"] == pytest.approx(
+        100.0 * 3 * 503 / 6912
+    )
+    slugs = list(config.ALL_SERIES)
+    assert registro["filas_calibracion"][slugs[0]] == 6 * 168 - 3
+    assert registro["filas_calibracion"][slugs[1]] == 6 * 168
+    assert registro["filas_calibracion"][slugs[2]] == 6 * 168
+    assert registro["dias_episodio"][slugs[0]] == 2
+    assert registro["dias_episodio"][slugs[1]] == 1
+    assert registro["dias_episodio"][slugs[2]] == 0
+
+
+def test_calibracion_no_importa_torch() -> None:
+    codigo = (
+        "import sys, sinca.train.calibracion, sinca.train.config; "
+        "assert 'torch' not in sys.modules"
+    )
+    subprocess.run([sys.executable, "-c", codigo], check=True)
