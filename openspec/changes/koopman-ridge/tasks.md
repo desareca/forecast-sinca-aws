@@ -6,7 +6,7 @@ Tag al cierre: `koopman-ridge`. En el host no hay `make`: usar `docker compose r
 
 Fin del tramo: **pase** al Tramo 2.
 
-- [ ] 1.1 `config.py` (design 1): `dinamica`, `capas`, `d`, `dropout`, `weight_decay` y `cortes` con sus defaults y rechazos con `params.<campo>` (solo `busqueda` y sin `prueba`; `ridge_epoca` con aumentado rechazado); `torch` sigue sin importarse. Tests: los escenarios de "Params del modelo `koopman_hp`".
+- [x] 1.1 `config.py` (design 1): `dinamica`, `capas`, `d`, `dropout`, `weight_decay` y `cortes` con sus defaults y rechazos con `params.<campo>` (solo `busqueda` y sin `prueba`; `ridge_epoca` con aumentado rechazado); `torch` sigue sin importarse. Tests: los escenarios de "Params del modelo `koopman_hp`".
 - [ ] 1.2 `build_net_hp` con `capas` y `dropout` (design 2): `Dropout` solo tras cada ReLU y nunca sobre `z`; con `dropout = 0` el `state_dict` no cambia. Tests de "Red regularizada" (defaults iguales, dropout solo interno, formas con `capas` y `d`).
 - [ ] 1.3 Optimizador y modos (design 3): `Adam` con decay 0, `AdamW` con decay > 0 solo sobre la red; `net.train()` / `net.eval()` en `calentar_hp` y `fit_hp`; `capas`, `dropout` y `weight_decay` en `_llave_pre`. Tests: decay encoge los pesos de la red y no los de la dinámica; con 0 nada cambia; el cache distingue `dropout`.
 - [ ] 1.4 `serializar_red` y `cargar_red` con `capas` y `dropout` en el `meta` (design 2). Test: red de `capas = [128, 64]`, `d = 64`, `dropout = 0,1` guardada y cargada reproduce su predicción (1e-5); una red antigua (sin esas claves) carga con los defaults.

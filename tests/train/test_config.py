@@ -572,6 +572,12 @@ def test_koopman_hp_registrado_y_defaults():
         "params_r": ["sigmoide", "exp"],
         "semillas_busqueda": [0],
         "l_lin": "z2",
+        "dinamica": "modal",
+        "capas": [512, 256],
+        "d": 128,
+        "dropout": 0.0,
+        "weight_decay": 0.0,
+        "cortes": [15, 30, 45, 60],
     }
 
 
@@ -782,6 +788,75 @@ def test_koopman_hp_prueba_rechaza_las_medidas(cambio, campo):
 def test_koopman_hp_rechaza_transformacion():
     with pytest.raises(ConfigError, match="params.transformacion"):
         config.validate_params("koopman_hp", {**HP, "transformacion": "log1p"})
+
+
+def test_koopman_hp_ridge_epoca_y_red_regularizada():
+    params = config.validate_params(
+        "koopman_hp",
+        {
+            **HP,
+            "aumentado": False,
+            "dinamica": "ridge_epoca",
+            "capas": [128, 64],
+            "d": 64,
+            "dropout": 0.1,
+            "weight_decay": 0.1,
+            "cortes": [5, 10, 15, 30],
+        },
+    )
+    assert params["dinamica"] == "ridge_epoca"
+    assert params["capas"] == [128, 64]
+    assert params["d"] == 64
+    assert params["dropout"] == 0.1
+    assert params["weight_decay"] == 0.1
+    assert params["cortes"] == [5, 10, 15, 30]
+
+
+@pytest.mark.parametrize(
+    "cambio,campo",
+    [
+        ({"dinamica": "libre"}, "params.dinamica"),
+        ({"capas": [512, 256, 128]}, "params.capas"),
+        ({"capas": [512, 0]}, "params.capas"),
+        ({"capas": "512"}, "params.capas"),
+        ({"d": 0}, "params.d"),
+        ({"dropout": 1}, "params.dropout"),
+        ({"dropout": -0.1}, "params.dropout"),
+        ({"dropout": True}, "params.dropout"),
+        ({"weight_decay": -1}, "params.weight_decay"),
+        ({"cortes": [10, 5]}, "params.cortes"),
+        ({"cortes": [10, 10]}, "params.cortes"),
+        ({"cortes": []}, "params.cortes"),
+        ({"cortes": [0, 5]}, "params.cortes"),
+    ],
+)
+def test_koopman_hp_params_nuevos_invalidos(cambio, campo):
+    with pytest.raises(ConfigError, match=campo):
+        config.validate_params("koopman_hp", {**HP, **cambio})
+
+
+def test_koopman_hp_ridge_epoca_rechaza_aumentado():
+    with pytest.raises(ConfigError, match="params.dinamica"):
+        config.validate_params(
+            "koopman_hp", {**HP, "aumentado": True, "dinamica": "ridge_epoca"}
+        )
+
+
+@pytest.mark.parametrize("campo", ["dinamica", "capas", "d", "dropout", "weight_decay", "cortes"])
+def test_koopman_hp_params_nuevos_solo_en_busqueda(campo):
+    valor = {
+        "dinamica": "ridge_epoca",
+        "capas": [128, 64],
+        "d": 64,
+        "dropout": 0.1,
+        "weight_decay": 0.1,
+        "cortes": [5, 10, 15, 30],
+    }[campo]
+    cambio = {campo: valor}
+    with pytest.raises(ConfigError, match=f"params.{campo}"):
+        config.validate_params("koopman_hp", {**HP_REAJUSTE, **cambio})
+    with pytest.raises(ConfigError, match=f"params.{campo}"):
+        config.validate_params("koopman_hp", {**cambio, "prueba": True})
 
 
 def test_koopman_hp_solo_corre_en_zona():

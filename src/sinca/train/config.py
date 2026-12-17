@@ -145,10 +145,26 @@ KOOPMAN_HP_DEFAULTS: dict = {
     "factores_w_lin": [1, 5, 20],
     "params_r": ["sigmoide", "exp"],
     "l_lin": "z2",
+    "dinamica": "modal",
+    "capas": [512, 256],
+    "d": 128,
+    "dropout": 0.0,
+    "weight_decay": 0.0,
+    "cortes": [15, 30, 45, 60],
 }
 KOOPMAN_HP_FASES: tuple[str, ...] = ("busqueda", "reajuste")
 KOOPMAN_HP_DECODERS: tuple[str, ...] = ("mlp", "lineal")
 KOOPMAN_HP_LIN: tuple[str, ...] = ("z2", "centrada")
+KOOPMAN_HP_DINAMICAS: tuple[str, ...] = ("modal", "ridge_epoca")
+# Params nuevos (D64): solo con fase busqueda y sin prueba.
+KOOPMAN_HP_NUEVOS: tuple[str, ...] = (
+    "dinamica",
+    "capas",
+    "d",
+    "dropout",
+    "weight_decay",
+    "cortes",
+)
 KOOPMAN_HP_SEMILLAS: dict = {"busqueda": 1, "reajuste": 3}
 
 
@@ -727,12 +743,80 @@ def _koopman_hp_redes_busqueda(
     return {"ventanas": list(ventanas), "semillas": salida}
 
 
+def _koopman_hp_capas(params: dict) -> list[int]:
+    """`params.capas`: lista de 2 enteros >= 1."""
+    valor = params.get("capas", KOOPMAN_HP_DEFAULTS["capas"])
+    if (
+        not isinstance(valor, list)
+        or len(valor) != 2
+        or any(isinstance(v, bool) or not isinstance(v, int) or v < 1 for v in valor)
+    ):
+        raise ConfigError(
+            "campo 'params.capas': debe ser una lista de 2 enteros >= 1 "
+            f"(vino {valor!r})"
+        )
+    return [int(valor[0]), int(valor[1])]
+
+
+def _koopman_hp_rango(params: dict, name: str, minimo: float, maximo: float | None) -> float:
+    """Parametro numerico en `[minimo, maximo)` (o sin tope superior)."""
+    valor = params.get(name, KOOPMAN_HP_DEFAULTS[name])
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        raise ConfigError(
+            f"campo 'params.{name}': debe ser un numero (vino {valor!r})"
+        )
+    numero = float(valor)
+    if numero < minimo or (maximo is not None and numero >= maximo):
+        rango = f">= {minimo}" if maximo is None else f"en [{minimo}, {maximo})"
+        raise ConfigError(
+            f"campo 'params.{name}': debe ser un numero {rango} (vino {valor!r})"
+        )
+    return numero
+
+
+def _koopman_hp_cortes(params: dict) -> list[int]:
+    """`params.cortes`: enteros crecientes >= 1."""
+    valor = params.get("cortes", KOOPMAN_HP_DEFAULTS["cortes"])
+    if not isinstance(valor, list) or not valor:
+        raise ConfigError(
+            "campo 'params.cortes': debe ser una lista no vacia de enteros "
+            f"crecientes >= 1 (vino {valor!r})"
+        )
+    salida: list[int] = []
+    for item in valor:
+        if isinstance(item, bool) or not isinstance(item, int) or item < 1:
+            raise ConfigError(
+                "campo 'params.cortes': cada corte debe ser un entero >= 1 "
+                f"(vino {item!r})"
+            )
+        salida.append(item)
+    if any(b <= a for a, b in zip(salida, salida[1:])):
+        raise ConfigError(
+            "campo 'params.cortes': debe ser creciente y sin repetidos "
+            f"(vino {valor!r})"
+        )
+    return salida
+
+
+def _koopman_hp_dinamica(params: dict) -> str:
+    """`params.dinamica`: `modal` (por defecto) o `ridge_epoca`."""
+    valor = params.get("dinamica", KOOPMAN_HP_DEFAULTS["dinamica"])
+    if valor not in KOOPMAN_HP_DINAMICAS:
+        raise ConfigError(
+            "campo 'params.dinamica': debe ser 'modal' o 'ridge_epoca' "
+            f"(vino {valor!r})"
+        )
+    return valor
+
+
 def _koopman_hp_params(params: dict) -> dict:
-    """Params de `koopman_hp` (D58-D60): fase, hiperparametros y elegida.
+    """Params de `koopman_hp` (D58-D64): fase, hiperparametros y elegida.
 
     `fase`, `aumentado`, `decoder` y `w_lin_base` son obligatorios salvo con
     `prueba = true`, que los rechaza junto con `elegida`. `elegida` es
-    obligatoria con `fase = reajuste` y no aplica en la busqueda.
+    obligatoria con `fase = reajuste` y no aplica en la busqueda. Los params
+    nuevos (`dinamica`, `capas`, `d`, `dropout`, `weight_decay`, `cortes`) solo
+    se aceptan con `fase = busqueda` y sin `prueba`.
     """
     validated = dict(params)
 
@@ -742,7 +826,7 @@ def _koopman_hp_params(params: dict) -> dict:
             f"campo 'params.prueba': debe ser booleano (vino {prueba!r})"
         )
     if prueba:
-        for name in ("fase", "aumentado", "decoder", "w_lin_base", "elegida"):
+        for name in (*KOOPMAN_HP_NUEVOS, "fase", "aumentado", "decoder", "w_lin_base", "elegida"):
             if name in params:
                 raise ConfigError(
                     f"campo 'params.{name}': no aplica con prueba = true"
@@ -810,6 +894,30 @@ def _koopman_hp_params(params: dict) -> dict:
     validated["w_lin_base"] = _num_param(
         params, "w_lin_base", 1e-12, KOOPMAN_HP_DEFAULTS.get("w_lin_base", 1.0)
     )
+
+    if fase == "busqueda":
+        validated["dinamica"] = _koopman_hp_dinamica(params)
+        if validated["dinamica"] == "ridge_epoca" and aumentado:
+            raise ConfigError(
+                "campo 'params.dinamica': 'ridge_epoca' no aplica con "
+                "aumentado = true"
+            )
+        validated["capas"] = _koopman_hp_capas(params)
+        validated["d"] = _int_param(params, "d", 1, KOOPMAN_HP_DEFAULTS["d"])
+        if aumentado and validated["d"] <= 64:
+            raise ConfigError(
+                "campo 'params.d': con aumentado = true debe ser > 64 "
+                f"(vino {validated['d']!r})"
+            )
+        validated["dropout"] = _koopman_hp_rango(params, "dropout", 0.0, 1.0)
+        validated["weight_decay"] = _koopman_hp_rango(params, "weight_decay", 0.0, None)
+        validated["cortes"] = _koopman_hp_cortes(params)
+    else:
+        for name in KOOPMAN_HP_NUEVOS:
+            if name in params:
+                raise ConfigError(
+                    f"campo 'params.{name}': no aplica con fase {fase!r}"
+                )
 
     validated["semillas"] = _int_param(
         params, "semillas", 1, KOOPMAN_HP_SEMILLAS[fase]
