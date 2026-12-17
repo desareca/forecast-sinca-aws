@@ -27,11 +27,15 @@ La actualización por época SHALL dejar `a = 0` y `b = 1` las primeras 3 época
 - **THEN** el `b` nuevo es 2 como máximo
 
 ### Requirement: Bloques apartados
-El sistema SHALL apartar del train de cada ventana semanas completas (1 de cada 7). Los pares cuyo estado o cuyo horizonte de 24 h toquen un bloque SHALL quedar fuera del ajuste de la red; `a` y `b` SHALL calcularse solo con las filas de los bloques. Un modelo calibrado SHALL rechazar `transformacion = "log1p"`.
+El sistema SHALL apartar del train de cada ventana bloques de 2 semanas completas por cada ciclo de 14 semanas (~14 % del train). Los pares cuyo estado o cuyo horizonte de 24 h toquen un bloque SHALL quedar fuera del ajuste de la red; `a` y `b` SHALL calcularse solo con las filas de los bloques. Por ventana SHALL registrarse el % real de pares de train perdidos, el número de filas de calibración y los días con episodio (`y` > umbral) por serie dentro de los bloques. Un modelo calibrado SHALL rechazar `transformacion = "log1p"`.
 
 #### Scenario: Sin fuga
 - **WHEN** se arma el ajuste de una ventana sintética con bloques
 - **THEN** ningún par de entrenamiento tiene `[t−h+1, t+24]` cruzando un bloque, y las filas de calibración son solo las de los bloques
+
+#### Scenario: Registro de lo perdido
+- **WHEN** se apartan bloques en una ventana sintética con episodios conocidos
+- **THEN** el registro trae el % de pares perdidos igual al calculado a mano y los días con episodio por serie dentro de los bloques
 
 #### Scenario: log1p
 - **WHEN** la campaña trae `calibracion` y `transformacion = "log1p"`
@@ -60,7 +64,7 @@ Con `modo = "final"` el sistema SHALL entrenar la red (en `ae_dmd` y `koopman_hp
 - **THEN** `calibracion.json` trae `a` y `b` finitos para cada ventana, semilla y serie, y la red cargada devuelve los mismos `a` y `b`
 
 ### Requirement: Grupo 2, calibración por época
-Con `modo = "epoca"` el término de predicción de la pérdida SHALL ser `β·Σw·(ȳ − ŷ_cal)²` normalizado por `Σw` y la varianza de la serie, con `ŷ` el promedio de los pasos decodificados del entrenamiento en µg/m³ y `ŷ_cal = a + b·ŷ`. `a` y `b` SHALL ser constantes dentro de la época y la red NO SHALL modificarlos. Al final de cada época SHALL recalcularse con la fórmula cerrada sobre los bloques, con la actualización suave. La parada temprana y la elección de época (en `koopman_hp`, de corte) SHALL usar el `rmse_pond` de valid con `ŷ_cal`. Con `control = true` SHALL usarse la misma pérdida y los mismos bloques con `a = 0` y `b = 1` fijos, y la elección sobre el `rmse_pond` sin calibrar.
+Con `modo = "epoca"` el término de predicción de la pérdida SHALL ser `β·Σw·(ȳ − ŷ_cal)²` normalizado por `Σw` y la varianza de la serie, con `ŷ` el promedio de los pasos decodificados del entrenamiento en µg/m³ y `ŷ_cal = a + b·ŷ`. `a` y `b` SHALL ser constantes dentro de la época y la red NO SHALL modificarlos. Al final de cada época SHALL recalcularse con la fórmula cerrada sobre los bloques, con la actualización suave y con `ŷ` del promedio de los 24 pasos (el de la predicción, sin gradiente). La parada temprana y la elección de época (en `koopman_hp`, de corte) SHALL usar el `rmse_pond` de valid con `ŷ_cal`. Con `control = true` SHALL usarse la misma pérdida y los mismos bloques con `a = 0` y `b = 1` fijos, y la elección sobre el `rmse_pond` sin calibrar.
 
 #### Scenario: a y b sin gradiente
 - **WHEN** se hace un paso de entrenamiento con `modo = "epoca"`
@@ -75,7 +79,15 @@ Con `modo = "epoca"` el término de predicción de la pérdida SHALL ser `β·Σ
 - **THEN** la red restaurada y sus `a` y `b` son los de la época 7
 
 ### Requirement: Campañas y análisis
-Las campañas SHALL llamarse `cal-dmdc`, `cal-ae-b0`, `cal-khp-lc` y `cal-khp-rid-c` (Grupo 1) y `calep-ae-b1`, `calep-ae-b1-ctl`, `calep-khp-lc` y `calep-khp-lc-ctl` (Grupo 2). El análisis SHALL leer la regla de D65 sobre filas comunes en valid, mostrar `rmse_pond` y F1 primero, incluir las referencias sin calibrar, informar test e incertidumbre por bloques de semanas, y SHALL fallar si falta una campaña o `verificacion.json` tiene faltantes.
+Las campañas SHALL llamarse `cal-dmdc`, `cal-ae-b0`, `cal-khp-lc` y `cal-khp-rid-c` (Grupo 1) y `calep-ae-b05`, `calep-ae-b05-ctl`, `calep-khp-lc` y `calep-khp-lc-ctl` (Grupo 2). El análisis SHALL leer la regla de D65 sobre filas comunes en valid con el intervalo por bloques de semanas de la diferencia, mostrar `rmse_pond` y F1 primero, incluir las referencias sin calibrar, informar test, y SHALL fallar si falta una campaña o `verificacion.json` tiene faltantes. Para el Grupo 1 SHALL evaluar y mostrar los criterios (a) y (b) de D65 para seguir al Grupo 2, sin exigir mejora de la regla.
+
+#### Scenario: Criterios para seguir
+- **WHEN** las 4 campañas del Grupo 1 dan `rmse_pond` calibrada menor que la `alternativa` con una baja relativa mayor que la mitad de la local, y la `alternativa` está dentro de 1,02 × `rmse_pond` y −0,03 de F1 de la original
+- **THEN** la tabla marca (a) sí y (b) sí aunque la regla (i) / (ii) no se cumpla
+
+#### Scenario: Reentrenar degrada
+- **WHEN** la `alternativa` de una campaña da `rmse_pond` 1,05 × la original
+- **THEN** la tabla marca (b) no y la lectura dice "parada"
 
 #### Scenario: Regla de D65
 - **WHEN** una campaña calibrada da `rmse_pond` 0,97 × ref y F1 = ref − 0,02 contra su referencia
