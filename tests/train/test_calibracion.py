@@ -1,0 +1,84 @@
+"""Tests de la calibracion local y los bloques apartados (D65, design 1 y 2)."""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from sinca.train import calibracion
+
+
+# --- Formula de calibracion ---------------------------------------------------
+def test_pesos_dispara_con_el_exceso() -> None:
+    w = calibracion.pesos([0.0, 50.0, 100.0], 50.0, 0.02)
+    assert w.tolist() == pytest.approx([1.0, 1.0, 2.0])
+    w10 = calibracion.pesos([0.0, 160.0], 150.0, 0.02)
+    assert w10.tolist() == pytest.approx([1.0, 1.2])
+
+
+def test_ajustar_coincide_con_lstsq_ponderado() -> None:
+    rng = np.random.default_rng(0)
+    yhat = np.linspace(5.0, 120.0, 80)
+    y = 3.0 + 0.8 * yhat + rng.normal(0.0, 2.0, size=yhat.size)
+    umbral = 50.0
+    a, b = calibracion.ajustar(y, yhat, umbral, 0.02)
+    w = 1.0 + 0.02 * np.maximum(0.0, y - umbral)
+    raiz = np.sqrt(w)
+    x = np.column_stack([np.ones_like(yhat), yhat]) * raiz[:, None]
+    sol = np.linalg.lstsq(x, y * raiz, rcond=None)[0]
+    assert a == pytest.approx(sol[0], abs=1e-9)
+    assert b == pytest.approx(sol[1], abs=1e-9)
+
+
+def test_filas_no_finitas_se_ignoran() -> None:
+    yhat = np.array([10.0, 20.0, 30.0, 40.0])
+    y = np.array([12.0, 22.0, 32.0, 42.0])
+    limpio = calibracion.ajustar(y, yhat, 50.0, 0.02)
+    assert limpio == pytest.approx((2.0, 1.0))
+    y_ruido = np.array([12.0, np.nan, 32.0, 42.0])
+    yhat_ruido = np.array([10.0, 20.0, 30.0, np.inf])
+    # Quedan las filas finitas (12, 10) y (32, 30), que dan a=2, b=1.
+    sucio = calibracion.ajustar(y_ruido, yhat_ruido, 50.0, 0.02)
+    assert sucio == pytest.approx((2.0, 1.0))
+
+
+def test_caso_degenerado_devuelve_identidad() -> None:
+    assert calibracion.ajustar([10.0, 20.0, 30.0], [5.0, 5.0, 5.0], 50.0) == (
+        0.0,
+        1.0,
+    )
+    assert calibracion.ajustar([], [], 50.0) == (0.0, 1.0)
+    assert calibracion.ajustar([np.nan, np.inf], [1.0, 2.0], 50.0) == (0.0, 1.0)
+
+
+def test_salida_no_negativa() -> None:
+    salida = calibracion.aplicar(np.array([-100.0, 0.0, 2.0, np.nan]), 1.0, 1.0)
+    assert salida[0] == 0.0
+    assert salida[1] == pytest.approx(1.0)
+    assert salida[2] == pytest.approx(3.0)
+    assert np.isnan(salida[3])
+    assert np.all(salida[np.isfinite(salida)] >= 0.0)
+
+
+def test_actualizar_identidad_epocas_1_a_3() -> None:
+    for epoca in (1, 2, 3):
+        assert calibracion.actualizar((0.5, 1.4), (100.0, -5.0), epoca) == (
+            0.0,
+            1.0,
+        )
+
+
+def test_actualizar_mezcla_suave() -> None:
+    a, b = calibracion.actualizar((0.0, 1.0), (4.0, 3.0), 4)
+    assert a == pytest.approx(0.3 * 4.0)
+    assert b == pytest.approx(1.0 + 0.3 * (3.0 - 1.0))
+
+
+def test_actualizar_acota_b() -> None:
+    _, b_alto = calibracion.actualizar((0.0, 2.0), (0.0, 5.0), 4)
+    assert b_alto == pytest.approx(2.0)
+    _, b_bajo = calibracion.actualizar((0.0, 0.5), (0.0, -3.0), 4)
+    assert b_bajo == pytest.approx(0.5)
+    for vigente in (0.5, 1.0, 2.0):
+        for ajustado in (-10.0, 0.0, 3.0, 100.0):
+            _, b = calibracion.actualizar((0.0, vigente), (0.0, ajustado), 9)
+            assert 0.5 <= b <= 2.0
