@@ -22,9 +22,9 @@ Fin del tramo: **pase** al Tramo 3.
 - [x] 2.2 `DinamicaRidge` (design 4): `actualizar`, `matriz`, `parametros` vacía, `modos`, `cond_P`, `lambda_max`. Tests: recupera una `A` y `B` conocidas (1e-6); `A` y `B` sin gradiente; `modos` da `d` autovalores.
 - [x] 2.3 `fit_hp` con `DinamicaRidge` (design 5): ridge al inicio de cada época con la red en `eval`, `A` y `B` fijas en la época, historial con `recortes` y `rho_ridge`, y recálculo en cada corte antes de copiar. Tests: `A` y `B` idénticas en los lotes de una época; el optimizador no ve la dinámica; la `A` del corte es el ridge de la red del corte (1e-9); historial finito.
 - [x] 2.4 `ajustar_hp` y `evaluar_corte` (design 5 y 6): con `ridge_epoca` arma `DinamicaRidge` (inicio = ridge del precalentado estabilizado); `aprendida` = la del corte, `@ridge` sin recortar, `@pre` igual. Tests: con `recortes = 0`, `aprendida` y `@ridge` coinciden; con `modal`, regresión del historial y las predicciones (design 14).
-- [ ] 2.5 Correr `make test`.
+- [x] 2.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 listo: `estabilizar`, `DinamicaRidge`, `fit_hp` con ridge por epoca, `ajustar_hp`/`evaluar_corte` con `ridge_epoca`, historial con `recortes`/`rho_ridge`; tests nuevos y regresion con `modal`; `make test` en verde (1525 passed). Sigue el Tramo 3: `predecir_filas_hp`, `hp_corte`, serializacion con `DinamicaRidge`, `search_hp`/`model`/`verificar_salidas` y `cota_horas_hp`. Sin desvios.
 
 ## Tramo 3 - Salidas, redes y cota
 
