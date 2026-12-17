@@ -2711,6 +2711,74 @@ def test_serializar_red_con_capas_y_dropout_reproduce_prediccion():
     assert torch.allclose(obtenido, esperado, atol=1e-5)
 
 
+def test_serializar_red_con_dinamica_ridge_reproduce_prediccion(monkeypatch):
+    pytest.importorskip("torch")
+    import dataclasses
+
+    from sinca.train import aedmd, koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "capas": [16, 16],
+        "decoder": "lineal",
+        "aumentado": False,
+        "w_lin_base": 1.0,
+        "dinamica": "ridge_epoca",
+    }
+    base = _ventana_ar()
+    horas = np.arange(len(base.index), dtype=float)
+    calendario = np.column_stack(
+        [np.sin(2 * np.pi * horas / 24.0), np.cos(2 * np.pi * horas / 24.0)]
+    )
+    v = dataclasses.replace(base, c=calendario)
+    ajuste = koopman_hp.ajustar_hp(
+        v,
+        config,
+        {"w_lin_factor": 1, "param_r": "sigmoide"},
+        seed=0,
+        cortes=(2,),
+        con_redes=True,
+    )
+    corte = ajuste["cortes"][2]
+    assert isinstance(corte["dinamica"], koopman_hp.DinamicaRidge)
+    assert corte["dinamica"].B is not None
+    meta = {
+        "ventana": v.nombre,
+        "semilla": 0,
+        "corte": 2,
+        "combo": "x1_sigmoide",
+        "aumentado": False,
+        "decoder": "lineal",
+        "d": 8,
+        "h": 6,
+        "m": 2,
+    }
+    datos = koopman_hp.serializar_red(corte["red"], corte["dinamica"], None, meta)
+    cargada = koopman_hp.cargar_red(datos)
+    assert isinstance(cargada["dinamica"], koopman_hp.DinamicaRidge)
+    assert np.allclose(
+        cargada["dinamica"].A.numpy(),
+        corte["dinamica"].A.numpy(),
+        atol=0,
+    )
+    assert np.allclose(
+        cargada["dinamica"].B.numpy(),
+        corte["dinamica"].B.numpy(),
+        atol=0,
+    )
+    A, B = koopman_hp._matriz_y_b(cargada["dinamica"], v)
+    ini, fin = v.tramos["valid"]
+    pred = aedmd.predict_range_ae(v, cargada["red"], A, B, 6, 2, ini, fin)
+    assert np.allclose(
+        pred, corte["predicciones"]["aprendida"]["valid"], atol=1e-5, equal_nan=True
+    )
+
+
 def test_cargar_red_antigua_sin_capas_ni_dropout_usa_defaults():
     torch = pytest.importorskip("torch")
     import io

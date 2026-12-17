@@ -1883,9 +1883,17 @@ def serializar_red(red, dinamica, V=None, meta: dict | None = None) -> bytes:
     meta = dict(meta or {})
     meta["capas"] = list(getattr(red, "capas", [512, 256]))
     meta["dropout"] = float(getattr(red, "dropout", 0.0))
-    doc = {
-        "net": {nombre: valor.detach().cpu() for nombre, valor in red.state_dict().items()},
-        "dinamica": {
+    if isinstance(dinamica, DinamicaRidge):
+        doc_dinamica = {
+            "tipo": "ridge_epoca",
+            "d": int(dinamica.d),
+            "con_aumentado": bool(dinamica.con_aumentado),
+            "A": dinamica.A.detach().cpu(),
+            "B": None if dinamica.B is None else dinamica.B.detach().cpu(),
+        }
+    else:
+        doc_dinamica = {
+            "tipo": "modal",
             "d": int(dinamica.d),
             "n2": int(dinamica.n2),
             "n1": int(dinamica.n1),
@@ -1896,7 +1904,10 @@ def serializar_red(red, dinamica, V=None, meta: dict | None = None) -> bytes:
             "theta": dinamica.theta.detach().cpu(),
             "B": dinamica.B.detach().cpu(),
             "P": dinamica.P.detach().cpu().double(),
-        },
+        }
+    doc = {
+        "net": {nombre: valor.detach().cpu() for nombre, valor in red.state_dict().items()},
+        "dinamica": doc_dinamica,
         "V": V,
         "meta": meta,
     }
@@ -1906,9 +1917,22 @@ def serializar_red(red, dinamica, V=None, meta: dict | None = None) -> bytes:
 
 
 def _dinamica_desde_doc(doc: dict):
-    """Arma `DinamicaHP` con `p`/`s`, `theta`, `B` y `P` del archivo."""
+    """Arma `DinamicaRidge` o `DinamicaHP` segun `tipo` del archivo (design 7)."""
     import torch
 
+    if doc.get("tipo") == "ridge_epoca":
+        a = doc["A"]
+        b = doc.get("B")
+        a_np = a.detach().cpu().numpy() if torch.is_tensor(a) else a
+        b_np = None
+        if b is not None:
+            b_np = b.detach().cpu().numpy() if torch.is_tensor(b) else b
+        return DinamicaRidge(
+            int(doc["d"]),
+            A_init=a_np,
+            B_init=b_np,
+            con_aumentado=bool(doc.get("con_aumentado", False)),
+        )
     dinamica = DinamicaHP(
         int(doc["d"]),
         n2=int(doc["n2"]),
