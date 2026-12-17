@@ -1186,7 +1186,12 @@ def ajustar_hp(
     modal = pre["modal"]
     red = copy.deepcopy(pre["red"])
     if str(config.get("dinamica", "modal")) == "ridge_epoca":
-        dinamica = DinamicaRidge(pre["A_r"], pre["B_r"])
+        dinamica = DinamicaRidge(
+            int(np.asarray(pre["A_r"]).shape[0]),
+            A_init=pre["A_r"],
+            B_init=pre["B_r"],
+            con_aumentado=bool(config.get("aumentado", False)),
+        )
     else:
         dinamica = _dinamica_de_modo(config, modal, pre["B_r"], combo["param_r"])
     w_lin = float(combo["w_lin_factor"]) * float(config.get("w_lin_base", 1.0))

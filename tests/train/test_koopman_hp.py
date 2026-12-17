@@ -53,6 +53,24 @@ def _ventana(n: int = 200, train_fin: int = 140, con_meteo: bool = True):
     )
 
 
+def _ventana_ar(n: int = 200, train_fin: int = 140):
+    """Ventana sintetica AR(1) estable (0,5), con la meteo de `_ventana`."""
+    import dataclasses
+
+    base = _ventana(n=n, train_fin=train_fin)
+    rng = np.random.default_rng(1)
+    raw = np.zeros((n, 6))
+    for s in range(6):
+        for t in range(1, n):
+            raw[t, s] = 0.5 * raw[t - 1, s] + rng.standard_normal()
+    media = raw[: train_fin + 1].mean(axis=0)
+    desv = raw[: train_fin + 1].std(axis=0)
+    z = (raw - media) / desv
+    return dataclasses.replace(
+        base, raw=raw, media=media, desv=desv, z=z, target=0.9 * raw + 1.0
+    )
+
+
 def test_koopman_hp_no_importa_torch():
     codigo = (
         "import sys, sinca.train.koopman_hp; "
@@ -1362,6 +1380,39 @@ def test_fit_hp_ridge_historial_finito_con_recortes_y_rho():
 
 
 # --- Evaluacion de un corte (design 6) -----------------------------------------
+def test_evaluar_corte_ridge_sin_recortes_igual_a_ridge():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana_ar()
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "capas": [16, 16],
+        "dinamica": "ridge_epoca",
+    }
+    pares, _red, _din, pre = _ajuste_base(v, config, epocas_pre=1)
+    dinamica = koopman_hp.DinamicaRidge(8, A_init=pre["A_r"], B_init=pre["B_r"])
+    assert dinamica.recortes == 0
+    resultado = koopman_hp.evaluar_corte(
+        v,
+        pre["red"],
+        dinamica,
+        pre,
+        pares,
+        config,
+        tramo="valid",
+        semilla=0,
+        corte=1,
+    )
+    aprendida = resultado["predicciones"]["aprendida"]["valid"]
+    ridge = resultado["predicciones"]["ridge"]["valid"]
+    assert np.allclose(aprendida, ridge, atol=1e-9, equal_nan=True)
+    assert np.allclose(resultado["A_ridge"], pre["A_r"], atol=1e-9)
+
+
 def test_evaluar_corte_sin_valid_devuelve_solo_train():
     pytest.importorskip("torch")
     import dataclasses
@@ -1588,6 +1639,65 @@ def test_ajustar_hp_comparte_el_precalentado(monkeypatch):
     assert all(r["A_ridge"] is resultados[0]["A_ridge"] for r in resultados)
     assert all(r["B_ridge"] is resultados[0]["B_ridge"] for r in resultados)
     assert all("valid" in r["cortes"][1]["predicciones"]["pre"] for r in resultados)
+
+
+def test_ajustar_hp_con_ridge_epoca_arma_dinamica_ridge_estabilizada(monkeypatch):
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    v = _ventana()
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "capas": [16, 16],
+        "w_lin_base": 1.0,
+        "dinamica": "ridge_epoca",
+    }
+    combo = {"w_lin_factor": 1, "param_r": "sigmoide"}
+    ajuste = koopman_hp.ajustar_hp(
+        v, config, combo, seed=0, cortes=(1,), con_redes=True
+    )
+    corte = ajuste["cortes"][1]
+    assert isinstance(corte["dinamica"], koopman_hp.DinamicaRidge)
+    pre = koopman_hp._precalentado(v, config, 0)
+    info = koopman_hp.estabilizar(pre["A_r"])
+    esperados = np.sort(np.abs(np.linalg.eigvals(info["A"])))
+    vistos = np.sort([fila["r"] for fila in ajuste["modos_inicio"]])
+    assert len(ajuste["modos_inicio"]) == 8
+    assert np.allclose(vistos, esperados, atol=1e-9)
+    max_r = max(fila["r"] for fila in ajuste["modos_inicio"])
+    assert max_r < 1.0, max_r
+
+
+def test_ajustar_hp_modal_regresion_historial_y_predicciones(monkeypatch):
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    v = _ventana()
+    base = {"h": 6, "m": 2, "d": 8, "capas": [16, 16], "w_lin_base": 1.0}
+    combo = {"w_lin_factor": 1, "param_r": "sigmoide"}
+    sin = koopman_hp.ajustar_hp(v, base, combo, seed=0, cortes=(1,))
+    koopman_hp.limpiar_cache_pre()
+    con = koopman_hp.ajustar_hp(
+        v, {**base, "dinamica": "modal"}, combo, seed=0, cortes=(1,)
+    )
+    for fila_sin, fila_con in zip(sin["historial"], con["historial"]):
+        assert set(fila_sin) == set(fila_con)
+        for clave, valor in fila_sin.items():
+            assert valor == pytest.approx(fila_con[clave])
+    for variante in ("aprendida", "ridge", "pre"):
+        np.testing.assert_allclose(
+            sin["cortes"][1]["predicciones"][variante]["valid"],
+            con["cortes"][1]["predicciones"][variante]["valid"],
+            equal_nan=True,
+        )
 
 
 # --- Busqueda, eleccion y reajuste (design 7 y 8) -----------------------------
