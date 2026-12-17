@@ -72,7 +72,7 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
 
 Fin del tramo: **pase** al Tramo 7. **Parada (caso 2)** solo si una campaña quedó `FAILED` o se pasó de su `max_runtime_s`: no relanzar ni subir el tope; anotar y consultar. Pasarse de la cota estimada se anota y el tramo sigue.
 
-- [ ] 6.1 Verificar el lote (`lote-status`); anotar por campaña `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota.
+- [x] 6.1 Verificar el lote (`lote-status`); anotar por campaña `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota. (lote `khp-rid-20261216-2350`: COMPLETA, 4 `zona` Completed; B `tiempo_s`=`facturable_s` 12725 (3,53 h) vs max 43200 y cota 14383 s; A 7983 (2,22 h) vs 40200 y 13206 s; D 4792 (1,33 h) vs 27000 y 8861 s; C 3302 (0,92 h) vs 15000 y 4937 s; todas dentro de cota y max)
 - [ ] 6.2 Importar las 4 con `--con-redes` (`docker compose up -d mlflow` si hace falta) y verificar: `configs.json` con 8 filas y `por_semilla` de 3, los archivos `hp_*` y `hp_corte.parquet`, `verificacion.json` sin faltantes, 40 `.pt` en `zona/redes/` y `hp_predicciones` con `semilla = -1` y las 3 semillas.
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña> --con-redes
