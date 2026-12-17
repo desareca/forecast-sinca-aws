@@ -33,7 +33,7 @@ Fin del tramo: **pase** al Tramo 4.
 - [x] 3.1 `predecir_filas_hp` y `hp_corte` (design 6): predicción restringida a las filas pedidas (solo identidad; `log1p` da error), RMSE de `aprendida` (media de 6 series de `metrics.rmse`), `rmse_train` con una de cada 6 horas y `rmse_eval` con todo el tramo. Tests de "RMSE de train y de valid por corte": valor a mano, coincidencia con `predict_range_ae` en las filas pedidas, 16 filas en la búsqueda sintética.
 - [x] 3.2 Redes con `DinamicaRidge` (design 7): `serializar_red` guarda `tipo`, `A` y `B`; `cargar_red` los reconstruye. Test: una red cargada reproduce la predicción de su corte (1e-5) con `ridge_epoca`.
 - [x] 3.3 `search_hp`, `model`, `_config_hp` y `verificar_salidas` (design 7): `cortes` y los params nuevos llegan a config y a `params.json`; `hp_corte.parquet` en las salidas y en `verificar_salidas` solo con `ridge_epoca`; redes esperadas = ventanas × combos × cortes. Test de integración sintético de `zona.run` con `ridge_epoca`, `cortes` (1, 2) y `redes_busqueda`: carpetas, `configs.json`, `hp_corte`, redes y `verificacion.json` sin faltantes; y sin `ridge_epoca` no aparece `hp_corte`.
-- [ ] 3.4 `cota_horas_hp` con `epocas` y `n_cortes` (design 10). Tests: los defaults dan lo mismo que antes; 2 combos, 3 semillas, 30 épocas y 4 cortes da la fórmula del spec.
+- [x] 3.4 `cota_horas_hp` con `epocas` y `n_cortes` (design 10). Tests: los defaults dan lo mismo que antes; 2 combos, 3 semillas, 30 épocas y 4 cortes da la fórmula del spec.
 - [ ] 3.5 Correr `make test`.
 
 > Traspaso:

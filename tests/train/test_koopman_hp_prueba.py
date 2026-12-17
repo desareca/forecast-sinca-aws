@@ -156,6 +156,19 @@ def test_cota_horas_hp_con_tiempos_conocidos():
     assert koopman_hp.cota_horas_hp(
         tiempos, "busqueda", n_combos=3, n_semillas=3
     ) == pytest.approx((39 * 2.0 + 117 * (180.0 + 40.0) + 39 * 5.0) / 3600)
+    assert koopman_hp.cota_horas_hp(
+        tiempos, "busqueda", epocas=60, n_cortes=4
+    ) == pytest.approx(koopman_hp.cota_horas_hp(tiempos, "busqueda"))
+
+
+def test_cota_horas_hp_epocas_y_cortes():
+    from sinca.train import koopman_hp
+
+    tiempos = {"pre": 2.0, "ent": 3.0, "corte": 10.0, "v": 0.0}
+    esperado = (13 * 3 * 2.0 + 78 * (30 * 3.0 + 4 * 10.0)) / 3600
+    assert koopman_hp.cota_horas_hp(
+        tiempos, "busqueda", n_combos=2, n_semillas=3, epocas=30, n_cortes=4
+    ) == pytest.approx(esperado)
 
 
 # --- Flujo sintetico (design 12) ------------------------------------------------

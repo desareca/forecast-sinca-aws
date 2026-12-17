@@ -2544,30 +2544,36 @@ def cota_horas_hp(
     fase: str,
     n_combos: int = 6,
     n_semillas: int = 1,
+    epocas: int | None = None,
+    n_cortes: int | None = None,
 ) -> float:
-    """Cota en horas de una fase (D60, D61, design 6), con `E = 60` (peor caso).
+    """Cota en horas de una fase (D60, D61, D64, design 10), `E = 60` por defecto.
 
     `tiempos` trae segundos de un precalentado completo (`pre`), por epoca de
     entrenamiento (`ent`), por corte (`corte`) y de la SVD de `V_r` (`v`).
-    Busqueda: `13 n_sem pre + n_combos 13 n_sem (60 ent + 4 corte) + 13 n_sem v`
-    (con los defaults da `13 pre + 78 (60 ent + 4 corte) + 13 v`). Reajuste:
-    `111 (pre + 60 ent + corte) + 9 corte + 37 v`.
+    Busqueda: `13 n_sem pre + n_combos 13 n_sem (epocas ent + n_cortes corte)
+    + 13 n_sem v` (con los defaults da `13 pre + 78 (60 ent + 4 corte) + 13 v`).
+    Reajuste: `111 (pre + epocas ent + corte) + 9 corte + 37 v`.
     """
     pre = float(tiempos.get("pre", 0.0))
     ent = float(tiempos.get("ent", 0.0))
     corte = float(tiempos.get("corte", 0.0))
     v = float(tiempos.get("v", 0.0))
-    epocas = float(EPOCAS_PRUEBA_HP)
+    n_epocas = EPOCAS_PRUEBA_HP if epocas is None else int(epocas)
+    k_cortes = 4 if n_cortes is None else int(n_cortes)
+    epocas_f = float(n_epocas)
     if fase == "busqueda":
         ventanas = 13.0 * float(n_semillas)
         corridas = 13.0 * float(n_combos) * float(n_semillas)
         segundos = (
             ventanas * pre
-            + corridas * (epocas * ent + 4.0 * corte)
+            + corridas * (epocas_f * ent + float(k_cortes) * corte)
             + ventanas * v
         )
     elif fase == "reajuste":
-        segundos = 111.0 * (pre + epocas * ent + corte) + 9.0 * corte + 37.0 * v
+        segundos = (
+            111.0 * (pre + epocas_f * ent + corte) + 9.0 * corte + 37.0 * v
+        )
     else:
         raise ValueError(f"fase desconocida: {fase!r}")
     return segundos / 3600.0
