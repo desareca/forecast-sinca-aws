@@ -59,14 +59,14 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
   python scripts/campaign.py build
   pwsh -File scripts/push_image.ps1 <sha>
   ```
-- [ ] 5.2 Lanzar el lote (anotar nombre y hora) y, unos 2 min después, **una sola** consulta:
+- [x] 5.2 Lanzar el lote (anotar nombre y hora) y, unos 2 min después, **una sola** consulta: (lote `khp-rid-20261216-2350`, lanzado 2026-12-16 23:50; consulta 23:58: ejecución RUNNING, jobs `zona` de `khp-rid-b-20261216-2350` y `khp-rid-a-20261216-2351` InProgress; D y C en_espera; término estimado ~05:50)
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/khp-rid-b.json campaigns/khp-rid-a.json campaigns/khp-rid-d.json campaigns/khp-rid-c.json --image-tag <sha> --concurrencia 2 --nombre khp-rid
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
   Verificar la ejecución `RUNNING` y los 2 primeros jobs `zona` creados. Informar el nombre y la hora estimada de término (~6 h). Dejar el traspaso y terminar.
 
-> Traspaso:
+> Traspaso: Tramo 5 listo: lote `khp-rid-20261216-2350` lanzado 23:50 con tag `9bf9fa1263ab` (sin `--forzar`), ejecución RUNNING a las 23:58 con B y A `zona` InProgress y D/C en espera; término estimado ~05:50 (~6 h). Queda un prefijo residual `training/khp-rid-b-20261216-2346/` en S3; no colisiona. Fin de tramo: parada por lote lanzado (caso 5). Sigue Tramo 6 cuando el operador abra la sesión tras terminar el lote.
 
 ## Tramo 6 - Resultados e import (el operador abre la sesión cuando el lote terminó)
 
@@ -104,5 +104,5 @@ Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo co
 
 ## Notas de implementación
 
-- 5.2 (bloqueo, caso 2): el comando `lote` se cortó por timeout (3 min); aparecieron contenedores `dev` corriendo con el mismo comando, detenidos. No se escribió `lote.json` ni se inició ejecución. En S3 quedaron prefijos parciales `training/khp-rid-b-20261216-2336/`, `training/khp-rid-a-20261216-2338/`, `training/khp-rid-b-20261216-2340/` y `training/khp-rid-a-20261216-2342/`. El borrado con `sinca-local` dio `AccessDenied` (sin `s3:DeleteObject`); el operador confirmó que los eliminó. Pendiente relanzar `lote` con timeout de ~20 min (sin `--forzar`) y una sola consulta `lote-status` a los ~2 min.
+- 5.2 (bloqueo, caso 2): el comando `lote` se cortó por timeout (3 min); aparecieron contenedores `dev` corriendo con el mismo comando, detenidos. No se escribió `lote.json` ni se inició ejecución. En S3 quedaron prefijos parciales `training/khp-rid-b-20261216-2336/`, `training/khp-rid-a-20261216-2338/`, `training/khp-rid-b-20261216-2340/` y `training/khp-rid-a-20261216-2342/`. El borrado con `sinca-local` dio `AccessDenied` (sin `s3:DeleteObject`); el operador confirmó que los eliminó. Pendiente relanzar `lote` con timeout de ~20 min (sin `--forzar`) y una sola consulta `lote-status` a los ~2 min. Resuelto: lote `khp-rid-20261216-2350` lanzado 23:50; a las 23:58 RUNNING con B y A InProgress. Al confirmar se vio otro prefijo residual en S3, `training/khp-rid-b-20261216-2346/` (`campaign.json` y `partition.parquet`), que el operador no había borrado; no colisiona con el lote nuevo.
 
