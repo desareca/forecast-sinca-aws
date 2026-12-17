@@ -1581,6 +1581,9 @@ def serializar_red(red, dinamica, V=None, meta: dict | None = None) -> bytes:
         V = getattr(red, "V", None)
     if V is not None:
         V = torch.as_tensor(np.asarray(V, dtype=float), dtype=torch.float32)
+    meta = dict(meta or {})
+    meta["capas"] = list(getattr(red, "capas", [512, 256]))
+    meta["dropout"] = float(getattr(red, "dropout", 0.0))
     doc = {
         "net": {nombre: valor.detach().cpu() for nombre, valor in red.state_dict().items()},
         "dinamica": {
@@ -1596,7 +1599,7 @@ def serializar_red(red, dinamica, V=None, meta: dict | None = None) -> bytes:
             "P": dinamica.P.detach().cpu().double(),
         },
         "V": V,
-        "meta": dict(meta or {}),
+        "meta": meta,
     }
     buffer = io.BytesIO()
     torch.save(doc, buffer)
@@ -1652,6 +1655,8 @@ def cargar_red(datos) -> dict:
         d=int(meta["d"]),
         aumentado=bool(meta.get("aumentado", False)),
         V=v_np,
+        capas=meta.get("capas"),
+        dropout=float(meta.get("dropout", 0.0)),
     )
     red.load_state_dict(doc["net"])
     red.eval()

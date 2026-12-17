@@ -2034,7 +2034,7 @@ def test_serializar_red_reproduce_la_prediccion_del_corte(monkeypatch):
     }
     datos = koopman_hp.serializar_red(corte["red"], corte["dinamica"], None, meta)
     cargada = koopman_hp.cargar_red(datos)
-    assert cargada["meta"] == meta
+    assert cargada["meta"] == {**meta, "capas": [512, 256], "dropout": 0.0}
     assert cargada["V"] is None
     A, B = koopman_hp._matriz_y_b(cargada["dinamica"], v)
     ini, fin = v.tramos["valid"]
@@ -2042,6 +2042,72 @@ def test_serializar_red_reproduce_la_prediccion_del_corte(monkeypatch):
     assert np.allclose(
         pred, corte["predicciones"]["aprendida"]["valid"], atol=1e-5, equal_nan=True
     )
+
+
+def test_serializar_red_con_capas_y_dropout_reproduce_prediccion():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    red = koopman_hp.build_net_hp(
+        "mlp", 12, 2, d=64, capas=[128, 64], dropout=0.1
+    )
+    dinamica = koopman_hp.DinamicaHP(64)
+    meta = {
+        "ventana": "sintetica",
+        "semilla": 0,
+        "corte": 1,
+        "combo": "x1_sigmoide",
+        "aumentado": False,
+        "decoder": "mlp",
+        "d": 64,
+        "h": 12,
+        "m": 2,
+    }
+    x = torch.randn(5, 6 * 12 + 5 * 2)
+    red.eval()
+    with torch.no_grad():
+        esperado = red.decode(red.encode(x))
+    datos = koopman_hp.serializar_red(red, dinamica, None, meta)
+    cargada = koopman_hp.cargar_red(datos)
+    assert cargada["meta"]["capas"] == [128, 64]
+    assert cargada["meta"]["dropout"] == 0.1
+    assert cargada["red"].capas == [128, 64]
+    assert cargada["red"].dropout == 0.1
+    with torch.no_grad():
+        obtenido = cargada["red"].decode(cargada["red"].encode(x))
+    assert torch.allclose(obtenido, esperado, atol=1e-5)
+
+
+def test_cargar_red_antigua_sin_capas_ni_dropout_usa_defaults():
+    torch = pytest.importorskip("torch")
+    import io
+
+    from sinca.train import koopman_hp
+
+    h, m, d = 12, 2, 16
+    red = koopman_hp.build_net_hp("mlp", h, m, d=d)
+    dinamica = koopman_hp.DinamicaHP(d)
+    meta = {
+        "ventana": "sintetica",
+        "semilla": 0,
+        "corte": 1,
+        "combo": "x1_sigmoide",
+        "aumentado": False,
+        "decoder": "mlp",
+        "d": d,
+        "h": h,
+        "m": m,
+    }
+    datos = koopman_hp.serializar_red(red, dinamica, None, meta)
+    doc = torch.load(io.BytesIO(datos), map_location="cpu", weights_only=False)
+    doc["meta"].pop("capas")
+    doc["meta"].pop("dropout")
+    buffer = io.BytesIO()
+    torch.save(doc, buffer)
+    cargada = koopman_hp.cargar_red(buffer.getvalue())
+    assert cargada["red"].capas == [512, 256]
+    assert cargada["red"].dropout == 0.0
+    assert tuple(cargada["red"].enc[0].weight.shape) == (512, 6 * h + 5 * m)
 
 
 def test_serializar_red_con_aumentado_guarda_v_y_p(monkeypatch):
