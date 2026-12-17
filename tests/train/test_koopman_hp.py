@@ -1203,6 +1203,164 @@ def test_fit_hp_corte_igual_a_corrida_corta():
     )
 
 
+# --- Dinamica por ridge en cada epoca (design 4 y 5) ---------------------------
+def _ajuste_ridge(v, config: dict, epocas_pre: int = 1):
+    import copy
+
+    from sinca.train import koopman_hp
+
+    pares = dmdc.train_pairs(v, int(config["h"]), m=int(config["m"]))
+    red, _curva = koopman_hp.calentar_hp(pares, v, config, seed=0, epocas=epocas_pre)
+    pre = koopman_hp.iniciar_hp(red, pares, config)
+    red = copy.deepcopy(pre["red"])
+    dinamica = koopman_hp.DinamicaRidge(
+        int(np.asarray(pre["A_r"]).shape[0]),
+        A_init=pre["A_r"],
+        B_init=pre["B_r"],
+    )
+    return pares, red, dinamica, pre
+
+
+def _ventana_con_calendario(n: int = 120, train_fin: int = 90):
+    import dataclasses
+
+    rng = np.random.default_rng(2)
+    base = _ventana(n=n, train_fin=train_fin)
+    return dataclasses.replace(base, c=rng.normal(size=(n, 6)))
+
+
+def test_fit_hp_ridge_a_y_b_fijas_en_la_epoca(monkeypatch):
+    pytest.importorskip("torch")
+    import torch
+
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana_con_calendario(n=600, train_fin=560)
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "capas": [16, 16],
+        "dinamica": "ridge_epoca",
+    }
+    pares, red, dinamica, _pre = _ajuste_ridge(v, config)
+    epocas: dict[str, list] = {"listas": []}
+    original_actualizar = koopman_hp.DinamicaRidge.actualizar
+
+    def actualizar(self, *args, **kwargs):
+        epocas["listas"].append([])
+        return original_actualizar(self, *args, **kwargs)
+
+    monkeypatch.setattr(koopman_hp.DinamicaRidge, "actualizar", actualizar)
+    original_rollout = koopman_hp.aedmd.rollout_latente
+
+    def rollout(z, A, B, c, pasos):
+        def copia(valor):
+            if torch.is_tensor(valor):
+                return valor.detach().cpu().double().numpy().copy()
+            return None if valor is None else np.asarray(valor, dtype=float).copy()
+
+        epocas["listas"][-1].append((copia(A), copia(B)))
+        return original_rollout(z, A, B, c, pasos)
+
+    monkeypatch.setattr(koopman_hp.aedmd, "rollout_latente", rollout)
+    koopman_hp.fit_hp(red, dinamica, pares, v, config, 2, 0, cortes=())
+    assert len(epocas["listas"]) == 2
+    for lista in epocas["listas"]:
+        assert len(lista) > 1
+        for A, B in lista[1:]:
+            assert np.array_equal(A, lista[0][0])
+            assert B is not None and np.array_equal(B, lista[0][1])
+
+
+def test_fit_hp_ridge_optimizador_solo_ve_la_red(monkeypatch):
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana()
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "capas": [16, 16],
+        "dinamica": "ridge_epoca",
+    }
+    pares, red, dinamica, _pre = _ajuste_ridge(v, config)
+    vistos: list[list] = []
+    original = koopman_hp._optimizador_hp
+
+    def espia(red_opt, params_dinamica, weight_decay=0.0):
+        vistos.append(list(params_dinamica))
+        opt = original(red_opt, params_dinamica, weight_decay)
+        ids_red = {id(p) for p in red_opt.parameters()}
+        ids_opt = {id(p) for grupo in opt.param_groups for p in grupo["params"]}
+        assert ids_opt == ids_red
+        return opt
+
+    monkeypatch.setattr(koopman_hp, "_optimizador_hp", espia)
+    koopman_hp.fit_hp(red, dinamica, pares, v, config, 1, 0, cortes=())
+    assert vistos == [[]]
+
+
+def test_fit_hp_ridge_a_del_corte_es_el_ridge_de_la_red_del_corte():
+    pytest.importorskip("torch")
+    import torch
+
+    from sinca.train import aedmd, koopman, koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana()
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "capas": [16, 16],
+        "dinamica": "ridge_epoca",
+    }
+    pares, red, dinamica, _pre = _ajuste_ridge(v, config)
+    ajuste = koopman_hp.fit_hp(red, dinamica, pares, v, config, 2, 0, cortes=(2,))
+    corte = ajuste["cortes"][2]
+    red_corte = corte["red"]
+    din_corte = corte["dinamica"]
+    with torch.no_grad():
+        x0 = torch.tensor(np.asarray(pares.x0, dtype=float), dtype=torch.float32)
+        x1 = torch.tensor(np.asarray(pares.x1, dtype=float), dtype=torch.float32)
+        z0 = red_corte.encode(x0).numpy().astype(float)
+        z1 = red_corte.encode(x1).numpy().astype(float)
+    a_r, _b_r = aedmd.ridge_latente(z0, None, z1, koopman.RIDGE_KOOP)
+    esperado = koopman_hp.estabilizar(a_r)
+    assert din_corte.recortes == esperado["recortes"]
+    assert np.allclose(
+        din_corte.matriz().detach().cpu().numpy(), esperado["A"], atol=1e-9
+    )
+
+
+def test_fit_hp_ridge_historial_finito_con_recortes_y_rho():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana()
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "capas": [16, 16],
+        "dinamica": "ridge_epoca",
+    }
+    pares, red, dinamica, _pre = _ajuste_ridge(v, config)
+    ajuste = koopman_hp.fit_hp(red, dinamica, pares, v, config, 3, 0, cortes=(2, 3))
+    assert len(ajuste["historial"]) == 3
+    for fila in ajuste["historial"]:
+        assert {"recortes", "rho_ridge"} <= set(fila)
+        assert isinstance(fila["recortes"], int)
+        assert 0 <= fila["recortes"] <= 8
+        for clave, valor in fila.items():
+            assert np.isfinite(valor), clave
+
+
 # --- Evaluacion de un corte (design 6) -----------------------------------------
 def test_evaluar_corte_sin_valid_devuelve_solo_train():
     pytest.importorskip("torch")
@@ -2379,3 +2537,5 @@ def test_serializar_red_con_aumentado_guarda_v_y_p(monkeypatch):
     assert np.allclose(
         pred, corte["predicciones"]["aprendida"]["valid"], atol=1e-5, equal_nan=True
     )
+
+
