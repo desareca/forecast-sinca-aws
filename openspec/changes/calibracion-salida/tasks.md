@@ -1,0 +1,135 @@
+Tag al cierre: `calibracion-salida`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test` y `docker compose run --rm dev pytest -q -m real` como `make test-real`. Detalle en `design.md` (numeración de los puntos) y en D65 de `decisions.md`. DMDc, AE, `koopman_hp` y el dashboard no cambian de resultado sin `params.calibracion`: todo cambio a código compartido (`config`, `aedmd`, `dmdc`, `koopman_hp`, `campaigns`) lleva test de regresión con los defaults. Durante un tramo, correr solo los tests de lo que se tocó y `make test` completo al final (D45). Un commit por tarea. El build, el push, los lotes y el import son del implementador (D4); las paradas son consultas. Sin `terraform apply`. Los lotes se lanzan con timeout de ~20 min, sin `--forzar`, y con una sola consulta `lote-status` a los ~2 min.
+
+**Pase automático.** Cada tramo termina con `make test` en verde y su `> Traspaso:`, y pasa al siguiente con `siguiente_tramo` si se cumplen las condiciones de AGENTS. Paradas previstas: Tramo 4 (lote del Grupo 1 lanzado, caso 5; antes, consulta `[OPERADOR]` por jobs, cotas y gasto), Tramo 5 (el operador decide si va el Grupo 2), Tramo 8 (lote del Grupo 2 lanzado, caso 5) y Tramo 10 (cierre). Los Tramos 5 y 9 los abre el operador cuando el lote terminó; **parada (caso 2)** solo si una campaña queda `FAILED` o se pasa de su `max_runtime_s`: no relanzar ni subir el tope; anotar y consultar. Pasarse de la cota estimada se anota y sigue. **Si el operador decide no correr el Grupo 2**, los Tramos 6 a 9 se marcan "no corre (decisión del operador)" y se pasa al Tramo 10. Cualquier otra duda es el caso 2 (anotar en `## Notas de implementación` y consultar).
+
+## Tramo 1 — Módulo de calibración y params
+
+Fin del tramo: **pase** al Tramo 2.
+
+- [ ] 1.1 `src/sinca/train/calibracion.py` (design 1, puro, sin `torch`): `pesos`, `ajustar`, `aplicar`, `actualizar`. Tests del spec "Fórmula de calibración" y "Actualización suave y acotada": igual a `lstsq` con pesos √w (1e-9), salida ≥ 0, caso degenerado `(0, 1)`, filas no finitas ignoradas, épocas 1 a 3 en identidad, `b` en [0,5; 2].
+- [ ] 1.2 `bloques(ventana, h)` (design 2): semanas apartadas (`i % 7 == 3`), máscara de pares de entrenamiento (sin cruce con `[t−h+1, t+24]`) y rangos de calibración. Tests de "Bloques apartados" con una ventana sintética: fracción ~14 %, ningún par cruza, filas de calibración solo en bloques.
+- [ ] 1.3 `config.py` (design 3): `params.calibracion` (`modo`, `alpha`, `control`) en `dmd_entradas`, `ae_dmd` y `koopman_hp`, y `config_fija` en `ae_dmd`; rechazos con `params.calibracion` antes de leer datos (incluido `log1p`); `torch` sigue sin importarse. Tests de "Param `calibracion`".
+- [ ] 1.4 Regresión (design 12): sin `calibracion`, `config` valida igual que antes y los tests existentes de los tres modelos pasan sin cambios. Correr `make test`.
+
+> Traspaso:
+
+## Tramo 2 — Grupo 1 en DMDc y AE
+
+Fin del tramo: **pase** al Tramo 3.
+
+- [ ] 2.1 `dmd_entradas` con `calibracion = {modo: final}` (design 4): `a`, `b` por serie con la predicción del tramo train de la config elegida de cada ventana; predicción calibrada como salida y la sin calibrar por `alternativa`; `calibracion.json`. Tests sintéticos: `a`, `b` finitos por ventana y serie; la calibrada difiere de la otra donde `b ≠ 1`; sin `calibracion`, igual que antes.
+- [ ] 2.2 `ae_dmd` con `config_fija` (design 3): omite `search_ae`; `elegida` = `config_fija`; el control de test usa la misma config. Test: con `config_fija` no se llama a `search_ae` y la red de una ventana iguala la que daría esa config en la búsqueda (semilla fija).
+- [ ] 2.3 `ae_dmd` Grupo 1 (design 5): `train_pairs` sin los pares de los bloques, entrenamiento sin cambios, `a`, `b` por semilla con la red final sobre los bloques, ensamble de las salidas calibradas, `alternativa` sin calibrar y `a`, `b` en `calibracion.json` y en la meta de la red guardada. Tests: sin fuga (ningún par cruza un bloque), `a`, `b` guardados y recargados, sin `calibracion` idéntico a antes.
+- [ ] 2.4 `verificar_salidas` exige `calibracion.json` solo con `calibracion` (design 9). Test de salidas con y sin el param. Correr `make test`.
+
+> Traspaso:
+
+## Tramo 3 — Grupo 1 en Koopman
+
+Fin del tramo: **pase** al Tramo 4.
+
+- [ ] 3.1 `koopman_hp`, pares sin bloques (design 2 y 5): el ajuste (`ajustar_hp`, precalentado incluido) usa solo los pares fuera de los bloques; sin `calibracion` no cambia nada. Test de regresión con los defaults (red, historial y búsqueda sintética idénticos) y test de que el ajuste no ve los bloques.
+- [ ] 3.2 Calibración por corte (design 5): en cada corte, con la red y la dinámica del corte, predecir los bloques (`predecir_filas_hp`), `ajustar`, `aplicar` y guardar `a`, `b` por (ventana, semilla, corte, serie); variante sin calibrar en `hp_predicciones`. Tests: valor a mano en una red sintética; la variante calibrada difiere de la otra; `a`, `b` finitos.
+- [ ] 3.3 Salidas de `koopman_hp` (design 5 y 9): `calibracion.json`, `a` y `b` en la meta de `serializar_red` (y `cargar_red` los devuelve), `verificar_salidas` y `configs.json`. Test de integración sintético de `zona.run` con `fase = busqueda`, `calibracion` final, un combo y un corte: carpetas, `calibracion.json`, redes y `verificacion.json` sin faltantes; sin `calibracion`, las salidas no cambian.
+- [ ] 3.4 `cota_horas_hp` considera la predicción de bloques y la variante extra (sumar al tiempo de corte). Test: sin `calibracion` da lo mismo que antes. Correr `make test`.
+
+> Traspaso:
+
+## Tramo 4 — Smoke, cotas y lote del Grupo 1
+
+Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene. **Parada (caso 2)** si el smoke da inf/NaN o `verificar_salidas` con faltantes, si la suma de las 4 cotas pasa de 24 h, o si `lote` se niega o da `AccessDenied` (no usa `--forzar`).
+
+- [ ] 4.1 `campaigns/cal-dmdc.json`, `cal-ae-b0.json`, `cal-khp-lc.json` y `cal-khp-rid-c.json` (design 10) con `max_runtime_s` provisorio alto. Test que las valida con `campaign.py`.
+- [ ] 4.2 Smoke local por campaña (imagen `sinca-train:smoke`, `--cpus 8`, 1 ventana + test, 3 épocas, 1 semilla; scripts desechables en `data/tmp`): anotar por campaña tiempo por época y de predicción de bloques, tamaño de las redes y `a`, `b` por serie; sin inf/NaN; `verificacion.json` sin faltantes.
+- [ ] 4.3 Cota por campaña con los tiempos de 4.2 (design 10): anotar las 4 cotas, su suma, `max_runtime_s` = cota × 3 (múltiplo de 600), gasto esperado y máximo; actualizar los JSON. Correr `make test`.
+- [ ] 4.4 **[OPERADOR]** Consulta antes de lanzar: el implementador deja la tabla (campaña, cota, `max_runtime_s`, gasto esperado y máximo) y espera el visto bueno. No sigue hasta que el operador confirme.
+- [ ] 4.5 Con el árbol limpio, construir la imagen, empujarla y lanzar el lote (anotar tag, digest, nombre y hora):
+  ```powershell
+  python scripts/campaign.py build
+  pwsh -File scripts/push_image.ps1 <sha>
+  docker compose run --rm dev python scripts/campaign.py lote campaigns/cal-khp-lc.json campaigns/cal-khp-rid-c.json campaigns/cal-ae-b0.json campaigns/cal-dmdc.json --image-tag <sha> --concurrencia 2 --nombre cal-g1
+  docker compose run --rm dev python scripts/campaign.py lote-status <lote>
+  ```
+  Verificar la ejecución `RUNNING` y los 2 primeros jobs creados. Informar nombre y hora estimada de término. Dejar el traspaso y terminar.
+
+> Traspaso:
+
+## Tramo 5 — Import, análisis y lectura del Grupo 1 (el operador abre la sesión cuando el lote terminó)
+
+Fin del tramo: **parada** (decisión del operador sobre el Grupo 2). **Parada (caso 2)** antes si una campaña quedó `FAILED` o se pasó de su `max_runtime_s`.
+
+- [ ] 5.1 Verificar el lote (`lote-status`): por campaña `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota. Importar las 4 (`--con-redes` en AE y Koopman) y verificar `verificacion.json` sin faltantes y `calibracion.json` con `a`, `b` finitos por ventana, semilla y serie:
+  ```powershell
+  docker compose run --rm dev python scripts/import_run.py <campaña> --con-redes
+  ```
+- [ ] 5.2 `src/sinca/train/calibracion_analisis.py` (design 11), funciones puras: filas comunes, regla de D65 (i) / (ii), referencia y `alternativa`, bootstrap de semanas (semilla fija). Tests con valores a mano (bordes: −0,03 y +0,03 de F1, ±2 % de `rmse_pond`; filas comunes; intervalo reproducible).
+- [ ] 5.3 `scripts/analisis_calibracion.py`: escribe `data/comparacion/calibracion-salida-g1.md` con la tabla (`rmse_pond` y F1 primero; filas comunes; originales, `alternativa` y calibradas), la regla de D65 y lo informado (test, `a`, `b` por serie, brecha, sesgo de picos, tiempos contra cota, incertidumbre). Falla si falta una campaña. Control: la fila `alternativa` de `cal-dmdc` debe igualar a `dmda-meteo-cal-sin-pesos`; si no, parada.
+- [ ] 5.4 Correr el análisis y anotar en el traspaso, por campaña: veredicto (i) / (ii) contra su `alternativa`, y lo informado. Correr `make test`.
+- [ ] 5.5 Entrada de `EXPERIMENT-LOG.md` del Grupo 1 (hipótesis, campañas y params, cotas y tiempos reales, regla con cifras, informado y `HALLAZGO:` solo con cifras, sin recomendaciones).
+- [ ] 5.6 **[OPERADOR]** Decidir si va el Grupo 2 (Tramos 6 a 9) o se pasa al Tramo 10. El implementador deja la lectura del Grupo 1 en 3 líneas y espera la orden.
+
+> Traspaso:
+
+## Tramo 6 — Grupo 2 en AE
+
+Fin del tramo: **pase** al Tramo 7. Solo corre con orden del operador (5.6).
+
+- [ ] 6.1 `fit_ae_es` con `calibracion = {modo: epoca}` (design 6 y 7): `L_cal` en lugar de `L_pred` (tensor `ȳ` nuevo, `a`, `b` sin gradiente), al final de cada época predicción de bloques, `ajustar` y `actualizar`, parada y elección de época sobre `rmse_pond` de valid con `ŷ_cal`, restauración de pesos y de `a`, `b`. Tests de "Grupo 2": `a`, `b` constantes dentro de la época y sin gradiente; gradiente solo a la red; época elegida = mínimo calibrado; con `beta` y datos sintéticos la pérdida es finita.
+- [ ] 6.2 Control (design 8): `control = true` fija `a = 0`, `b = 1`, misma pérdida, mismos bloques y semillas; elección sobre el `rmse_pond` sin calibrar. Test: `a`, `b` en identidad en todas las épocas y la pérdida de la época 1 iguala la del modo `epoca`.
+- [ ] 6.3 Integración (design 5, 7 y 9): `ae_dmd` con `modo = epoca` corre por ventana con `fit_ae_es`; ventana de test con épocas = mediana de las mejores; `a`, `b` y `epoca` en `calibracion.json`, `configs.json` y meta de la red; salidas calibradas (o del control). Test de integración sintético de `zona.run` con y sin `control`; sin `calibracion`, igual que antes.
+- [ ] 6.4 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 7 — Grupo 2 en Koopman
+
+Fin del tramo: **pase** al Tramo 8. Solo corre con orden del operador (5.6).
+
+- [ ] 7.1 `_tensores_fit` con `ȳ` (24 h a `t+24`) y pesos `w` de α = 0,02; `fit_hp` con `modo = epoca` (design 6): `L_cal` en lugar de `L_pred`, `a`, `b` fijos por época y sin gradiente, `L_lin` y `L_rec` sin cambios. Tests: regresión sin `calibracion`; `a`, `b` sin gradiente; pérdida finita; con `a = 0`, `b = 1` y `w = 1` el término es la media del error cuadrado normalizado a mano.
+- [ ] 7.2 Calibración por época en `fit_hp` (design 7): al final de cada época, red en `eval`, predicción de bloques con los 24 pasos, `ajustar` y `actualizar`; en cada corte guardar el par vigente y evaluar con `ŷ_cal`. Tests: épocas 1 a 3 en identidad; `b` acotado; el par del corte es el de esa época.
+- [ ] 7.3 Control y elección (design 7 y 8): `control = true` con `a = 0`, `b = 1`; elección del corte con valid y `ŷ_cal` por `search_hp`; salidas y `calibracion.json` por época y corte. Test de integración sintético de `zona.run` con `modo = epoca`, cortes (1, 2) y `control` verdadero y falso.
+- [ ] 7.4 Correr `make test`.
+
+> Traspaso:
+
+## Tramo 8 — Smoke, cotas y lote del Grupo 2
+
+Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**. **Parada (caso 2)** si el smoke da inf/NaN o faltantes, si `L_cal` domina o diverge en el smoke, o si la suma de cotas pasa de 24 h (descontando lo ya gastado en el Grupo 1). Solo corre con orden del operador (5.6).
+
+- [ ] 8.1 `campaigns/calep-ae-b1.json`, `calep-ae-b1-ctl.json`, `calep-khp-lc.json` y `calep-khp-lc-ctl.json` (design 10). Test que las valida con `campaign.py`.
+- [ ] 8.2 Smoke local por campaña (imagen `sinca-train:smoke`, `--cpus 8`, 1 ventana + test, 4 épocas, 1 semilla): anotar tiempo por época con predicción de bloques, `a`, `b` por época, la diferencia entre `ŷ` de entrenamiento (pasos del entrenamiento) y de predicción (24 pasos), sin inf/NaN y `verificacion.json` sin faltantes.
+- [ ] 8.3 Cota por campaña con los tiempos de 8.2: anotar las 4 cotas, su suma, `max_runtime_s` (cota × 3, múltiplo de 600), gasto esperado y máximo; actualizar los JSON. Correr `make test`.
+- [ ] 8.4 **[OPERADOR]** Consulta antes de lanzar: tabla (campaña, cota, `max_runtime_s`, gasto esperado y máximo). Espera el visto bueno.
+- [ ] 8.5 Build, push de la imagen y lote (anotar tag, digest, nombre y hora). Verificar `RUNNING`, informar hora estimada de término, dejar el traspaso y terminar:
+  ```powershell
+  python scripts/campaign.py build
+  pwsh -File scripts/push_image.ps1 <sha>
+  docker compose run --rm dev python scripts/campaign.py lote campaigns/calep-khp-lc.json campaigns/calep-khp-lc-ctl.json campaigns/calep-ae-b1.json campaigns/calep-ae-b1-ctl.json --image-tag <sha> --concurrencia 2 --nombre cal-g2
+  docker compose run --rm dev python scripts/campaign.py lote-status <lote>
+  ```
+
+> Traspaso:
+
+## Tramo 9 — Import y análisis del Grupo 2 (el operador abre la sesión cuando el lote terminó)
+
+Fin del tramo: **pase** al Tramo 10. **Parada (caso 2)** si una campaña quedó `FAILED` o se pasó de su `max_runtime_s`. Solo corre con orden del operador (5.6).
+
+- [ ] 9.1 Verificar el lote: `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota. Importar las 4 con `--con-redes` y verificar `verificacion.json` sin faltantes y `calibracion.json` con `a`, `b` por serie y época.
+- [ ] 9.2 Ampliar `calibracion_analisis.py` y el script: lectura del Grupo 2 contra su control (regla de D65), `a` y `b` por serie y época, contra el Grupo 1 del mismo modelo solo informado. Escribe `data/comparacion/calibracion-salida-g2.md`. Tests de la regla con el control como referencia.
+- [ ] 9.3 Correr el análisis y anotar en el traspaso, por campaña: veredicto (i) / (ii) contra su control y lo informado. Correr `make test`.
+- [ ] 9.4 Entrada de `EXPERIMENT-LOG.md` del Grupo 2 (mismo formato que 5.5, con tiempos reales contra cota).
+
+> Traspaso:
+
+## Tramo 10 — Registro y cierre
+
+Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo con la orden del operador).
+
+- [ ] 10.1 Resumen de ambos grupos al inicio de las entradas de `EXPERIMENT-LOG.md` (o la nota de que el Grupo 2 no corrió por decisión del operador) y `HALLAZGO:` solo con cifras.
+- [ ] 10.2 Tests `real` nuevos (lectura de las campañas importadas y de `calibracion.json`) y `make test-real` (D45: el change toca el job).
+- [ ] 10.3 Verificar el criterio de cierre de `proposal.md` punto por punto y anotarlo en el traspaso. Correr `make test`.
+
+> Traspaso:
+
+## Notas de implementación
+
