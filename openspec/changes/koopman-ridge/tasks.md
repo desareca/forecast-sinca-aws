@@ -19,7 +19,7 @@ Fin del tramo: **pase** al Tramo 2.
 Fin del tramo: **pase** al Tramo 3.
 
 - [x] 2.1 `estabilizar(A)` (design 4), función pura. Tests de "Estabilidad de A": autovalor real 1,05, par complejo 1,02, sin recorte (idéntica), cuenta de recortes y `rho_ridge`.
-- [ ] 2.2 `DinamicaRidge` (design 4): `actualizar`, `matriz`, `parametros` vacía, `modos`, `cond_P`, `lambda_max`. Tests: recupera una `A` y `B` conocidas (1e-6); `A` y `B` sin gradiente; `modos` da `d` autovalores.
+- [x] 2.2 `DinamicaRidge` (design 4): `actualizar`, `matriz`, `parametros` vacía, `modos`, `cond_P`, `lambda_max`. Tests: recupera una `A` y `B` conocidas (1e-6); `A` y `B` sin gradiente; `modos` da `d` autovalores.
 - [ ] 2.3 `fit_hp` con `DinamicaRidge` (design 5): ridge al inicio de cada época con la red en `eval`, `A` y `B` fijas en la época, historial con `recortes` y `rho_ridge`, y recálculo en cada corte antes de copiar. Tests: `A` y `B` idénticas en los lotes de una época; el optimizador no ve la dinámica; la `A` del corte es el ridge de la red del corte (1e-9); historial finito.
 - [ ] 2.4 `ajustar_hp` y `evaluar_corte` (design 5 y 6): con `ridge_epoca` arma `DinamicaRidge` (inicio = ridge del precalentado estabilizado); `aprendida` = la del corte, `@ridge` sin recortar, `@pre` igual. Tests: con `recortes = 0`, `aprendida` y `@ridge` coinciden; con `modal`, regresión del historial y las predicciones (design 14).
 - [ ] 2.5 Correr `make test`.

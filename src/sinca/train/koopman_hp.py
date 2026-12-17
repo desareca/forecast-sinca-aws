@@ -372,6 +372,99 @@ class DinamicaHP:
         return aedmd.rollout_latente(z, a, self.B, c, pasos)
 
 
+def estabilizar(A) -> dict:
+    """Recorta a 0,999 los autovalores de `A` con modulo >= 1 (design 4).
+
+    Descompone `A = V Lambda V^-1`; si todos los modulos son < 1 devuelve `A`
+    sin tocarla. Si no, cada autovalor con `|lambda| >= 1` pasa a modulo 0,999
+    con el mismo angulo y devuelve `Re(V Lambda' V^-1)` (real). Informa
+    `recortes` (cada autovalor del par cuenta), `rho_ridge` (modulo maximo antes
+    de recortar) y `cond_V`.
+    """
+    A = np.asarray(A, dtype=float)
+    valores, vectores = np.linalg.eig(A)
+    modulos = np.abs(valores)
+    rho = float(modulos.max()) if modulos.size else 0.0
+    cond_v = float(np.linalg.cond(vectores))
+    fuera = modulos >= 1.0
+    recortes = int(fuera.sum())
+    if recortes == 0:
+        return {"A": A, "recortes": 0, "rho_ridge": rho, "cond_V": cond_v}
+    nuevos = np.array(valores, dtype=complex)
+    nuevos[fuera] = 0.999 * valores[fuera] / modulos[fuera]
+    a_est = vectores @ np.diag(nuevos) @ np.linalg.inv(vectores)
+    a_est = np.real(a_est).astype(float)
+    return {"A": a_est, "recortes": recortes, "rho_ridge": rho, "cond_V": cond_v}
+
+
+class DinamicaRidge:
+    """Dinamica `z_{t+1} = A z_t + B c_t` con `A` y `B` del ridge (design 4).
+
+    Misma interfaz que `DinamicaHP` donde la usan `fit_hp`, `evaluar_corte` y
+    `_filas_modos_hp`: `matriz()`, `B`, `parametros()` vacia, `lambda_max()`,
+    `modos()` y `cond_P()`. `A` y `B` son tensores fijos sin gradiente.
+    """
+
+    def __init__(self, A, B=None) -> None:
+        self._fijar(B, estabilizar(A))
+
+    def _fijar(self, B, info) -> None:
+        import torch
+
+        a = torch.tensor(np.asarray(info["A"], dtype=float), dtype=torch.float64)
+        self.A = a.requires_grad_(False)
+        if B is None:
+            self.B = None
+        else:
+            b = torch.tensor(np.asarray(B, dtype=float), dtype=torch.float32)
+            self.B = b.requires_grad_(False)
+        self.recortes = int(info["recortes"])
+        self.rho_ridge = float(info["rho_ridge"])
+        self.cond_V = float(info["cond_V"])
+
+    def actualizar(self, red, x0, x1, c=None) -> "DinamicaRidge":
+        """Ridge 1e-4 sobre todos los pares del train, con la red en `eval`."""
+        import torch
+
+        if hasattr(red, "eval"):
+            red.eval()
+        with torch.no_grad():
+            x0_t = torch.tensor(np.asarray(x0, dtype=float), dtype=torch.float32)
+            x1_t = torch.tensor(np.asarray(x1, dtype=float), dtype=torch.float32)
+            z0 = red.encode(x0_t).numpy().astype(float)
+            z1 = red.encode(x1_t).numpy().astype(float)
+        con_control = c is not None and np.shape(c)[1] > 0
+        c_np = np.asarray(c, dtype=float) if con_control else None
+        a, b = aedmd.ridge_latente(z0, c_np, z1, koopman.RIDGE_KOOP)
+        self._fijar(b, estabilizar(a))
+        return self
+
+    def parametros(self) -> list:
+        """Sin parametros para el optimizador: ve solo la red."""
+        return []
+
+    def matriz(self):
+        """`A` estabilizada (float64, sin gradiente)."""
+        return self.A
+
+    def lambda_max(self) -> float:
+        """Modulo maximo de los autovalores de `A`."""
+        eig = np.linalg.eigvals(self.A.detach().cpu().numpy())
+        return float(np.abs(eig).max()) if eig.size else 0.0
+
+    def cond_P(self) -> float:
+        """`cond(V)` de los autovectores del ultimo ridge."""
+        return float(self.cond_V)
+
+    def modos(self) -> dict:
+        """`r` y `theta` de los `d` autovalores de `A`."""
+        valores = np.linalg.eigvals(self.A.detach().cpu().numpy())
+        return {
+            "r": [float(abs(v)) for v in valores],
+            "theta": [float(np.angle(v)) for v in valores],
+        }
+
+
 def _logit(r) -> np.ndarray:
     """Logit estable de `r` (recorta a `[R_MIN_HP, 0.999]`)."""
     r = np.clip(np.asarray(r, dtype=float), R_MIN_HP, 0.999)
@@ -412,6 +505,113 @@ def estabilizar(A) -> dict:
         "rho_ridge": rho_ridge,
         "cond_V": cond_v,
     }
+
+
+class DinamicaRidge:
+    """`A` y `B` por ridge 1e-4 sobre el latente, con `A` estabilizada (design 4).
+
+    Misma interfaz que `DinamicaHP` donde la usan `fit_hp`, `evaluar_corte` y
+    `_filas_modos_hp`: `matriz()`, `B`, `parametros()` (vacia), `lambda_max()`,
+    `modos()`, `cond_P()`. `A` y `B` son tensores sin gradiente; `actualizar`
+    los recalcula desde la red y los pares del train.
+    """
+
+    tipo = "ridge_epoca"
+
+    def __init__(
+        self,
+        d: int,
+        A_init=None,
+        B_init=None,
+        con_aumentado: bool = False,
+    ) -> None:
+        import torch
+
+        self.d = int(d)
+        self.con_aumentado = bool(con_aumentado)
+        self.A = None
+        self.B = None
+        if B_init is not None:
+            self.B = torch.tensor(np.asarray(B_init, dtype=float), dtype=torch.float32)
+        a_np = np.eye(self.d) if A_init is None else np.asarray(A_init, dtype=float)
+        self._cargar(a_np)
+
+    def _cargar(self, A) -> None:
+        import torch
+
+        est = estabilizar(A)
+        a_np = np.asarray(est["A"], dtype=float)
+        self.recortes = int(est["recortes"])
+        self.rho_ridge = float(est["rho_ridge"])
+        self.cond_V = float(est["cond_V"])
+        self.A = torch.tensor(a_np, dtype=torch.float64, requires_grad=False)
+        self._lambda = float(np.abs(np.linalg.eigvals(a_np)).max()) if a_np.size else 0.0
+
+    def actualizar(self, red, x0, x1, c=None):
+        """Ridge 1e-4 de la red en `eval`, sin gradiente, y `A` estabilizada."""
+        import torch
+
+        if hasattr(red, "eval"):
+            red.eval()
+        with torch.no_grad():
+            x0_t = (
+                x0
+                if torch.is_tensor(x0)
+                else torch.tensor(np.asarray(x0, dtype=float), dtype=torch.float32)
+            )
+            x1_t = (
+                x1
+                if torch.is_tensor(x1)
+                else torch.tensor(np.asarray(x1, dtype=float), dtype=torch.float32)
+            )
+            z0 = red.encode(x0_t)
+            z1 = red.encode(x1_t)
+        z0_np = (z0.detach().cpu().numpy() if torch.is_tensor(z0) else np.asarray(z0))
+        z1_np = (z1.detach().cpu().numpy() if torch.is_tensor(z1) else np.asarray(z1))
+        con_control = c is not None and np.ndim(c) == 2 and np.shape(c)[1] > 0
+        c_np = np.asarray(c, dtype=float) if con_control else None
+        a_r, b_r = aedmd.ridge_latente(
+            np.asarray(z0_np, dtype=float), c_np, np.asarray(z1_np, dtype=float), koopman.RIDGE_KOOP
+        )
+        self._cargar(a_r)
+        self.B = (
+            None
+            if b_r is None
+            else torch.tensor(np.asarray(b_r, dtype=float), dtype=torch.float32)
+        )
+        return self
+
+    def parametros(self) -> list:
+        """Sin parametros para el optimizador (design 4)."""
+        return []
+
+    def matriz(self):
+        """`A` estabilizada en float64, sin gradiente."""
+        import torch
+
+        return self.A.to(torch.float64).clone()
+
+    def lambda_max(self) -> float:
+        """Modulo maximo de los autovalores de `A` estabilizada."""
+        return float(self._lambda)
+
+    def cond_P(self) -> float:
+        """`cond(V)` del cambio de base de la estabilizacion."""
+        return float(self.cond_V)
+
+    def modos(self) -> dict:
+        """`r` y `theta` de los `d` autovalores de `A` (uno por autovalor)."""
+        valores = np.linalg.eigvals(self.A.detach().cpu().numpy().astype(float))
+        return {
+            "r": [float(abs(valor)) for valor in valores],
+            "theta": [float(np.angle(valor)) for valor in valores],
+        }
+
+    def rollout(self, z, c, pasos: int):
+        """Rollout latente con `A` y `B` fijas."""
+        a = self.matriz().to(z.dtype)
+        b = None if self.B is None else self.B.to(z.dtype)
+        return aedmd.rollout_latente(z, a, b, c, pasos)
 
 
 def _optimizador_hp(red, params_dinamica, weight_decay: float = 0.0):
@@ -690,8 +890,12 @@ def fit_hp(
     historial: list[dict] = []
     evaluaciones: dict[int, dict] = {}
     centrada = str(config.get("l_lin", "z2")) == "centrada"
+    ridge = isinstance(dinamica, DinamicaRidge)
 
     for epoca in range(1, int(epocas) + 1):
+        if ridge:
+            net.eval()
+            dinamica.actualizar(net, pares.x0, pares.x1, pares.c)
         net.train()
         suma = {"rec": 0.0, "pred": 0.0, "num_lin": 0.0, "den_lin": 0.0}
         if centrada:
@@ -745,9 +949,14 @@ def fit_hp(
         medias = {clave: valor / lotes for clave, valor in suma.items()}
         if not centrada:
             medias["lin"] = medias["num_lin"] / max(medias["den_lin"], 1e-12)
+        if ridge:
+            medias["recortes"] = int(dinamica.recortes)
+            medias["rho_ridge"] = float(dinamica.rho_ridge)
         historial.append({"epoca": epoca, **medias})
         if epoca in cortes:
             net.eval()
+            if ridge:
+                dinamica.actualizar(net, pares.x0, pares.x1, pares.c)
             copia_red = copy.deepcopy(net)
             copia_din = copy.deepcopy(dinamica)
             if en_corte is not None:
@@ -1069,7 +1278,10 @@ def ajustar_hp(
     pares = pre["pares"]
     modal = pre["modal"]
     red = copy.deepcopy(pre["red"])
-    dinamica = _dinamica_de_modo(config, modal, pre["B_r"], combo["param_r"])
+    if str(config.get("dinamica", "modal")) == "ridge_epoca":
+        dinamica = DinamicaRidge(pre["A_r"], pre["B_r"])
+    else:
+        dinamica = _dinamica_de_modo(config, modal, pre["B_r"], combo["param_r"])
     w_lin = float(combo["w_lin_factor"]) * float(config.get("w_lin_base", 1.0))
     modos_inicio = _filas_modos_hp(ventana, seed, combo, 0, "inicio", dinamica)
     evaluaciones: dict[int, dict] = {}

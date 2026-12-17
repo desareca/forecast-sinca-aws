@@ -806,6 +806,73 @@ def test_estabilizar_cuenta_recortes_y_rho():
     assert float(np.abs(np.linalg.eigvals(est["A"])).max()) <= 0.999 + 1e-12
 
 
+class _NetIdentidad:
+    """Red de juguete cuyo encoder devuelve la entrada."""
+
+    def encode(self, x):
+        return x
+
+
+def _pares_ridge(n: int = 400, d: int = 4, q: int = 2, escala: float = 1.0):
+    rng = np.random.default_rng(0)
+    theta = 0.3
+    cos, sin = np.cos(theta), np.sin(theta)
+    A = np.zeros((d, d))
+    A[:2, :2] = np.array([[0.8 * cos, -0.8 * sin], [0.8 * sin, 0.8 * cos]]) * escala
+    A[2, 2] = 0.5 * escala
+    A[3, 3] = 0.3 * escala
+    B = (
+        np.array(
+            [[0.1, -0.2], [0.05, 0.02], [-0.03, 0.04], [0.01, -0.01]]
+        )
+        * escala
+    )
+    x0 = rng.normal(size=(n, d))
+    c = rng.normal(size=(n, q))
+    x1 = x0 @ A.T + c @ B.T
+    return A, B, x0, c, x1
+
+
+def test_dinamica_ridge_recupera_a_y_b_conocidas():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    A, B, x0, c, x1 = _pares_ridge(escala=1e-3)
+    din = koopman_hp.DinamicaRidge(x0.shape[1])
+    din.actualizar(_NetIdentidad(), x0, x1, c)
+    assert din.recortes == 0
+    assert np.allclose(din.matriz().numpy(), A, atol=1e-6)
+    assert np.allclose(din.B.numpy(), B, atol=1e-6)
+
+
+def test_dinamica_ridge_a_y_b_sin_gradiente():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    _A, _B, x0, c, x1 = _pares_ridge(escala=1e-3)
+    din = koopman_hp.DinamicaRidge(x0.shape[1])
+    din.actualizar(_NetIdentidad(), x0, x1, c)
+    assert din.parametros() == []
+    assert not din.A.requires_grad
+    assert not din.matriz().requires_grad
+    assert not din.B.requires_grad
+
+
+def test_dinamica_ridge_modos_da_d_autovalores():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    _A, _B, x0, c, x1 = _pares_ridge()
+    din = koopman_hp.DinamicaRidge(x0.shape[1])
+    din.actualizar(_NetIdentidad(), x0, x1, c)
+    modos = din.modos()
+    assert len(modos["r"]) == x0.shape[1]
+    assert len(modos["theta"]) == x0.shape[1]
+    assert all(0.0 <= r <= 1.0 for r in modos["r"])
+    assert din.lambda_max() <= 1.0
+    assert np.isfinite(din.cond_P())
+
+
 # --- Precalentado (design 4) ---------------------------------------------------
 def test_calentar_hp_baja_lrec_y_crece_la_curva():
     pytest.importorskip("torch")
