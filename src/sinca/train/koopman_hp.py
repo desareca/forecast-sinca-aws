@@ -36,6 +36,8 @@ def combos(factores=FACTORES_W_LIN, params_r=PARAMS_R) -> list[dict]:
 E0_HP = 30
 # Pasos de la perdida de prediccion y de los diagnosticos (design 5).
 K_PASOS: tuple[int, ...] = (1, 4, 8, 12, 16, 20, 24)
+# `rmse_train` de `hp_corte`: una de cada 6 horas del train (design 6).
+PASO_RMSE_TRAIN = 6
 # Ventanas de la prueba corta (design 12): todas dentro de la busqueda de 12.
 VENTANAS_PRUEBA_HP: tuple[str, ...] = ("2023-07", "2024-01", "2024-10", "2025-04")
 # Dimension del latente y de la parte fija V_r (design 2).
@@ -1053,6 +1055,69 @@ def _filas_modos_hp(ventana, semilla: int, combo, corte: int, momento: str, dina
     ]
 
 
+def predecir_filas_hp(
+    ventana, modelo, A, B, h: int, m: int, ini: int, fin: int, filas
+) -> np.ndarray:
+    """Prediccion `(len(filas), 6)` en ug/m3 de las filas pedidas (design 6).
+
+    `filas` son indices relativos a `ini` dentro de `[ini, fin]`; devuelve NaN
+    fuera de rango o donde `predict_range_ae` daria NaN. Copia de
+    `aedmd.predict_range_ae` restringida a esas filas; solo identidad (con
+    `log1p` da error).
+    """
+    import torch
+
+    if ventana.transformacion == "log1p":
+        raise ValueError("predecir_filas_hp: solo transformacion 'ninguna'")
+    filas_arr = np.asarray(filas, dtype=int).reshape(-1)
+    out = np.full((len(filas_arr), SERIES_MP), np.nan)
+    if filas_arr.size == 0 or fin < ini:
+        return out
+    n = fin - ini + 1
+    idx = np.flatnonzero((filas_arr >= 0) & (filas_arr < n))
+    if not idx.size:
+        return out
+    pos = ini + filas_arr[idx]
+    lo = aedmd._lo(ventana, h, m, ini)
+    ok_pos = pos >= lo
+    if not ok_pos.any():
+        return out
+    idx = idx[ok_pos]
+    pos = pos[ok_pos]
+    z_vent = np.asarray(ventana.z, dtype=float)
+    states = np.hstack([z_vent[pos - k] for k in range(h)])
+    if ventana.meteo is not None:
+        meteo = np.asarray(ventana.meteo, dtype=float)
+        states = np.hstack([states, *[meteo[pos - k] for k in range(m)]])
+    mask = dmd.state_mask(states, ventana.observado[pos])
+    x = torch.tensor(np.nan_to_num(states), dtype=torch.float32)
+    d = int(np.asarray(A).shape[0])
+    A_t = torch.tensor(np.asarray(A, dtype=float), dtype=torch.float32)
+    c_t = None
+    if B is not None:
+        c_np = np.asarray(ventana.c, dtype=float)
+        cseq = np.full((len(pos), aedmd.HORIZONTE, c_np.shape[1]), np.nan)
+        for k in range(aedmd.HORIZONTE):
+            t_idx = pos + k
+            ok = t_idx < len(c_np)
+            cseq[ok, k] = c_np[t_idx[ok]]
+        mask &= np.isfinite(cseq).all(axis=(1, 2))
+        c_t = torch.tensor(np.nan_to_num(cseq), dtype=torch.float32)
+        B_t = torch.tensor(np.asarray(B, dtype=float), dtype=torch.float32)
+    else:
+        B_t = None
+    with torch.no_grad():
+        z = modelo.encode(x)
+        zs = aedmd.rollout_latente(z, A_t, B_t, c_t, aedmd.HORIZONTE)
+        dec = modelo.decode(zs.reshape(-1, d)).reshape(len(x), aedmd.HORIZONTE, -1)
+        pred_z = dec[:, :, :SERIES_MP].mean(dim=1).numpy().astype(float)
+    filas_pred = pred_z * np.asarray(ventana.desv, dtype=float)[:SERIES_MP] + (
+        np.asarray(ventana.media, dtype=float)[:SERIES_MP]
+    )
+    out[idx] = np.where(mask[:, None], filas_pred, np.nan)
+    return out
+
+
 def evaluar_corte(
     ventana,
     red,
@@ -1070,7 +1135,8 @@ def evaluar_corte(
     Predice el tramo (`train` si la ventana no tiene el tramo pedido) con la
     dinamica entrenada (aprendida), con el ridge 1e-4 del latente del corte
     (`@ridge`) y con el precalentado (`@pre`). Devuelve `predicciones`,
-    `linealidad`, `error`, `modos`, `A_ridge`, `B_ridge` y `lambda_max`.
+    `linealidad`, `error`, `modos`, `A_ridge`, `B_ridge`, `lambda_max` y
+    `hp_corte` (una fila si la dinamica es `ridge_epoca`, vacia si no).
     """
     import torch
 
@@ -1108,6 +1174,38 @@ def evaluar_corte(
             )
             filas_lin += lin
             filas_err += err
+    hp_corte: list[dict] = []
+    if getattr(dinamica, "tipo", None) == "ridge_epoca":
+        eval_tramo = tramo if tramo in ventana.tramos else "train"
+        ini_e, fin_e = ventana.tramos[eval_tramo]
+        pred_eval = predicciones["aprendida"].get(eval_tramo)
+        rmse_eval = (
+            _media_rmse(ventana, pred_eval, eval_tramo)
+            if pred_eval is not None
+            else None
+        )
+        ini_t, fin_t = ventana.tramos["train"]
+        rel_train = np.arange(0, fin_t - ini_t + 1, PASO_RMSE_TRAIN)
+        pred_train = predecir_filas_hp(
+            ventana, red, a_ap, b_ap, h, m, ini_t, fin_t, rel_train
+        )
+        target_train = np.asarray(ventana.target, dtype=float)[ini_t : fin_t + 1]
+        rmse_train = _rmse_medio(target_train[rel_train], pred_train)
+        hp_corte.append(
+            {
+                "ventana": ventana.nombre,
+                "tramo": eval_tramo,
+                "semilla": int(semilla),
+                "combo": combo_id(combo) if combo is not None else None,
+                "corte": int(corte),
+                "rmse_train": rmse_train,
+                "rmse_eval": rmse_eval,
+                "n_train": int(len(rel_train)),
+                "n_eval": int(fin_e - ini_e + 1),
+                "recortes": int(getattr(dinamica, "recortes", 0)),
+                "rho_ridge": float(getattr(dinamica, "rho_ridge", float("nan"))),
+            }
+        )
     return {
         "predicciones": predicciones,
         "linealidad": filas_lin,
@@ -1116,6 +1214,7 @@ def evaluar_corte(
         "A_ridge": a_r,
         "B_ridge": b_r,
         "lambda_max": float(dinamica.lambda_max()),
+        "hp_corte": hp_corte,
     }
 
 
@@ -1277,6 +1376,32 @@ def _media_rmse_pond(ventana, pred, tramo: str, filas=None) -> float | None:
     return float(np.mean(finitos)) if finitos else None
 
 
+def _rmse_medio(target, pred) -> float | None:
+    """Media de las 6 series de `metrics.rmse` (sin pesos) en µg/m³ (design 6)."""
+    target = np.asarray(target, dtype=float)
+    valores = np.asarray(pred, dtype=float)
+    metricas = []
+    for s in range(target.shape[1]):
+        ok = np.isfinite(target[:, s]) & np.isfinite(valores[:, s])
+        if not ok.any():
+            metricas.append(float("nan"))
+            continue
+        metricas.append(metrics.rmse(target[ok, s], valores[ok, s]))
+    finitos = [float(valor) for valor in metricas if np.isfinite(valor)]
+    return float(np.mean(finitos)) if finitos else None
+
+
+def _media_rmse(ventana, pred, tramo: str, filas=None) -> float | None:
+    """Media de las 6 series de `metrics.rmse` (sin pesos) en µg/m³ (design 6)."""
+    ini, fin = ventana.tramos[tramo]
+    target = np.asarray(ventana.target, dtype=float)[ini : fin + 1]
+    valores = np.asarray(pred, dtype=float)
+    if filas is not None:
+        target = target[filas]
+        valores = valores[filas]
+    return _rmse_medio(target, valores)
+
+
 def _ensamble(valores: list) -> np.ndarray | None:
     """Media sobre las semillas; NaN en las filas donde falta alguna (design 4)."""
     arrays = [None if valor is None else np.asarray(valor, dtype=float) for valor in valores]
@@ -1367,6 +1492,12 @@ def search_hp(
     linealidad: list[dict] = []
     error: list[dict] = []
     modos: list[dict] = []
+    hp_corte: list[dict] = []
+    redes_esperadas = (
+        len(ventanas_redes) * len(semillas_redes) * len(combos) * n_cortes
+        if quiere_redes
+        else None
+    )
 
     def indice(ci: int, corte: int) -> int:
         return ci * n_cortes + cortes.index(int(corte))
@@ -1399,6 +1530,7 @@ def search_hp(
                     linealidad += evaluacion["linealidad"]
                     error += evaluacion["error"]
                     modos += evaluacion["modos"]
+                    hp_corte += evaluacion.get("hp_corte") or []
                     predicciones = evaluacion["predicciones"]
                     aprendida = predicciones["aprendida"].get("valid")
                     por_semilla[(int(corte), int(s))] = {
@@ -1486,6 +1618,7 @@ def search_hp(
                 linealidad += evaluacion["linealidad"]
                 error += evaluacion["error"]
                 modos += evaluacion["modos"]
+                hp_corte += evaluacion.get("hp_corte") or []
                 predicciones = evaluacion["predicciones"]
                 por_semilla[(int(corte), int(s))] = {
                     "aprendida": predicciones["aprendida"].get("test"),
@@ -1587,7 +1720,13 @@ def search_hp(
         "linealidad": linealidad,
         "error": error,
         "modos": modos,
+        "hp_corte": (
+            hp_corte
+            if str(config.get("dinamica", "modal")) == "ridge_epoca"
+            else None
+        ),
         "redes": redes_guardadas if quiere_redes else None,
+        "redes_esperadas": redes_esperadas,
     }
 
 

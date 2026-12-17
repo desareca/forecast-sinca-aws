@@ -1456,6 +1456,93 @@ def test_evaluar_corte_ridge_igual_al_calculado_a_mano():
     assert np.allclose(resultado["A_ridge"], a_r, atol=1e-9)
 
 
+def test_media_rmse_valor_a_mano():
+    from sinca.train import koopman_hp
+
+    v = _ventana()
+    ini, fin = v.tramos["valid"]
+    target = np.asarray(v.target, dtype=float)[ini : fin + 1]
+    pred = target - 2.0
+    assert koopman_hp._media_rmse(v, pred, "valid") == pytest.approx(2.0)
+
+
+def test_predecir_filas_hp_coincide_con_predict_range_ae():
+    pytest.importorskip("torch")
+    from sinca.train import aedmd, koopman_hp
+
+    v = _ventana()
+    ini, fin = v.tramos["valid"]
+    A = np.diag([0.9, 0.9])
+    esperado = aedmd.predict_range_ae(v, _NetFalso(), A, None, 1, 2, ini, fin)
+    filas = [0, 3, 7, 12, 30, 58]
+    obtenido = koopman_hp.predecir_filas_hp(
+        v, _NetFalso(), A, None, 1, 2, ini, fin, filas
+    )
+    assert np.allclose(obtenido, esperado[filas], atol=1e-6, equal_nan=True)
+
+
+def test_predecir_filas_hp_rechaza_log1p():
+    import dataclasses
+
+    from sinca.train import koopman_hp
+
+    v = dataclasses.replace(_ventana(), transformacion="log1p")
+    with pytest.raises(ValueError, match="identidad|ninguna|log1p"):
+        koopman_hp.predecir_filas_hp(
+            v, _NetFalso(), np.diag([0.9, 0.9]), None, 1, 2, 0, 19, [0]
+        )
+
+
+def test_evaluar_corte_ridge_trae_hp_corte():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana_ar()
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "capas": [16, 16],
+        "dinamica": "ridge_epoca",
+    }
+    pares, _red, _din, pre = _ajuste_base(v, config, epocas_pre=1)
+    dinamica = koopman_hp.DinamicaRidge(8, A_init=pre["A_r"], B_init=pre["B_r"])
+    resultado = koopman_hp.evaluar_corte(
+        v,
+        pre["red"],
+        dinamica,
+        pre,
+        pares,
+        config,
+        tramo="valid",
+        semilla=0,
+        combo={"w_lin_factor": 1, "param_r": "sigmoide"},
+        corte=2,
+    )
+    filas = resultado["hp_corte"]
+    assert len(filas) == 1
+    fila = filas[0]
+    assert set(fila) == {
+        "ventana",
+        "tramo",
+        "semilla",
+        "combo",
+        "corte",
+        "rmse_train",
+        "rmse_eval",
+        "n_train",
+        "n_eval",
+        "recortes",
+        "rho_ridge",
+    }
+    assert fila["tramo"] == "valid"
+    assert fila["combo"] == "x1_sigmoide" and fila["corte"] == 2
+    assert np.isfinite(fila["rmse_train"]) and np.isfinite(fila["rmse_eval"])
+    assert fila["n_train"] == len(range(0, 141, koopman_hp.PASO_RMSE_TRAIN))
+    assert fila["n_eval"] == 59
+
+
 class _DinamicaFija:
     """Dinamica de juguete: `A` constante y sin control."""
 
@@ -2082,6 +2169,61 @@ def test_search_redes_busqueda_guarda_ocho_y_sin_pedirlas_ninguna(monkeypatch):
         [ventana], test, config, combos=combos[:1], cortes=(1,), semillas=[0]
     )
     assert sin["redes"] is None
+
+
+def test_search_ridge_epoca_hp_corte_16_filas(monkeypatch):
+    pytest.importorskip("torch")
+    import dataclasses
+
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "capas": [16, 16],
+        "decoder": "lineal",
+        "aumentado": False,
+        "w_lin_base": 1.0,
+        "dinamica": "ridge_epoca",
+    }
+    ventana = dataclasses.replace(_ventana(n=80, train_fin=60), nombre="v00")
+    test = dataclasses.replace(
+        _ventana(n=80, train_fin=60),
+        nombre="test",
+        tramos={"train": (0, 60), "test": (61, 79)},
+    )
+    combos = koopman_hp.combos([1, 5], ["sigmoide"])
+    resultado = koopman_hp.search_hp(
+        [ventana],
+        test,
+        config,
+        combos=combos,
+        cortes=(1, 2),
+        semillas=[0, 1],
+    )
+    filas = resultado["hp_corte"]
+    assert filas is not None
+    assert len(filas) == 16
+    for fila in filas:
+        for campo in ("rmse_train", "rmse_eval", "recortes", "rho_ridge"):
+            assert np.isfinite(fila[campo])
+        assert fila["n_train"] > 0 and fila["n_eval"] > 0
+    assert {fila["tramo"] for fila in filas} == {"valid", "test"}
+    assert {fila["corte"] for fila in filas} == {1, 2}
+
+    modal = koopman_hp.search_hp(
+        [ventana],
+        test,
+        {k: v for k, v in config.items() if k != "dinamica"},
+        combos=combos[:1],
+        cortes=(1,),
+        semillas=[0],
+    )
+    assert modal["hp_corte"] is None
 
 
 def test_search_redes_busqueda_ventana_desconocida_falla():
