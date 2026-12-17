@@ -86,6 +86,12 @@ ENTRADAS: tuple[str, ...] = ("meteo", "calendario")
 # y meteo sola (AE: beta 0 y sin busqueda).
 TRANSFORMACIONES: tuple[str, ...] = ("ninguna", "log1p")
 
+# Calibracion local de la salida (D65, design 3): ausente = sin calibracion.
+# `modo` es `final` (una vez al final) o `epoca` (por epoca); `alpha` 0.02 por
+# defecto y `control` solo con `epoca`.
+CALIBRACION_MODOS: tuple[str, ...] = ("final", "epoca")
+CALIBRACION_ALPHA = 0.02
+
 # `ae_dmd` (D47): forma secuencial (beta 0) o conjunta (beta 1) con encoder
 # MLP o Conv1D; el resto con estos defectos. `busqueda = "gec"` (D49) activa el
 # entrenamiento con parada y trae sus defectos; sin el, `ae-dmd` no cambia.
@@ -211,6 +217,80 @@ def _transformacion(params: dict) -> str:
     return valor
 
 
+def _calibracion(params: dict) -> dict | None:
+    """`params.calibracion` validado o `None` si viene ausente (D65).
+
+    `{modo, alpha, control}`: `modo` en `{'final', 'epoca'}`, `alpha` >= 0
+    (0.02 por defecto), `control` booleano (false por defecto, solo con
+    `epoca`). Los errores nombran `params.calibracion`.
+    """
+    if "calibracion" not in params:
+        return None
+    valor = params["calibracion"]
+    if not isinstance(valor, dict):
+        raise ConfigError(
+            "campo 'params.calibracion': debe ser un objeto {modo, alpha, control} "
+            f"(vino {valor!r})"
+        )
+    extra = sorted(set(valor) - {"modo", "alpha", "control"})
+    if extra:
+        raise ConfigError(
+            f"campo 'params.calibracion': claves no permitidas {extra!r}"
+        )
+    modo = valor.get("modo")
+    if modo not in CALIBRACION_MODOS:
+        raise ConfigError(
+            "campo 'params.calibracion.modo': debe ser 'final' o 'epoca' "
+            f"(vino {modo!r})"
+        )
+    alpha = valor.get("alpha", CALIBRACION_ALPHA)
+    if (
+        isinstance(alpha, bool)
+        or not isinstance(alpha, (int, float))
+        or float(alpha) < 0
+    ):
+        raise ConfigError(
+            "campo 'params.calibracion.alpha': debe ser un numero >= 0 "
+            f"(vino {alpha!r})"
+        )
+    control = valor.get("control", False)
+    if not isinstance(control, bool):
+        raise ConfigError(
+            "campo 'params.calibracion.control': debe ser booleano "
+            f"(vino {control!r})"
+        )
+    if control and modo != "epoca":
+        raise ConfigError(
+            "campo 'params.calibracion.control': solo aplica con modo 'epoca'"
+        )
+    return {"modo": modo, "alpha": float(alpha), "control": control}
+
+
+def _config_fija(valor) -> dict:
+    """`params.config_fija` de `ae_dmd` GEC: `{'d': int, 'ridge': numero}`."""
+    if not isinstance(valor, dict) or set(valor) != {"d", "ridge"}:
+        raise ConfigError(
+            "campo 'params.config_fija': debe ser {'d': int, 'ridge': numero} "
+            f"(vino {valor!r})"
+        )
+    d = valor["d"]
+    if isinstance(d, bool) or not isinstance(d, int) or d < 1:
+        raise ConfigError(
+            f"campo 'params.config_fija.d': debe ser un entero >= 1 (vino {d!r})"
+        )
+    ridge = valor["ridge"]
+    if (
+        isinstance(ridge, bool)
+        or not isinstance(ridge, (int, float))
+        or float(ridge) <= 0
+    ):
+        raise ConfigError(
+            "campo 'params.config_fija.ridge': debe ser un numero positivo "
+            f"(vino {ridge!r})"
+        )
+    return {"d": int(d), "ridge": float(ridge)}
+
+
 def _dmd_params(params: dict) -> dict:
     """Params del DMD: pesos, semilla del modelo y del remuestreo y `n_boot`."""
     validated = dict(params)
@@ -265,6 +345,18 @@ def _entradas_params(params: dict) -> dict:
                 "campo 'params.entradas': con transformacion 'log1p' debe ser "
                 f"['meteo'] (vino {entradas!r})"
             )
+    calibracion = _calibracion(params)
+    if calibracion is not None:
+        if calibracion["modo"] != "final":
+            raise ConfigError(
+                "campo 'params.calibracion.modo': dmd_entradas solo acepta 'final' "
+                f"(vino {calibracion['modo']!r})"
+            )
+        if _transformacion(params) == "log1p":
+            raise ConfigError(
+                "campo 'params.calibracion': no aplica con transformacion 'log1p'"
+            )
+        validated["calibracion"] = calibracion
     validated["entradas"] = list(entradas)
     return validated
 
@@ -338,6 +430,26 @@ def _ae_params(params: dict) -> dict:
             raise ConfigError(
                 "campo 'params.busqueda': no aplica con transformacion 'log1p'"
             )
+
+    calibrated = _calibracion(params)
+    if calibrated is not None:
+        if calibrated["modo"] == "epoca" and validated["beta"] <= 0:
+            raise ConfigError(
+                "campo 'params.calibracion.modo': 'epoca' exige beta > 0 "
+                f"(vino beta {validated['beta']!r})"
+            )
+        if _transformacion(params) == "log1p":
+            raise ConfigError(
+                "campo 'params.calibracion': no aplica con transformacion 'log1p'"
+            )
+        validated["calibracion"] = calibrated
+
+    if "config_fija" in params:
+        if busqueda != "gec":
+            raise ConfigError(
+                "campo 'params.config_fija': solo aplica con busqueda 'gec'"
+            )
+        validated["config_fija"] = _config_fija(params["config_fija"])
 
     validated["h"] = _int_param(params, "h", 1, AE_DEFAULTS["h"])
     m = _int_param(params, "m", 1, AE_DEFAULTS["m"])
@@ -825,6 +937,11 @@ def _koopman_hp_params(params: dict) -> dict:
         raise ConfigError(
             f"campo 'params.prueba': debe ser booleano (vino {prueba!r})"
         )
+    calibracion = _calibracion(params)
+    if prueba and calibracion is not None:
+        raise ConfigError(
+            "campo 'params.calibracion': no aplica con prueba = true"
+        )
     if prueba:
         for name in (*KOOPMAN_HP_NUEVOS, "fase", "aumentado", "decoder", "w_lin_base", "elegida"):
             if name in params:
@@ -870,6 +987,14 @@ def _koopman_hp_params(params: dict) -> dict:
             f"campo 'params.fase': debe ser 'busqueda' o 'reajuste' (vino {fase!r})"
         )
     validated["fase"] = fase
+
+    if calibracion is not None:
+        if calibracion["modo"] == "epoca" and fase != "busqueda":
+            raise ConfigError(
+                "campo 'params.calibracion.modo': 'epoca' solo aplica con fase "
+                f"'busqueda' (vino {calibracion['modo']!r} con fase {fase!r})"
+            )
+        validated["calibracion"] = calibracion
 
     if "aumentado" not in params:
         raise ConfigError("campo 'params.aumentado': es obligatorio")
@@ -966,6 +1091,15 @@ def validate_params(modelo: str, params: dict) -> dict:
         raise ConfigError(
             "campo 'params.transformacion': solo lo aceptan dmd_entradas y ae_dmd"
         )
+    if (
+        modelo not in (*ENTRADAS_MODELS, *AE_MODELS, *KOOPMAN_HP_MODELS)
+        and "calibracion" in params
+    ):
+        raise ConfigError(
+            "campo 'params.calibracion': solo lo aceptan dmd_entradas, ae_dmd y koopman_hp"
+        )
+    if modelo not in AE_MODELS and "config_fija" in params:
+        raise ConfigError("campo 'params.config_fija': solo lo acepta ae_dmd")
     if modelo in KOOPMAN_MODELS:
         return _koopman_params(params)
     if modelo in KOOPMAN_HP_MODELS:

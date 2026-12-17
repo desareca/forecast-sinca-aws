@@ -973,3 +973,122 @@ def test_transformacion_invalida_nombra_el_campo(valor):
 def test_otros_modelos_rechazan_transformacion(modelo):
     with pytest.raises(ConfigError, match="params.transformacion"):
         config.validate_params(modelo, {"transformacion": "log1p"})
+
+
+# --- `calibracion` (D65) ------------------------------------------------------
+FINAL = {"modo": "final"}
+EPOCA = {"modo": "epoca"}
+AE_B05 = {**GEC, "beta": 0.5}
+
+
+def test_calibracion_ausente_no_agrega_el_campo():
+    assert "calibracion" not in config.validate_params("dmd_entradas", {})
+    assert "calibracion" not in config.validate_params("ae_dmd", AE)
+    assert "calibracion" not in config.validate_params("koopman_hp", HP)
+
+
+def test_calibracion_defaults_y_final():
+    dmd = config.validate_params("dmd_entradas", {"calibracion": FINAL})
+    assert dmd["calibracion"] == {"modo": "final", "alpha": 0.02, "control": False}
+    ae = config.validate_params("ae_dmd", {**AE, "calibracion": FINAL})
+    assert ae["calibracion"]["modo"] == "final"
+    hp = config.validate_params("koopman_hp", {**HP, "calibracion": FINAL})
+    assert hp["calibracion"]["modo"] == "final"
+
+
+def test_calibracion_epoca_por_modelo():
+    ae = config.validate_params("ae_dmd", {**AE_B05, "calibracion": {**EPOCA, "control": True}})
+    assert ae["calibracion"] == {"modo": "epoca", "alpha": 0.02, "control": True}
+    hp = config.validate_params(
+        "koopman_hp", {**HP, "calibracion": {**EPOCA, "alpha": 0.05}}
+    )
+    assert hp["calibracion"] == {"modo": "epoca", "alpha": 0.05, "control": False}
+
+
+def test_dmd_entradas_solo_acepta_modo_final():
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        config.validate_params("dmd_entradas", {"calibracion": EPOCA})
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        run_config(
+            _doc(modelo="dmd_entradas", series="zona", params={"calibracion": EPOCA}),
+            config.ZONA,
+        )
+
+
+def test_ae_epoca_exige_beta_positivo():
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        config.validate_params("ae_dmd", {**AE, "beta": 0, "calibracion": EPOCA})
+    ok = config.validate_params("ae_dmd", {**AE_B05, "calibracion": EPOCA})
+    assert ok["calibracion"]["modo"] == "epoca"
+
+
+def test_koopman_hp_epoca_solo_en_busqueda():
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        config.validate_params("koopman_hp", {**HP_REAJUSTE, "calibracion": EPOCA})
+    ok = config.validate_params("koopman_hp", {**HP, "calibracion": EPOCA})
+    assert ok["calibracion"]["modo"] == "epoca"
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        config.validate_params(
+            "koopman_hp", {"prueba": True, "calibracion": FINAL}
+        )
+
+
+@pytest.mark.parametrize(
+    "valor,campo",
+    [
+        ("final", "params.calibracion"),
+        ({"modo": "otra"}, "params.calibracion"),
+        ({}, "params.calibracion"),
+        ({"modo": "final", "control": True}, "params.calibracion"),
+        ({"modo": "final", "alpha": -0.1}, "params.calibracion"),
+        ({"modo": "final", "alpha": "0.02"}, "params.calibracion"),
+        ({"modo": "final", "alpha": True}, "params.calibracion"),
+        ({"modo": "final", "control": 1}, "params.calibracion"),
+        ({"modo": "final", "otra": 1}, "params.calibracion"),
+    ],
+)
+def test_calibracion_invalida_nombra_el_campo(valor, campo):
+    with pytest.raises(ConfigError, match=campo):
+        config.validate_params("dmd_entradas", {"calibracion": valor})
+
+
+def test_calibracion_rechaza_log1p():
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        config.validate_params("dmd_entradas", {**LOG_DMD, "calibracion": FINAL})
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        config.validate_params(
+            "ae_dmd",
+            {**AE, "beta": 0, "transformacion": "log1p", "calibracion": FINAL},
+        )
+
+
+@pytest.mark.parametrize("modelo", ["persistencia", "dmd", "koopman", "lightgbm_a"])
+def test_otros_modelos_rechazan_calibracion(modelo):
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        config.validate_params(modelo, {"calibracion": FINAL})
+
+
+def test_ae_gec_acepta_config_fija():
+    params = config.validate_params(
+        "ae_dmd", {**GEC, "config_fija": {"d": 64, "ridge": 1e-3}}
+    )
+    assert params["config_fija"] == {"d": 64, "ridge": 1e-3}
+    assert "config_fija" not in config.validate_params("ae_dmd", GEC)
+
+
+def test_config_fija_invalida_nombra_el_campo():
+    with pytest.raises(ConfigError, match="params.config_fija"):
+        config.validate_params("ae_dmd", {**AE, "config_fija": {"d": 64, "ridge": 1e-3}})
+    for valor in [
+        "64",
+        {"d": 64},
+        {"d": 0, "ridge": 1e-3},
+        {"d": True, "ridge": 1e-3},
+        {"d": 64, "ridge": 0},
+        {"d": 64, "ridge": "1e-3"},
+        {"d": 64, "ridge": 1e-3, "otra": 1},
+    ]:
+        with pytest.raises(ConfigError, match="params.config_fija"):
+            config.validate_params("ae_dmd", {**GEC, "config_fija": valor})
+    with pytest.raises(ConfigError, match="params.config_fija"):
+        config.validate_params("dmd_entradas", {"config_fija": {"d": 64, "ridge": 1e-3}})
