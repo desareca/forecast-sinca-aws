@@ -1726,6 +1726,107 @@ def test_regresion_khp_mlp_valida_con_defaults_nuevos():
     assert params["semillas_busqueda"] == [0]
 
 
+def test_regresion_defaults_fit_y_w_lin_iguales_a_antes():
+    import hashlib
+
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana(con_meteo=False)
+    cfg = {"h": 1, "m": 2, "d": 2, "l_lin": "centrada", "seed": 0}
+    pares = dmdc.train_pairs(v, 1, m=2)
+    w = koopman_hp.medir_w_lin_hp(
+        _NetFalso(), np.zeros((2, 2)), None, pares, v, cfg
+    )
+    assert float(w) == pytest.approx(0.62616612142921, rel=1e-9)
+
+    koopman_hp.limpiar_cache_v()
+    v2 = _ventana()
+    base = {"h": 6, "m": 2, "d": 16}
+    pares2, red, din, _pre = _ajuste_base(v2, base)
+    ajuste = koopman_hp.fit_hp(
+        red, din, pares2, v2, base, 2, 0, w_lin=1.0, cortes=(2,)
+    )
+    esperado = [
+        (1, 0.94730693, 0.96373224, 0.29745822),
+        (2, 0.91493386, 0.88922679, 0.180188),
+    ]
+    for fila, (epoca, rec, pred, lin) in zip(ajuste["historial"], esperado):
+        assert fila["epoca"] == epoca
+        assert fila["rec"] == pytest.approx(rec, abs=1e-7)
+        assert fila["pred"] == pytest.approx(pred, abs=1e-7)
+        assert fila["lin"] == pytest.approx(lin, abs=1e-7)
+    sd = ajuste["net"].state_dict()
+    h = hashlib.sha256()
+    for k in sorted(sd):
+        h.update(k.encode())
+        h.update(sd[k].detach().cpu().numpy().tobytes())
+    assert h.hexdigest() == "7e99178c101aa9facd5bf68ebff2c2950d1ee0596a7c89d32b43596ebeeb8b99"
+
+
+def test_regresion_defaults_busqueda_igual_a_antes(monkeypatch):
+    import dataclasses
+    import hashlib
+
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "decoder": "lineal",
+        "aumentado": False,
+        "w_lin_base": 1.0,
+    }
+    ventana = dataclasses.replace(_ventana(n=80, train_fin=60), nombre="v00")
+    test = dataclasses.replace(
+        _ventana(n=80, train_fin=60),
+        nombre="test",
+        tramos={"train": (0, 60), "test": (61, 79)},
+    )
+    res = koopman_hp.search_hp(
+        [ventana],
+        test,
+        config,
+        combos=koopman_hp.combos([1, 5], ["sigmoide"]),
+        cortes=(1, 2),
+        semillas=[0],
+    )
+    assert res["elegida"] == {
+        "w_lin_factor": 1.0,
+        "param_r": "sigmoide",
+        "corte": 2,
+    }
+    esperados = [
+        (1, 1, 2.00080979, 2.00080979),
+        (1, 2, 1.99930720, 1.99930720),
+        (5, 1, 2.00149179, 2.00149179),
+        (5, 2, 1.99937546, 1.99937546),
+    ]
+    for fila, (factor, corte, puntaje, test_rmse) in zip(res["rows"], esperados):
+        assert fila["combo"]["w_lin_factor"] == factor
+        assert fila["corte"] == corte
+        assert fila["puntaje"] == pytest.approx(puntaje, abs=1e-7)
+        assert fila["test_rmse_pond"] == pytest.approx(test_rmse, abs=1e-7)
+    h = hashlib.sha256()
+    for clave in sorted(res["candidatos"]):
+        dato = res["candidatos"][clave]
+        for var in ("aprendida", "ridge"):
+            arr = dato[var]
+            h.update(str(clave).encode())
+            h.update(var.encode())
+            if arr is not None:
+                h.update(np.nan_to_num(np.asarray(arr, dtype=float)).tobytes())
+    for k in sorted(res["pre"]):
+        h.update(k.encode())
+        h.update(np.nan_to_num(np.asarray(res["pre"][k], dtype=float)).tobytes())
+    assert h.hexdigest() == "72d985a9029e8e8d0e083c35bf6429f9d53488d42a076b7fd77cf923b17d1029"
+
+
 def test_search_dos_combos_dos_semillas_precalentados_y_entrenamientos(monkeypatch):
     pytest.importorskip("torch")
     import dataclasses
