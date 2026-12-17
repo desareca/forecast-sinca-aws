@@ -6,12 +6,12 @@ Tag al cierre: `calibracion-salida`. En el host no hay `make`: usar `docker comp
 
 Fin del tramo: **pase** al Tramo 2.
 
-- [ ] 1.1 `src/sinca/train/calibracion.py` (design 1, puro, sin `torch`): `pesos`, `ajustar`, `aplicar`, `actualizar`. Tests del spec "Fórmula de calibración" y "Actualización suave y acotada": igual a `lstsq` con pesos √w (1e-9), salida ≥ 0, caso degenerado `(0, 1)`, filas no finitas ignoradas, épocas 1 a 3 en identidad, `b` en [0,5; 2].
-- [ ] 1.2 `bloques(ventana, h)` (design 2): bloques de 2 semanas por ciclo de 14 (`i % 14` ∈ {6, 7}), máscara de pares de entrenamiento (sin cruce con `[t−h+1, t+24]`), rangos de calibración y registro por ventana (% de pares perdidos, filas de calibración, días con episodio por serie en los bloques). Tests de "Bloques apartados" con una ventana sintética: fracción de bloques ~14 %, ningún par cruza, filas de calibración solo en bloques, registro igual al calculado a mano.
-- [ ] 1.3 `config.py` (design 3): `params.calibracion` (`modo`, `alpha`, `control`) en `dmd_entradas`, `ae_dmd` y `koopman_hp`, y `config_fija` en `ae_dmd`; rechazos con `params.calibracion` antes de leer datos (incluido `log1p`); `torch` sigue sin importarse. Tests de "Param `calibracion`".
-- [ ] 1.4 Regresión (design 12): sin `calibracion`, `config` valida igual que antes y los tests existentes de los tres modelos pasan sin cambios. Correr `make test`.
+- [x] 1.1 `src/sinca/train/calibracion.py` (design 1, puro, sin `torch`): `pesos`, `ajustar`, `aplicar`, `actualizar`. Tests del spec "Fórmula de calibración" y "Actualización suave y acotada": igual a `lstsq` con pesos √w (1e-9), salida ≥ 0, caso degenerado `(0, 1)`, filas no finitas ignoradas, épocas 1 a 3 en identidad, `b` en [0,5; 2].
+- [x] 1.2 `bloques(ventana, h)` (design 2): bloques de 2 semanas por ciclo de 14 (`i % 14` ∈ {6, 7}), máscara de pares de entrenamiento (sin cruce con `[t−h+1, t+24]`), rangos de calibración y registro por ventana (% de pares perdidos, filas de calibración, días con episodio por serie en los bloques). Tests de "Bloques apartados" con una ventana sintética: fracción de bloques ~14 %, ningún par cruza, filas de calibración solo en bloques, registro igual al calculado a mano.
+- [x] 1.3 `config.py` (design 3): `params.calibracion` (`modo`, `alpha`, `control`) en `dmd_entradas`, `ae_dmd` y `koopman_hp`, y `config_fija` en `ae_dmd`; rechazos con `params.calibracion` antes de leer datos (incluido `log1p`); `torch` sigue sin importarse. Tests de "Param `calibracion`".
+- [x] 1.4 Regresión (design 12): sin `calibracion`, `config` valida igual que antes y los tests existentes de los tres modelos pasan sin cambios. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 1 listo: `calibracion.py` con `pesos`, `ajustar`, `aplicar`, `actualizar` y `bloques` (mascaras, rangos y registro); `config.py` valida `params.calibracion` en `dmd_entradas`, `ae_dmd` y `koopman_hp`, rechaza `log1p` y valida `config_fija` en AE GEC; `torch` no se importa. Tests nuevos de formula, bloques y param; regresion sin `calibracion` en verde (1586 passed). Sigue el Tramo 2 (Grupo 1 en DMDc y AE). Sin desvios.
 
 ## Tramo 2 — Grupo 1 en DMDc y AE
 
