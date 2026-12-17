@@ -99,9 +99,9 @@ Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo co
 
 - [x] 8.1 Escribir la entrada de `EXPERIMENT-LOG.md`: hipótesis, campañas y params, `w_lin_base` medidos, cotas y tiempos reales, la regla con sus cifras y lo informado. `HALLAZGO:` solo con cifras, sin recomendaciones.
 - [x] 8.2 Tests `real` nuevos (design 14) y correr `make test-real` (D45: el change toca el job). (nuevos: `tests/dashboard/test_koopman_hp_rid_real.py`, 20 passed; `make test-real` en verde: 174 passed, 1552 deselected, 38:27)
-- [ ] 8.3 Verificar el criterio de cierre de `proposal.md` y anotarlo en el traspaso. Correr `make test`.
+- [x] 8.3 Verificar el criterio de cierre de `proposal.md` y anotarlo en el traspaso. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 8 listo: `EXPERIMENT-LOG.md` con la entrada de `koopman-ridge` (hipótesis, 4 campañas, `w_lin_base`, cotas/tiempos, regla D64 con C como única mejora, informados y `HALLAZGO` con cifras); tests `real` nuevos `tests/dashboard/test_koopman_hp_rid_real.py`; `make test-real` en verde (174 passed, 38:27) y `make test` en verde (1552 passed, 5:29). Criterio de cierre de `proposal.md` verificado en los 7 puntos (defaults con regresión, `w_lin_base` y smoke, cotas < 18 h, 4 `COMPLETA` en max, import 8 filas/3 semillas/40 redes/`hp_corte`/`verificacion` sin faltantes, análisis con regla y lo informado, tests en verde). Fin de tramo: parada de cierre (caso 6); espera orden del operador para `/opsx-archive`, tag `koopman-ridge` y push.
 
 ## Notas de implementación
 
