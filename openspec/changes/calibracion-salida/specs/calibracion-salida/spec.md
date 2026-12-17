@@ -79,11 +79,15 @@ Con `modo = "epoca"` el término de predicción de la pérdida SHALL ser `β·Σ
 - **THEN** la red restaurada y sus `a` y `b` son los de la época 7
 
 ### Requirement: Campañas y análisis
-Las campañas SHALL llamarse `cal-dmdc`, `cal-ae-b0`, `cal-khp-lc` y `cal-khp-rid-c` (Grupo 1) y `calep-ae-b05`, `calep-ae-b05-ctl`, `calep-khp-lc` y `calep-khp-lc-ctl` (Grupo 2). El análisis SHALL leer la regla de D65 sobre filas comunes en valid con el intervalo por bloques de semanas de la diferencia, mostrar `rmse_pond` y F1 primero, incluir las referencias sin calibrar, informar test, y SHALL fallar si falta una campaña o `verificacion.json` tiene faltantes. Para el Grupo 1 SHALL evaluar y mostrar los criterios (a) y (b) de D65 para seguir al Grupo 2, sin exigir mejora de la regla.
+Las campañas SHALL llamarse `cal-dmdc`, `cal-ae-b0`, `cal-khp-lc` y `cal-khp-rid-c` (Grupo 1) y `calep-ae-b05`, `calep-ae-b05-ctl`, `calep-khp-lc` y `calep-khp-lc-ctl` (Grupo 2). El análisis SHALL leer la regla de D65 sobre filas comunes en valid con el intervalo por bloques de semanas de la diferencia, mostrar `rmse_pond` y F1 primero, incluir las referencias sin calibrar, informar test, y SHALL fallar si falta una campaña o `verificacion.json` tiene faltantes. Para el Grupo 1 SHALL evaluar y mostrar los criterios de D65 para seguir al Grupo 2, sin exigir mejora de la regla: (a1) `rmse_pond` calibrado de `cal-dmdc` dentro de 1 % del local (17,3) con las mismas filas de valid; (a2) informar si `a`, `b` bajan `rmse_pond` frente a la `alternativa` en AE y Koopman (no decide); (b) `alternativa` dentro de 1,02 × `rmse_pond` y −0,03 de F1 de la original.
 
 #### Scenario: Criterios para seguir
-- **WHEN** las 4 campañas del Grupo 1 dan `rmse_pond` calibrada menor que la `alternativa` con una baja relativa mayor que la mitad de la local, y la `alternativa` está dentro de 1,02 × `rmse_pond` y −0,03 de F1 de la original
-- **THEN** la tabla marca (a) sí y (b) sí aunque la regla (i) / (ii) no se cumpla
+- **WHEN** `cal-dmdc` da `rmse_pond` calibrado 17,4 con las filas del análisis local (referencia 17,3), la `alternativa` de cada campaña está dentro de 1,02 × `rmse_pond` y −0,03 de F1 de la original, y un AE no baja `rmse_pond` frente a su `alternativa`
+- **THEN** la tabla marca (a1) sí y (b) sí, informa (a2) como "no baja" sin que eso cambie el resultado, aunque la regla (i) / (ii) no se cumpla
+
+#### Scenario: DMDc no reproduce el local
+- **WHEN** `cal-dmdc` da `rmse_pond` calibrado 17,8 con las mismas filas (referencia 17,3)
+- **THEN** la tabla marca (a1) no y la lectura dice "parada"
 
 #### Scenario: Reentrenar degrada
 - **WHEN** la `alternativa` de una campaña da `rmse_pond` 1,05 × la original

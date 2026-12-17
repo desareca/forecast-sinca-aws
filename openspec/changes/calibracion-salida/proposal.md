@@ -6,7 +6,7 @@ La calibración local `y = a + b·ŷ` (análisis fuera del repo) baja `rmse_pond
 
 - Módulo `calibracion`: pesos `w = 1 + α·max(0, y − umbral)`, fórmula cerrada por serie, salida `max(0, a + b·ŷ)`, actualización suave con cotas y bloques de 2 semanas por cada 14 apartados del train (se reporta el % de train perdido y los días con episodio en los bloques).
 - **Grupo 1** (calibración una vez, al final): DMDc `dmda-meteo-cal-sin-pesos`, AE MLP β0 GEC (`aedmdg-mlp-b0`), `khp-mlp-lc` y `khp-rid-c`. Cada job entrega también la salida sin calibrar de la misma red. 4 campañas.
-- **Grupo 2** (por época, afecta la red): AE GEC `aedmdg-mlp-b05` (misma familia, solo cambia β) y `khp-mlp-lc`, con su control `a=0, b=1`. 4 campañas. Va con orden del operador tras leer el Grupo 1; para seguir no se exige mejora, sino que la calibración reproduzca el análisis local y que reentrenar sin bloques no degrade la red (D65).
+- **Grupo 2** (por época, afecta la red): AE GEC `aedmdg-mlp-b05` (misma familia, solo cambia β) y `khp-mlp-lc`, con su control `a=0, b=1`. 4 campañas. Va con orden del operador tras leer el Grupo 1; para seguir no se exige mejora, sino que la calibración del DMDc reproduzca el análisis local (±1 % de `rmse_pond`, comprobación de implementación) y que reentrenar sin bloques no degrade la red (D65).
 - Smoke local, cotas y consulta al operador antes de cada lanzamiento; import como siempre.
 - Análisis local con la regla de D65 y registro en `EXPERIMENT-LOG.md`.
 
