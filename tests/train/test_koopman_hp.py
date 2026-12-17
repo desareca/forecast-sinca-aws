@@ -144,6 +144,35 @@ def test_config_hp_pasa_ponderar():
     assert koopman_hp._config_hp({"h": 6, "m": 2, "ponderar": False})["ponderar"] is False
 
 
+def test_config_hp_pasa_params_nuevos():
+    from sinca.train import koopman_hp
+
+    base = koopman_hp._config_hp({"h": 6, "m": 2})
+    assert base["dinamica"] == "modal"
+    assert base["capas"] == [512, 256]
+    assert base["dropout"] == 0.0
+    assert base["weight_decay"] == 0.0
+    assert base["cortes"] == list(koopman_hp.CORTES)
+    config = koopman_hp._config_hp(
+        {
+            "h": 6,
+            "m": 2,
+            "dinamica": "ridge_epoca",
+            "capas": [128, 64],
+            "d": 64,
+            "dropout": 0.1,
+            "weight_decay": 0.1,
+            "cortes": [5, 10, 15, 30],
+        }
+    )
+    assert config["dinamica"] == "ridge_epoca"
+    assert config["capas"] == [128, 64]
+    assert config["d"] == 64
+    assert config["dropout"] == 0.1
+    assert config["weight_decay"] == 0.1
+    assert config["cortes"] == [5, 10, 15, 30]
+
+
 def test_config_hp_pasa_l_lin_y_redes_busqueda():
     from sinca.train import koopman_hp
 

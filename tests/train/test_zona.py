@@ -1305,6 +1305,69 @@ def test_zona_koopman_hp_busqueda_l_lin_centrada_y_redes(khp_validated):
         koopman_hp.nombre_red_busqueda("test", "x1_sigmoide", 0, corte)
         for corte in (1, 2, 3, 4)
     }
+    assert not (zona_dir / "hp_corte.parquet").exists()
+    verificacion = json.loads(
+        (zona_dir / "verificacion.json").read_text(encoding="utf-8")
+    )
+    assert verificacion == {"faltan": [], "vacios": []}
+
+
+def test_zona_ridge_epoca_hp_corte_y_redes(khp_validated):
+    monkeypatch = _khp_monkeypatch()
+    try:
+        campaign = _campaign(khp_validated, "koopman_hp", KHP_CONFIG)
+        out = khp_validated / "out-khp-ridge"
+        redes = {"ventanas": ["2023-01", "test"], "semillas": [0]}
+        zona.run(
+            {
+                "campana": CAMPANA,
+                "modelo": "koopman_hp",
+                "params": {
+                    **KHP_CONFIG,
+                    "fase": "busqueda",
+                    "semillas": 1,
+                    "factores_w_lin": [1],
+                    "params_r": ["sigmoide"],
+                    "dinamica": "ridge_epoca",
+                    "capas": [16, 16],
+                    "cortes": [1, 2],
+                    "redes_busqueda": redes,
+                },
+                "series": config.ZONA,
+                "image_tag": "test",
+            },
+            str(khp_validated / "data"),
+            str(out),
+            campaign,
+        )
+    finally:
+        monkeypatch.undo()
+
+    base = out / "training" / CAMPANA
+    _khp_archivos(base)
+    zona_dir = base / config.ZONA
+    assert (zona_dir / "hp_corte.parquet").is_file()
+    hp_corte = pd.read_parquet(zona_dir / "hp_corte.parquet")
+    assert len(hp_corte) == 6
+    assert set(hp_corte["tramo"]) == {"valid", "test"}
+    assert set(hp_corte["corte"]) == {1, 2}
+    assert np.isfinite(hp_corte["rmse_train"]).all()
+    assert np.isfinite(hp_corte["rmse_eval"]).all()
+    configs = json.loads((zona_dir / "configs.json").read_text(encoding="utf-8"))
+    assert len(configs["configs"]) == 2
+    params = json.loads((zona_dir / runner.PARAMS_FILE).read_text(encoding="utf-8"))
+    hp = params["koopman_hp"]
+    assert hp["cortes"] == [1, 2]
+    assert hp["dinamica"] == "ridge_epoca"
+    assert hp["capas"] == [16, 16]
+    assert hp["dropout"] == 0.0 and hp["weight_decay"] == 0.0
+    archivos_red = sorted((zona_dir / "redes").glob("*.pt"))
+    assert len(archivos_red) == 4
+    assert {path.name for path in archivos_red} == {
+        koopman_hp.nombre_red_busqueda(ventana, "x1_sigmoide", 0, corte)
+        for ventana in ("2023-01", "test")
+        for corte in (1, 2)
+    }
     verificacion = json.loads(
         (zona_dir / "verificacion.json").read_text(encoding="utf-8")
     )

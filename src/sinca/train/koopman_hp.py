@@ -2065,17 +2065,30 @@ def _parquet_vacio(datos: bytes) -> bool:
         return False
 
 
-def _requeridos(fase: str) -> list[str]:
+def _requeridos(
+    fase: str, dinamica: str = "modal", ridge_epoca: bool = False
+) -> list[str]:
     """Salidas obligatorias de una fase, relativas a la campana (design 11)."""
     from .config import ALL_SERIES
 
     requeridos = list(SALIDAS_ZONA)
+    if ridge_epoca:
+        dinamica = "ridge_epoca"
+    if dinamica == "ridge_epoca":
+        requeridos.append("zona/hp_corte.parquet")
     for slug in ALL_SERIES:
         requeridos += [f"{slug}/{nombre}" for nombre in SALIDAS_SERIE]
     return requeridos
 
 
-def verificar_salidas(fuente, fase: str, prefijo: str = "", redes_esperadas=None) -> dict:
+def verificar_salidas(
+    fuente,
+    fase: str,
+    prefijo: str = "",
+    redes_esperadas=None,
+    dinamica: str = "modal",
+    ridge_epoca: bool = False,
+) -> dict:
     """Salidas obligatorias de `fase` que faltan o estan vacias (design 11).
 
     `fuente` es un `Store`, una carpeta o un dict `{ruta: bytes}` con rutas
@@ -2084,12 +2097,15 @@ def verificar_salidas(fuente, fase: str, prefijo: str = "", redes_esperadas=None
     `{}` o, en `hp_curvas.json`, sin curvas. En el reajuste, `redes/` debe traer
     `REDES_ESPERADAS` archivos `.pt` (o los que diga `redes_esperadas`, para las
     salidas reducidas de la prueba). En la busqueda, `redes/` solo se exige si
-    se pasa `redes_esperadas`. Devuelve `{faltan: [...], vacios: [...]}`.
+    se pasa `redes_esperadas`. Con `dinamica = "ridge_epoca"` exige ademas
+    `zona/hp_corte.parquet`. Devuelve `{faltan: [...], vacios: [...]}`.
     """
     if fase not in FASES_SALIDAS:
         raise ValueError(f"fase desconocida: {fase!r}")
+    if ridge_epoca:
+        dinamica = "ridge_epoca"
     claves = set(_claves(fuente, prefijo))
-    requeridos = _requeridos(fase)
+    requeridos = _requeridos(fase, dinamica)
     faltan = [ruta for ruta in requeridos if ruta not in claves]
     vacios: list[str] = []
     for ruta in requeridos:
@@ -2120,7 +2136,7 @@ def verificar_salidas(fuente, fase: str, prefijo: str = "", redes_esperadas=None
 
 # --- Modelo `zona` (design 10) --------------------------------------------------
 def _config_hp(params: dict, d: int | None = None) -> dict:
-    """Config interna del modelo desde `params` validados (design 10)."""
+    """Config interna del modelo desde `params` validados (design 1 y 10)."""
     return {
         "h": int(params["h"]),
         "m": int(params["m"]),
@@ -2130,6 +2146,11 @@ def _config_hp(params: dict, d: int | None = None) -> dict:
         "w_lin_base": float(params.get("w_lin_base", 1.0)),
         "ponderar": bool(params.get("ponderar", True)),
         "l_lin": str(params.get("l_lin", "z2")),
+        "dinamica": str(params.get("dinamica", "modal")),
+        "capas": list(params.get("capas", [512, 256])),
+        "dropout": float(params.get("dropout", 0.0)),
+        "weight_decay": float(params.get("weight_decay", 0.0)),
+        "cortes": list(params.get("cortes", CORTES)),
         "redes_busqueda": params.get("redes_busqueda"),
     }
 
@@ -2219,6 +2240,8 @@ def _archivos_hp(predicciones, diagnostico: dict) -> dict:
         archivos.update(
             {f"redes/{nombre}": datos for nombre, datos in diagnostico["redes"].items()}
         )
+    if diagnostico.get("hp_corte") is not None:
+        archivos["hp_corte"] = pd.DataFrame(diagnostico["hp_corte"])
     return archivos
 
 
@@ -2939,6 +2962,7 @@ def model(frame, params: dict, escritor=None):
             test_ventana,
             config,
             combos=combos(factores, params_r),
+            cortes=config.get("cortes"),
             seed=int(params.get("seed", 0)),
             tolerancia=float(params.get("tolerancia", 0.02)),
             semillas=semillas_busqueda,
@@ -2955,7 +2979,10 @@ def model(frame, params: dict, escritor=None):
         redes = resultado.get("redes")
         diagnostico = {**resultado, "redes": redes}
         if redes is not None:
-            diagnostico["redes_esperadas"] = len(redes)
+            esperadas = resultado.get("redes_esperadas")
+            diagnostico["redes_esperadas"] = (
+                len(redes) if esperadas is None else int(esperadas)
+            )
         hp_predicciones = _filas_busqueda(resultado, ventanas_pred, frame.slugs)
     elif fase == "reajuste":
         ventanas_pred = todas
@@ -3009,10 +3036,14 @@ def model(frame, params: dict, escritor=None):
             "params_r": params_r,
             "semillas_busqueda": semillas_busqueda if fase == "busqueda" else None,
             "E0": E0_HP,
-            "cortes": list(CORTES),
+            "cortes": list(config.get("cortes", CORTES)),
             "K": list(K_PASOS),
             "d": int(config["d"]),
             "l_lin": str(config.get("l_lin", "z2")),
+            "dinamica": str(config.get("dinamica", "modal")),
+            "capas": list(config.get("capas", [512, 256])),
+            "dropout": float(config.get("dropout", 0.0)),
+            "weight_decay": float(config.get("weight_decay", 0.0)),
             "redes_busqueda": config.get("redes_busqueda"),
             "tiempos": tiempos,
         },
@@ -3033,4 +3064,5 @@ def model(frame, params: dict, escritor=None):
         "archivos": archivos,
         "extra": extra,
         "verificar": fase,
+        "dinamica": str(config.get("dinamica", "modal")),
     }

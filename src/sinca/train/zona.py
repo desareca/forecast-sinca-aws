@@ -193,6 +193,7 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
             fase_salidas,
             prefijo=f"{prefix}/",
             redes_esperadas=diagnostic.get("redes_esperadas"),
+            dinamica=diagnostic.get("dinamica", "modal"),
         )
         out.write_json(
             f"{prefix}/{config.ZONA}/{VERIFICACION_FILE}", verificacion

@@ -129,6 +129,25 @@ def test_busqueda_con_redes_faltantes():
     assert doc["faltan"] == ["zona/redes/ (8 archivos .pt; hay 6)"]
 
 
+def test_verificar_salidas_ridge_pide_hp_corte():
+    fuente = _fuente()
+    assert "zona/hp_corte.parquet" not in koopman_hp.verificar_salidas(
+        fuente, "busqueda"
+    )["faltan"]
+    fuente["zona/hp_corte.parquet"] = _contenido("zona/hp_corte.parquet")
+    assert koopman_hp.verificar_salidas(
+        fuente, "busqueda", dinamica="ridge_epoca"
+    ) == {"faltan": [], "vacios": []}
+    del fuente["zona/hp_corte.parquet"]
+    assert koopman_hp.verificar_salidas(
+        fuente, "busqueda", dinamica="ridge_epoca"
+    )["faltan"] == ["zona/hp_corte.parquet"]
+
+
+def test_las_16_filas_de_hp_corte_son_lo_esperado():
+    assert koopman_hp.PASO_RMSE_TRAIN == 6
+
+
 def test_fase_desconocida_falla():
     with pytest.raises(ValueError):
         koopman_hp.verificar_salidas({}, "otra")
