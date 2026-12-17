@@ -87,7 +87,7 @@ Fin del tramo: **pase** al Tramo 8 si alguna campaña mejora según D64. **Parad
 
 - [x] 7.1 `src/sinca/train/hp_rid_analisis.py` (design 13): funciones puras de la elegida por campaña, la referencia `@pre` (media de 3 semillas), las filas comunes, la regla (i) / (ii), la brecha `rmse_train` / `rmse_eval` y el pareado A contra `lc`, reutilizando `hp_sp_analisis`, `hp_lin_analisis` y `dmdc.choose_elegida`. Tests con valores a mano (bordes: −0,03 de F1, +2 % y −2 % de `rmse_pond`, +0,03 de F1; filas comunes; `@pre` por media).
 - [x] 7.2 `scripts/analisis_koopman_ridge.py` (design 13): escribe `data/comparacion/koopman-ridge-*.md` con la regla, el pareado y lo informado (puntos 1 a 9). Control: con las filas de `khp-mlp-lc`, `@pre` debe dar F1 0,77 y `rmse_pond` 18,59; si no, parada. (corrido: control `@pre` F1 0,7727 y `rmse_pond` 18,59 cumple; regla: solo C mejora, A/B/D no)
-- [ ] 7.3 Diagnóstico de ρ sin las 2 direcciones principales (design 13, punto 7): script desechable en `data/tmp` con las redes guardadas (no se commitea); anotar el resultado en las tablas.
+- [x] 7.3 Diagnóstico de ρ sin las 2 direcciones principales (design 13, punto 7): script desechable en `data/tmp` con las redes guardadas (no se commitea); anotar el resultado en las tablas. (ρ sin 2 dir, valid / test: A 0,4642 / 0,3771; B 0,4540 / 0,3903; C 0,4864 / 0,3166; D 0,7397 / 0,6464; varianza 2 dir 0,83/0,90, 0,94/0,97, 0,77/0,65, 0,99/0,99)
 - [ ] 7.4 Correr el análisis y anotar en el traspaso, por campaña: elegida, `rmse_pond`, F1, veredicto (i) / (ii), y lo informado (A contra `lc`, DMDc cal, test, brecha, sesgo de picos, ρ a 24 h y sin 2 direcciones, recortes, control `@pre`). Correr `make test`.
 
 > Traspaso:

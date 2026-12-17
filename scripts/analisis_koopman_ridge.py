@@ -587,6 +587,22 @@ def main(argv: list[str] | None = None) -> int:
             filas_sin2 = list(datos.get("filas") or [])
         elif isinstance(datos, list):
             filas_sin2 = datos
+        columnas_sin2 = [
+            "campana",
+            "elegida",
+            "rho_sin2_valid",
+            "rho_sin2_test",
+            "var2_valid",
+            "var2_test",
+        ]
+        if filas_sin2:
+            columnas_sin2 = [
+                col for col in columnas_sin2 if col in filas_sin2[0]
+            ]
+            filas_sin2 = [
+                {col: fila.get(col) for col in columnas_sin2}
+                for fila in filas_sin2
+            ]
 
     # Tablas de salida.
     filas_elegidas: list[dict] = []
