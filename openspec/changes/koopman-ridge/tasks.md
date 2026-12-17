@@ -104,5 +104,5 @@ Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo co
 
 ## Notas de implementación
 
-- 5.2 (bloqueo, caso 2): el comando `lote` se cortó por timeout (3 min); aparecieron contenedores `dev` corriendo con el mismo comando, detenidos. No se escribió `lote.json` ni se inició ejecución. En S3 quedaron prefijos parciales `training/khp-rid-b-20261216-2336/`, `training/khp-rid-a-20261216-2338/`, `training/khp-rid-b-20261216-2340/` y `training/khp-rid-a-20261216-2342/`. Se consulta al operador antes de relanzar.
+- 5.2 (bloqueo, caso 2): el comando `lote` se cortó por timeout (3 min); aparecieron contenedores `dev` corriendo con el mismo comando, detenidos. No se escribió `lote.json` ni se inició ejecución. En S3 quedaron prefijos parciales `training/khp-rid-b-20261216-2336/`, `training/khp-rid-a-20261216-2338/`, `training/khp-rid-b-20261216-2340/` y `training/khp-rid-a-20261216-2342/`. El borrado con `sinca-local` dio `AccessDenied` (sin `s3:DeleteObject`); lo debe hacer el operador con `--profile desareca_dev`.
 
