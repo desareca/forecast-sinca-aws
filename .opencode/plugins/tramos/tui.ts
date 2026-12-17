@@ -4,6 +4,9 @@ import { Plugin } from "@opencode/plugin/tui"
 
 const COMANDO = "opsx-apply"
 
+// Normaliza rutas de Windows para compararlas.
+const norm = (p?: string) => p?.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+
 export default Plugin.define({
   id: "tramos",
   setup(ctx) {
@@ -23,6 +26,12 @@ export default Plugin.define({
       const change = pases.get(origen)
       if (change === undefined) return
       pases.delete(origen)
+
+      // El servidor es compartido: los eventos llegan a todas las ventanas.
+      // Solo actua la ventana del mismo proyecto que la sesion.
+      const dirSesion = norm(ctx.data.session.get(origen)?.location.directory)
+      const dirVentana = norm((ctx.location ?? ctx.data.location.default())?.directory)
+      if (!dirSesion || dirSesion !== dirVentana) return
 
       try {
         const directory = ctx.data.session.get(origen)?.location.directory
