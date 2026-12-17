@@ -1009,6 +1009,54 @@ def test_fit_hp_regresion_sin_l_lin_vs_z2():
         assert float((valor - con["net"].state_dict()[nombre]).abs().max()) < 1e-6
 
 
+def test_optimizador_hp_decay_solo_sobre_la_red():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    def _par(weight_decay: float):
+        red = koopman_hp.build_net_hp("mlp", 6, 2, d=8, capas=[8, 8])
+        din = koopman_hp.DinamicaHP(8, n2=4, n1=0)
+        with torch.no_grad():
+            for p in red.parameters():
+                p.add_(1.0)
+        antes_red = [p.detach().clone() for p in red.parameters()]
+        antes_din = [p.detach().clone() for p in din.parametros()]
+        opt = koopman_hp._optimizador_hp(red, din.parametros(), weight_decay)
+        for p in (*red.parameters(), *din.parametros()):
+            p.grad = torch.zeros_like(p)
+        opt.step()
+        return opt, red, din, antes_red, antes_din
+
+    opt, red, din, antes_red, antes_din = _par(0.1)
+    assert isinstance(opt, torch.optim.AdamW)
+    assert all(
+        float((p.detach() - a).norm()) > 0
+        and float(p.detach().norm()) < float(a.norm())
+        for p, a in zip(red.parameters(), antes_red)
+    )
+    for p, a in zip(din.parametros(), antes_din):
+        assert torch.allclose(p.detach(), a)
+
+    opt0, red0, din0, antes_red0, antes_din0 = _par(0.0)
+    assert isinstance(opt0, torch.optim.Adam)
+    for p, a in zip(red0.parameters(), antes_red0):
+        assert torch.allclose(p.detach(), a)
+    for p, a in zip(din0.parametros(), antes_din0):
+        assert torch.allclose(p.detach(), a)
+
+
+def test_llave_pre_distingue_params_nuevos():
+    from sinca.train import koopman_hp
+
+    v = _ventana()
+    base = {"h": 6, "m": 2, "d": 16}
+    clave = koopman_hp._llave_pre(v, base, 0)
+    assert koopman_hp._llave_pre(v, {**base, "dropout": 0.1}, 0) != clave
+    assert koopman_hp._llave_pre(v, {**base, "capas": [128, 64]}, 0) != clave
+    assert koopman_hp._llave_pre(v, {**base, "weight_decay": 0.1}, 0) != clave
+    assert koopman_hp._llave_pre(v, {**base, "dropout": 0.0}, 0) == clave
+
+
 def test_fit_hp_corte_igual_a_corrida_corta():
     pytest.importorskip("torch")
     from sinca.train import koopman_hp

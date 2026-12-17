@@ -378,6 +378,21 @@ def _logit(r) -> np.ndarray:
     return np.log(r / (1.0 - r))
 
 
+def _optimizador_hp(red, params_dinamica, weight_decay: float = 0.0):
+    """`Adam` con decay 0; `AdamW` con decay solo en la red (design 3)."""
+    import torch
+
+    wd = float(weight_decay or 0.0)
+    params_red = list(red.parameters())
+    params_din = list(params_dinamica or [])
+    if wd > 0:
+        grupos = [{"params": params_red, "weight_decay": wd}]
+        if params_din:
+            grupos.append({"params": params_din, "weight_decay": 0.0})
+        return torch.optim.AdamW(grupos, lr=aedmd.LR)
+    return torch.optim.Adam(params_red + params_din, lr=aedmd.LR)
+
+
 # --- Precalentado (design 4) ----------------------------------------------------
 def calentar_hp(pares, ventana, config: dict, seed: int, epocas: int | None = None):
     """AE beta 0 de `E0_HP` epocas con `L_rec` (design 4).
@@ -406,12 +421,13 @@ def calentar_hp(pares, ventana, config: dict, seed: int, epocas: int | None = No
         capas=config.get("capas"),
         dropout=float(config.get("dropout", 0.0)),
     )
-    opt = torch.optim.Adam(red.parameters(), lr=aedmd.LR)
+    opt = _optimizador_hp(red, [], config.get("weight_decay", 0.0))
     x0 = torch.tensor(np.asarray(pares.x0, dtype=float), dtype=torch.float32)
     n = len(x0)
 
     curva: list[dict] = []
     for epoca in range(1, n_epocas + 1):
+        red.train()
         suma = 0.0
         lotes = 0
         perm = torch.randperm(n)
@@ -633,15 +649,14 @@ def fit_hp(
     b_din = dinamica.B if con_calendario else None
 
     torch.manual_seed(int(seed))
-    opt = torch.optim.Adam(
-        list(net.parameters()) + list(dinamica.parametros()), lr=aedmd.LR
-    )
+    opt = _optimizador_hp(net, dinamica.parametros(), config.get("weight_decay", 0.0))
     cortes = tuple(sorted(int(c) for c in cortes))
     historial: list[dict] = []
     evaluaciones: dict[int, dict] = {}
     centrada = str(config.get("l_lin", "z2")) == "centrada"
 
     for epoca in range(1, int(epocas) + 1):
+        net.train()
         suma = {"rec": 0.0, "pred": 0.0, "num_lin": 0.0, "den_lin": 0.0}
         if centrada:
             suma["lin"] = 0.0
@@ -696,12 +711,14 @@ def fit_hp(
             medias["lin"] = medias["num_lin"] / max(medias["den_lin"], 1e-12)
         historial.append({"epoca": epoca, **medias})
         if epoca in cortes:
-            copia_red = copy.deepcopy(net).eval()
+            net.eval()
+            copia_red = copy.deepcopy(net)
             copia_din = copy.deepcopy(dinamica)
             if en_corte is not None:
                 evaluaciones[epoca] = en_corte(epoca, copia_red, copia_din)
             else:
                 evaluaciones[epoca] = {"red": copia_red, "dinamica": copia_din}
+            net.train()
 
     net.eval()
     return {
@@ -969,6 +986,9 @@ def _llave_pre(ventana, config: dict, seed: int) -> tuple:
         int(config["h"]),
         int(config["m"]),
         int(config.get("d", D_HP)),
+        tuple(int(c) for c in (config.get("capas") or (512, 256))),
+        float(config.get("dropout", 0.0)),
+        float(config.get("weight_decay", 0.0)),
     )
 
 
