@@ -901,7 +901,7 @@ def search_ae_gec(
 
     for ventana in ventanas:
         ini, fin = ventana.tramos["valid"]
-        pares = dmdc.train_pairs(ventana, h, m=m)
+        pares = _pares_sin_bloques(ventana, h, m, params.get("calibracion"))
         preds: dict[tuple[int, float, int], np.ndarray] = {}
         for d in dims:
             cfg = _config(params, {"d": d, "ridge": RIDGE_PERDIDA})
@@ -1001,27 +1001,111 @@ def _primera_baja(baja_lr) -> int | None:
     return int(baja_lr[0]) if baja_lr else None
 
 
-def _predice_ajustes(ventana, ajustes, ridge: float, h: int, m: int) -> dict:
-    """Prediccion media de `ajustes` (redes con su mejor epoca) por tramo."""
+def _pares_sin_bloques(ventana, h: int, m: int, cal: dict | None):
+    """Pares del train sin los que tocan los bloques apartados (design 2 y 5)."""
+    pares = dmdc.train_pairs(ventana, h, m=m)
+    if cal is None:
+        return pares
+    from . import calibracion
+
+    mask = calibracion.bloques(ventana, h).mascara_pares(pares.pos)
+    return dmdc.Pares(
+        x0=pares.x0[mask],
+        c=pares.c[mask],
+        x1=pares.x1[mask],
+        w=pares.w[mask],
+        pos=pares.pos[mask],
+    )
+
+
+def _calibrar_ajuste(ventana, ajuste, ridge: float, h: int, m: int, bloques, alpha):
+    """`a`, `b` y `n` por serie con la red del ajuste sobre los bloques."""
+    from . import calibracion
+
+    net = ajuste["net"]
+    A, B = ajuste["A"][ridge], ajuste["B"][ridge]
+    target = np.asarray(ventana.target, dtype=float)
+    n_series = target.shape[1]
+    ys, yhats = [], []
+    for ini, fin in bloques.rangos:
+        pred = predict_range_ae(ventana, net, A, B, h, m, ini, fin)
+        sel = bloques.calibracion[ini : fin + 1]
+        if not sel.any():
+            continue
+        ys.append(target[ini : fin + 1][sel])
+        yhats.append(pred[sel])
+    if ys:
+        y = np.concatenate(ys, axis=0)
+        yhat = np.concatenate(yhats, axis=0)
+    else:
+        y = np.zeros((0, n_series), dtype=float)
+        yhat = np.zeros((0, n_series), dtype=float)
+    a, b, n = [], [], []
+    for s in range(n_series):
+        av, bv = calibracion.ajustar(y[:, s], yhat[:, s], ventana.umbrales[s], alpha)
+        a.append(float(av))
+        b.append(float(bv))
+        n.append(int(np.sum(np.isfinite(y[:, s]) & np.isfinite(yhat[:, s]))))
+    return {"a": a, "b": b, "n": n}
+
+
+def _aplicar_calibracion(pred: np.ndarray, datos: dict, calibracion) -> np.ndarray:
+    """Aplica `max(0, a + b*yhat)` por serie a la prediccion `pred`."""
+    out = np.empty_like(pred, dtype=float)
+    for s in range(pred.shape[1]):
+        out[:, s] = calibracion.aplicar(pred[:, s], datos["a"][s], datos["b"][s])
+    return out
+
+
+def _predice_ajustes(
+    ventana,
+    ajustes,
+    ridge: float,
+    h: int,
+    m: int,
+    cal: dict | None = None,
+    crudo: dict | None = None,
+    bloques=None,
+) -> dict:
+    """Prediccion media de `ajustes` (redes con su mejor epoca) por tramo.
+
+    Con `cal` (design 5) calibra cada ajuste con los bloques apartados: `a`,
+    `b` por serie quedan en `ajuste["calibracion"]`, se promedia la salida
+    calibrada y, si se pasa `crudo`, se anota ahi la salida sin calibrar.
+    """
+    if cal is not None:
+        from . import calibracion
+
+        if bloques is None:
+            bloques = calibracion.bloques(ventana, h)
+        alpha = float(cal.get("alpha", calibracion.ALPHA))
+        for ajuste in ajustes:
+            ajuste["calibracion"] = _calibrar_ajuste(
+                ventana, ajuste, ridge, h, m, bloques, alpha
+            )
     out: dict[str, np.ndarray] = {}
     for tramo in [t for t in ventana.tramos if t != "ref"]:
         ini, fin = ventana.tramos[tramo]
-        out[tramo] = np.mean(
-            [
-                predict_range_ae(
-                    ventana,
-                    ajuste["net"],
-                    ajuste["A"][ridge],
-                    ajuste["B"][ridge],
-                    h,
-                    m,
-                    ini,
-                    fin,
-                )
-                for ajuste in ajustes
-            ],
-            axis=0,
-        )
+        preds = []
+        crudas = []
+        for ajuste in ajustes:
+            pred = predict_range_ae(
+                ventana,
+                ajuste["net"],
+                ajuste["A"][ridge],
+                ajuste["B"][ridge],
+                h,
+                m,
+                ini,
+                fin,
+            )
+            if cal is not None:
+                crudas.append(pred)
+                pred = _aplicar_calibracion(pred, ajuste["calibracion"], calibracion)
+            preds.append(pred)
+        out[tramo] = np.mean(preds, axis=0)
+        if crudo is not None and cal is not None:
+            crudo[(ventana.nombre, tramo)] = np.mean(crudas, axis=0)
     return out
 
 
@@ -1066,6 +1150,31 @@ def _resumen_mejores(valores: list[int], mediana: int) -> dict:
     }
 
 
+def _anotar_calibracion(doc, ventana, ajustes, seed: int) -> None:
+    """Agrega a `doc["filas"]` los `a`, `b` y `n` de cada ajuste (design 5)."""
+    if doc is None:
+        return
+    from .config import ALL_SERIES
+
+    for k, ajuste in enumerate(ajustes):
+        datos = ajuste.get("calibracion")
+        if not datos:
+            continue
+        for s, slug in enumerate(ALL_SERIES):
+            if s >= len(datos["a"]):
+                break
+            doc["filas"].append(
+                {
+                    "ventana": ventana.nombre,
+                    "semilla": int(seed) + k,
+                    "serie": slug,
+                    "a": float(datos["a"][s]),
+                    "b": float(datos["b"][s]),
+                    "n": int(datos["n"][s]),
+                }
+            )
+
+
 def repass_ae_gec(
     ventanas: list,
     config: dict,
@@ -1098,7 +1207,22 @@ def repass_ae_gec(
     gec = set(ventanas_gec())
     redes = busqueda.get("redes", {})
 
+    cal = params.get("calibracion")
+    from . import calibracion
+
     arrays: dict[tuple[str, str], np.ndarray] = {}
+    alternativa: dict[tuple[str, str], np.ndarray] | None = (
+        {} if cal is not None else None
+    )
+    cal_doc: dict | None = None
+    if cal is not None:
+        cal_doc = {
+            "modo": str(cal.get("modo", "final")),
+            "alpha": float(cal.get("alpha", calibracion.ALPHA)),
+            "control": bool(cal.get("control", False)),
+            "filas": [],
+            "bloques": {},
+        }
     curvas_reajuste: list[dict] = []
     mejores: list[int] = []
     bajas: list[int] = []
@@ -1110,6 +1234,9 @@ def repass_ae_gec(
             test_ventana = ventana
             continue
         tramos = [t for t in ventana.tramos if t != "ref"]
+        bloques = calibracion.bloques(ventana, h) if cal is not None else None
+        if cal_doc is not None:
+            cal_doc["bloques"][ventana.nombre] = bloques.registro
         if ventana.nombre in gec:
             ajustes = [
                 redes[(ventana.nombre, d_elegida, seed + k)]
@@ -1135,13 +1262,21 @@ def repass_ae_gec(
                 {
                     (ventana.nombre, tramo): pred
                     for tramo, pred in _predice_ajustes(
-                        ventana, ajustes, ridge, h, m
+                        ventana,
+                        ajustes,
+                        ridge,
+                        h,
+                        m,
+                        cal=cal,
+                        crudo=alternativa,
+                        bloques=bloques,
                     ).items()
                 }
             )
+            _anotar_calibracion(cal_doc, ventana, ajustes, seed)
             continue
 
-        pares = dmdc.train_pairs(ventana, h, m=m)
+        pares = _pares_sin_bloques(ventana, h, m, cal)
         if not len(pares):
             for tramo in tramos:
                 ini, fin = ventana.tramos[tramo]
@@ -1178,9 +1313,19 @@ def repass_ae_gec(
         arrays.update(
             {
                 (ventana.nombre, tramo): pred
-                for tramo, pred in _predice_ajustes(ventana, ajustes, ridge, h, m).items()
+                for tramo, pred in _predice_ajustes(
+                    ventana,
+                    ajustes,
+                    ridge,
+                    h,
+                    m,
+                    cal=cal,
+                    crudo=alternativa,
+                    bloques=bloques,
+                ).items()
             }
         )
+        _anotar_calibracion(cal_doc, ventana, ajustes, seed)
 
     epocas_test = _mediana_epocas(mejores) if mejores else int(parada["epocas_min"])
     epoca_baja_lr = _mediana_epocas(bajas) if bajas else None
@@ -1195,7 +1340,10 @@ def repass_ae_gec(
     reconstruccion: dict[str, dict] = {}
     cfg_fija = {**config, "ridge": ridge}
     for ventana in fijos:
-        pares = dmdc.train_pairs(ventana, h, m=m)
+        bloques = calibracion.bloques(ventana, h) if cal is not None else None
+        if cal_doc is not None:
+            cal_doc["bloques"][ventana.nombre] = bloques.registro
+        pares = _pares_sin_bloques(ventana, h, m, cal)
         tramos = [t for t in ventana.tramos if t != "ref"]
         if not len(pares):
             for tramo in tramos:
@@ -1228,9 +1376,19 @@ def repass_ae_gec(
         arrays.update(
             {
                 (ventana.nombre, tramo): pred
-                for tramo, pred in _predice_ajustes(ventana, ajustes, ridge, h, m).items()
+                for tramo, pred in _predice_ajustes(
+                    ventana,
+                    ajustes,
+                    ridge,
+                    h,
+                    m,
+                    cal=cal,
+                    crudo=alternativa,
+                    bloques=bloques,
+                ).items()
             }
         )
+        _anotar_calibracion(cal_doc, ventana, ajustes, seed)
         for k in range(semillas):
             curvas_reajuste.append(
                 {
@@ -1256,6 +1414,8 @@ def repass_ae_gec(
 
     return {
         "arrays": arrays,
+        "alternativa": alternativa,
+        "calibracion": cal_doc,
         "reconstruccion": reconstruccion,
         "curvas": {
             "busqueda": _curvas_de_busqueda(busqueda),
@@ -1499,7 +1659,9 @@ def _epocas_de_d(busqueda: dict, d: int) -> tuple[int, int | None]:
 def _pred_otro_ridge(ventana_test, fits: list[dict], ridge: float, params: dict):
     """Prediccion de `test` con las redes de `fits` y la `A` de otro ridge."""
     h, m = int(params["h"]), int(params["m"])
-    pares = dmdc.train_pairs(ventana_test, h, m=m)
+    pares = _pares_sin_bloques(
+        ventana_test, h, m, params.get("calibracion")
+    )
     x0 = np.asarray(pares.x0, dtype=float)
     x1 = np.asarray(pares.x1, dtype=float)
     c = np.asarray(pares.c, dtype=float)
@@ -1539,7 +1701,9 @@ def control_test_gec(
         mejor_metrics = dmdc._tramo_metrics(ventana_test, pred, "test")
     else:
         h, m = int(params["h"]), int(params["m"])
-        pares = dmdc.train_pairs(ventana_test, h, m=m)
+        pares = _pares_sin_bloques(
+            ventana_test, h, m, params.get("calibracion")
+        )
         ini, fin = ventana_test.tramos["test"]
         cfg = _config(params, mejor)
         epocas, lr_en = _epocas_de_d(busqueda, int(mejor["d"]))
@@ -1804,6 +1968,12 @@ def _model_gec(frame, params: dict) -> tuple[dict, dict]:
     }
     if meteo_test is not None:
         diagnostic["meteo_test"] = meteo_test
+    if repaso.get("alternativa") is not None:
+        diagnostic["alternativa"] = dmdc._series_predict(
+            repaso["alternativa"], ventanas, frame.slugs
+        )
+    if repaso.get("calibracion") is not None:
+        diagnostic["archivos"] = {"calibracion": repaso["calibracion"]}
     artefactos.get("redes", {}).clear()
     return predicciones, diagnostic
 

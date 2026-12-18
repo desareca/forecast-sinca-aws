@@ -1090,6 +1090,143 @@ def test_repass_gec_reutiliza_los_pesos_de_la_busqueda(monkeypatch):
     assert curva[0]["mejor_epoca"] == 3
 
 
+def _ventana_larga(nombre: str, test: bool = False) -> zona_frame.Ventana:
+    n = 12 * 168
+    train_fin = 10 * 168 - 1
+    v = _ventana(n=n, train_fin=train_fin)
+    v.nombre = nombre
+    if test:
+        v.tramos = {
+            "train": (0, train_fin),
+            "test": (train_fin + 1, n - 1),
+            "ref": (train_fin + 10, train_fin + 20),
+        }
+    return v
+
+
+def test_search_gec_calibracion_sin_fuga(monkeypatch):
+    from sinca.train import calibracion
+
+    v = _ventana_larga("2023-04")
+    capturados = []
+
+    def fit(pares, ventana, config, ridges, beta, seed, pasos, parada=None):
+        capturados.append(pares)
+        return {
+            "net": _NetFalso(20.0),
+            "mejor_epoca": 1,
+            "epocas": 1,
+            "baja_lr": [],
+            "curvas": [],
+            "A": {float(r): np.diag([20.0, 2.0]) for r in ridges},
+            "B": {float(r): None for r in ridges},
+        }
+
+    def predict(ventana, modelo, A, B, h, m, ini, fin):
+        return np.full((fin - ini + 1, 6), float(modelo.valor))
+
+    monkeypatch.setattr(aedmd, "fit_ae_es", fit)
+    monkeypatch.setattr(aedmd, "predict_range_ae", predict)
+    monkeypatch.setattr(
+        aedmd, "_reconstruccion", lambda *a, **k: (np.zeros((1, 6)), 0.5)
+    )
+    monkeypatch.setattr(aedmd, "RIDGES_GEC", (1e-4,))
+    cal = {"modo": "final", "alpha": 0.02, "control": False}
+    params = {**PARAMS, "semillas": 1, "calibracion": cal}
+    aedmd.search_ae_gec([v], [{"d": 16, "ridge": 1e-4}], params)
+
+    assert len(capturados) == 1
+    pares = capturados[0]
+    bloques = calibracion.bloques(v, H_T)
+    esperada = bloques.mascara_pares(pares.pos)
+    assert esperada.all()
+    assert len(pares) > 0
+    assert len(pares) < len(dmdc.train_pairs(v, H_T, m=M_T))
+    base = np.asarray(pares.pos, dtype=int) - 1
+    for b_ini, b_fin in bloques.rangos:
+        cruza = (base + 24 >= b_ini) & (base - H_T + 1 <= b_fin)
+        assert not cruza.any()
+
+
+def test_repass_gec_calibracion_guarda_ab_y_alternativa(monkeypatch):
+    import json
+
+    gec = _ventana_larga("2023-04")
+    otra = _ventana_larga("2023-02")
+    test = _ventana_larga(partition.TEST_WINDOW, test=True)
+    monkeypatch.setattr(aedmd, "ventanas_gec", lambda: ["2023-04"])
+    _fake_repass(monkeypatch)
+
+    def predict(ventana, modelo, A, B, h, m, ini, fin):
+        serie = np.arange(ini, fin + 1, dtype=float) / 100.0
+        return np.tile(serie[:, None], (1, 6)) + float(
+            getattr(modelo, "valor", 0.0)
+        )
+
+    monkeypatch.setattr(aedmd, "predict_range_ae", predict)
+    cal = {"modo": "final", "alpha": 0.02, "control": False}
+    params = {
+        **PARAMS_REPASO,
+        "semillas": 1,
+        "seed": 0,
+        "calibracion": cal,
+    }
+    busqueda = {
+        "redes": {("2023-04", 16, 0): _red(7.0, 3, 8)},
+        "curvas": {},
+    }
+
+    repaso = aedmd.repass_ae_gec(
+        [gec, otra, test], CFG_REPASO, params, busqueda
+    )
+
+    doc = repaso["calibracion"]
+    # Guardado y recargado tal como lo lee `calibracion.json`.
+    doc = json.loads(json.dumps(doc))
+    assert doc["modo"] == "final"
+    assert doc["alpha"] == pytest.approx(0.02)
+    claves = {(f["ventana"], f["semilla"], f["serie"]) for f in doc["filas"]}
+    assert claves == {
+        (v.nombre, 0, slug)
+        for v in (gec, otra, test)
+        for slug in config.ALL_SERIES
+    }
+    for fila in doc["filas"]:
+        assert np.isfinite(fila["a"]) and np.isfinite(fila["b"])
+        assert fila["n"] > 0
+    assert set(doc["bloques"]) == {gec.nombre, otra.nombre, test.nombre}
+    assert doc["bloques"][gec.nombre]["pares_perdidos_pct"] > 0
+
+    red = busqueda["redes"][("2023-04", 16, 0)]
+    assert {"a", "b", "n"} <= set(red["calibracion"])
+    fila = next(
+        f
+        for f in doc["filas"]
+        if f["ventana"] == gec.nombre and f["serie"] == config.ALL_SERIES[0]
+    )
+    assert red["calibracion"]["a"][0] == pytest.approx(fila["a"])
+    assert red["calibracion"]["b"][0] == pytest.approx(fila["b"])
+
+    assert set(repaso["alternativa"]) == set(repaso["arrays"])
+    difiere = False
+    for fila in doc["filas"]:
+        if abs(fila["b"] - 1.0) <= 1e-9:
+            continue
+        tramo = (
+            "test" if fila["ventana"] == partition.TEST_WINDOW else "valid"
+        )
+        s = config.ALL_SERIES.index(fila["serie"])
+        clave = (fila["ventana"], tramo)
+        if not np.allclose(
+            repaso["arrays"][clave][:, s],
+            repaso["alternativa"][clave][:, s],
+            equal_nan=True,
+        ):
+            difiere = True
+            break
+    assert difiere
+
+
 def test_repass_gec_mediana_de_las_cien_y_cinco(monkeypatch):
     gec = [f"g{index}" for index in range(18)]
     otras = [f"o{index}" for index in range(17)]
