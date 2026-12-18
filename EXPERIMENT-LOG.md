@@ -1681,3 +1681,26 @@ Semilla 0, `variante = aprendida`, combo y corte de la elegida de `configs.json`
   - `HALLAZGO:` (b) falla en `cal-khp-rid-c`: `alternativa` 19,06 vs original 18,03 (1,057× `rmse_pond`); DMDc, AE y Koopman lc quedan dentro de 1,02× y −0,03 F1.
   - `HALLAZGO:` % de train perdido 20,24 % (AE) y 21,21 % (Koopman); tiempos reales DMDc 2 922 s (1,126× cota), AE 1 770 s (0,637×), Koopman lc 2 202 s (0,930×), rid-c 541 s (1,042×), todas dentro de su `max_runtime_s`.
 - **Decisión / siguiente paso:** lectura de D65: (a1) sí, (a2) informado, (b) no; la regla (i)/(ii) da veredicto (i) solo en `cal-dmdc`. Pendiente la decisión del operador (5.6) sobre correr el Grupo 2 (Tramos 6–9) o pasar al Tramo 10.
+
+### Variantes de calibración V0–V7 y V2+V4+V1 (5.5b)
+
+- **Qué se probó:** variantes locales sobre el lote `cal-g1-r-20261218-0235` (AE β0, `khp-lc`, `khp-rid-c`; DMDc como referencia), sin reentrenar. AE β0 se evalúa sobre el promedio de semillas (bloques y valid). Mismas filas comunes de 5.4. Script `scripts/calibracion_variantes.py`; tabla completa en `data/comparacion/calibracion-variantes.md`.
+- **Control:** V0 reproduce la calibrada de 5.4 en DMDc (17,3059 vs 17,31), `khp-lc` (19,1327 vs 19,13) y `khp-rid-c` (18,8224 vs 18,82). En AE β0 V0 da 18,6349 vs 19,09 (fuera del rango 18,90–19,28): la calibrada de 5.4 calibra cada semilla y luego promedia; aquí la variante se ajusta y aplica sobre el promedio de semillas, como pide 5.5b. Se anota (instrucción del operador en 5.6).
+- **V2+V4+V1:** V4 (tramo sobre media móvil 24 h de `raw`) y afín acotada (`a ≤ 0`, `b ≥ 1`) ajustados y aplicados solo en filas GEC.
+
+| calibración | DMDc | AE β0 | khp-lc | khp-rid-c |
+|---|---|---|---|---|
+| V0 | 17.31 / 0.7596 / 7 / 62 | 18.63 / 0.7260 / 15 / 62 | 19.13 / 0.7308 / 2 / 26 | 18.82 / 0.7451 / 2 / 24 |
+| V1 | 17.31 / 0.7596 / 7 / 62 | 17.70 / 0.7286 / 15 / 61 | 18.50 / 0.7600 / 2 / 22 | 18.40 / 0.7600 / 2 / 22 |
+| V2 | 16.99 / 0.7649 / 7 / 60 | 18.48 / 0.6218 / 6 / 129 | 19.93 / 0.5758 / 2 / 54 | 19.08 / 0.6179 / 2 / 45 |
+| V3 | 17.52 / 0.7837 / 20 / 33 | 17.50 / 0.7581 / 23 / 37 | 18.16 / 0.7826 / 4 / 16 | 18.40 / 0.8276 / 4 / 11 |
+| V4 | 17.47 / 0.7903 / 18 / 34 | 17.69 / 0.7550 / 23 / 38 | 17.85 / 0.8043 / 3 / 15 | 18.25 / 0.8182 / 4 / 12 |
+| V5 | 17.36 / 0.7596 / 7 / 62 | 17.69 / 0.7399 / 16 / 55 | 18.79 / 0.7551 / 3 / 21 | 18.87 / 0.7708 / 3 / 19 |
+| V6 | 17.31 / 0.7552 / 8 / 62 | 18.15 / 0.7391 / 15 / 57 | 18.93 / 0.7677 / 2 / 21 | 18.61 / 0.7327 / 3 / 24 |
+| V7 | 20.09 / 0.7580 / 33 / 20 | 19.01 / 0.7649 / 21 / 38 | 20.30 / 0.7912 / 4 / 15 | 21.08 / 0.8182 / 4 / 12 |
+| V2+V4+V1 | 16.95 / 0.7576 / 16 / 48 | 17.73 / 0.7519 / 20 / 44 | 17.81 / 0.7957 / 3 / 16 | 17.78 / 0.8182 / 4 / 12 |
+
+- **Hallazgos:**
+  - `HALLAZGO:` V2+V4+V1 baja `rmse_pond` frente a V0 en DMDc (16,95 vs 17,31), AE β0 (17,73 vs 18,63), `khp-lc` (17,81 vs 19,13) y `khp-rid-c` (17,78 vs 18,82), y frente a la calibrada de 5.4 en las 4; F1: 0,7576 / 0,7519 / 0,7957 / 0,8182.
+  - `HALLAZGO:` V4 sola también baja `rmse_pond` en las 4 (17,47 / 17,69 / 17,85 / 18,25) y sube F1 frente a V0 en las 4; V7 (log) empeora en DMDc y Koopman.
+- **Decisión / siguiente paso:** el operador decide en 5.6 correr el Grupo 2 con la calibración por época definida como V2+V4+V1 y comparar contra el control y contra el Grupo 1 con V2+V4+V1.

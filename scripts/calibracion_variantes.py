@@ -788,21 +788,22 @@ def main(argv: list[str] | None = None) -> int:
             f"f1 V0={res['V0']['f1']:.4f} cal={cal_agg['f1']:.4f}"
         )
 
-    # Control AE beta0 fuera de 19,09 +-1 %: parada (caso 2).
+    # Control AE beta0 fuera de 19,09 +-1 %: se anota (operador, 5.6).
     v0_ae = resultados["cal-ae-b0"]["V0"]["rmse_pond"]
-    if not (AE_CONTROL[0] <= float(v0_ae) <= AE_CONTROL[1]):
-        print(
-            f"control AE V0 rmse_pond={v0_ae:.4f} fuera de "
-            f"[{AE_CONTROL[0]}, {AE_CONTROL[1]}]; parada (caso 2)"
-        )
-        return 2
+    ae_control_ok = AE_CONTROL[0] <= float(v0_ae) <= AE_CONTROL[1]
+    print(
+        f"control AE V0 rmse_pond={v0_ae:.4f} "
+        f"{'dentro de' if ae_control_ok else 'fuera de'} "
+        f"[{AE_CONTROL[0]}, {AE_CONTROL[1]}]"
+    )
 
     lineas = [
         "# calibracion-salida: variantes de calibracion (tarea 5.5b)",
         "",
         "Filas = calibracion (V0-V7 y V2+V4+V1); columnas = campana. "
         "Celdas en valid, mismas filas comunes de 5.4: "
-        "`rmse_pond / F1 / fn / fp`.",
+        "`rmse_pond / F1 / fn / fp`. AE β0 se evalua sobre el promedio de "
+        "semillas (bloques y valid).",
         "",
         "| calibracion | "
         + " | ".join(COLUMNAS[c] for c in CAMPANAS)
@@ -826,7 +827,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             + ".",
             "- AE β0 a nivel de ensamble (promedio de semillas en bloques y "
-            "valid); V0 dentro de 18,90-19,28: cumple.",
+            "valid): la variante se ajusta y aplica sobre el promedio de "
+            f"semillas. V0 = {v0_ae:.4f} vs rango 18,90-19,28 "
+            f"({'cumple' if ae_control_ok else 'fuera de rango, se anota'}). "
+            "La fila calibrada de 5.4 calibra cada semilla y luego promedia; "
+            "el ensamble calibrado no es igual a calibrar el promedio.",
             "- V2+V4+V1: V4 (tramo sobre media movil 24 h de `raw`) y afin "
             "acotada (a <= 0, b >= 1) ajustados y aplicados solo en filas GEC.",
             "",
