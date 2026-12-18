@@ -103,8 +103,8 @@ Fin del tramo: **pase** al Tramo 8. Solo corre con orden del operador (5.6).
 Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**. **Parada (caso 2)** si el smoke da inf/NaN o faltantes, si `L_cal` domina o diverge en el smoke, o si la suma de cotas pasa de 24 h (descontando lo ya gastado en el Grupo 1). Solo corre con orden del operador (5.6).
 
 - [x] 8.1 `campaigns/calep-ae-b0.json`, `calep-ae-b0-ctl.json`, `calep-khp-lc.json`, `calep-khp-lc-ctl.json`, `calep-khp-rid-c.json` y `calep-khp-rid-c-ctl.json` (design 10). Test que las valida con `campaign.py`.
-- [ ] 8.2 Smoke local por campaña (imagen `sinca-train:smoke`, `--cpus 8`, 1 ventana + test, 4 épocas, 1 semilla): anotar tiempo por época con predicción de bloques, `a`, `b`, `c` por época, la diferencia entre `ŷ` de entrenamiento (pasos del entrenamiento) y de predicción (24 pasos), sin inf/NaN y `verificacion.json` sin faltantes.
-- [ ] 8.3 Cota por campaña con los tiempos de 8.2: anotar las 6 cotas, su suma, `max_runtime_s` (cota × 3, múltiplo de 600), gasto esperado y máximo; actualizar los JSON. Correr `make test`.
+- [x] 8.2 Smoke local por campaña (imagen `sinca-train:smoke`, `--cpus 8`, 1 ventana + test, 4 épocas, 1 semilla): anotar tiempo por época con predicción de bloques, `a`, `b`, `c` por época, la diferencia entre `ŷ` de entrenamiento (pasos del entrenamiento) y de predicción (24 pasos), sin inf/NaN y `verificacion.json` sin faltantes.
+- [x] 8.3 Cota por campaña con los tiempos de 8.2: anotar las 6 cotas, su suma, `max_runtime_s` (cota × 3, múltiplo de 600), gasto esperado y máximo; actualizar los JSON. Correr `make test`.
 - [ ] 8.4 **[OPERADOR]** Consulta antes de lanzar: tabla (campaña, cota, `max_runtime_s`, gasto esperado y máximo). Espera el visto bueno.
 - [ ] 8.5 Build, push de la imagen y lote (anotar tag, digest, nombre y hora). Verificar `RUNNING`, informar hora estimada de término, dejar el traspaso y terminar:
   ```powershell
@@ -166,4 +166,17 @@ Bloques (AE y Koopman): pares de train perdidos 19.58 % (2023-07) y 19.80 % (tes
 | cal-khp-rid-c | 0,1442 | 519,1 | 1 800 | 0,07 USD | 0,23 USD |
 
 Suma de cotas 2,2943 h (<24 h); suma de `max_runtime_s` 25 200 s (7,00 h); gasto esperado 1,06 USD y máximo 3,22 USD (0,46 USD/h). `campaigns/cal-*.json` actualizados y `tests/train/test_cal_campaigns.py` fija los 4 valores.
+
+**Tramo 8, 8.2 (smoke local; `sinca-train:smoke` reconstruida, `--cpus 8`, 2023-07 + test, 4 épocas, 1 semilla; script desechable `data/tmp/smoke_cal_g2.py`).** Sin inf/NaN en JSON; `verificacion.json` de Koopman `{"faltan": [], "vacios": []}` y AE no lo escribe (igual que sus antecesoras); `hp_predicciones` 0 inf y 61 740 NaN solo en filas sin estado completo (mismo patrón que smokes anteriores); `a`, `b`, `c` finitos, en identidad las épocas 1–3 (control en identidad todas las épocas) y `L_cal` no domina ni diverge.
+
+| campaña | total | tiempo por época / bloques / corte | `a`, `b`, `c` época 4 (2023-07) | dif `ŷ` train vs 24 pasos (MAE / rel / máx) |
+|---|---|---|---|---|
+| calep-ae-b0 | 84,1 s | `fit_ae_es` 10,08 s en 4 ép. (2,52/ép), `fit_ae` 2,35 s en 1 ép., bloques 1,37 s en 5 (0,27), `_predice_ajustes` 4,25 s en 2 (2,12) | `a` 0; `b` 1,02–1,07; `c` 0 salvo pm25-nie 0,05 y pm10-nie 1,44 | 0,16–0,54 µg/m³ / 0,5–1,8 % / 8,6 |
+| calep-ae-b0-ctl | 87,0 s | `fit_ae_es` 11,00 s en 4 ép. (2,75/ép), `fit_ae` 3,18 s en 1 ép., bloques 1,55 s en 5 (0,31), `_predice_ajustes` 4,49 s en 2 (2,25) | identidad | 0,16–0,54 / 0,5–1,8 % / 8,6 |
+| calep-khp-lc | 112,4 s | pre 4,20 s en 2 vent. (0,53/ép), `fit_hp` 31,35 s en 8 ép. (3,92/ép), corte 6,41 s en 2 (3,21), bloques 1,98 s en 8 (0,25) | `a` −4,30–0; `b` 1,00–1,16; `c` 0,03–0,27 | 0,79–1,32 / 2,6–4,8 % / 22,5 |
+| calep-khp-lc-ctl | 115,4 s | pre 2,60 s (0,32/ép), `fit_hp` 29,95 s en 8 ép. (3,74/ép), corte 6,17 s en 2 (3,09), bloques 1,78 s en 8 (0,22) | identidad | 0,79–1,32 / 2,6–4,8 % / 22,5 |
+| calep-khp-rid-c | 103,0 s | pre 1,01 s (0,13/ép), `fit_hp` 16,59 s en 8 ép. (2,07/ép), corte 2,46 s en 2 (1,23), bloques 1,22 s en 8 (0,15) | `a` −2,64–0; `b` 1,00–1,06; `c` 0,09–1,67 | 0,78–1,59 / 3,1–5,0 % / 28,3 |
+| calep-khp-rid-c-ctl | 99,1 s | pre 0,88 s (0,11/ép), `fit_hp` 15,49 s en 8 ép. (1,94/ép), corte 2,30 s en 2 (1,15), bloques 1,05 s en 8 (0,13) | identidad | 0,78–1,59 / 3,1–5,0 % / 28,3 |
+
+La diferencia entre `ŷ` de entrenamiento y de predicción (24 pasos) es pequeña (la mayor, 5,0 % de MAE relativo en `khp-rid-c`); se anota sin cambiar el diseño. Sin paradas.
 
