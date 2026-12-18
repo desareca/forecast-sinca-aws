@@ -801,6 +801,130 @@ def test_busqueda_gec_ensamble_promedia_las_semillas(monkeypatch):
     assert rows[0]["mejor_epoca_mediana"] == 2
 
 
+def test_busqueda_gec_config_fija_solo_entrena_su_d(monkeypatch):
+    v = _ventana()
+    ridges = (1e-3, 1e-4, 1e-5)
+    monkeypatch.setattr(aedmd, "RIDGES_GEC", ridges)
+    fija = {"d": 128, "ridge": 1e-4}
+    llamadas: list = []
+    _fake_gec(
+        monkeypatch,
+        lambda ventana, config, seed: 20.0,
+        conteos={20: (5, 0, 0, 0)},
+        llamadas=llamadas,
+    )
+    elegida, rows, _, artefactos = aedmd.search_ae_gec(
+        [v], [fija], {**PARAMS, "semillas": 1}
+    )
+
+    assert llamadas == [(v.nombre, 128, 0)]
+    assert elegida == fija
+    assert rows[0]["elegida"] is True
+    assert set(artefactos["redes"]) == {(v.nombre, 128, 0)}
+    red = artefactos["redes"][(v.nombre, 128, 0)]
+    assert red["net"].valor == pytest.approx(20.0)
+
+    llamadas_full: list = []
+    _fake_gec(
+        monkeypatch,
+        lambda ventana, config, seed: 20.0,
+        conteos={20: (5, 0, 0, 0)},
+        llamadas=llamadas_full,
+    )
+    _, _, _, artefactos_full = aedmd.search_ae_gec(
+        [v], aedmd.CONFIGS_GEC, {**PARAMS, "semillas": 1}
+    )
+    assert {d for (_, d, _) in artefactos_full["redes"]} == {64, 128, 256}
+    red_full = artefactos_full["redes"][(v.nombre, 128, 0)]
+    assert red["net"].valor == red_full["net"].valor
+    assert red["mejor_epoca"] == red_full["mejor_epoca"]
+
+
+def test_model_gec_config_fija_usa_solo_esa_config(monkeypatch):
+    import types
+
+    vistos: dict = {}
+
+    def fake_ventana(frame, nombre, transformacion="ninguna"):
+        ventana = _ventana(n=200, train_fin=100)
+        ventana.nombre = nombre
+        if nombre == "test":
+            ventana.tramos = {"train": (0, 100), "test": (101, 199)}
+        else:
+            ventana.tramos = {"train": (0, 100), "valid": (101, 199)}
+        return ventana
+
+    def fake_search(ventanas, configs, params):
+        vistos["configs"] = [dict(c) for c in configs]
+        fija = dict(configs[0])
+        rows = [{"config": dict(fija), "puntaje": 1.0, "elegida": True}]
+        return fija, rows, {"ventanas": [v.nombre for v in ventanas]}, {
+            "redes": {},
+            "curvas": {},
+        }
+
+    def fake_repass(ventanas, config, params, busqueda):
+        arrays = {}
+        for ventana in ventanas:
+            for tramo in [t for t in ventana.tramos if t != "ref"]:
+                ini, fin = ventana.tramos[tramo]
+                arrays[(ventana.nombre, tramo)] = np.zeros((fin - ini + 1, 6))
+        test = ventanas[-1]
+        ini, fin = test.tramos["test"]
+        return {
+            "arrays": arrays,
+            "reconstruccion": {
+                test.nombre: {
+                    "rec": np.zeros((fin - ini + 1, 6)),
+                    "historiales": [[{"rec": 0.0, "pred": None}]],
+                }
+            },
+            "curvas": {},
+            "epocas_test": 1,
+            "epoca_baja_lr": None,
+            "mejores_epocas": [],
+            "test_fits": [],
+        }
+
+    def fake_control(ventana_test, elegida, mejor, test_pred, params, busqueda, test_fits):
+        vistos["control"] = (dict(elegida), dict(mejor))
+        return {}
+
+    monkeypatch.setattr(partition, "windows", lambda: ["2023-04"])
+    monkeypatch.setattr(partition, "TEST_WINDOW", "test")
+    monkeypatch.setattr(zona_frame, "ventana_data", fake_ventana)
+    monkeypatch.setattr(aedmd, "ventanas_gec", lambda: ["2023-04"])
+    monkeypatch.setattr(aedmd, "search_ae_gec", fake_search)
+    monkeypatch.setattr(aedmd, "repass_ae_gec", fake_repass)
+    monkeypatch.setattr(aedmd, "control_test_gec", fake_control)
+
+    fija = {"d": 64, "ridge": 1e-3}
+    params = {
+        "entradas": ["meteo"],
+        "encoder": "mlp",
+        "h": H_T,
+        "m": M_T,
+        "beta": 0.0,
+        "semillas": 1,
+        "seed": 0,
+        "pasos_entrenamiento": 6,
+        "busqueda": "gec",
+        "tolerancia": 0.05,
+        "config_fija": fija,
+    }
+    frame = types.SimpleNamespace(
+        slugs=config.ALL_SERIES,
+        meteo_series=tuple(f"met{j}" for j in range(5)),
+        calendario=None,
+    )
+
+    _predicciones, diagnostic = aedmd.model(frame, params)
+
+    assert vistos["configs"] == [fija]
+    assert diagnostic["elegida"] == fija
+    assert vistos["control"] == (fija, fija)
+
+
 def test_busqueda_gec_tres_ridges_comparten_red(monkeypatch):
     v = _ventana()
     llamadas: list = []

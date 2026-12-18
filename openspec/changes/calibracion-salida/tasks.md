@@ -18,7 +18,7 @@ Fin del tramo: **pase** al Tramo 2.
 Fin del tramo: **pase** al Tramo 3.
 
 - [x] 2.1 `dmd_entradas` con `calibracion = {modo: final}` (design 4): `a`, `b` por serie con la predicción del tramo train de la config elegida de cada ventana; predicción calibrada como salida y la sin calibrar por `alternativa`; `calibracion.json`. Tests sintéticos: `a`, `b` finitos por ventana y serie; la calibrada difiere de la otra donde `b ≠ 1`; sin `calibracion`, igual que antes.
-- [ ] 2.2 `ae_dmd` GEC con `config_fija` (design 3): `search_ae_gec` recibe solo esa config; `elegida` = `config_fija`; el control de test usa la misma. Test: con `config_fija` la búsqueda entrena solo ese `d` y la red de una ventana iguala la que daría esa config en la búsqueda completa (semilla fija).
+- [x] 2.2 `ae_dmd` GEC con `config_fija` (design 3): `search_ae_gec` recibe solo esa config; `elegida` = `config_fija`; el control de test usa la misma. Test: con `config_fija` la búsqueda entrena solo ese `d` y la red de una ventana iguala la que daría esa config en la búsqueda completa (semilla fija).
 - [ ] 2.3 `ae_dmd` GEC Grupo 1 (design 5): `train_pairs` sin los pares de los bloques (búsqueda, reajuste y test), entrenamiento y parada sin cambios, `a`, `b` por ajuste con la red final sobre los bloques en `_predice_ajustes`, ensamble de las salidas calibradas, `alternativa` sin calibrar, `a`, `b` y registro de bloques en `calibracion.json` y `a`, `b` en la meta de la red guardada. Tests: sin fuga, `a`, `b` guardados y recargados, sin `calibracion` idéntico a antes.
 - [ ] 2.4 `verificar_salidas` exige `calibracion.json` solo con `calibracion` (design 9). Test de salidas con y sin el param. Correr `make test`.
 

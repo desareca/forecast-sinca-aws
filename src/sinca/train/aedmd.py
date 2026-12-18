@@ -1706,13 +1706,20 @@ def _model_gec(frame, params: dict) -> tuple[dict, dict]:
     gec = set(ventanas_gec())
     busqueda_ventanas = [v for v in ventanas if v.nombre in gec]
 
+    fija = params.get("config_fija")
+    configs = [dict(fija)] if fija is not None else CONFIGS_GEC
     elegida, rows, seleccion, artefactos = search_ae_gec(
-        busqueda_ventanas, CONFIGS_GEC, params
+        busqueda_ventanas, configs, params
     )
-    mejor = min(
-        (row for row in rows if row.get("puntaje") is not None),
-        key=lambda row: row["puntaje"],
-    )["config"]
+    if fija is not None:
+        # Design 3: con `config_fija` no hay busqueda; el control usa la misma.
+        elegida = dict(fija)
+        mejor = dict(fija)
+    else:
+        mejor = min(
+            (row for row in rows if row.get("puntaje") is not None),
+            key=lambda row: row["puntaje"],
+        )["config"]
 
     cfg_elegida = _config(params, elegida)
     repaso = repass_ae_gec(ventanas, cfg_elegida, params, artefactos)
