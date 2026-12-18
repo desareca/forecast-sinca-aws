@@ -102,7 +102,7 @@ Fin del tramo: **pase** al Tramo 8. Solo corre con orden del operador (5.6).
 
 Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**. **Parada (caso 2)** si el smoke da inf/NaN o faltantes, si `L_cal` domina o diverge en el smoke, o si la suma de cotas pasa de 24 h (descontando lo ya gastado en el Grupo 1). Solo corre con orden del operador (5.6).
 
-- [ ] 8.1 `campaigns/calep-ae-b0.json`, `calep-ae-b0-ctl.json`, `calep-khp-lc.json`, `calep-khp-lc-ctl.json`, `calep-khp-rid-c.json` y `calep-khp-rid-c-ctl.json` (design 10). Test que las valida con `campaign.py`.
+- [x] 8.1 `campaigns/calep-ae-b0.json`, `calep-ae-b0-ctl.json`, `calep-khp-lc.json`, `calep-khp-lc-ctl.json`, `calep-khp-rid-c.json` y `calep-khp-rid-c-ctl.json` (design 10). Test que las valida con `campaign.py`.
 - [ ] 8.2 Smoke local por campaña (imagen `sinca-train:smoke`, `--cpus 8`, 1 ventana + test, 4 épocas, 1 semilla): anotar tiempo por época con predicción de bloques, `a`, `b`, `c` por época, la diferencia entre `ŷ` de entrenamiento (pasos del entrenamiento) y de predicción (24 pasos), sin inf/NaN y `verificacion.json` sin faltantes.
 - [ ] 8.3 Cota por campaña con los tiempos de 8.2: anotar las 6 cotas, su suma, `max_runtime_s` (cota × 3, múltiplo de 600), gasto esperado y máximo; actualizar los JSON. Correr `make test`.
 - [ ] 8.4 **[OPERADOR]** Consulta antes de lanzar: tabla (campaña, cota, `max_runtime_s`, gasto esperado y máximo). Espera el visto bueno.
