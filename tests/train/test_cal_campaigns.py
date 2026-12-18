@@ -11,6 +11,12 @@ from sinca.train import config
 
 ROOT = Path(__file__).resolve().parents[2]
 ORDEN = ("cal-dmdc", "cal-ae-b0", "cal-khp-lc", "cal-khp-rid-c")
+MAX_RUNTIME = {
+    "cal-dmdc": 7800,
+    "cal-ae-b0": 8400,
+    "cal-khp-lc": 7200,
+    "cal-khp-rid-c": 1800,
+}
 
 
 def _load_campaign_script():
@@ -34,7 +40,7 @@ def test_campana_cal_g1_valida(campaign, nombre):
     assert spec["series"] == config.ZONA
     assert spec["instancia"] == "ml.m5.2xlarge"
     assert spec["spot"] is False
-    assert spec["max_runtime_s"] > 0
+    assert spec["max_runtime_s"] == MAX_RUNTIME[nombre]  # cota medida x 3 (4.3)
     assert spec["max_runtime_s"] % 600 == 0
 
     validados = config.validate_params(spec["modelo"], spec["params"])

@@ -13,5 +13,5 @@
   "series": "zona",
   "instancia": "ml.m5.2xlarge",
   "spot": false,
-  "max_runtime_s": 72000
+  "max_runtime_s": 7800
 }
