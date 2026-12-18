@@ -22,7 +22,7 @@ Fin del tramo: **pase** al Tramo 3.
 - [x] 2.3 `ae_dmd` GEC Grupo 1 (design 5): `train_pairs` sin los pares de los bloques (búsqueda, reajuste y test), entrenamiento y parada sin cambios, `a`, `b` por ajuste con la red final sobre los bloques en `_predice_ajustes`, ensamble de las salidas calibradas, `alternativa` sin calibrar, `a`, `b` y registro de bloques en `calibracion.json` y `a`, `b` en la meta de la red guardada. Tests: sin fuga, `a`, `b` guardados y recargados, sin `calibracion` idéntico a antes.
 - [x] 2.4 `verificar_salidas` exige `calibracion.json` solo con `calibracion` (design 9). Test de salidas con y sin el param. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 listo: DMDc calibra al final con todo el train (`alternativa` sin calibrar y `calibracion.json`); AE GEC acepta `config_fija`, aparta los bloques y calibra cada ajuste en `_predice_ajustes` con `alternativa`, `calibracion.json`, registro de bloques y `a`, `b` en la meta de la red. `verificar_salidas` exige `zona/calibracion.json` solo con `calibracion`. `make test` en verde (1593 passed). Sigue el Tramo 3 (Grupo 1 en Koopman).
 
 ## Tramo 3 — Grupo 1 en Koopman
 
