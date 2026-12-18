@@ -28,12 +28,12 @@ Fin del tramo: **pase** al Tramo 3.
 
 Fin del tramo: **pase** al Tramo 4.
 
-- [ ] 3.1 `koopman_hp`, pares sin bloques (design 2 y 5): el ajuste (`ajustar_hp`, precalentado incluido) usa solo los pares fuera de los bloques; sin `calibracion` no cambia nada. Test de regresión con los defaults (red, historial y búsqueda sintética idénticos) y test de que el ajuste no ve los bloques.
-- [ ] 3.2 Calibración por corte (design 5): en cada corte, con la red y la dinámica del corte, predecir los bloques (`predecir_filas_hp`), `ajustar`, `aplicar` y guardar `a`, `b` por (ventana, semilla, corte, serie); variante sin calibrar en `hp_predicciones`. Tests: valor a mano en una red sintética; la variante calibrada difiere de la otra; `a`, `b` finitos.
-- [ ] 3.3 Salidas de `koopman_hp` (design 5 y 9): `calibracion.json`, `a` y `b` en la meta de `serializar_red` (y `cargar_red` los devuelve), `verificar_salidas` y `configs.json`. Test de integración sintético de `zona.run` con `fase = busqueda`, `calibracion` final, un combo y un corte: carpetas, `calibracion.json`, redes y `verificacion.json` sin faltantes; sin `calibracion`, las salidas no cambian.
-- [ ] 3.4 `cota_horas_hp` considera la predicción de bloques y la variante extra (sumar al tiempo de corte). Test: sin `calibracion` da lo mismo que antes. Correr `make test`.
+- [x] 3.1 `koopman_hp`, pares sin bloques (design 2 y 5): el ajuste (`ajustar_hp`, precalentado incluido) usa solo los pares fuera de los bloques; sin `calibracion` no cambia nada. Test de regresión con los defaults (red, historial y búsqueda sintética idénticos) y test de que el ajuste no ve los bloques.
+- [x] 3.2 Calibración por corte (design 5): en cada corte, con la red y la dinámica del corte, predecir los bloques (`predecir_filas_hp`), `ajustar`, `aplicar` y guardar `a`, `b` por (ventana, semilla, corte, serie); variante sin calibrar en `hp_predicciones`. Tests: valor a mano en una red sintética; la variante calibrada difiere de la otra; `a`, `b` finitos.
+- [x] 3.3 Salidas de `koopman_hp` (design 5 y 9): `calibracion.json`, `a` y `b` en la meta de `serializar_red` (y `cargar_red` los devuelve), `verificar_salidas` y `configs.json`. Test de integración sintético de `zona.run` con `fase = busqueda`, `calibracion` final, un combo y un corte: carpetas, `calibracion.json`, redes y `verificacion.json` sin faltantes; sin `calibracion`, las salidas no cambian.
+- [x] 3.4 `cota_horas_hp` considera la predicción de bloques y la variante extra (sumar al tiempo de corte). Test: sin `calibracion` da lo mismo que antes. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 3 listo: `koopman_hp` aparta los bloques en precalentado/ajuste, calibra la salida de cada corte (variante sin calibrar `sin_calibrar` en `hp_predicciones`), guarda `calibracion.json` con `a`, `b`, `n` por ventana/semilla/combo/corte/serie, `a` y `b` en la meta de las redes, y `cota_horas_hp(calibracion=True)` suma `bloques` al corte. Tests nuevos de sin fuga, valor a mano, integración de `zona.run` y cota; `make test` en verde (1601 passed). Sigue el Tramo 4 (smoke, cotas y lote del Grupo 1).
 
 ## Tramo 4 — Smoke, cotas y lote del Grupo 1
 
