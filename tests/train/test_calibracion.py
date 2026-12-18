@@ -91,6 +91,111 @@ def test_actualizar_acota_b() -> None:
             assert 0.5 <= b <= 2.0
 
 
+# --- V2+V4+V1 (Grupo 2) ------------------------------------------------------
+def test_v241_identidad_y_sin_gec() -> None:
+    y = np.array([10.0, 20.0, 30.0])
+    x = np.array([60.0, 70.0, 80.0])  # exceso > 0, pero g = 0
+    assert calibracion.ajustar_v241(
+        y, y, x, 50.0, np.zeros(3, dtype=bool)
+    ) == (0.0, 1.0, 0.0)
+    assert calibracion.ajustar_v241(
+        y, y, np.array([10.0, 20.0, 30.0]), 50.0, np.ones(3, dtype=bool)
+    ) == pytest.approx((0.0, 1.0, 0.0))
+
+
+def test_v241_restricciones_activas() -> None:
+    yhat = np.linspace(10.0, 100.0, 40)
+    x = np.full_like(yhat, 10.0)
+    g = np.ones_like(yhat, dtype=bool)
+    # a <= 0 activo: la recta libre tendria a = 10.
+    a, b, c = calibracion.ajustar_v241(10.0 + 1.2 * yhat, yhat, x, 150.0, g)
+    assert a == pytest.approx(0.0, abs=1e-9)
+    assert b > 1.0
+    assert c == pytest.approx(0.0, abs=1e-9)
+    # b >= 1 activo: la recta libre tendria b = 0.5.
+    a, b, c = calibracion.ajustar_v241(
+        30.0 - 0.5 * yhat, yhat, x, 150.0, g
+    )
+    assert b == pytest.approx(1.0, abs=1e-9)
+    assert a < 0.0
+    assert c == pytest.approx(0.0, abs=1e-9)
+    # c >= 0 activo con exceso de V4 (no colineal con yhat).
+    z = np.linspace(0.0, 80.0, 40) ** 2 / 80.0
+    xv = 150.0 + z
+    a, b, c = calibracion.ajustar_v241(
+        yhat + 5.0 * z, yhat, xv, 150.0, g
+    )
+    assert a == pytest.approx(0.0, abs=1e-6)
+    assert b == pytest.approx(1.0, abs=1e-6)
+    assert c == pytest.approx(5.0, abs=1e-6)
+    # Sin exceso (x_t <= k), c = 0.
+    a, b, c = calibracion.ajustar_v241(
+        -2.0 + 1.2 * yhat, yhat, np.full_like(yhat, 10.0), 50.0, g
+    )
+    assert a == pytest.approx(-2.0, abs=1e-6)
+    assert b == pytest.approx(1.2, abs=1e-6)
+    assert c == pytest.approx(0.0, abs=1e-9)
+
+
+def test_v241_filas_no_finitas_y_aplicar() -> None:
+    yhat = np.array([10.0, 20.0, 30.0])
+    y = np.array([12.0, np.nan, 32.0])
+    x_t = np.array([100.0, np.inf, 60.0])
+    g = np.ones(3, dtype=bool)
+    a, b, c = calibracion.ajustar_v241(y, yhat, x_t, 50.0, g)
+    # La fila 1 se ignora; la 2 tiene x_t no finita -> exceso 0.
+    a2, b2, c2 = calibracion.ajustar_v241(
+        np.array([12.0, 32.0]),
+        np.array([10.0, 30.0]),
+        np.array([100.0, 60.0]),
+        50.0,
+        np.ones(2, dtype=bool),
+    )
+    assert (a, b, c) == pytest.approx((a2, b2, c2))
+    salida = calibracion.aplicar_v241(
+        yhat,
+        np.array([60.0, 100.0, 100.0]),
+        50.0,
+        np.array([True, False, True]),
+        -2.0,
+        1.2,
+        0.5,
+    )
+    manual = np.array(
+        [
+            10.0 + (-2.0 + 0.2 * 10.0 + 0.5 * 10.0),
+            20.0 + 0.0,
+            30.0 + (-2.0 + 0.2 * 30.0 + 0.5 * 50.0),
+        ]
+    )
+    assert salida == pytest.approx(manual)
+
+
+def test_actualizar_v241_identidad_cotas_y_b() -> None:
+    for epoca in (1, 2, 3):
+        assert calibracion.actualizar_v241(
+            (-1.0, 1.5, 2.0), (-5.0, 3.0, 4.0), epoca
+        ) == (0.0, 1.0, 0.0)
+    a, b, c = calibracion.actualizar_v241(
+        (0.0, 1.0, 0.0), (-2.0, 3.0, 1.0), 4
+    )
+    assert a == pytest.approx(0.3 * -2.0)
+    assert b == pytest.approx(1.0 + 0.3 * 2.0)
+    assert c == pytest.approx(0.3 * 1.0)
+    _, b_alto, _ = calibracion.actualizar_v241(
+        (0.0, 2.0, 0.0), (0.0, 5.0, 0.0), 4
+    )
+    assert b_alto == pytest.approx(2.0)
+    _, b_bajo, _ = calibracion.actualizar_v241(
+        (0.0, 1.0, 0.0), (0.0, 0.5, 0.0), 4
+    )
+    assert b_bajo >= 1.0
+    a_neg, _, c_neg = calibracion.actualizar_v241(
+        (0.0, 1.0, 0.0), (1.0, 1.0, -1.0), 4
+    )
+    assert a_neg <= 0.0 and c_neg >= 0.0
+
+
 # --- Bloques apartados --------------------------------------------------------
 SEMANAS_TRAIN = 42
 N = SEMANAS_TRAIN * calibracion.SEMANA

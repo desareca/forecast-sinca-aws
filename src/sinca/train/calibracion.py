@@ -19,6 +19,8 @@ EPOCAS_IDENTIDAD = 3
 RHO = 0.3
 B_MIN = 0.5
 B_MAX = 2.0
+B_MIN_V241 = 1.0
+B_MAX_V241 = 2.0
 
 # Bloques apartados: semanas de 168 h desde el inicio del train; la semana `i`
 # es bloque si `i % 14` esta en {6, 7} (2 semanas por ciclo, ~14 %).
@@ -72,6 +74,147 @@ def aplicar(yhat, a: float, b: float) -> np.ndarray:
     """Salida calibrada `max(0, a + b*yhat)` (los NaN se conservan)."""
     yhat = np.asarray(yhat, dtype=float)
     return np.maximum(0.0, float(a) + float(b) * yhat)
+
+
+# --- V2+V4+V1 (Grupo 2, design 1 y 6) ----------------------------------------
+def media_movil_24h(raw) -> np.ndarray:
+    """Media movil de 24 h por serie (`rolling(24, min_periods=1)`), como V4."""
+    raw = np.asarray(raw, dtype=float)
+    out = np.empty_like(raw, dtype=float)
+    for s in range(raw.shape[1]):
+        out[:, s] = (
+            pd.Series(raw[:, s]).rolling(HORIZONTE, min_periods=1).mean().to_numpy()
+        )
+    return out
+
+
+def exceso_v241(x_t, umbral) -> np.ndarray:
+    """`max(0, x_t - k)` con `x_t` no finita tomada como 0 (como V4)."""
+    x = np.asarray(x_t, dtype=float)
+    xv = np.where(np.isfinite(x), x, 0.0)
+    return np.maximum(0.0, xv - np.asarray(umbral, dtype=float))
+
+
+def _nnls_3(design: np.ndarray, rhs: np.ndarray) -> np.ndarray:
+    """Minimos cuadrados `theta >= 0` para 3 columnas (enumerando caras)."""
+    p = design.shape[1]
+    if design.shape[0] == 0:
+        return np.zeros(p, dtype=float)
+    mejor = np.zeros(p, dtype=float)
+    mejor_sse = float(np.sum(rhs * rhs))
+    for mask in range(1, 1 << p):
+        cols = [j for j in range(p) if mask & (1 << j)]
+        x = design[:, cols]
+        try:
+            sol = np.linalg.lstsq(x, rhs, rcond=None)[0]
+        except np.linalg.LinAlgError:
+            continue
+        if not np.all(np.isfinite(sol)) or np.any(sol < -1e-9):
+            continue
+        sol = np.maximum(sol, 0.0)
+        theta = np.zeros(p, dtype=float)
+        theta[cols] = sol
+        resid = design @ theta - rhs
+        sse = float(np.sum(resid * resid))
+        if sse < mejor_sse - 1e-15:
+            mejor = theta
+            mejor_sse = sse
+    return mejor
+
+
+def ajustar_v241(
+    y,
+    yhat,
+    x_t,
+    umbral,
+    mask_gec,
+    alpha: float = ALPHA,
+) -> tuple[float, float, float]:
+    """`(a, b, c)` de V2+V4+V1 por NNLS con `a <= 0`, `b >= 1`, `c >= 0`.
+
+    `y_cal = yhat + g * (a + (b - 1)*yhat + c*max(0, x_t - k))`; solo las
+    filas con `g = 1` (GEC) entran al ajuste. Se reparametriza
+    `x = -a >= 0`, `yv = b - 1 >= 0`, `z = c >= 0`. Sin filas finitas en GEC
+    devuelve identidad `(0, 1, 0)`.
+    """
+    y = np.asarray(y, dtype=float).reshape(-1)
+    yhat = np.asarray(yhat, dtype=float).reshape(-1)
+    x_t = np.asarray(x_t, dtype=float).reshape(-1)
+    if not (y.shape == yhat.shape == x_t.shape):
+        raise ValueError("y, yhat y x_t deben tener el mismo largo")
+    umbral = np.broadcast_to(np.asarray(umbral, dtype=float), y.shape)
+    mask_gec = np.broadcast_to(np.asarray(mask_gec, dtype=bool), y.shape)
+    ok = np.isfinite(y) & np.isfinite(yhat) & mask_gec
+    if not ok.any():
+        return 0.0, 1.0, 0.0
+    yk = y[ok]
+    xk = yhat[ok]
+    uk = umbral[ok]
+    zk = exceso_v241(x_t[ok], uk)
+    w = pesos(yk, uk, alpha)
+    raiz = np.sqrt(w)
+    # theta = (x=-a, yv=b-1, z=c); residuo = (y - yhat) - g*(-x + yv*yhat + z*z)
+    design = np.column_stack([-np.ones_like(xk), xk, zk]) * raiz[:, None]
+    rhs = (yk - xk) * raiz
+    theta = _nnls_3(design, rhs)
+    if not np.all(np.isfinite(theta)):
+        return 0.0, 1.0, 0.0
+    a = -float(theta[0])
+    b = 1.0 + float(theta[1])
+    c = float(theta[2])
+    return float(min(a, 0.0)), float(max(b, 1.0)), float(max(c, 0.0))
+
+
+def aplicar_v241(
+    yhat,
+    x_t,
+    umbral,
+    mask_gec,
+    a: float,
+    b: float,
+    c: float,
+) -> np.ndarray:
+    """Aplica `yhat + g*(a + (b-1)*yhat + c*max(0, x_t - k))` (design 6)."""
+    yhat = np.asarray(yhat, dtype=float)
+    x_t = np.asarray(x_t, dtype=float)
+    umbral = np.broadcast_to(np.asarray(umbral, dtype=float), yhat.shape)
+    g = np.broadcast_to(np.asarray(mask_gec, dtype=bool), yhat.shape)
+    z = exceso_v241(x_t, umbral)
+    corr = float(a) + (float(b) - 1.0) * yhat + float(c) * z
+    return yhat + np.where(g, corr, 0.0)
+
+
+def actualizar_v241(
+    vigente,
+    ajustado,
+    epoca: int,
+    n_inicial: int = EPOCAS_IDENTIDAD,
+    rho: float = RHO,
+    b_min: float = B_MIN_V241,
+    b_max: float = B_MAX_V241,
+) -> tuple:
+    """Actualizacion suave de `(a, b, c)` por epoca (design 7).
+
+    Las primeras `n_inicial` epocas dejan `(0, 1, 0)`; despues mezcla
+    componente a componente y conserva `a <= 0`, `b` en `[b_min, b_max]`
+    (minimo 1), `c >= 0`. Acepta escalares o vectores por serie.
+    """
+    a_prev, b_prev, c_prev = (np.asarray(x, dtype=float) for x in vigente)
+    a_aj, b_aj, c_aj = (np.asarray(x, dtype=float) for x in ajustado)
+    if int(epoca) <= int(n_inicial):
+        if a_prev.ndim == 0:
+            return 0.0, 1.0, 0.0
+        return (
+            np.zeros_like(a_prev),
+            np.ones_like(b_prev),
+            np.zeros_like(c_prev),
+        )
+    a = np.minimum((1.0 - rho) * a_prev + rho * a_aj, 0.0)
+    b = np.clip((1.0 - rho) * b_prev + rho * b_aj, float(b_min), float(b_max))
+    c = np.maximum((1.0 - rho) * c_prev + rho * c_aj, 0.0)
+    if a.ndim == 0:
+        return float(a), float(b), float(c)
+    return a, b, c
 
 
 COLUMNAS_BLOQUES = (

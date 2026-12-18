@@ -433,11 +433,6 @@ def _ae_params(params: dict) -> dict:
 
     calibrated = _calibracion(params)
     if calibrated is not None:
-        if calibrated["modo"] == "epoca" and validated["beta"] <= 0:
-            raise ConfigError(
-                "campo 'params.calibracion.modo': 'epoca' exige beta > 0 "
-                f"(vino beta {validated['beta']!r})"
-            )
         if _transformacion(params) == "log1p":
             raise ConfigError(
                 "campo 'params.calibracion': no aplica con transformacion 'log1p'"

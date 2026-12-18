@@ -1015,9 +1015,9 @@ def test_dmd_entradas_solo_acepta_modo_final():
         )
 
 
-def test_ae_epoca_exige_beta_positivo():
-    with pytest.raises(ConfigError, match="params.calibracion"):
-        config.validate_params("ae_dmd", {**AE, "beta": 0, "calibracion": EPOCA})
+def test_ae_epoca_acepta_beta_cero_y_positivo():
+    ok0 = config.validate_params("ae_dmd", {**AE, "beta": 0, "calibracion": EPOCA})
+    assert ok0["calibracion"]["modo"] == "epoca"
     ok = config.validate_params("ae_dmd", {**AE_B05, "calibracion": EPOCA})
     assert ok["calibracion"]["modo"] == "epoca"
 
