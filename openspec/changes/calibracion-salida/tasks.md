@@ -105,7 +105,7 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**. **Parada (caso 2)
 - [x] 8.1 `campaigns/calep-ae-b0.json`, `calep-ae-b0-ctl.json`, `calep-khp-lc.json`, `calep-khp-lc-ctl.json`, `calep-khp-rid-c.json` y `calep-khp-rid-c-ctl.json` (design 10). Test que las valida con `campaign.py`.
 - [x] 8.2 Smoke local por campaña (imagen `sinca-train:smoke`, `--cpus 8`, 1 ventana + test, 4 épocas, 1 semilla): anotar tiempo por época con predicción de bloques, `a`, `b`, `c` por época, la diferencia entre `ŷ` de entrenamiento (pasos del entrenamiento) y de predicción (24 pasos), sin inf/NaN y `verificacion.json` sin faltantes.
 - [x] 8.3 Cota por campaña con los tiempos de 8.2: anotar las 6 cotas, su suma, `max_runtime_s` (cota × 3, múltiplo de 600), gasto esperado y máximo; actualizar los JSON. Correr `make test`.
-- [ ] 8.4 **[OPERADOR]** Consulta antes de lanzar: tabla (campaña, cota, `max_runtime_s`, gasto esperado y máximo). Espera el visto bueno.
+- [x] 8.4 **[OPERADOR]** Consulta antes de lanzar: tabla (campaña, cota, `max_runtime_s`, gasto esperado y máximo). Espera el visto bueno.
 - [ ] 8.5 Build, push de la imagen y lote (anotar tag, digest, nombre y hora). Verificar `RUNNING`, informar hora estimada de término, dejar el traspaso y terminar:
   ```powershell
   python scripts/campaign.py build
@@ -186,10 +186,10 @@ La diferencia entre `ŷ` de entrenamiento y de predicción (24 pasos) es pequeñ
 |---|---|---|---|---|---|
 | calep-ae-b0 | 1,2613 | 4 540,5 | 13 800 | 0,58 USD | 1,76 USD |
 | calep-ae-b0-ctl | 1,3794 | 4 965,8 | 15 000 | 0,63 USD | 1,92 USD |
-| calep-khp-lc | 1,3228 | 4 762,2 | 14 400 | 0,61 USD | 1,84 USD |
-| calep-khp-lc-ctl | 1,2053 | 4 338,9 | 13 200 | 0,55 USD | 1,69 USD |
+| calep-khp-lc | 0,7121 | 2 563,4 | 7 800 | 0,33 USD | 1,00 USD |
+| calep-khp-lc-ctl | 0,6220 | 2 239,1 | 7 200 | 0,29 USD | 0,92 USD |
 | calep-khp-rid-c | 0,1501 | 540,3 | 1 800 | 0,07 USD | 0,23 USD |
 | calep-khp-rid-c-ctl | 0,1374 | 494,7 | 1 800 | 0,06 USD | 0,23 USD |
 
-Suma de cotas 5,4562 h (19 642,4 s < 24 h; con las del Grupo 1, 7,7505 h); suma de `max_runtime_s` 60 000 s (16,67 h); gasto esperado 2,51 USD y máximo 7,67 USD (0,46 USD/h). `campaigns/calep-*.json` actualizados y `tests/train/test_calep_campaigns.py` fija los 6 valores. `make test`: 1650 passed.
+Suma de cotas 4,2623 h (15 343,8 s < 24 h; con las del Grupo 1, 6,5566 h); suma de `max_runtime_s` 47 400 s (13,17 h); gasto esperado 1,96 USD y máximo 6,06 USD (0,46 USD/h). `campaigns/calep-*.json` actualizados y `tests/train/test_calep_campaigns.py` fija los 6 valores. `make test`: 1650 passed. Corrección del operador antes de lanzar: `calep-khp-lc` y `-ctl` con `cortes [15]` (igual que `cal-khp-lc` del Grupo 1); design 10 ajustado, cotas de esos dos recalculadas con `epocas=15`, `n_cortes=1` (filas de la tabla ya corregidas).
 

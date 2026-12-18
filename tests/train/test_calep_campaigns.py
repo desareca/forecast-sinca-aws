@@ -21,8 +21,8 @@ ORDEN = (
 MAX_RUNTIME = {
     "calep-ae-b0": 13800,
     "calep-ae-b0-ctl": 15000,
-    "calep-khp-lc": 14400,
-    "calep-khp-lc-ctl": 13200,
+    "calep-khp-lc": 7800,
+    "calep-khp-lc-ctl": 7200,
     "calep-khp-rid-c": 1800,
     "calep-khp-rid-c-ctl": 1800,
 }
@@ -68,7 +68,7 @@ def test_calep_koopman_params(campaign):
         campaign.load_spec(ROOT / "campaigns" / "calep-khp-lc.json")["params"],
     )
     assert lc["factores_w_lin"] == [5]
-    assert lc["cortes"] == [5, 10, 15, 30]
+    assert lc["cortes"] == [15]
     rid = config.validate_params(
         "koopman_hp",
         campaign.load_spec(ROOT / "campaigns" / "calep-khp-rid-c.json")["params"],
