@@ -91,12 +91,12 @@ Fin del tramo: **pase** al Tramo 7. Solo corre con orden del operador (5.6).
 
 Fin del tramo: **pase** al Tramo 8. Solo corre con orden del operador (5.6).
 
-- [ ] 7.1 `_tensores_fit` con `ȳ` (24 h a `t+24`) y pesos `w` de α = 0,02; `fit_hp` con `modo = epoca` (design 6): `L_cal` con `ŷ_cal` V2+V4+V1 en lugar de `L_pred`, `a`, `b`, `c` fijos por época y sin gradiente, `L_lin` y `L_rec` sin cambios. Tests: regresión sin `calibracion`; `a`, `b`, `c` sin gradiente; pérdida finita; con `a = 0`, `b = 1`, `c = 0` y `w = 1` el término es la media del error cuadrado normalizado a mano.
-- [ ] 7.2 Calibración por época en `fit_hp` (design 7): al final de cada época, red en `eval`, predicción de bloques con los 24 pasos, `ajustar_v241` y `actualizar`; en cada corte guardar el trío vigente y evaluar con `ŷ_cal`. Tests: épocas 1 a 3 en identidad; `b` acotado y cotas de `a`, `b`, `c`; el trío del corte es el de esa época; también con `dinamica = ridge_epoca` (`khp-rid-c`, corte 5 fijo).
-- [ ] 7.3 Control y elección (design 7 y 8): `control = true` con `a = 0`, `b = 1`, `c = 0`; elección del corte con valid y `ŷ_cal` por `search_hp` en `khp-mlp-lc`; en `khp-rid-c` corte 5 fijo sin elección de corte (config D64, x1 sigmoide c5), igual que en el Grupo 1; salidas y `calibracion.json` por época y corte. Test de integración sintético de `zona.run` con `modo = epoca`, cortes (1, 2) y `control` verdadero y falso.
-- [ ] 7.4 Correr `make test`.
+- [x] 7.1 `_tensores_fit` con `ȳ` (24 h a `t+24`) y pesos `w` de α = 0,02; `fit_hp` con `modo = epoca` (design 6): `L_cal` con `ŷ_cal` V2+V4+V1 en lugar de `L_pred`, `a`, `b`, `c` fijos por época y sin gradiente, `L_lin` y `L_rec` sin cambios. Tests: regresión sin `calibracion`; `a`, `b`, `c` sin gradiente; pérdida finita; con `a = 0`, `b = 1`, `c = 0` y `w = 1` el término es la media del error cuadrado normalizado a mano.
+- [x] 7.2 Calibración por época en `fit_hp` (design 7): al final de cada época, red en `eval`, predicción de bloques con los 24 pasos, `ajustar_v241` y `actualizar`; en cada corte guardar el trío vigente y evaluar con `ŷ_cal`. Tests: épocas 1 a 3 en identidad; `b` acotado y cotas de `a`, `b`, `c`; el trío del corte es el de esa época; también con `dinamica = ridge_epoca` (`khp-rid-c`, corte 5 fijo).
+- [x] 7.3 Control y elección (design 7 y 8): `control = true` con `a = 0`, `b = 1`, `c = 0`; elección del corte con valid y `ŷ_cal` por `search_hp` en `khp-mlp-lc`; en `khp-rid-c` corte 5 fijo sin elección de corte (config D64, x1 sigmoide c5), igual que en el Grupo 1; salidas y `calibracion.json` por época y corte. Test de integración sintético de `zona.run` con `modo = epoca`, cortes (1, 2) y `control` verdadero y falso.
+- [x] 7.4 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 7 listo: `koopman_hp` con `calibracion = {modo: epoca}` en `fit_hp` (`L_cal` V2+V4+V1 con `ȳ` y pesos de `_tensores_fit`, `a`, `b`, `c` sin gradiente por época, calibración de bloques con los 24 pasos y `actualizar_v241`), trío vigente en cada corte y `evaluar_corte` aplicándolo (variante `sin_calibrar`), control en identidad, `a/b/c/epoca/n` en `calibracion.json`, `configs.json` y meta de redes; `make test` en verde (1643 passed). Sigue el Tramo 8 (campañas, smoke, cotas y lote del Grupo 2). Sin desvíos.
 
 ## Tramo 8 — Smoke, cotas y lote del Grupo 2
 
