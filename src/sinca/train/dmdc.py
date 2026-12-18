@@ -1179,6 +1179,63 @@ def bootstrap_modes(
     )
 
 
+def _calibrar(
+    ventanas: list["Ventana"],
+    arrays: dict[tuple[str, str], np.ndarray],
+    cal: dict,
+    slugs: tuple[str, ...],
+) -> tuple[
+    dict[tuple[str, str], np.ndarray],
+    dict[tuple[str, str], np.ndarray],
+    dict,
+]:
+    """Calibra la salida por ventana con todo el `train` (design 4 y 9).
+
+    `a` y `b` salen de la prediccion del tramo `train` de `arrays` y el
+    `target` de la ventana; devuelve `(calibradas, sin_calibrar, documento)`.
+    """
+    from . import calibracion
+
+    alpha = float(cal.get("alpha", calibracion.ALPHA))
+    pares: dict[str, list[tuple[float, float]]] = {}
+    filas: list[dict] = []
+    for ventana in ventanas:
+        ini, fin = ventana.tramos["train"]
+        pred = arrays[(ventana.nombre, "train")]
+        target = np.asarray(ventana.target[ini : fin + 1], dtype=float)
+        n_series = target.shape[1]
+        por_serie: list[tuple[float, float]] = []
+        for s in range(n_series):
+            yhat = pred[:, s]
+            y = target[:, s]
+            a, b = calibracion.ajustar(y, yhat, ventana.umbrales[s], alpha)
+            por_serie.append((a, b))
+            filas.append(
+                {
+                    "ventana": ventana.nombre,
+                    "serie": slugs[s] if s < len(slugs) else str(s),
+                    "a": a,
+                    "b": b,
+                    "n": int(np.sum(np.isfinite(y) & np.isfinite(yhat))),
+                }
+            )
+        pares[ventana.nombre] = por_serie
+
+    calibradas: dict[tuple[str, str], np.ndarray] = {}
+    for (nombre, tramo), valores in arrays.items():
+        out = np.empty_like(valores, dtype=float)
+        for s, (a, b) in enumerate(pares[nombre]):
+            out[:, s] = calibracion.aplicar(valores[:, s], a, b)
+        calibradas[(nombre, tramo)] = out
+    doc = {
+        "modo": str(cal.get("modo", "final")),
+        "alpha": alpha,
+        "control": bool(cal.get("control", False)),
+        "filas": filas,
+    }
+    return calibradas, dict(arrays), doc
+
+
 def model(
     frame, params: dict
 ) -> tuple[dict[str, dict[tuple[str, str], pd.Series]], dict]:
@@ -1217,6 +1274,12 @@ def model(
     arrays, alternativa, log_doc = repass(
         ventanas, elegida, pesos=pesos, fits=fits, slugs=frame.slugs
     )
+    calibracion_doc: dict | None = None
+    cal = params.get("calibracion")
+    if cal is not None:
+        arrays, alternativa, calibracion_doc = _calibrar(
+            ventanas, arrays, cal, frame.slugs
+        )
 
     control: dict | None = None
     if seleccion is not None:
@@ -1298,5 +1361,8 @@ def model(
         diagnostic["alternativa"] = _series_predict(
             alternativa, ventanas, frame.slugs
         )
+    if log_doc is not None:
         diagnostic["log"] = log_doc
+    if calibracion_doc is not None:
+        diagnostic["archivos"] = {"calibracion": calibracion_doc}
     return predicciones, diagnostic

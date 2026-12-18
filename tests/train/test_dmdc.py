@@ -794,7 +794,7 @@ def _fake_frame():
     )
 
 
-def _modelo_con_ventanas(monkeypatch, transformacion: str):
+def _modelo_con_ventanas(monkeypatch, transformacion: str, extra: dict | None = None):
     """Aisla `model` de los datos: ventanas sinteticas y busqueda falsa."""
     llamadas: list[str] = []
 
@@ -846,6 +846,8 @@ def _modelo_con_ventanas(monkeypatch, transformacion: str):
     params = {"entradas": ["meteo"], "pesos": False, "n_boot": 0}
     if transformacion == "log1p":
         params.update({"transformacion": "log1p", "espacio": "ampliado"})
+    if extra:
+        params.update(extra)
     return dmdc.model(_fake_frame(), params), llamadas
 
 
@@ -878,6 +880,63 @@ def test_model_sin_transformacion_no_trae_alternativa_ni_log(monkeypatch):
     assert set(llamadas) == {"ninguna"}
     assert "alternativa" not in diagnostic
     assert "log" not in diagnostic
+
+
+def test_model_calibracion_final_entrega_alternativa_y_documento(monkeypatch):
+    cal = {"modo": "final", "alpha": 0.02, "control": False}
+    (predicciones, diagnostic), _ = _modelo_con_ventanas(
+        monkeypatch, "ninguna", extra={"calibracion": cal}
+    )
+
+    assert "log" not in diagnostic
+    doc = diagnostic["archivos"]["calibracion"]
+    assert doc["modo"] == "final"
+    assert doc["alpha"] == 0.02
+    assert doc["control"] is False
+    claves = {(fila["ventana"], fila["serie"]) for fila in doc["filas"]}
+    assert claves == {
+        (ventana, slug)
+        for ventana in ("v1", "v2", "test")
+        for slug in config.ALL_SERIES
+    }
+    for fila in doc["filas"]:
+        assert np.isfinite(fila["a"])
+        assert np.isfinite(fila["b"])
+        assert fila["n"] > 0
+
+    distinta = False
+    for fila in doc["filas"]:
+        if abs(fila["b"] - 1.0) <= 1e-6:
+            continue
+        slug, ventana = fila["serie"], fila["ventana"]
+        for clave, calibrada in predicciones[slug].items():
+            if clave[0] != ventana:
+                continue
+            sin = diagnostic["alternativa"][slug][clave]
+            ok = calibrada.notna() & sin.notna()
+            if ok.any() and not np.allclose(
+                calibrada[ok], sin[ok], equal_nan=True
+            ):
+                distinta = True
+                break
+    assert distinta
+    # La calibrada es `max(0, a + b*yhat)` de la alternativa, por serie.
+    for fila in doc["filas"]:
+        slug, ventana = fila["serie"], fila["ventana"]
+        for clave, sin in diagnostic["alternativa"][slug].items():
+            if clave[0] != ventana:
+                continue
+            esperada = np.maximum(0.0, fila["a"] + fila["b"] * sin.to_numpy())
+            assert np.allclose(
+                predicciones[slug][clave].to_numpy(), esperada, equal_nan=True
+            )
+
+
+def test_model_sin_calibracion_no_escribe_calibracion(monkeypatch):
+    (_, diagnostic), _ = _modelo_con_ventanas(monkeypatch, "ninguna")
+
+    assert "archivos" not in diagnostic
+    assert "alternativa" not in diagnostic
 
 
 def test_repass_log_devuelve_dos_salidas_y_el_documento():
