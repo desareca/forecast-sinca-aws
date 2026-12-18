@@ -131,7 +131,7 @@ def _semanas_locales(timestamps) -> np.ndarray:
     idx = pd.DatetimeIndex(timestamps)
     if idx.tz is None:
         idx = idx.tz_localize(partition.TZ)
-    local = idx.tz_convert(partition.TZ)
+    local = idx.tz_convert(partition.TZ).tz_localize(None)
     dias = local.normalize().asi8 // (24 * 3600 * 10**9)
     return np.asarray(dias // SEMANA_DIAS, dtype=np.int64)
 
@@ -191,7 +191,7 @@ def estadisticas_semanas(
     den = np.zeros((n_semanas, n_ventanas, n_series), dtype=float)
     conteos = np.zeros((n_semanas, 4), dtype=float)
 
-    for j, (_nombre, ventana, target, pred, _stamp, semana, mascara) in enumerate(
+    for j, (_nombre, ventana, target, pred, stamp, semana, mascara) in enumerate(
         preparados
     ):
         wi = np.array([pos[int(v)] for v in semana], dtype=int)
@@ -211,7 +211,7 @@ def estadisticas_semanas(
         ok_row = mascara & (~np.isnan(target)).all(axis=1) & (~np.isnan(pred)).all(
             axis=1
         )
-        hora = _hora_local(ventana.index[ventana.tramos[tramo][0] : fin + 1])
+        hora = _hora_local(stamp)
         dia = ok_row & (hora == aggregate.EPISODE_HOUR)
         if not dia.any():
             continue
@@ -226,8 +226,20 @@ def estadisticas_semanas(
             pred_icap[:, s] = icap_array(
                 pd.Series(pred[:, s]), pollutant
             ).to_numpy(dtype=float)
-        zona_true = np.nanmax(true_icap, axis=1) if n_series else np.full(len(target), np.nan)
-        zona_pred = np.nanmax(pred_icap, axis=1) if n_series else np.full(len(target), np.nan)
+        fin_true = np.isfinite(true_icap)
+        fin_pred = np.isfinite(pred_icap)
+        zona_true = np.full(len(target), np.nan)
+        zona_pred = np.full(len(target), np.nan)
+        hay_true = fin_true.any(axis=1)
+        hay_pred = fin_pred.any(axis=1)
+        if hay_true.any():
+            zona_true[hay_true] = np.max(
+                np.where(fin_true, true_icap, -np.inf)[hay_true], axis=1
+            )
+        if hay_pred.any():
+            zona_pred[hay_pred] = np.max(
+                np.where(fin_pred, pred_icap, -np.inf)[hay_pred], axis=1
+            )
         real = dia & (zona_true > aggregate.EPISODE_THRESHOLD)
         predicho = dia & (zona_pred > aggregate.EPISODE_THRESHOLD)
         wi_dia = wi[dia]

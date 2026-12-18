@@ -1,6 +1,9 @@
 """Tests sinteticos de `calibracion_analisis` (D65, design 11)."""
 from __future__ import annotations
 
+import importlib.util
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -9,6 +12,16 @@ import pytest
 
 from sinca.train import calibracion_analisis as ca
 from sinca.train import config, hp_sp_analisis as ha
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _script_analisis():
+    path = ROOT / "scripts" / "analisis_calibracion.py"
+    spec = importlib.util.spec_from_file_location("analisis_calibracion", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 # --- Filas comunes y regla D65 ------------------------------------------------
@@ -186,3 +199,29 @@ def test_estadisticas_semanas_reproducen_metricas_tramo():
     assert agg["rmse_pond"] == pytest.approx(esperado["rmse_pond"], rel=1e-12)
     assert agg["f1"] == pytest.approx(esperado["f1"], abs=1e-12)
     assert len(est["semanas"]) == 2
+
+
+# --- Script de analisis: campana faltante y faltantes en verificacion ---------
+def test_script_falla_si_falta_una_campana(tmp_path):
+    script = _script_analisis()
+    carpeta = tmp_path / "otra-20260101-0000"
+    carpeta.mkdir()
+    (carpeta / "campaign.json").write_text(
+        json.dumps({"nombre": "otra"}), encoding="utf-8"
+    )
+
+    with pytest.raises(FileNotFoundError, match="cal-dmdc"):
+        script._encontrar_campana(tmp_path, "cal-dmdc")
+
+
+def test_script_falla_si_verificacion_tiene_faltantes(tmp_path):
+    script = _script_analisis()
+    zona = tmp_path / "zona"
+    zona.mkdir()
+    (zona / "verificacion.json").write_text(
+        json.dumps({"faltan": ["zona/hp_corte.parquet"], "vacios": []}),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RuntimeError, match="cal-khp-lc"):
+        script._verificar_salidas(tmp_path, "cal-khp-lc")
