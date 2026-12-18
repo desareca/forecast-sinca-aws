@@ -39,9 +39,9 @@ Fin del tramo: **pase** al Tramo 4.
 
 Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene. **Parada (caso 2)** si el smoke da inf/NaN o `verificar_salidas` con faltantes, si la suma de las 4 cotas pasa de 24 h, o si `lote` se niega o da `AccessDenied` (no usa `--forzar`).
 
-- [ ] 4.1 `campaigns/cal-dmdc.json`, `cal-ae-b0.json`, `cal-khp-lc.json` y `cal-khp-rid-c.json` (design 10) con `max_runtime_s` provisorio alto. Test que las valida con `campaign.py`.
-- [ ] 4.2 Smoke local por campaña (imagen `sinca-train:smoke`, `--cpus 8`, 1 ventana + test, 3 épocas, 1 semilla; scripts desechables en `data/tmp`): anotar por campaña tiempo por época y de predicción de bloques, tamaño de las redes, `a`, `b` por serie y el % de train perdido por los bloques con los días con episodio en ellos; sin inf/NaN; `verificacion.json` sin faltantes. Parada (caso 2) si el % perdido pasa de ~25 %.
-- [ ] 4.3 Cota por campaña con los tiempos de 4.2 (design 10): anotar las 4 cotas, su suma, `max_runtime_s` = cota × 3 (múltiplo de 600), gasto esperado y máximo; actualizar los JSON. Correr `make test`.
+- [x] 4.1 `campaigns/cal-dmdc.json`, `cal-ae-b0.json`, `cal-khp-lc.json` y `cal-khp-rid-c.json` (design 10) con `max_runtime_s` provisorio alto. Test que las valida con `campaign.py`.
+- [x] 4.2 Smoke local por campaña (imagen `sinca-train:smoke`, `--cpus 8`, 1 ventana + test, 3 épocas, 1 semilla; scripts desechables en `data/tmp`): anotar por campaña tiempo por época y de predicción de bloques, tamaño de las redes, `a`, `b` por serie y el % de train perdido por los bloques con los días con episodio en ellos; sin inf/NaN; `verificacion.json` sin faltantes. Parada (caso 2) si el % perdido pasa de ~25 %.
+- [x] 4.3 Cota por campaña con los tiempos de 4.2 (design 10): anotar las 4 cotas, su suma, `max_runtime_s` = cota × 3 (múltiplo de 600), gasto esperado y máximo; actualizar los JSON. Correr `make test`.
 - [ ] 4.4 **[OPERADOR]** Consulta antes de lanzar: el implementador deja la tabla (campaña, cota, `max_runtime_s`, gasto esperado y máximo) y pide el visto bueno. La referencia local de DMDc ya está fijada (D65, criterio a1): `dmda-meteo-cal-sin-pesos`, `a` y `b` con el train, α 0,02; valid 35 meses, 14 035 h, 116 días con episodio: sin calibrar 18,0 / F1 0,78 y calibrado 17,3 / 0,76; test sin calibrar 25,2 / 0,65 y calibrado 22,1 / 0,69. No hay que pedir más cifras. No sigue hasta que el operador confirme.
 - [ ] 4.5 Con el árbol limpio, construir la imagen, empujarla y lanzar el lote (anotar tag, digest, nombre y hora):
   ```powershell
@@ -132,4 +132,32 @@ Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo co
 > Traspaso:
 
 ## Notas de implementación
+
+**Tramo 4, 4.2 (smoke local; `sinca-train:smoke` reconstruida, `--cpus 8`, 2023-07 + test, 3 épocas, 1 semilla; DMDc sin épocas y `n_boot` 100; script desechable `data/tmp/smoke_cal_g1.py`).** Sin inf/NaN en JSON ni en `predictions*.parquet` (DMDc/AE 0/0; Koopman `hp_predicciones` 0 inf y NaN solo en filas sin estado completo, mismo patrón que smokes anteriores); `verificacion.json` de Koopman `{"faltan": [], "vacios": []}`; DMDc y AE no escriben `verificacion.json` (igual que sus antecesoras). `a`, `b` finitos por serie en las 4 (`calibracion.json`).
+
+| campaña | total | tiempo por época / bloques | redes |
+|---|---|---|---|
+| cal-dmdc | 337.6 s | búsqueda 47.28 s (1 ventana), fits 4.89 s, repaso 3.11 s, modos 3.22 s, calibrar 0.06 s, bootstrap 228.18 s (100 réplicas sobre test) | `operadores.npz` 8.56 MB |
+| cal-ae-b0 | 61.8 s | `fit_ae_es` 4.44 s en 3 ép. (1.48 s/ép), `fit_ae` 0.73 s en 2 ép. (0.36 s/ép), bloques 0.56 s en 2 llamadas (0.28 s), `_predice_ajustes` 5.04 s | MLP d 64 ~4.74 MB (sin `.pt`) |
+| cal-khp-lc | 94.4 s | pre 3.26 s en 2 ventanas (0.54 s/ép); fit 22.73 s en 6 ép. (3.79 s/ép; neto sin corte 2.76); corte 6.18 s en 2 (3.09 s), bloques 0.52 s (0.26 s/corte) | 2 `.pt` de 5.00 MB |
+| cal-khp-rid-c | 79.3 s | pre 1.01 s en 2 ventanas (0.17 s/ép); fit 11.25 s en 6 ép. (1.87 s/ép; neto sin corte 1.32); corte 3.30 s en 2 (1.65 s), bloques 0.17 s (0.08 s/corte) | 2 `.pt` de 1.04 MB |
+
+Bloques (AE y Koopman): pares de train perdidos 19.58 % (2023-07) y 19.80 % (test); filas de calibración 2023-07 `2176/2166/2251/2255/2004/1871` y test `2139/2111/2173/2174/2195/2220`; días con episodio por serie (orden `pm25-plc2`, `pm10-plc2`, `pm25-nie`, `pm10-nie`, `pm25-enc`, `pm10-enc`): 2023-07 `26/4/8/0/14/3`, test `27/0/15/0/21/0`. No pasa de ~25 %: sin parada.
+
+`a`, `b` por serie (2023-07 / test):
+- `cal-dmdc`: 2023-07 `pm25-plc2 -1.720/1.198; pm10-plc2 -3.896/1.125; pm25-nie -2.794/1.196; pm10-nie -1.359/1.039; pm25-enc -2.555/1.181; pm10-enc -1.954/1.055`; test `-1.689/1.156; -1.578/1.055; -0.929/1.106; -0.036/1.002; -1.396/1.165; -0.560/1.032`.
+- `cal-ae-b0`: 2023-07 `6.844/0.934; 4.708/0.843; -0.893/0.902; 1.425/0.774; 6.057/0.915; 6.237/0.734`; test `-4.433/1.310; -0.870/1.099; -3.807/1.349; 1.548/1.115; -3.383/1.169; 0.863/0.982`.
+- `cal-khp-lc`: 2023-07 `-0.580/1.163; -4.121/1.056; -4.656/1.219; -5.833/1.085; 1.652/1.059; 2.728/0.828`; test `-6.981/1.528; -3.222/1.186; -3.957/1.289; 6.174/0.864; -8.100/1.404; -3.966/1.173`.
+- `cal-khp-rid-c`: 2023-07 `-0.751/1.174; -5.157/1.064; -3.997/1.254; -6.345/1.179; 0.796/1.046; 0.512/0.936`; test `-1.635/1.138; 2.984/0.886; -2.700/1.273; 2.088/1.038; -2.328/1.097; 2.087/0.927`.
+
+**Tramo 4, 4.3 (cotas).** DMDc = 36·búsqueda(1 ventana) + 37·(fits + repaso + modos + calibrar)/ventana + 3·bootstrap(100 réplicas). AE = 105·16·t_es_ép + 6·5·t_fijo_ép + 111·t_pred_neta + 111·t_bloques (16 ép. media del homólogo `aedmdg-mlp-b0` y 5 ép. `E`; 111 = 37 ventanas × 3 semillas). Koopman = `cota_horas_hp(..., epocas=15/5, n_combos=1, n_semillas=3, n_cortes=1, calibracion=True)` con pre extrapolado a `E0=30` y `ent` neto de corte.
+
+| campaña | cota (h) | cota (s) | `max_runtime_s` | gasto esperado | gasto máximo |
+|---|---|---|---|---|---|
+| cal-dmdc | 0,7208 | 2 595,0 | 7 800 | 0,33 USD | 0,38 USD |
+| cal-ae-b0 | 0,7714 | 2 776,9 | 8 400 | 0,35 USD | 0,38 USD |
+| cal-khp-lc | 0,6579 | 2 368,5 | 7 200 | 0,30 USD | 0,31 USD |
+| cal-khp-rid-c | 0,1442 | 519,1 | 1 800 | 0,07 USD | 0,08 USD |
+
+Suma de cotas 2,2943 h (<24 h); suma de `max_runtime_s` 25 200 s (7,00 h); gasto esperado 1,06 USD y máximo 3,22 USD (0,46 USD/h). `campaigns/cal-*.json` actualizados y `tests/train/test_cal_campaigns.py` fija los 4 valores.
 
