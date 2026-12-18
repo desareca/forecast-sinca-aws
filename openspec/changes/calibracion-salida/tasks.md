@@ -42,7 +42,7 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
 - [x] 4.1 `campaigns/cal-dmdc.json`, `cal-ae-b0.json`, `cal-khp-lc.json` y `cal-khp-rid-c.json` (design 10) con `max_runtime_s` provisorio alto. Test que las valida con `campaign.py`.
 - [x] 4.2 Smoke local por campaña (imagen `sinca-train:smoke`, `--cpus 8`, 1 ventana + test, 3 épocas, 1 semilla; scripts desechables en `data/tmp`): anotar por campaña tiempo por época y de predicción de bloques, tamaño de las redes, `a`, `b` por serie y el % de train perdido por los bloques con los días con episodio en ellos; sin inf/NaN; `verificacion.json` sin faltantes. Parada (caso 2) si el % perdido pasa de ~25 %.
 - [x] 4.3 Cota por campaña con los tiempos de 4.2 (design 10): anotar las 4 cotas, su suma, `max_runtime_s` = cota × 3 (múltiplo de 600), gasto esperado y máximo; actualizar los JSON. Correr `make test`.
-- [ ] 4.4 **[OPERADOR]** Consulta antes de lanzar: el implementador deja la tabla (campaña, cota, `max_runtime_s`, gasto esperado y máximo) y pide el visto bueno. La referencia local de DMDc ya está fijada (D65, criterio a1): `dmda-meteo-cal-sin-pesos`, `a` y `b` con el train, α 0,02; valid 35 meses, 14 035 h, 116 días con episodio: sin calibrar 18,0 / F1 0,78 y calibrado 17,3 / 0,76; test sin calibrar 25,2 / 0,65 y calibrado 22,1 / 0,69. No hay que pedir más cifras. No sigue hasta que el operador confirme.
+- [x] 4.4 **[OPERADOR]** Consulta antes de lanzar: el implementador deja la tabla (campaña, cota, `max_runtime_s`, gasto esperado y máximo) y pide el visto bueno. La referencia local de DMDc ya está fijada (D65, criterio a1): `dmda-meteo-cal-sin-pesos`, `a` y `b` con el train, α 0,02; valid 35 meses, 14 035 h, 116 días con episodio: sin calibrar 18,0 / F1 0,78 y calibrado 17,3 / 0,76; test sin calibrar 25,2 / 0,65 y calibrado 22,1 / 0,69. No hay que pedir más cifras. No sigue hasta que el operador confirme.
 - [ ] 4.5 Con el árbol limpio, construir la imagen, empujarla y lanzar el lote (anotar tag, digest, nombre y hora):
   ```powershell
   python scripts/campaign.py build
@@ -154,10 +154,10 @@ Bloques (AE y Koopman): pares de train perdidos 19.58 % (2023-07) y 19.80 % (tes
 
 | campaña | cota (h) | cota (s) | `max_runtime_s` | gasto esperado | gasto máximo |
 |---|---|---|---|---|---|
-| cal-dmdc | 0,7208 | 2 595,0 | 7 800 | 0,33 USD | 0,38 USD |
-| cal-ae-b0 | 0,7714 | 2 776,9 | 8 400 | 0,35 USD | 0,38 USD |
-| cal-khp-lc | 0,6579 | 2 368,5 | 7 200 | 0,30 USD | 0,31 USD |
-| cal-khp-rid-c | 0,1442 | 519,1 | 1 800 | 0,07 USD | 0,08 USD |
+| cal-dmdc | 0,7208 | 2 595,0 | 7 800 | 0,33 USD | 1,00 USD |
+| cal-ae-b0 | 0,7714 | 2 776,9 | 8 400 | 0,35 USD | 1,07 USD |
+| cal-khp-lc | 0,6579 | 2 368,5 | 7 200 | 0,30 USD | 0,92 USD |
+| cal-khp-rid-c | 0,1442 | 519,1 | 1 800 | 0,07 USD | 0,23 USD |
 
 Suma de cotas 2,2943 h (<24 h); suma de `max_runtime_s` 25 200 s (7,00 h); gasto esperado 1,06 USD y máximo 3,22 USD (0,46 USD/h). `campaigns/cal-*.json` actualizados y `tests/train/test_cal_campaigns.py` fija los 4 valores.
 
