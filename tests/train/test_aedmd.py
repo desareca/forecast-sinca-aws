@@ -692,11 +692,22 @@ def _fake_gec(monkeypatch, codigo, conteos=None, llamadas=None, nan_filas=None):
     """
     nan_filas = nan_filas or {}
 
-    def fit(pares, ventana, config, ridges, beta, seed, pasos, parada=None):
+    def fit(
+        pares,
+        ventana,
+        config,
+        ridges,
+        beta,
+        seed,
+        pasos,
+        parada=None,
+        cal=None,
+        ridge_cal=None,
+    ):
         if llamadas is not None:
             llamadas.append((ventana.nombre, int(config["d"]), seed))
         valor = float(codigo(ventana, config, seed))
-        return {
+        resultado = {
             "net": _NetFalso(valor),
             "mejor_epoca": seed + 1,
             "epocas": seed + 1,
@@ -705,6 +716,15 @@ def _fake_gec(monkeypatch, codigo, conteos=None, llamadas=None, nan_filas=None):
             "A": {float(r): np.diag([valor, float(config["d"])]) for r in ridges},
             "B": {float(r): None for r in ridges},
         }
+        if cal is not None and str(cal.get("modo", "final")) == "epoca":
+            resultado["calibracion"] = {
+                "a": [-0.5] * 6,
+                "b": [1.25] * 6,
+                "c": [0.125] * 6,
+                "n": [10] * 6,
+                "epoca": seed + 1,
+            }
+        return resultado
 
     def predict(ventana, modelo, A, B, h, m, ini, fin):
         arr = np.full((fin - ini + 1, 6), float(modelo.valor))
@@ -1241,6 +1261,245 @@ def test_repass_gec_calibracion_guarda_ab_y_alternativa(monkeypatch):
             difiere = True
             break
     assert difiere
+
+
+CAL_EPOCA = {"modo": "epoca", "alpha": 0.02, "control": False}
+CAL_EPOCA_CTL = {"modo": "epoca", "alpha": 0.02, "control": True}
+
+
+def _ajuste_cal_epoca(valores=None):
+    valores = valores or {}
+    return {
+        "a": list(valores.get("a", [-1.0] * 6)),
+        "b": list(valores.get("b", [1.5] * 6)),
+        "c": list(valores.get("c", [0.2] * 6)),
+        "n": list(valores.get("n", [10] * 6)),
+    }
+
+
+def test_fit_ae_epoca_actualiza_por_epoca_y_gradiente_solo_red(monkeypatch):
+    torch = pytest.importorskip("torch")
+    v = _ventana_larga("2023-04")
+    cal = CAL_EPOCA
+    pares = aedmd._pares_sin_bloques(v, 6, 4, cal)
+    llamadas = []
+
+    def calibrar_epoca(*args, **kwargs):
+        llamadas.append(bool(kwargs.get("control", False)))
+        return _ajuste_cal_epoca()
+
+    monkeypatch.setattr(aedmd, "_calibrar_epoca", calibrar_epoca)
+    vista = {}
+    build_original = aedmd.build_net
+
+    def build(encoder, h, m, d):
+        red = build_original(encoder, h, m, d)
+        vista["red"] = red
+        return red
+
+    monkeypatch.setattr(aedmd, "build_net", build)
+    params_vistos = []
+    AdamOriginal = torch.optim.Adam
+
+    class AdamEspia(AdamOriginal):
+        def __init__(self, params, *a, **k):
+            lista = list(params)
+            params_vistos.extend(lista)
+            super().__init__(lista, *a, **k)
+
+    monkeypatch.setattr(torch.optim, "Adam", AdamEspia)
+    net, _A, _B, hist = aedmd.fit_ae(
+        pares, v, _cfg_es(), 0.0, 5, 0, 6, cal=cal
+    )
+
+    assert len(llamadas) == 5
+    assert all(valor is False for valor in llamadas)
+    ids_red = {id(p) for p in vista["red"].parameters()}
+    assert {id(p) for p in params_vistos} == ids_red
+    assert {id(p) for p in net.parameters()} == ids_red
+    for fila in hist[:3]:
+        assert fila["a"] == [0.0] * 6
+        assert fila["b"] == [1.0] * 6
+        assert fila["c"] == [0.0] * 6
+    assert hist[3]["a"] == pytest.approx([-0.3] * 6)
+    assert hist[3]["b"] == pytest.approx([1.0 + 0.3 * 0.5] * 6)
+    assert hist[3]["c"] == pytest.approx([0.3 * 0.2] * 6)
+    assert hist[-1]["a"] == pytest.approx([-0.51] * 6)
+    assert hist[-1]["b"] == pytest.approx([1.0 + 0.7 * 0.15 + 0.3 * 0.5] * 6)
+    assert hist[-1]["c"] == pytest.approx([0.7 * 0.06 + 0.3 * 0.2] * 6)
+    assert all(np.isfinite(f["cal"]) and f["cal"] >= 0 for f in hist)
+
+
+def test_fit_ae_epoca_control_identidad_y_misma_perdida_epoca_1(monkeypatch):
+    pytest.importorskip("torch")
+    v = _ventana_larga("2023-04")
+    pares = aedmd._pares_sin_bloques(v, 6, 4, CAL_EPOCA)
+    monkeypatch.setattr(
+        aedmd, "_calibrar_epoca", lambda *a, **k: _ajuste_cal_epoca()
+    )
+    _, _, _, hist_ep = aedmd.fit_ae(
+        pares, v, _cfg_es(), 0.0, 4, 3, 6, cal=CAL_EPOCA
+    )
+    _, _, _, hist_ctl = aedmd.fit_ae(
+        pares, v, _cfg_es(), 0.0, 4, 3, 6, cal=CAL_EPOCA_CTL
+    )
+    assert hist_ep[0]["a"] == [0.0] * 6
+    assert hist_ep[0]["b"] == [1.0] * 6
+    assert hist_ep[0]["c"] == [0.0] * 6
+    assert hist_ep[0]["cal"] == pytest.approx(hist_ctl[0]["cal"])
+    assert hist_ep[0]["rec"] == pytest.approx(hist_ctl[0]["rec"])
+    for fila in hist_ctl:
+        assert fila["a"] == [0.0] * 6
+        assert fila["b"] == [1.0] * 6
+        assert fila["c"] == [0.0] * 6
+    assert any(abs(x) > 0 for x in hist_ep[-1]["a"])
+
+
+def test_fit_ae_es_epoca_elige_minimo_calibrado_y_guarda_cal(monkeypatch):
+    pytest.importorskip("torch")
+    v = _ventana_larga("2023-04")
+    pares = aedmd._pares_sin_bloques(v, 6, 4, CAL_EPOCA)
+    monkeypatch.setattr(
+        aedmd, "_calibrar_epoca", lambda *a, **k: _ajuste_cal_epoca()
+    )
+    secuencia = iter([[30.0], [10.0], [20.0]])
+
+    def fake_rmse(ventana, net, A, B, h, m, ridges, ini, fin, **kwargs):
+        fila = next(secuencia)
+        assert kwargs.get("xt") is not None
+        assert kwargs.get("gec_mask") is not None
+        return {float(r): float(val) for r, val in zip(ridges, fila)}
+
+    monkeypatch.setattr(aedmd, "_rmse_valid", fake_rmse)
+    parada = _parada(epocas_min=1, epocas_max=3)
+    res = aedmd.fit_ae_es(
+        pares,
+        v,
+        _cfg_es(),
+        (1e-4,),
+        0.0,
+        0,
+        6,
+        parada,
+        cal=CAL_EPOCA,
+        ridge_cal=1e-4,
+    )
+    assert res["mejor_epoca"] == 2
+    assert res["epocas"] == 3
+    assert res["calibracion"]["epoca"] == 2
+    assert {"a", "b", "c", "n", "epoca"} <= set(res["calibracion"])
+    assert all(np.isfinite(f["cal"]) for f in res["curvas"])
+
+
+def test_fit_ae_es_control_selecciona_sin_calibrar(monkeypatch):
+    pytest.importorskip("torch")
+    v = _ventana_larga("2023-04")
+    pares = aedmd._pares_sin_bloques(v, 6, 4, CAL_EPOCA)
+    monkeypatch.setattr(
+        aedmd, "_calibrar_epoca", lambda *a, **k: _ajuste_cal_epoca()
+    )
+    vistos = []
+
+    def fake_rmse(ventana, net, A, B, h, m, ridges, ini, fin, **kwargs):
+        vistos.append(kwargs.get("datos_cal"))
+        return {float(ridges[0]): 10.0}
+
+    monkeypatch.setattr(aedmd, "_rmse_valid", fake_rmse)
+    parada = _parada(epocas_min=1, epocas_max=3)
+    res = aedmd.fit_ae_es(
+        pares,
+        v,
+        _cfg_es(),
+        (1e-4,),
+        0.0,
+        0,
+        6,
+        parada,
+        cal=CAL_EPOCA_CTL,
+        ridge_cal=1e-4,
+    )
+    assert all(datos is None for datos in vistos)
+    assert res["calibracion"]["a"] == [0.0] * 6
+    assert res["calibracion"]["b"] == [1.0] * 6
+    assert res["calibracion"]["c"] == [0.0] * 6
+
+
+def test_calibrar_epoca_ajusta_con_prediccion_de_bloques(monkeypatch):
+    from sinca.train import calibracion, gec as gec_mod
+
+    v = _ventana_larga("2023-04")
+    bloques = calibracion.bloques(v, 6)
+    rangos = []
+
+    def predict(ventana, modelo, A, B, h, m, ini, fin):
+        rangos.append((ini, fin))
+        return np.full((fin - ini + 1, 6), float(ini))
+
+    monkeypatch.setattr(aedmd, "predict_range_ae", predict)
+    vistos = []
+
+    def ajustar(y, yhat, x_t, umbral, mask_gec, alpha=calibracion.ALPHA):
+        vistos.append(
+            (
+                np.asarray(y).shape,
+                np.asarray(yhat).copy(),
+                np.asarray(mask_gec).copy(),
+            )
+        )
+        return -1.0, 1.5, 0.25
+
+    monkeypatch.setattr(calibracion, "ajustar_v241", ajustar)
+    xt = calibracion.media_movil_24h(v.raw)
+    g = gec_mod.zone_mask(v.index)
+    datos = aedmd._calibrar_epoca(
+        v, object(), None, None, 6, 4, bloques, 0.02, xt, g
+    )
+
+    assert rangos == list(bloques.rangos)
+    total = int(bloques.calibracion.sum())
+    esperado = np.concatenate(
+        [
+            np.full(int(bloques.calibracion[ini : fin + 1].sum()), float(ini))
+            for ini, fin in bloques.rangos
+        ]
+    )
+    assert len(vistos) == 6
+    assert all(forma == (total,) for forma, _, _ in vistos)
+    assert all(fila == pytest.approx(esperado) for _, fila, _ in vistos)
+    assert datos["a"] == [-1.0] * 6
+    assert datos["b"] == [1.5] * 6
+    assert datos["c"] == [0.25] * 6
+    assert all(n == total for n in datos["n"])
+
+
+def test_busqueda_gec_calibracion_epoca_expone_trio_y_meta(monkeypatch):
+    v = _ventana()
+    _fake_gec(
+        monkeypatch,
+        lambda ventana, config, seed: 20.0,
+        conteos={20: (1, 0, 0, 0)},
+    )
+    monkeypatch.setattr(aedmd, "RIDGES_GEC", (1e-4,))
+    params = {
+        **PARAMS,
+        "semillas": 1,
+        "calibracion": CAL_EPOCA,
+    }
+    _, rows, _, artefactos = aedmd.search_ae_gec(
+        [v], [{"d": 16, "ridge": 1e-4}], params
+    )
+
+    fila = rows[0]
+    assert {"a", "b", "c", "n", "epoca"} <= set(fila)
+    assert fila["a"] == [-0.5] * 6
+    assert fila["b"] == [1.25] * 6
+    assert fila["c"] == [0.125] * 6
+    assert fila["n"] == [10] * 6
+    assert fila["epoca"] == 1
+    meta = artefactos["redes"][(v.nombre, 16, 0)]["calibracion"]
+    assert {"a", "b", "c", "n", "epoca"} <= set(meta)
+    assert meta["a"] == fila["a"]
+    assert meta["epoca"] == 1
 
 
 def test_repass_gec_mediana_de_las_cien_y_cinco(monkeypatch):

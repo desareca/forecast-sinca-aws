@@ -171,6 +171,7 @@ def fit_ae(
     pasos: int,
     lr_baja_en: int | None = None,
     lr: float = LR,
+    cal: dict | None = None,
 ):
     """Entrena el AE de una ventana. Devuelve `(net, A, B, historial)`.
 
@@ -190,6 +191,19 @@ def fit_ae(
     if len(pares) == 0:
         raise ValueError("sin pares para ajustar")
 
+    from . import calibracion, gec as gec_mod
+
+    epoca_cal = cal is not None and str(cal.get("modo", "epoca")) == "epoca"
+    control = bool(cal.get("control", False)) if epoca_cal else False
+    alpha = float(cal.get("alpha", calibracion.ALPHA)) if epoca_cal else calibracion.ALPHA
+    if epoca_cal:
+        bloques = calibracion.bloques(ventana, h)
+        xt_all = calibracion.media_movil_24h(ventana.raw)
+        gec_all = gec_mod.zone_mask(ventana.index)
+        a_vig = np.zeros(SERIES_MP)
+        b_vig = np.ones(SERIES_MP)
+        c_vig = np.zeros(SERIES_MP)
+
     torch.manual_seed(int(seed))
     net = build_net(config["encoder"], h, m, d)
     lr_actual = float(lr)
@@ -208,12 +222,10 @@ def fit_ae(
     t = np.asarray(pares.pos, dtype=int) - 1
     ks = _pasos_entrenamiento(pasos)
     usa_pred = beta > 0
-    if usa_pred:
+    necesita_rollout = usa_pred or epoca_cal
+    if necesita_rollout:
         fila_ok = t + HORIZONTE <= fin_train
         tt = np.where(fila_ok, t, 0)
-        pos_obj = tt[:, None] + ks[None, :]
-        target_np = np.asarray(ventana.z, dtype=float)[pos_obj][:, :, :SERIES_MP]
-        ok_t = np.isfinite(target_np).all(axis=(1, 2))
         if con_control:
             pos_c = tt[:, None] + np.arange(HORIZONTE)[None, :]
             cseq_np = np.asarray(ventana.c, dtype=float)[pos_c]
@@ -221,27 +233,56 @@ def fit_ae(
         else:
             cseq_np = np.zeros((n, HORIZONTE, 0))
             ok_c = np.ones(n, dtype=bool)
+        cseq = torch.tensor(np.nan_to_num(cseq_np), dtype=torch.float32)
+        ks_t = torch.tensor(ks - 1, dtype=torch.long)
+    if usa_pred:
+        pos_obj = tt[:, None] + ks[None, :]
+        target_np = np.asarray(ventana.z, dtype=float)[pos_obj][:, :, :SERIES_MP]
+        ok_t = np.isfinite(target_np).all(axis=(1, 2))
         mascara = fila_ok & ok_t & ok_c
         target = torch.tensor(np.nan_to_num(target_np), dtype=torch.float32)
-        cseq = torch.tensor(np.nan_to_num(cseq_np), dtype=torch.float32)
         mask = torch.tensor(mascara, dtype=torch.float32)
-        ks_t = torch.tensor(ks - 1, dtype=torch.long)
+    if epoca_cal:
+        target_cal_np = np.asarray(ventana.target, dtype=float)[tt][:, :SERIES_MP]
+        ok_y = fila_ok & np.isfinite(target_cal_np).all(axis=1) & ok_c
+        target_cal = torch.tensor(np.nan_to_num(target_cal_np), dtype=torch.float32)
+        mask_cal = torch.tensor(ok_y, dtype=torch.float32)
+        umbral_np = np.asarray(ventana.umbrales, dtype=float)[:SERIES_MP]
+        umbral_t = torch.tensor(umbral_np, dtype=torch.float32)
+        desv_np = np.asarray(ventana.desv, dtype=float)[:SERIES_MP]
+        sigma_t = torch.tensor(
+            np.where(desv_np > 0, desv_np, 1.0), dtype=torch.float32
+        )
+        media_t = torch.tensor(
+            np.asarray(ventana.media, dtype=float)[:SERIES_MP], dtype=torch.float32
+        )
+        pesos_cal = 1.0 + alpha * torch.clamp(target_cal - umbral_t, min=0.0)
+        xt_np = np.asarray(xt_all, dtype=float)[t]
+        z_cal_np = calibracion.exceso_v241(xt_np, umbral_np)
+        z_cal = torch.tensor(z_cal_np, dtype=torch.float32)
+        g_t = torch.tensor(gec_all[t].astype(float)[:, None], dtype=torch.float32)
 
     historial: list[dict] = []
     A = B = None
-    for epoca in range(int(epocas)):
-        if lr_baja_en is not None and epoca == int(lr_baja_en):
+    for idx_epoca in range(int(epocas)):
+        epoca = idx_epoca + 1
+        if lr_baja_en is not None and idx_epoca == int(lr_baja_en):
             # Una sola bajada (D49): desde la epoca `lr_baja_en + 1`.
             lr_actual = lr_actual / 2.0
             for grupo in opt.param_groups:
                 grupo["lr"] = lr_actual
-        if usa_pred:
+        if necesita_rollout:
             # A, B constantes de la epoca (beta = 1): encoder actual, sin gradiente.
             A_np, B_np = _ridge_con(net, x0, x1, c_np, epsilon)
             A_t = torch.tensor(A_np, dtype=torch.float32)
             B_t = None if B_np is None else torch.tensor(B_np, dtype=torch.float32)
         suma_rec = 0.0
         suma_pred = 0.0
+        suma_cal = 0.0
+        if epoca_cal:
+            a_t = torch.tensor(a_vig, dtype=torch.float32)
+            b_t = torch.tensor(b_vig, dtype=torch.float32)
+            c_t = torch.tensor(c_vig, dtype=torch.float32)
         lotes = 0
         perm = torch.randperm(n)
         for i in range(0, n, BATCH):
@@ -252,28 +293,85 @@ def fit_ae(
             l_rec = torch.mean((rec - xb[:, : SERIES_MP * h]) ** 2)
             loss = l_rec
             suma_rec += float(l_rec.detach())
-            if usa_pred:
-                mb = mask[idx]
+            if necesita_rollout:
                 zs = rollout_latente(
                     z, A_t, B_t, cseq[idx] if con_control else None, HORIZONTE
                 )
                 sel = zs[:, ks_t].reshape(-1, d)
                 pred = net.decode(sel).reshape(len(idx), len(ks), SERIES_MP * h)
                 pred = pred[:, :, :SERIES_MP]
-                err = ((pred - target[idx]) ** 2).mean(dim=2)
-                l_pred = (err * mb[:, None]).sum() / (mb.sum() * len(ks)).clamp(min=1.0)
-                loss = loss + beta * l_pred
-                suma_pred += float(l_pred.detach())
+                if usa_pred and not epoca_cal:
+                    mb = mask[idx]
+                    err = ((pred - target[idx]) ** 2).mean(dim=2)
+                    l_pred = (err * mb[:, None]).sum() / (
+                        mb.sum() * len(ks)
+                    ).clamp(min=1.0)
+                    loss = loss + beta * l_pred
+                    suma_pred += float(l_pred.detach())
+                if epoca_cal:
+                    yhat = pred.mean(dim=1) * sigma_t + media_t
+                    ycal = yhat + g_t[idx] * (
+                        a_t + (b_t - 1.0) * yhat + c_t * z_cal[idx]
+                    )
+                    err = pesos_cal[idx] * (
+                        (target_cal[idx] - ycal) / sigma_t
+                    ) ** 2
+                    mb = mask_cal[idx]
+                    den = (mb[:, None] * pesos_cal[idx]).sum(dim=0).clamp(min=1.0)
+                    l_cal = ((err * mb[:, None]).sum(dim=0) / den).mean()
+                    loss = loss + l_cal
+                    suma_cal += float(l_cal.detach())
             opt.zero_grad()
             loss.backward()
             opt.step()
             lotes += 1
-        historial.append(
-            {
-                "rec": suma_rec / lotes,
-                "pred": (suma_pred / lotes) if usa_pred else None,
+        datos_cal = None
+        if epoca_cal:
+            A_cal, B_cal = _ridge_con(net, x0, x1, c_np, epsilon)
+            net.eval()
+            datos_aj = _calibrar_epoca(
+                ventana,
+                net,
+                A_cal,
+                B_cal,
+                h,
+                m,
+                bloques,
+                alpha,
+                xt_all,
+                gec_all,
+                control=control,
+            )
+            net.train()
+            if not control:
+                a_vig, b_vig, c_vig = calibracion.actualizar_v241(
+                    (a_vig, b_vig, c_vig),
+                    (
+                        np.asarray(datos_aj["a"], dtype=float),
+                        np.asarray(datos_aj["b"], dtype=float),
+                        np.asarray(datos_aj["c"], dtype=float),
+                    ),
+                    epoca,
+                )
+            else:
+                a_vig = np.zeros(SERIES_MP)
+                b_vig = np.ones(SERIES_MP)
+                c_vig = np.zeros(SERIES_MP)
+            datos_cal = {
+                "a": [float(v) for v in a_vig],
+                "b": [float(v) for v in b_vig],
+                "c": [float(v) for v in c_vig],
+                "n": list(datos_aj["n"]),
+                "epoca": int(epoca),
             }
-        )
+        fila_hist = {
+            "rec": suma_rec / lotes,
+            "pred": (suma_pred / lotes) if usa_pred else None,
+        }
+        if epoca_cal:
+            fila_hist["cal"] = suma_cal / lotes
+            fila_hist.update(datos_cal)
+        historial.append(fila_hist)
 
     # Ridge final con el encoder final.
     A, B = _ridge_con(net, x0, x1, c_np, epsilon)
@@ -326,12 +424,37 @@ def _operadores_ridge(z0, c, z1, ridges):
     return out
 
 
-def _rmse_valid(ventana, net, A, B, h: int, m: int, ridges, ini: int, fin: int) -> dict:
-    """`rmse_pond` de `valid` por ridge: media de las 6 series con valor finito."""
+def _rmse_valid(
+    ventana,
+    net,
+    A,
+    B,
+    h: int,
+    m: int,
+    ridges,
+    ini: int,
+    fin: int,
+    datos_cal: dict | None = None,
+    xt=None,
+    gec_mask=None,
+) -> dict:
+    """`rmse_pond` de `valid` por ridge: media de las 6 series con valor finito.
+
+    Con `datos_cal` aplica la calibracion V2+V4+V1 (`a`, `b`, `c`) a la
+    prediccion antes de medir.
+    """
     target = np.asarray(ventana.target, dtype=float)[ini : fin + 1]
     out: dict[float, float] = {}
     for ridge in ridges:
         pred = predict_range_ae(ventana, net, A[ridge], B[ridge], h, m, ini, fin)
+        if datos_cal is not None:
+            pred = _aplicar_cal_v241(
+                ventana,
+                pred,
+                datos_cal,
+                None if xt is None else xt[ini : fin + 1],
+                None if gec_mask is None else gec_mask[ini : fin + 1],
+            )
         valores = [
             metrics.rmse_pond(target[:, s], pred[:, s], ventana.umbrales[s])
             for s in range(target.shape[1])
@@ -339,6 +462,87 @@ def _rmse_valid(ventana, net, A, B, h: int, m: int, ridges, ini: int, fin: int) 
         finitos = [float(v) for v in valores if np.isfinite(v)]
         out[float(ridge)] = float(np.mean(finitos)) if finitos else float("nan")
     return out
+
+
+def _aplicar_cal_v241(
+    ventana,
+    pred: np.ndarray,
+    datos: dict,
+    xt: np.ndarray | None = None,
+    gec_mask: np.ndarray | None = None,
+) -> np.ndarray:
+    """Aplica V2+V4+V1 por serie a `pred` `(horas, 6)`."""
+    from . import calibracion, gec as gec_mod
+
+    if xt is None:
+        xt = calibracion.media_movil_24h(ventana.raw)
+    if gec_mask is None:
+        gec_mask = gec_mod.zone_mask(ventana.index)
+    out = np.empty_like(pred, dtype=float)
+    for s in range(pred.shape[1]):
+        out[:, s] = calibracion.aplicar_v241(
+            pred[:, s],
+            xt[:, s],
+            ventana.umbrales[s],
+            gec_mask,
+            datos["a"][s],
+            datos["b"][s],
+            datos["c"][s],
+        )
+    return out
+
+
+def _calibrar_epoca(
+    ventana,
+    net,
+    A,
+    B,
+    h: int,
+    m: int,
+    bloques,
+    alpha: float,
+    xt_all,
+    gec_all,
+    control: bool = False,
+) -> dict:
+    """`a`, `b`, `c` y `n` por serie con la red de la epoca sobre los bloques."""
+    from . import calibracion
+
+    target = np.asarray(ventana.target, dtype=float)
+    n_series = target.shape[1]
+    ys, yhats, xts, gs = [], [], [], []
+    for ini, fin in bloques.rangos:
+        pred = predict_range_ae(ventana, net, A, B, h, m, ini, fin)
+        sel = bloques.calibracion[ini : fin + 1]
+        if not sel.any():
+            continue
+        ys.append(target[ini : fin + 1][sel])
+        yhats.append(pred[sel])
+        xts.append(np.asarray(xt_all)[ini : fin + 1][sel])
+        gs.append(np.asarray(gec_all)[ini : fin + 1][sel])
+    if ys:
+        y = np.concatenate(ys, axis=0)
+        yhat = np.concatenate(yhats, axis=0)
+        xt = np.concatenate(xts, axis=0)
+        g = np.concatenate(gs, axis=0)
+    else:
+        y = np.zeros((0, n_series), dtype=float)
+        yhat = np.zeros((0, n_series), dtype=float)
+        xt = np.zeros((0, n_series), dtype=float)
+        g = np.zeros((0,), dtype=bool)
+    a, b, c, n = [], [], [], []
+    for s in range(n_series):
+        if control:
+            av, bv, cv = 0.0, 1.0, 0.0
+        else:
+            av, bv, cv = calibracion.ajustar_v241(
+                y[:, s], yhat[:, s], xt[:, s], ventana.umbrales[s], g, alpha
+            )
+        a.append(float(av))
+        b.append(float(bv))
+        c.append(float(cv))
+        n.append(int(np.sum(np.isfinite(y[:, s]) & np.isfinite(yhat[:, s]))))
+    return {"a": a, "b": b, "c": c, "n": n}
 
 
 def fit_ae_es(
@@ -350,6 +554,8 @@ def fit_ae_es(
     seed: int,
     pasos: int,
     parada: dict | None = None,
+    cal: dict | None = None,
+    ridge_cal: float | None = None,
 ):
     """Entrena el AE de una ventana con parada temprana sobre el mes de `valid`.
 
@@ -381,6 +587,20 @@ def fit_ae_es(
     if len(pares) == 0:
         raise ValueError("sin pares para ajustar")
 
+    from . import calibracion, gec as gec_mod
+
+    epoca_cal = cal is not None and str(cal.get("modo", "epoca")) == "epoca"
+    control = bool(cal.get("control", False)) if epoca_cal else False
+    alpha = float(cal.get("alpha", calibracion.ALPHA)) if epoca_cal else calibracion.ALPHA
+    r_cal = float(config["ridge"]) if ridge_cal is None else float(ridge_cal)
+    if epoca_cal:
+        bloques = calibracion.bloques(ventana, h)
+        xt_all = calibracion.media_movil_24h(ventana.raw)
+        gec_all = gec_mod.zone_mask(ventana.index)
+        a_vig = np.zeros(SERIES_MP)
+        b_vig = np.ones(SERIES_MP)
+        c_vig = np.zeros(SERIES_MP)
+
     ini, fin = ventana.tramos["valid"]
     torch.manual_seed(int(seed))
     net = build_net(config["encoder"], h, m, d)
@@ -399,12 +619,10 @@ def fit_ae_es(
     t = np.asarray(pares.pos, dtype=int) - 1
     ks = _pasos_entrenamiento(pasos)
     usa_pred = beta > 0
-    if usa_pred:
+    necesita_rollout = usa_pred or epoca_cal
+    if necesita_rollout:
         fila_ok = t + HORIZONTE <= fin_train
         tt = np.where(fila_ok, t, 0)
-        pos_obj = tt[:, None] + ks[None, :]
-        target_np = np.asarray(ventana.z, dtype=float)[pos_obj][:, :, :SERIES_MP]
-        ok_t = np.isfinite(target_np).all(axis=(1, 2))
         if con_control:
             pos_c = tt[:, None] + np.arange(HORIZONTE)[None, :]
             cseq_np = np.asarray(ventana.c, dtype=float)[pos_c]
@@ -412,27 +630,57 @@ def fit_ae_es(
         else:
             cseq_np = np.zeros((n, HORIZONTE, 0))
             ok_c = np.ones(n, dtype=bool)
+        cseq = torch.tensor(np.nan_to_num(cseq_np), dtype=torch.float32)
+        ks_t = torch.tensor(ks - 1, dtype=torch.long)
+    if usa_pred:
+        pos_obj = tt[:, None] + ks[None, :]
+        target_np = np.asarray(ventana.z, dtype=float)[pos_obj][:, :, :SERIES_MP]
+        ok_t = np.isfinite(target_np).all(axis=(1, 2))
         mascara = fila_ok & ok_t & ok_c
         target = torch.tensor(np.nan_to_num(target_np), dtype=torch.float32)
-        cseq = torch.tensor(np.nan_to_num(cseq_np), dtype=torch.float32)
         mask = torch.tensor(mascara, dtype=torch.float32)
-        ks_t = torch.tensor(ks - 1, dtype=torch.long)
+    if epoca_cal:
+        target_cal_np = np.asarray(ventana.target, dtype=float)[tt][:, :SERIES_MP]
+        ok_y = fila_ok & np.isfinite(target_cal_np).all(axis=1) & ok_c
+        target_cal = torch.tensor(np.nan_to_num(target_cal_np), dtype=torch.float32)
+        mask_cal = torch.tensor(ok_y, dtype=torch.float32)
+        umbral_np = np.asarray(ventana.umbrales, dtype=float)[:SERIES_MP]
+        umbral_t = torch.tensor(umbral_np, dtype=torch.float32)
+        desv_np = np.asarray(ventana.desv, dtype=float)[:SERIES_MP]
+        sigma_t = torch.tensor(
+            np.where(desv_np > 0, desv_np, 1.0), dtype=torch.float32
+        )
+        media_t = torch.tensor(
+            np.asarray(ventana.media, dtype=float)[:SERIES_MP], dtype=torch.float32
+        )
+        pesos_cal = 1.0 + alpha * torch.clamp(target_cal - umbral_t, min=0.0)
+        xt_np = np.asarray(xt_all, dtype=float)[t]
+        z_cal_np = calibracion.exceso_v241(xt_np, umbral_np)
+        z_cal = torch.tensor(z_cal_np, dtype=torch.float32)
+        g_t = torch.tensor(gec_all[t].astype(float)[:, None], dtype=torch.float32)
 
     curvas: list[dict] = []
     baja_lr: list[int] = []
     mejor: float | None = None
     mejor_epoca = 0
     mejor_pesos: dict | None = None
+    mejor_cal: dict | None = None
     contador = 0
     epocas = 0
     for epoca in range(1, epocas_max + 1):
-        if usa_pred:
+        if necesita_rollout:
             # A, B de la perdida: encoder actual y ridge medio (design 3).
-            A_np, B_np = _ridge_con(net, x0, x1, c_np, RIDGE_PERDIDA)
+            ridge_loss = r_cal if epoca_cal else RIDGE_PERDIDA
+            A_np, B_np = _ridge_con(net, x0, x1, c_np, ridge_loss)
             A_t = torch.tensor(A_np, dtype=torch.float32)
             B_t = None if B_np is None else torch.tensor(B_np, dtype=torch.float32)
         suma_rec = 0.0
         suma_pred = 0.0
+        suma_cal = 0.0
+        if epoca_cal:
+            a_t = torch.tensor(a_vig, dtype=torch.float32)
+            b_t = torch.tensor(b_vig, dtype=torch.float32)
+            c_t = torch.tensor(c_vig, dtype=torch.float32)
         lotes = 0
         perm = torch.randperm(n)
         for i in range(0, n, BATCH):
@@ -443,54 +691,140 @@ def fit_ae_es(
             l_rec = torch.mean((rec - xb[:, : SERIES_MP * h]) ** 2)
             loss = l_rec
             suma_rec += float(l_rec.detach())
-            if usa_pred:
-                mb = mask[idx]
+            if necesita_rollout:
                 zs = rollout_latente(
                     z, A_t, B_t, cseq[idx] if con_control else None, HORIZONTE
                 )
                 sel = zs[:, ks_t].reshape(-1, d)
                 pred = net.decode(sel).reshape(len(idx), len(ks), SERIES_MP * h)
                 pred = pred[:, :, :SERIES_MP]
-                err = ((pred - target[idx]) ** 2).mean(dim=2)
-                l_pred = (err * mb[:, None]).sum() / (mb.sum() * len(ks)).clamp(min=1.0)
-                loss = loss + beta * l_pred
-                suma_pred += float(l_pred.detach())
+                if usa_pred and not epoca_cal:
+                    mb = mask[idx]
+                    err = ((pred - target[idx]) ** 2).mean(dim=2)
+                    l_pred = (err * mb[:, None]).sum() / (
+                        mb.sum() * len(ks)
+                    ).clamp(min=1.0)
+                    loss = loss + beta * l_pred
+                    suma_pred += float(l_pred.detach())
+                if epoca_cal:
+                    yhat = pred.mean(dim=1) * sigma_t + media_t
+                    ycal = yhat + g_t[idx] * (
+                        a_t + (b_t - 1.0) * yhat + c_t * z_cal[idx]
+                    )
+                    err = pesos_cal[idx] * (
+                        (target_cal[idx] - ycal) / sigma_t
+                    ) ** 2
+                    mb = mask_cal[idx]
+                    den = (mb[:, None] * pesos_cal[idx]).sum(dim=0).clamp(min=1.0)
+                    l_cal = ((err * mb[:, None]).sum(dim=0) / den).mean()
+                    loss = loss + l_cal
+                    suma_cal += float(l_cal.detach())
             opt.zero_grad()
             loss.backward()
             opt.step()
             lotes += 1
         epocas = epoca
 
-        ops = _operadores_ridge(
-            _codifica(net, x0_np),
-            c_np if con_control else None,
-            _codifica(net, x1_np),
-            ridges,
-        )
-        rmse = _rmse_valid(
-            ventana,
-            net,
-            {r: ops[r][0] for r in ridges},
-            {r: ops[r][1] for r in ridges},
-            h,
-            m,
-            ridges,
-            ini,
-            fin,
-        )
+        datos_cal = None
+        if epoca_cal:
+            ridges_ops = tuple(dict.fromkeys([*ridges, r_cal]))
+            ops = _operadores_ridge(
+                _codifica(net, x0_np),
+                c_np if con_control else None,
+                _codifica(net, x1_np),
+                ridges_ops,
+            )
+            net.eval()
+            datos_aj = _calibrar_epoca(
+                ventana,
+                net,
+                ops[r_cal][0],
+                ops[r_cal][1],
+                h,
+                m,
+                bloques,
+                alpha,
+                xt_all,
+                gec_all,
+                control=control,
+            )
+            net.train()
+            if not control:
+                a_vig, b_vig, c_vig = calibracion.actualizar_v241(
+                    (a_vig, b_vig, c_vig),
+                    (
+                        np.asarray(datos_aj["a"], dtype=float),
+                        np.asarray(datos_aj["b"], dtype=float),
+                        np.asarray(datos_aj["c"], dtype=float),
+                    ),
+                    epoca,
+                )
+            else:
+                a_vig = np.zeros(SERIES_MP)
+                b_vig = np.ones(SERIES_MP)
+                c_vig = np.zeros(SERIES_MP)
+            datos_cal = {
+                "a": [float(v) for v in a_vig],
+                "b": [float(v) for v in b_vig],
+                "c": [float(v) for v in c_vig],
+                "n": list(datos_aj["n"]),
+                "epoca": int(epoca),
+            }
+        else:
+            ops = _operadores_ridge(
+                _codifica(net, x0_np),
+                c_np if con_control else None,
+                _codifica(net, x1_np),
+                ridges,
+            )
+        if epoca_cal:
+            rmse = _rmse_valid(
+                ventana,
+                net,
+                {r: ops[r][0] for r in ridges},
+                {r: ops[r][1] for r in ridges},
+                h,
+                m,
+                ridges,
+                ini,
+                fin,
+                datos_cal=(None if control else datos_cal),
+                xt=xt_all,
+                gec_mask=gec_all,
+            )
+        else:
+            rmse = _rmse_valid(
+                ventana,
+                net,
+                {r: ops[r][0] for r in ridges},
+                {r: ops[r][1] for r in ridges},
+                h,
+                m,
+                ridges,
+                ini,
+                fin,
+            )
         finitos = [v for v in rmse.values() if np.isfinite(v)]
         if not finitos:
             raise ValueError("sin filas evaluables en valid")
         val = min(finitos)
-        curvas.append(
-            {
-                "epoca": epoca,
-                "rec": suma_rec / lotes,
-                "pred": (suma_pred / lotes) if usa_pred else None,
-                "lr": lr_actual,
-                "rmse_pond": rmse,
-            }
-        )
+        fila_curva = {
+            "epoca": epoca,
+            "rec": suma_rec / lotes,
+            "pred": (suma_pred / lotes) if usa_pred else None,
+            "lr": lr_actual,
+            "rmse_pond": rmse,
+        }
+        if epoca_cal:
+            fila_curva.update(
+                {
+                    "cal": suma_cal / lotes,
+                    "a": [float(v) for v in a_vig],
+                    "b": [float(v) for v in b_vig],
+                    "c": [float(v) for v in c_vig],
+                }
+            )
+        curvas.append(fila_curva)
         if mejor is None or val <= mejor * (1.0 - mejora_min):
             mejor = val
             mejor_epoca = epoca
@@ -499,6 +833,8 @@ def fit_ae_es(
                 clave: valor.detach().cpu().clone()
                 for clave, valor in net.state_dict().items()
             }
+            if epoca_cal:
+                mejor_cal = dict(datos_cal)
         else:
             contador += 1
             if contador == paciencia_lr:
@@ -519,7 +855,7 @@ def fit_ae_es(
         _codifica(net, x1_np),
         ridges,
     )
-    return {
+    resultado = {
         "net": net,
         "mejor_epoca": mejor_epoca,
         "epocas": epocas,
@@ -528,6 +864,9 @@ def fit_ae_es(
         "A": {r: ops[r][0] for r in ridges},
         "B": {r: ops[r][1] for r in ridges},
     }
+    if epoca_cal:
+        resultado["calibracion"] = mejor_cal
+    return resultado
 
 
 # --- Prediccion, reconstruccion y ensamble (design 6 y 7) -------------------------
@@ -888,6 +1227,8 @@ def search_ae_gec(
     pasos = int(params["pasos_entrenamiento"])
     parada = _parada_de(params)
     tolerancia = float(params.get("tolerancia", 0.05))
+    cal = params.get("calibracion")
+    epoca_cal = cal is not None and str(cal.get("modo", "final")) == "epoca"
     dims = sorted({int(c["d"]) for c in configs})
     indices = {(int(c["d"]), float(c["ridge"])): i for i, c in enumerate(configs)}
     total = len(configs)
@@ -904,10 +1245,40 @@ def search_ae_gec(
         pares = _pares_sin_bloques(ventana, h, m, params.get("calibracion"))
         preds: dict[tuple[int, float, int], np.ndarray] = {}
         for d in dims:
-            cfg = _config(params, {"d": d, "ridge": RIDGE_PERDIDA})
+            if epoca_cal:
+                ridges_d = tuple(
+                    sorted(
+                        {
+                            float(c["ridge"])
+                            for c in configs
+                            if int(c["d"]) == d
+                        }
+                    )
+                )
+                ridge_cfg = ridges_d[0]
+            else:
+                ridges_d = ridges
+                ridge_cfg = RIDGE_PERDIDA
+            cfg = _config(params, {"d": d, "ridge": ridge_cfg})
             for k in range(semillas):
                 semilla = seed + k
-                ajuste = fit_ae_es(pares, ventana, cfg, ridges, beta, semilla, pasos, parada)
+                if epoca_cal:
+                    ajuste = fit_ae_es(
+                        pares,
+                        ventana,
+                        cfg,
+                        ridges_d,
+                        beta,
+                        semilla,
+                        pasos,
+                        parada,
+                        cal=cal,
+                        ridge_cal=ridge_cfg,
+                    )
+                else:
+                    ajuste = fit_ae_es(
+                        pares, ventana, cfg, ridges, beta, semilla, pasos, parada
+                    )
                 clave = (ventana.nombre, d, semilla)
                 redes[clave] = {
                     "net": ajuste["net"],
@@ -917,12 +1288,14 @@ def search_ae_gec(
                     "epocas": int(ajuste["epocas"]),
                     "baja_lr": list(ajuste["baja_lr"]),
                 }
+                if epoca_cal and ajuste.get("calibracion") is not None:
+                    redes[clave]["calibracion"] = ajuste["calibracion"]
                 curvas[clave] = ajuste["curvas"]
                 epocas_por_d[d].append(int(ajuste["mejor_epoca"]))
                 _rec, rmse_rec = _reconstruccion(
                     ventana, ajuste["net"], h, m, ini, fin
                 )
-                for ridge in ridges:
+                for ridge in ridges_d:
                     idx = indices.get((d, ridge))
                     if idx is None:
                         continue
@@ -966,27 +1339,57 @@ def search_ae_gec(
             conteos[i][2] += fn
             conteos[i][3] += tn
 
+    def _cal_config(d_val: int) -> dict | None:
+        """Resumen de calibracion (`a`, `b`, `c`, `epoca`, `n`) de un `d`."""
+        cals = [
+            red["calibracion"]
+            for (_, dd, _), red in redes.items()
+            if int(dd) == int(d_val) and red.get("calibracion")
+        ]
+        if not cals:
+            return None
+        n_series = len(cals[0]["a"])
+        med = lambda clave: [  # noqa: E731
+            float(np.median([x[clave][s] for x in cals]))
+            for s in range(n_series)
+        ]
+        return {
+            "a": med("a"),
+            "b": med("b"),
+            "c": med("c"),
+            "n": [
+                int(round(float(np.median([x["n"][s] for x in cals]))))
+                for s in range(n_series)
+            ],
+            "epoca": int(
+                round(float(np.median([x.get("epoca", 0) for x in cals])))
+            ),
+        }
+
     rows: list[dict] = []
     for i, c in enumerate(configs):
         tp, fp, fn, tn = conteos[i]
         vals = valores[i]
-        rows.append(
-            {
-                "config": dict(c),
-                "puntaje": float(np.mean(vals)) if vals else None,
-                "celdas": len(vals),
-                "f1": dmdc._f1_from_counts(tp, fp, fn),
-                "tp": tp,
-                "fp": fp,
-                "fn": fn,
-                "dias": tp + fp + fn + tn,
-                "rmse_rec": _media(rmses[i]),
-                "lambda_max": _media(lambdas[i]),
-                "mejor_epoca_mediana": _mediana_epocas(epocas_por_d[int(c["d"])]),
-                "en_tolerancia": False,
-                "elegida": False,
-            }
-        )
+        fila = {
+            "config": dict(c),
+            "puntaje": float(np.mean(vals)) if vals else None,
+            "celdas": len(vals),
+            "f1": dmdc._f1_from_counts(tp, fp, fn),
+            "tp": tp,
+            "fp": fp,
+            "fn": fn,
+            "dias": tp + fp + fn + tn,
+            "rmse_rec": _media(rmses[i]),
+            "lambda_max": _media(lambdas[i]),
+            "mejor_epoca_mediana": _mediana_epocas(epocas_por_d[int(c["d"])]),
+            "en_tolerancia": False,
+            "elegida": False,
+        }
+        if epoca_cal:
+            resumen = _cal_config(int(c["d"]))
+            if resumen is not None:
+                fila.update(resumen)
+        rows.append(fila)
     indice = dmdc.choose_elegida(rows, tolerancia)
     rows[indice]["elegida"] = True
     elegida = dict(rows[indice]["config"])
@@ -1103,7 +1506,9 @@ def _predice_ajustes(
     `b` por serie quedan en `ajuste["calibracion"]`, se promedia la salida
     calibrada y, si se pasa `crudo`, se anota ahi la salida sin calibrar.
     """
-    if cal is not None:
+    epoca_cal = cal is not None and str(cal.get("modo", "final")) == "epoca"
+    xt_all = gec_all = None
+    if cal is not None and not epoca_cal:
         from . import calibracion
 
         if bloques is None:
@@ -1122,6 +1527,11 @@ def _predice_ajustes(
                 semilla=semilla,
                 salida=bloques_pred,
             )
+    elif epoca_cal:
+        from . import calibracion, gec as gec_mod
+
+        xt_all = calibracion.media_movil_24h(ventana.raw)
+        gec_all = gec_mod.zone_mask(ventana.index)
     out: dict[str, np.ndarray] = {}
     for tramo in [t for t in ventana.tramos if t != "ref"]:
         ini, fin = ventana.tramos[tramo]
@@ -1140,7 +1550,19 @@ def _predice_ajustes(
             )
             if cal is not None:
                 crudas.append(pred)
-                pred = _aplicar_calibracion(pred, ajuste["calibracion"], calibracion)
+                datos = ajuste.get("calibracion")
+                if datos is None:
+                    raise ValueError("ajuste sin calibracion por epoca")
+                if epoca_cal:
+                    pred = _aplicar_cal_v241(
+                        ventana,
+                        pred,
+                        datos,
+                        xt_all[ini : fin + 1],
+                        gec_all[ini : fin + 1],
+                    )
+                else:
+                    pred = _aplicar_calibracion(pred, datos, calibracion)
             preds.append(pred)
         out[tramo] = np.mean(preds, axis=0)
         if crudo is not None and cal is not None:
@@ -1170,6 +1592,16 @@ def _curvas_de_busqueda(busqueda: dict) -> list[dict]:
                             f"{float(r):g}": float(v)
                             for r, v in (c.get("rmse_pond") or {}).items()
                         },
+                        **(
+                            {
+                                "cal": float(c["cal"]),
+                                "a": list(c["a"]),
+                                "b": list(c["b"]),
+                                "c": list(c["c"]),
+                            }
+                            if "cal" in c
+                            else {}
+                        ),
                     }
                     for c in curvas.get((ventana, d, semilla), [])
                 ],
@@ -1202,16 +1634,19 @@ def _anotar_calibracion(doc, ventana, ajustes, seed: int) -> None:
         for s, slug in enumerate(ALL_SERIES):
             if s >= len(datos["a"]):
                 break
-            doc["filas"].append(
-                {
-                    "ventana": ventana.nombre,
-                    "semilla": int(seed) + k,
-                    "serie": slug,
-                    "a": float(datos["a"][s]),
-                    "b": float(datos["b"][s]),
-                    "n": int(datos["n"][s]),
-                }
-            )
+            fila = {
+                "ventana": ventana.nombre,
+                "semilla": int(seed) + k,
+                "serie": slug,
+                "a": float(datos["a"][s]),
+                "b": float(datos["b"][s]),
+                "n": int(datos["n"][s]),
+            }
+            if "c" in datos:
+                fila["c"] = float(datos["c"][s])
+            if "epoca" in datos:
+                fila["epoca"] = int(datos["epoca"])
+            doc["filas"].append(fila)
 
 
 def repass_ae_gec(
@@ -1247,13 +1682,16 @@ def repass_ae_gec(
     redes = busqueda.get("redes", {})
 
     cal = params.get("calibracion")
+    epoca_cal = cal is not None and str(cal.get("modo", "final")) == "epoca"
     from . import calibracion
 
     arrays: dict[tuple[str, str], np.ndarray] = {}
     alternativa: dict[tuple[str, str], np.ndarray] | None = (
         {} if cal is not None else None
     )
-    bloques_pred: list | None = [] if cal is not None else None
+    bloques_pred: list | None = (
+        None if (cal is not None and epoca_cal) else ([] if cal is not None else None)
+    )
     cal_doc: dict | None = None
     if cal is not None:
         cal_doc = {
@@ -1328,10 +1766,36 @@ def repass_ae_gec(
             continue
         cfg = {**config, "d": d_elegida, "ridge": ridge}
         try:
-            ajustes = [
-                fit_ae_es(pares, ventana, cfg, RIDGES_GEC, beta, seed + k, pasos, parada)
-                for k in range(semillas)
-            ]
+            if epoca_cal:
+                ajustes = [
+                    fit_ae_es(
+                        pares,
+                        ventana,
+                        cfg,
+                        (ridge,),
+                        beta,
+                        seed + k,
+                        pasos,
+                        parada,
+                        cal=cal,
+                        ridge_cal=ridge,
+                    )
+                    for k in range(semillas)
+                ]
+            else:
+                ajustes = [
+                    fit_ae_es(
+                        pares,
+                        ventana,
+                        cfg,
+                        RIDGES_GEC,
+                        beta,
+                        seed + k,
+                        pasos,
+                        parada,
+                    )
+                    for k in range(semillas)
+                ]
         except ValueError:
             # Sin filas evaluables en valid (2023-01): el resto va en modo fijo.
             fijos.append(ventana)
@@ -1398,25 +1862,47 @@ def repass_ae_gec(
             continue
         ajustes = []
         for k in range(semillas):
-            net, A, B, historial = fit_ae(
-                pares,
-                ventana,
-                cfg_fija,
-                beta,
-                epocas_test,
-                seed + k,
-                pasos,
-                lr_baja_en=lr_baja_en,
-                lr=lr,
-            )
-            ajustes.append(
-                {
-                    "net": net,
-                    "A": {ridge: A},
-                    "B": {ridge: B},
-                    "historial": historial,
+            if epoca_cal:
+                net, A, B, historial = fit_ae(
+                    pares,
+                    ventana,
+                    cfg_fija,
+                    beta,
+                    epocas_test,
+                    seed + k,
+                    pasos,
+                    lr_baja_en=lr_baja_en,
+                    lr=lr,
+                    cal=cal,
+                )
+            else:
+                net, A, B, historial = fit_ae(
+                    pares,
+                    ventana,
+                    cfg_fija,
+                    beta,
+                    epocas_test,
+                    seed + k,
+                    pasos,
+                    lr_baja_en=lr_baja_en,
+                    lr=lr,
+                )
+            ajuste = {
+                "net": net,
+                "A": {ridge: A},
+                "B": {ridge: B},
+                "historial": historial,
+            }
+            if epoca_cal and historial:
+                ultima = historial[-1]
+                ajuste["calibracion"] = {
+                    "a": list(ultima["a"]),
+                    "b": list(ultima["b"]),
+                    "c": list(ultima["c"]),
+                    "n": list(ultima["n"]),
+                    "epoca": int(epocas_test),
                 }
-            )
+            ajustes.append(ajuste)
         arrays.update(
             {
                 (ventana.nombre, tramo): pred

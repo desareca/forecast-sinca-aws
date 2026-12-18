@@ -1548,3 +1548,87 @@ def test_zona_ae_dmd_gec_calibracion_final_guarda_bloques(validated):
     conteos = bloques_pred.groupby(["ventana", "serie"]).size().to_dict()
     for fila in cal["filas"]:
         assert conteos[(fila["ventana"], fila["serie"])] == fila["n"]
+
+
+def test_zona_ae_dmd_gec_calibracion_epoca_y_control(validated):
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(aedmd, "CONFIGS_GEC", GEC_CONFIGS)
+    monkeypatch.setattr(aedmd, "RIDGES_GEC", (1e-4,))
+    monkeypatch.setattr(partition, "N_WINDOWS", 8)
+    try:
+        for control in (False, True):
+            out = validated / f"out-gec-calep-{int(control)}"
+            params = {
+                **GEC_PARAMS,
+                "config_fija": {"d": 4, "ridge": 1e-4},
+                "calibracion": {
+                    "modo": "epoca",
+                    "alpha": 0.02,
+                    "control": control,
+                },
+            }
+            code = runner.main(
+                [
+                    "--data",
+                    str(validated / "data"),
+                    "--out",
+                    str(out),
+                    "--campaign",
+                    _campaign(validated, "ae_dmd", params),
+                    "--run",
+                    config.ZONA,
+                ]
+            )
+            assert code == 0
+            zona_dir = out / "training" / CAMPANA / config.ZONA
+            cal = json.loads(
+                (zona_dir / "calibracion.json").read_text(encoding="utf-8")
+            )
+            assert cal["modo"] == "epoca"
+            assert cal["control"] is control
+            assert cal["filas"]
+            for fila in cal["filas"]:
+                assert {"a", "b", "c", "epoca", "n"} <= set(fila)
+                assert fila["n"] > 0
+                assert fila["a"] <= 0
+                assert fila["b"] >= 1
+                assert fila["c"] >= 0
+                if control:
+                    assert fila["a"] == 0.0
+                    assert fila["b"] == 1.0
+                    assert fila["c"] == 0.0
+            for slug in config.ALL_SERIES:
+                assert (
+                    out / "training" / CAMPANA / slug / runner.PREDICTIONS_FILE
+                ).exists()
+            assert not (zona_dir / "bloques_predicciones.parquet").exists()
+            curvas = json.loads(
+                (zona_dir / "curvas.json").read_text(encoding="utf-8")
+            )
+            assert any(
+                "cal" in fila
+                for c in curvas["busqueda"]
+                for fila in c["curvas"]
+            )
+            zona_params = json.loads(
+                (zona_dir / runner.PARAMS_FILE).read_text(encoding="utf-8")
+            )
+            assert zona_params["ae"]["d"] == 4
+            assert zona_params["ae"]["ridge"] == pytest.approx(1e-4)
+            configs = json.loads(
+                (zona_dir / "configs.json").read_text(encoding="utf-8")
+            )
+            fila_cfg = configs["configs"][0]
+            assert {"a", "b", "c", "n", "epoca"} <= set(fila_cfg)
+            assert all(np.all(np.isfinite(fila_cfg[k])) for k in ("a", "b", "c"))
+            assert fila_cfg["epoca"] >= 1
+            if control:
+                assert fila_cfg["a"] == [0.0] * 6
+                assert fila_cfg["b"] == [1.0] * 6
+                assert fila_cfg["c"] == [0.0] * 6
+            else:
+                assert all(v <= 0 for v in fila_cfg["a"])
+                assert all(v >= 1 for v in fila_cfg["b"])
+                assert all(v >= 0 for v in fila_cfg["c"])
+    finally:
+        monkeypatch.undo()
