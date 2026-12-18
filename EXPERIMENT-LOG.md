@@ -1636,3 +1636,48 @@ Semilla 0, `variante = aprendida`, combo y corte de la elegida de `configs.json`
 - `HALLAZGO:` `w_lin_base` medido: A 0,4580 (= 0,54 × 0,854 de `khp-mlp-lc`), B 0,8021 (1,75×), C 0,9010 (1,97×), D 1,3545 (2,96×).
 - `HALLAZGO:` tiempos reales: A 7 983 s (60,5 % de la cota 13 206 s), B 12 725 s (88,5 % de 14 383 s), C 3 302 s (66,9 % de 4 937 s), D 4 792 s (54,1 % de 8 861 s); todas dentro de su `max_runtime_s`.
 - **Decisión / siguiente paso:** la regla D64 da **mejora en `khp-rid-c`** (i y ii). El change cumple el criterio de cierre (regresión con los defaults, `w_lin_base` de las 4, smoke sin faltantes, cotas antes de lanzar, las 4 `COMPLETA` dentro de `max_runtime_s`, import con 8 filas, `por_semilla` 3, 40 redes, `hp_corte` y `verificacion.json` sin faltantes, análisis en `data/comparacion/koopman-ridge-analisis.md` con la regla y lo informado, y `make test` y `make test-real` en verde). Cierre con orden del operador; D64 se completa con este resultado.
+
+---
+
+## 2026-12-18 - calibracion-salida: calibración de salida D65 (Grupo 1)
+
+- **Hipótesis:** calibrar la salida por serie con `y = a + b·ŷ` (`w = 1 + 0,02·max(0, y - umbral)`, umbral 50 MP2.5 / 150 MP10, `aplicar = max(0, a + b·ŷ)`) al final del entrenamiento (Grupo 1) baja `rmse_pond` sin tocar la red; en AE y `koopman_hp` los bloques de 2 semanas apartados (~14 % del train) permiten calibrar sin fuga. Para seguir al Grupo 2, D65 exige (a1) que `cal-dmdc` reproduzca la referencia local (17,3 en valid, mismas filas) y (b) que reentrenar sin bloques no degrade la `alternativa` frente a la original (≤ 1,02× `rmse_pond` y ≥ −0,03 F1); (a2) solo se informa.
+- **Qué se probó:** 6 series `zona`, `ml.m5.2xlarge` on-demand, 3 semillas, `valid` de 35 meses (14 035 h comunes en DMDc) y `test`; 4 campañas con `params.calibracion = {modo: "final"}`:
+  - `cal-dmdc`: `dmd_entradas` con parámetros de `dmda-meteo-cal-sin-pesos` (`entradas = ["meteo", "calendario"]`, `pesos = false`, `espacio = "ampliado"`), `a`, `b` con todo el train y alternativa sin calibrar.
+  - `cal-ae-b0`: `ae_dmd` GEC `aedmdg-mlp-b0` (`beta = 0`, `h = 144`, `m = 24`, `busqueda = "gec"`, `config_fija = {d: 64, ridge: 1e-3}`, `pasos_entrenamiento = 6`), bloques apartados.
+  - `cal-khp-lc`: `koopman_hp` `khp-mlp-lc` (`fase = busqueda`, `decoder = mlp`, `aumentado = false`, `ponderar = false`, `factores_w_lin = [5]`, `params_r = ["sigmoide"]`, `cortes = [15]`, `l_lin = "centrada"`, `w_lin_base = 0,4579790994`, `redes_busqueda` 5 ventanas × 1 semilla).
+  - `cal-khp-rid-c`: `koopman_hp` `khp-rid-c` (`dinamica = "ridge_epoca"`, `capas = [128, 64]`, `d = 64`, `factores_w_lin = [1]`, `cortes = [5]`, `l_lin = "centrada"`, `w_lin_base = 0,900998509`).
+  - Imagen `sinca-train:6d7a2071ac34` (digest `sha256:47294375…`), lote `cal-g1-20261217-2219` (concurrencia 2, lanzado 2026-12-17 22:19) `COMPLETA`; 4 importadas con `--con-redes` en AE y Koopman, `verificacion.json` sin faltantes y `calibracion.json` con `a`, `b` finitos por ventana, semilla y serie. Control de filas: `alternativa` de `cal-dmdc` vs `dmda-meteo-cal-sin-pesos`, dif. máx. 0 en 133 926 celdas.
+- **Cotas y tiempos reales** (`max_runtime_s = cota × 3`, suma de cotas 2,2943 h < 24 h; gasto esperado 1,06 USD, máximo 3,22 USD):
+
+| campaña | cota (s) | `max_runtime_s` | `tiempo_s` = `facturable_s` | tiempo / cota |
+|---|---:|---:|---:|---:|
+| cal-dmdc | 2 595,0 | 7 800 | 2 922 | 1,126 |
+| cal-ae-b0 | 2 776,9 | 8 400 | 1 770 | 0,637 |
+| cal-khp-lc | 2 368,5 | 7 200 | 2 202 | 0,930 |
+| cal-khp-rid-c | 519,1 | 1 800 | 541 | 1,042 |
+
+- **Regla D65 (fijada antes de lanzar):** en valid, filas comunes de original, alternativa y calibrada; referencia de la regla = `alternativa` sin calibrar de la misma red. (i) `rmse_pond` < 0,98 × ref y F1 ≥ ref − 0,03; (ii) F1 ≥ ref + 0,03 y `rmse_pond` ≤ 1,02 × ref. El intervalo es bootstrap por bloques de semanas de la diferencia calibrada − referencia (n = 1 000, semilla 0), informativo.
+
+| campaña | rmse ref/alt | f1 ref/alt | rmse cal | f1 cal | dif rmse [IC] | dif F1 [IC] | (i) | (ii) | veredicto |
+|---|---:|---:|---:|---:|---|---|---|---|---|
+| cal-dmdc | 18,07 | 0,7837 | 17,31 | 0,7596 | −0,77 [−0,84; −0,19] | −0,024 [−0,072; 0,016] | sí | no | i |
+| cal-ae-b0 | 17,52 | 0,7581 | 19,09 | 0,7234 | +1,57 [0,75; 1,93] | −0,035 [−0,078; 0,003] | no | no | no |
+| cal-khp-lc | 18,63 | 0,7912 | 19,13 | 0,7308 | +0,50 [0,07; 0,97] | −0,060 [−0,160; 0,006] | no | no | no |
+| cal-khp-rid-c | 19,06 | 0,8140 | 18,82 | 0,7451 | −0,24 [−0,67; 0,60] | −0,069 [−0,172; 0,005] | no | no | no |
+
+  - (a1) `cal-dmdc`: calibrada 17,31 vs 17,3 local → sí; alternativa 18,07 vs 18,0 (control de filas) → sí; mismas filas: 14 035 h, 116 días con episodio.
+  - (a2): `cal-ae-b0` no baja (19,09 vs 17,52), `cal-khp-lc` no baja (19,13 vs 18,63), `cal-khp-rid-c` baja (18,82 vs 19,06).
+  - (b): `cal-dmdc` sí; `cal-ae-b0` sí (alternativa 17,52 / 0,7581 vs original 17,52 / 0,7840); `cal-khp-lc` sí (18,63 / 0,7912 vs 19,20 / 0,7826); `cal-khp-rid-c` no (19,06 / 0,8140 vs 18,03 / 0,8090: 1,057× `rmse_pond`, F1 +0,005).
+- **Informado (no decide):**
+  - Test, filas comunes (original / alternativa / calibrada, `rmse_pond` / F1): `cal-dmdc` 24,88 / 0,6761 / 24,88 / 0,6761 / 22,02 / 0,7073; `cal-ae-b0` 28,24 / 0,6774 / 30,17 / 0,5667 / 26,99 / 0,7397; `cal-khp-lc` 25,51 / 0,6269 / 28,72 / 0,6557 / 25,04 / 0,6750; `cal-khp-rid-c` 26,03 / 0,6032 / 24,82 / 0,6154 / 23,68 / 0,7013.
+  - `a`, `b` por serie (mediana; orden `pm25-plc2 / pm10-plc2 / pm25-nie / pm10-nie / pm25-enc / pm10-enc`): `cal-dmdc` −3,24/1,22; −4,55/1,12; −1,95/1,16; −1,58/1,05; −3,92/1,23; −2,73/1,08. `cal-ae-b0` 2,27/1,13; 3,91/0,94; 0,98/1,04; 5,85/0,82; 1,19/1,09; 5,26/0,84. `cal-khp-lc` 3,02/1,08; 3,56/0,92; 0,59/1,06; 3,75/0,89; −0,06/1,10; 3,20/0,90. `cal-khp-rid-c` 0,20/1,15; 0,05/1,02; −0,20/1,15; 0,93/1,02; −1,64/1,18; −0,10/0,94.
+  - Bloques apartados: AE 20,24 % de pares de train perdidos (13,92–24,29 %, 37 ventanas); Koopman 21,21 % (18,73–24,29 %, 13 ventanas). Días con episodio en los bloques (mediana por ventana, mismo orden de series): AE 26 / 3 / 11 / 0 / 18 / 0; Koopman 26 / 4 / 12 / 0 / 18 / 2.
+  - Brecha train/valid: `cal-dmdc` 36,51 / 17,56; `cal-ae-b0` 43,88 / 19,38; `cal-khp-lc` sin `hp_corte` (modal); `cal-khp-rid-c` valid 15,72 / 10,33 (0,66) y test 15,37 / 15,61 (1,02).
+  - `sesgo_picos` de la calibrada valid / test: `cal-dmdc` −20,98 / −34,49; `cal-ae-b0` −26,25 / −45,14; `cal-khp-lc` −21,09 / −44,02; `cal-khp-rid-c` −17,73 / −41,99.
+- **Hallazgos:**
+  - `HALLAZGO:` `cal-dmdc` calibra 18,07 → 17,31 (`rmse_pond`) y 0,7837 → 0,7596 (F1) en valid; test 24,88 / 0,6761 → 22,02 / 0,7073; la `alternativa` iguala a `dmda-meteo-cal-sin-pesos` (dif. 0); 14 035 h y 116 días con episodio.
+  - `HALLAZGO:` en AE y Koopman entrenar sin bloques y calibrar al final no baja `rmse_pond` frente a su `alternativa`: AE +1,57 [0,75; 1,93], Koopman lc +0,50 [0,07; 0,97] y rid-c −0,24 [−0,67; 0,60]; las diferencias de F1 son negativas en las 3 (−0,035; −0,060; −0,069).
+  - `HALLAZGO:` (b) falla en `cal-khp-rid-c`: `alternativa` 19,06 vs original 18,03 (1,057× `rmse_pond`); DMDc, AE y Koopman lc quedan dentro de 1,02× y −0,03 F1.
+  - `HALLAZGO:` % de train perdido 20,24 % (AE) y 21,21 % (Koopman); tiempos reales DMDc 2 922 s (1,126× cota), AE 1 770 s (0,637×), Koopman lc 2 202 s (0,930×), rid-c 541 s (1,042×), todas dentro de su `max_runtime_s`.
+- **Decisión / siguiente paso:** lectura de D65: (a1) sí, (a2) informado, (b) no; la regla (i)/(ii) da veredicto (i) solo en `cal-dmdc`. Pendiente la decisión del operador (5.6) sobre correr el Grupo 2 (Tramos 6–9) o pasar al Tramo 10.
