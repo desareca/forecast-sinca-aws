@@ -2790,18 +2790,24 @@ def cota_horas_hp(
     n_semillas: int = 1,
     epocas: int | None = None,
     n_cortes: int | None = None,
+    calibracion: bool = False,
 ) -> float:
     """Cota en horas de una fase (D60, D61, D64, design 10), `E = 60` por defecto.
 
     `tiempos` trae segundos de un precalentado completo (`pre`), por epoca de
-    entrenamiento (`ent`), por corte (`corte`) y de la SVD de `V_r` (`v`).
+    entrenamiento (`ent`), por corte (`corte`), de la SVD de `V_r` (`v`) y, con
+    calibracion, de la prediccion de bloques por corte (`bloques`, design 5).
     Busqueda: `13 n_sem pre + n_combos 13 n_sem (epocas ent + n_cortes corte)
     + 13 n_sem v` (con los defaults da `13 pre + 78 (60 ent + 4 corte) + 13 v`).
-    Reajuste: `111 (pre + epocas ent + corte) + 9 corte + 37 v`.
+    Reajuste: `111 (pre + epocas ent + corte) + 9 corte + 37 v`. Con
+    `calibracion = true` el tiempo de cada corte suma `bloques` (prediccion de
+    bloques y variante extra).
     """
     pre = float(tiempos.get("pre", 0.0))
     ent = float(tiempos.get("ent", 0.0))
     corte = float(tiempos.get("corte", 0.0))
+    if calibracion:
+        corte += float(tiempos.get("bloques", 0.0))
     v = float(tiempos.get("v", 0.0))
     n_epocas = EPOCAS_PRUEBA_HP if epocas is None else int(epocas)
     k_cortes = 4 if n_cortes is None else int(n_cortes)

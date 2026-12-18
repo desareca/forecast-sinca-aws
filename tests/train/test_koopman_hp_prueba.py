@@ -161,6 +161,22 @@ def test_cota_horas_hp_con_tiempos_conocidos():
     ) == pytest.approx(koopman_hp.cota_horas_hp(tiempos, "busqueda"))
 
 
+def test_cota_horas_hp_calibracion_suma_bloques_al_corte():
+    from sinca.train import koopman_hp
+
+    tiempos = {"pre": 2.0, "ent": 3.0, "corte": 10.0, "v": 5.0, "bloques": 4.0}
+    sin = koopman_hp.cota_horas_hp(tiempos, "busqueda")
+    assert sin == pytest.approx(koopman_hp.cota_horas_hp(tiempos, "busqueda", calibracion=False))
+    busqueda = (13 * 2.0 + 78 * (60 * 3.0 + 4 * (10.0 + 4.0)) + 13 * 5.0) / 3600
+    reajuste = (111 * (2.0 + 60 * 3.0 + 10.0 + 4.0) + 9 * (10.0 + 4.0) + 37 * 5.0) / 3600
+    assert koopman_hp.cota_horas_hp(
+        tiempos, "busqueda", calibracion=True
+    ) == pytest.approx(busqueda)
+    assert koopman_hp.cota_horas_hp(
+        tiempos, "reajuste", calibracion=True
+    ) == pytest.approx(reajuste)
+
+
 def test_cota_horas_hp_epocas_y_cortes():
     from sinca.train import koopman_hp
 
