@@ -894,12 +894,15 @@ def fit_hp(
         )
         mask_cal_t = torch.tensor(datos["mascara_cal"], dtype=torch.float32)
         t_pos = np.asarray(pares.pos, dtype=int) - 1
-        xt_np = calibracion.media_movil_24h(ventana.raw)[t_pos][:, :SERIES_MP]
+        xt_all = calibracion.media_movil_24h(ventana.raw)[:, :SERIES_MP]
+        gec_all = gec_mod.zone_mask(ventana.index)
+        bloques = _bloques_hp(ventana, h)
+        xt_np = xt_all[t_pos]
         z_cal_t = torch.tensor(
             calibracion.exceso_v241(xt_np, umbral_np), dtype=torch.float32
         )
         g_t = torch.tensor(
-            gec_mod.zone_mask(ventana.index)[t_pos].astype(float)[:, None],
+            gec_all[t_pos].astype(float)[:, None],
             dtype=torch.float32,
         )
         a_vig = np.zeros(SERIES_MP)
@@ -919,7 +922,7 @@ def fit_hp(
             net.eval()
             dinamica.actualizar(net, pares.x0, pares.x1, pares.c)
         net.train()
-        suma = {"rec": 0.0, "num_lin": 0.0, "den_lin": 0.0}
+        suma = {"rec": 0.0}
         if epoca_cal:
             suma["cal"] = 0.0
             a_t = torch.tensor(a_vig, dtype=torch.float32)
@@ -927,6 +930,8 @@ def fit_hp(
             c_t = torch.tensor(c_vig, dtype=torch.float32)
         else:
             suma["pred"] = 0.0
+        suma["num_lin"] = 0.0
+        suma["den_lin"] = 0.0
         if centrada:
             suma["lin"] = 0.0
             suma["eps_lin"] = 0.0
@@ -995,12 +1000,54 @@ def fit_hp(
                 suma["lin"] += float(lin.detach())
                 suma["eps_lin"] += float(eps.detach())
             lotes += 1
+        datos_cal = None
+        if epoca_cal:
+            net.eval()
+            if ridge:
+                dinamica.actualizar(net, pares.x0, pares.x1, pares.c)
+            a_cal, b_cal = _matriz_y_b(dinamica, ventana)
+            datos_aj = _calibrar_epoca(
+                ventana,
+                net,
+                a_cal,
+                b_cal,
+                h,
+                m,
+                bloques,
+                alpha,
+                xt_all,
+                gec_all,
+                control=control,
+            )
+            if not control:
+                a_vig, b_vig, c_vig = calibracion.actualizar_v241(
+                    (a_vig, b_vig, c_vig),
+                    (
+                        np.asarray(datos_aj["a"], dtype=float),
+                        np.asarray(datos_aj["b"], dtype=float),
+                        np.asarray(datos_aj["c"], dtype=float),
+                    ),
+                    epoca,
+                )
+            else:
+                a_vig = np.zeros(SERIES_MP)
+                b_vig = np.ones(SERIES_MP)
+                c_vig = np.zeros(SERIES_MP)
+            datos_cal = {
+                "a": [float(v) for v in a_vig],
+                "b": [float(v) for v in b_vig],
+                "c": [float(v) for v in c_vig],
+                "n": list(datos_aj["n"]),
+                "epoca": int(epoca),
+            }
         medias = {clave: valor / lotes for clave, valor in suma.items()}
         if epoca_cal:
             medias["pred"] = None
-            medias["a"] = [float(v) for v in a_vig]
-            medias["b"] = [float(v) for v in b_vig]
-            medias["c"] = [float(v) for v in c_vig]
+            medias["a"] = list(datos_cal["a"])
+            medias["b"] = list(datos_cal["b"])
+            medias["c"] = list(datos_cal["c"])
+            medias["n"] = list(datos_cal["n"])
+            medias["epoca"] = int(datos_cal["epoca"])
         if not centrada:
             medias["lin"] = medias["num_lin"] / max(medias["den_lin"], 1e-12)
         if ridge:
@@ -1009,20 +1056,14 @@ def fit_hp(
         historial.append({"epoca": epoca, **medias})
         if epoca in cortes:
             net.eval()
-            if ridge:
+            if ridge and not epoca_cal:
                 dinamica.actualizar(net, pares.x0, pares.x1, pares.c)
             copia_red = copy.deepcopy(net)
             copia_din = copy.deepcopy(dinamica)
             if en_corte is not None:
                 if epoca_cal:
-                    trio = {
-                        "a": [float(v) for v in a_vig],
-                        "b": [float(v) for v in b_vig],
-                        "c": [float(v) for v in c_vig],
-                        "epoca": int(epoca),
-                    }
                     evaluaciones[epoca] = en_corte(
-                        epoca, copia_red, copia_din, cal_epoca=trio
+                        epoca, copia_red, copia_din, cal_epoca=datos_cal
                     )
                 else:
                     evaluaciones[epoca] = en_corte(epoca, copia_red, copia_din)
@@ -1333,6 +1374,64 @@ def _calibrar_corte(
     return {"a": a, "b": b, "n": n}
 
 
+def _calibrar_epoca(
+    ventana,
+    red,
+    A,
+    B,
+    h: int,
+    m: int,
+    bloques,
+    alpha: float,
+    xt_all,
+    gec_all,
+    control: bool = False,
+) -> dict:
+    """`a`, `b`, `c` y `n` de V2+V4+V1 por serie con la red de la epoca (design 7).
+
+    Predice los bloques con los 24 pasos (`predecir_filas_hp`) y ajusta por
+    NNLS con `calibracion.ajustar_v241`; con `control` devuelve identidad.
+    """
+    from . import calibracion
+
+    target = np.asarray(ventana.target, dtype=float)
+    n_series = target.shape[1]
+    ys, yhats, xts, gs = [], [], [], []
+    for ini, fin in bloques.rangos:
+        rel = np.arange(0, fin - ini + 1, dtype=int)
+        pred = predecir_filas_hp(ventana, red, A, B, h, m, ini, fin, rel)
+        sel = bloques.calibracion[ini : fin + 1]
+        if not sel.any():
+            continue
+        ys.append(target[ini : fin + 1][sel])
+        yhats.append(pred[sel])
+        xts.append(np.asarray(xt_all)[ini : fin + 1][sel])
+        gs.append(np.asarray(gec_all)[ini : fin + 1][sel])
+    if ys:
+        y = np.concatenate(ys, axis=0)
+        yhat = np.concatenate(yhats, axis=0)
+        xt = np.concatenate(xts, axis=0)
+        g = np.concatenate(gs, axis=0)
+    else:
+        y = np.zeros((0, n_series), dtype=float)
+        yhat = np.zeros((0, n_series), dtype=float)
+        xt = np.zeros((0, n_series), dtype=float)
+        g = np.zeros((0,), dtype=bool)
+    a, b, c, n = [], [], [], []
+    for s in range(n_series):
+        if control:
+            av, bv, cv = 0.0, 1.0, 0.0
+        else:
+            av, bv, cv = calibracion.ajustar_v241(
+                y[:, s], yhat[:, s], xt[:, s], ventana.umbrales[s], g, alpha
+            )
+        a.append(float(av))
+        b.append(float(bv))
+        c.append(float(cv))
+        n.append(int(np.sum(np.isfinite(y[:, s]) & np.isfinite(yhat[:, s]))))
+    return {"a": a, "b": b, "c": c, "n": n}
+
+
 def _aplicar_calibracion(pred: np.ndarray, datos: dict) -> np.ndarray:
     """Aplica `max(0, a + b*yhat)` por serie a la prediccion `pred`."""
     from . import calibracion
@@ -1356,6 +1455,7 @@ def evaluar_corte(
     corte: int = 0,
     bloques=None,
     bloques_salida=None,
+    cal_epoca=None,
 ):
     """Un corte (design 6): predicciones y diagnosticos de la aprendida, ridge y pre.
 
@@ -1363,7 +1463,9 @@ def evaluar_corte(
     dinamica entrenada (aprendida), con el ridge 1e-4 del latente del corte
     (`@ridge`) y con el precalentado (`@pre`). Con `calibracion` final (design
     5) calibra la `aprendida` con los bloques apartados (`a`, `b` y `n` en
-    `calibracion`) y deja la prediccion sin calibrar en `sin_calibrar`.
+    `calibracion`) y deja la prediccion sin calibrar en `sin_calibrar`. Con
+    `modo = epoca` (design 7) aplica `cal_epoca` (V2+V4+V1) a la `aprendida` y
+    deja la sin calibrar en `sin_calibrar`.
     Devuelve `predicciones`, `linealidad`, `error`, `modos`, `A_ridge`,
     `B_ridge`, `lambda_max`, `hp_corte` (una fila si la dinamica es
     `ridge_epoca`, vacia si no) y `calibracion` (o `None`).
@@ -1420,6 +1522,35 @@ def evaluar_corte(
                 continue
             sin_calibrar[t] = pred
             predicciones["aprendida"][t] = _aplicar_calibracion(pred, cal_doc)
+        predicciones["sin_calibrar"] = sin_calibrar
+    elif cal is not None and str(cal.get("modo", "final")) == "epoca":
+        from . import calibracion, gec as gec_mod
+
+        if cal_epoca is None:
+            raise ValueError("evaluar_corte: falta cal_epoca con modo 'epoca'")
+        cal_doc = {
+            "a": [float(v) for v in cal_epoca["a"]],
+            "b": [float(v) for v in cal_epoca["b"]],
+            "c": [float(v) for v in cal_epoca["c"]],
+            "n": [int(v) for v in cal_epoca.get("n", [0] * len(cal_epoca["a"]))],
+            "epoca": int(cal_epoca.get("epoca", 0)),
+        }
+        xt_all = calibracion.media_movil_24h(ventana.raw)[:, :SERIES_MP]
+        gec_all = gec_mod.zone_mask(ventana.index)
+        sin_calibrar = {}
+        for t in tramos:
+            pred = predicciones["aprendida"].get(t)
+            if pred is None:
+                continue
+            sin_calibrar[t] = pred
+            ini_t, fin_t = ventana.tramos[t]
+            predicciones["aprendida"][t] = aedmd._aplicar_cal_v241(
+                ventana,
+                pred,
+                cal_doc,
+                xt_all[ini_t : fin_t + 1],
+                gec_all[ini_t : fin_t + 1],
+            )
         predicciones["sin_calibrar"] = sin_calibrar
     filas_lin: list[dict] = []
     filas_err: list[dict] = []
@@ -1572,7 +1703,7 @@ def ajustar_hp(
     if cal is not None and str(cal.get("modo", "final")) == "final":
         bloques = _bloques_hp(ventana, int(config["h"]))
 
-    def en_corte(epoca, red_corte, din_corte):
+    def en_corte(epoca, red_corte, din_corte, cal_epoca=None):
         evaluacion = evaluar_corte(
             ventana,
             red_corte,
@@ -1586,6 +1717,7 @@ def ajustar_hp(
             corte=int(epoca),
             bloques=bloques,
             bloques_salida=bloques_salida,
+            cal_epoca=cal_epoca,
         )
         if con_redes:
             evaluacion["red"] = red_corte
@@ -1746,18 +1878,41 @@ def _anotar_calibracion(
     for s, slug in enumerate(ALL_SERIES):
         if s >= len(datos.get("a", [])):
             break
-        doc["filas"].append(
-            {
-                "ventana": str(ventana_nombre),
-                "semilla": int(semilla),
-                "combo": None if combo_nombre is None else str(combo_nombre),
-                "corte": None if corte is None else int(corte),
-                "serie": slug,
-                "a": float(datos["a"][s]),
-                "b": float(datos["b"][s]),
-                "n": int(datos.get("n", [0] * (s + 1))[s]),
-            }
-        )
+        fila = {
+            "ventana": str(ventana_nombre),
+            "semilla": int(semilla),
+            "combo": None if combo_nombre is None else str(combo_nombre),
+            "corte": None if corte is None else int(corte),
+            "serie": slug,
+            "a": float(datos["a"][s]),
+            "b": float(datos["b"][s]),
+            "n": int(datos.get("n", [0] * (s + 1))[s]),
+        }
+        if "c" in datos:
+            fila["c"] = float(datos["c"][s])
+        if "epoca" in datos:
+            fila["epoca"] = int(datos["epoca"])
+        doc["filas"].append(fila)
+
+
+def _resumen_cal(cals: list[dict]) -> dict | None:
+    """Mediana de `a`, `b`, `c`, `n` y `epoca` de las calibraciones de un corte."""
+    if not cals:
+        return None
+    n_series = len(cals[0]["a"])
+
+    def mediana(clave: str) -> list[float]:
+        return [
+            float(np.median([x[clave][s] for x in cals])) for s in range(n_series)
+        ]
+
+    return {
+        "a": mediana("a"),
+        "b": mediana("b"),
+        "c": mediana("c"),
+        "n": [int(round(float(np.median([x["n"][s] for x in cals])))) for s in range(n_series)],
+        "epoca": int(round(float(np.median([x.get("epoca", 0) for x in cals])))),
+    }
 
 
 def search_hp(
@@ -1797,11 +1952,15 @@ def search_hp(
             raise ValueError(f"redes_busqueda: ventana desconocida: {nombre!r}")
     redes_guardadas: dict[str, bytes] = {}
     cal_doc = _cal_doc(config)
-    bloques_pred: list | None = [] if cal_doc is not None else None
+    cal_epoca = cal_doc is not None and cal_doc["modo"] == "epoca"
+    bloques_pred: list | None = (
+        [] if (cal_doc is not None and cal_doc["modo"] == "final") else None
+    )
     extra_bloques = (
         {} if bloques_pred is None else {"bloques_salida": bloques_pred}
     )
     h = int(config["h"])
+    cals_cand: dict[tuple[str, int], list[dict]] = {}
 
     def guardar_redes(ventana, nombre_combo: str, semilla: int, ajuste: dict) -> None:
         """Serializa en el acto las redes de los cortes y las quita del ajuste."""
@@ -1826,6 +1985,10 @@ def search_hp(
             if cal_corte:
                 meta["a"] = list(cal_corte["a"])
                 meta["b"] = list(cal_corte["b"])
+                if "c" in cal_corte:
+                    meta["c"] = list(cal_corte["c"])
+                if "epoca" in cal_corte:
+                    meta["epoca"] = int(cal_corte["epoca"])
             nombre = nombre_red_busqueda(
                 ventana.nombre, nombre_combo, semilla, corte
             )
@@ -1893,6 +2056,10 @@ def search_hp(
                         corte,
                         evaluacion.get("calibracion"),
                     )
+                    if cal_epoca and evaluacion.get("calibracion"):
+                        cals_cand.setdefault((nombre_combo, int(corte)), []).append(
+                            evaluacion["calibracion"]
+                        )
                     predicciones = evaluacion["predicciones"]
                     aprendida = predicciones["aprendida"].get("valid")
                     dato = {
@@ -2063,27 +2230,30 @@ def search_hp(
                         "dias": tp_s + fp_s + fn_s + tn_s,
                     }
                 )
-            rows.append(
-                {
-                    "combo": dict(combo),
-                    "w_lin_factor": float(combo["w_lin_factor"]),
-                    "param_r": str(combo["param_r"]),
-                    "corte": int(corte),
-                    "puntaje": float(np.mean(vals)) if vals else None,
-                    "celdas": len(vals),
-                    "f1": dmdc._f1_from_counts(tp, fp, fn),
-                    "tp": tp,
-                    "fp": fp,
-                    "fn": fn,
-                    "dias": tp + fp + fn + tn,
-                    "test_rmse_pond": datos_test.get("rmse_pond"),
-                    "test_f1": datos_test.get("f1"),
-                    "semillas": [int(s) for s in semillas],
-                    "por_semilla": por_semilla,
-                    "en_tolerancia": False,
-                    "elegida": False,
-                }
-            )
+            fila_row = {
+                "combo": dict(combo),
+                "w_lin_factor": float(combo["w_lin_factor"]),
+                "param_r": str(combo["param_r"]),
+                "corte": int(corte),
+                "puntaje": float(np.mean(vals)) if vals else None,
+                "celdas": len(vals),
+                "f1": dmdc._f1_from_counts(tp, fp, fn),
+                "tp": tp,
+                "fp": fp,
+                "fn": fn,
+                "dias": tp + fp + fn + tn,
+                "test_rmse_pond": datos_test.get("rmse_pond"),
+                "test_f1": datos_test.get("f1"),
+                "semillas": [int(s) for s in semillas],
+                "por_semilla": por_semilla,
+                "en_tolerancia": False,
+                "elegida": False,
+            }
+            if cal_epoca:
+                resumen = _resumen_cal(cals_cand.get((combo_id(combo), int(corte)), []))
+                if resumen is not None:
+                    fila_row.update(resumen)
+            rows.append(fila_row)
     elegido_i = dmdc.choose_elegida(rows, tolerancia)
     rows[elegido_i]["elegida"] = True
     elegida = {
@@ -2165,7 +2335,9 @@ def repass_hp(
     error: list[dict] = []
     modos: list[dict] = []
     cal_doc = _cal_doc(config)
-    bloques_pred: list | None = [] if cal_doc is not None else None
+    bloques_pred: list | None = (
+        [] if (cal_doc is not None and cal_doc["modo"] == "final") else None
+    )
     extra_bloques = (
         {} if bloques_pred is None else {"bloques_salida": bloques_pred}
     )
@@ -2222,6 +2394,10 @@ def repass_hp(
                 if cal_corte:
                     meta["a"] = list(cal_corte["a"])
                     meta["b"] = list(cal_corte["b"])
+                    if "c" in cal_corte:
+                        meta["c"] = list(cal_corte["c"])
+                    if "epoca" in cal_corte:
+                        meta["epoca"] = int(cal_corte["epoca"])
                 redes[nombre_red(ventana.nombre, semilla, corte)] = serializar_red(
                     red, dinamica, None, meta
                 )

@@ -3069,6 +3069,17 @@ CAL_EPOCA = {"modo": "epoca", "alpha": 0.02, "control": False}
 CAL_EPOCA_CTL = {"modo": "epoca", "alpha": 0.02, "control": True}
 
 
+def _ventana_bloques_gec(semanas: int = 10):
+    """Como `_ventana_bloques` con fechas dentro de la temporada GEC."""
+    import dataclasses
+
+    v = _ventana_bloques(semanas)
+    index = pd.date_range(
+        pd.Timestamp("2025-04-01", tz=TZ), periods=len(v.index), freq="h"
+    )
+    return dataclasses.replace(v, index=index)
+
+
 def _ajuste_base_epoca(v, config: dict, param_r: str = "sigmoide"):
     """Precalentado y dinamica modal con los pares sin bloques (modo epoca)."""
     import copy
@@ -3099,7 +3110,7 @@ def _ajuste_base_epoca(v, config: dict, param_r: str = "sigmoide"):
 def test_tensores_fit_epoca_trae_y_cal_y_pesos():
     from sinca.train import calibracion, koopman_hp
 
-    v = _ventana_bloques(10)
+    v = _ventana_bloques_gec(10)
     config = {"h": 6, "m": 2, "d": 4, "calibracion": CAL_EPOCA}
     pares = koopman_hp._pares_sin_bloques(v, 6, 2, CAL_EPOCA)
     datos = koopman_hp._tensores_fit(pares, v, config)
@@ -3196,7 +3207,7 @@ def test_fit_hp_epoca_abe_sin_gradiente_y_perdida_finita(monkeypatch):
     torch = pytest.importorskip("torch")
     from sinca.train import koopman_hp
 
-    v = _ventana_bloques(10)
+    v = _ventana_bloques_gec(10)
     config = {"h": 6, "m": 2, "d": 4, "capas": [8, 8], "calibracion": CAL_EPOCA}
     pares, red, dinamica, _pre = _ajuste_base_epoca(v, config)
     vistos = {}
@@ -3243,3 +3254,217 @@ def test_fit_hp_epoca_abe_sin_gradiente_y_perdida_finita(monkeypatch):
         for nombre, valor in ajuste["net"].state_dict().items()
     )
     assert cambio > 0
+
+
+def test_calibrar_epoca_predice_bloques_y_ajusta_v241(monkeypatch):
+    from sinca.train import calibracion, gec, koopman_hp
+
+    v = _ventana_bloques_gec(10)
+    bloques = calibracion.bloques(v, 6)
+    rangos = []
+
+    def falso(ventana, red, A, B, h, m, ini, fin, filas):
+        rangos.append((ini, fin))
+        rel = np.asarray(filas, dtype=int)
+        return np.tile(
+            (ini + rel).astype(float)[:, None], (1, 6)
+        )
+
+    monkeypatch.setattr(koopman_hp, "predecir_filas_hp", falso)
+    vistos = []
+
+    def ajustar(y, yhat, x_t, umbral, mask_gec, alpha=calibracion.ALPHA):
+        vistos.append(
+            (
+                np.asarray(y).shape,
+                np.asarray(yhat).copy(),
+                np.asarray(x_t).copy(),
+                np.asarray(mask_gec).copy(),
+                float(alpha),
+            )
+        )
+        return -1.0, 1.5, 0.25
+
+    monkeypatch.setattr(calibracion, "ajustar_v241", ajustar)
+    xt = calibracion.media_movil_24h(v.raw)[:, :6]
+    g = gec.zone_mask(v.index)
+    datos = koopman_hp._calibrar_epoca(
+        v, object(), None, None, 6, 2, bloques, 0.02, xt, g
+    )
+    assert rangos == list(bloques.rangos)
+    total = int(bloques.calibracion.sum())
+    esperado_yhat = np.concatenate(
+        [
+            (ini + np.arange(fin - ini + 1, dtype=int))[
+                bloques.calibracion[ini : fin + 1]
+            ].astype(float)
+            for ini, fin in bloques.rangos
+        ]
+    )
+    esperado_xt = np.concatenate(
+        [
+            xt[ini : fin + 1][bloques.calibracion[ini : fin + 1]]
+            for ini, fin in bloques.rangos
+        ],
+        axis=0,
+    )
+    esperado_g = np.concatenate(
+        [
+            g[ini : fin + 1][bloques.calibracion[ini : fin + 1]]
+            for ini, fin in bloques.rangos
+        ]
+    )
+    assert esperado_g.any()
+    assert len(vistos) == 6
+    for s, (forma, yhat, x_t, mask_gec, alpha) in enumerate(vistos):
+        assert forma == (total,)
+        assert yhat == pytest.approx(esperado_yhat)
+        assert x_t == pytest.approx(esperado_xt[:, s])
+        assert np.array_equal(mask_gec, esperado_g)
+        assert alpha == pytest.approx(0.02)
+    assert datos["a"] == [-1.0] * 6
+    assert datos["b"] == [1.5] * 6
+    assert datos["c"] == [0.25] * 6
+    assert all(n == total for n in datos["n"])
+
+    monkeypatch.setattr(
+        calibracion,
+        "ajustar_v241",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("no llama")),
+    )
+    control = koopman_hp._calibrar_epoca(
+        v, object(), None, None, 6, 2, bloques, 0.02, xt, g, control=True
+    )
+    assert control["a"] == [0.0] * 6
+    assert control["b"] == [1.0] * 6
+    assert control["c"] == [0.0] * 6
+
+
+def test_fit_hp_epoca_identidad_cortes_y_trio_por_epoca(monkeypatch):
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana_bloques_gec(10)
+    config = {"h": 6, "m": 2, "d": 4, "capas": [8, 8], "calibracion": CAL_EPOCA}
+    pares, red, dinamica, _pre = _ajuste_base_epoca(v, config)
+    monkeypatch.setattr(
+        koopman_hp,
+        "_calibrar_epoca",
+        lambda *a, **k: {
+            "a": [-1.0] * 6,
+            "b": [1.5] * 6,
+            "c": [0.2] * 6,
+            "n": [10] * 6,
+        },
+    )
+    capturas = {}
+
+    def en_corte(epoca, red_corte, din_corte, cal_epoca=None):
+        capturas[int(epoca)] = cal_epoca
+        return {"red": red_corte, "dinamica": din_corte, "calibracion": cal_epoca}
+
+    ajuste = koopman_hp.fit_hp(
+        red,
+        dinamica,
+        pares,
+        v,
+        config,
+        5,
+        0,
+        cortes=(1, 2, 3, 4, 5),
+        en_corte=en_corte,
+    )
+    historial = ajuste["historial"]
+    for fila in historial[:3]:
+        assert fila["a"] == [0.0] * 6
+        assert fila["b"] == [1.0] * 6
+        assert fila["c"] == [0.0] * 6
+        assert fila["n"] == [10] * 6
+    assert historial[3]["a"] == pytest.approx([-0.3] * 6)
+    assert historial[3]["b"] == pytest.approx([1.15] * 6)
+    assert historial[3]["c"] == pytest.approx([0.06] * 6)
+    assert historial[4]["a"] == pytest.approx([-0.51] * 6)
+    assert historial[4]["b"] == pytest.approx([1.255] * 6)
+    assert historial[4]["c"] == pytest.approx([0.102] * 6)
+    for epoca in range(1, 6):
+        trio = capturas[epoca]
+        fila = historial[epoca - 1]
+        assert trio["a"] == pytest.approx(fila["a"])
+        assert trio["b"] == pytest.approx(fila["b"])
+        assert trio["c"] == pytest.approx(fila["c"])
+        assert trio["n"] == fila["n"]
+        assert trio["epoca"] == epoca
+
+
+def test_fit_hp_epoca_cotas_abc(monkeypatch):
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana_bloques_gec(10)
+    config = {"h": 6, "m": 2, "d": 4, "capas": [8, 8], "calibracion": CAL_EPOCA}
+    pares, red, dinamica, _pre = _ajuste_base_epoca(v, config)
+    monkeypatch.setattr(
+        koopman_hp,
+        "_calibrar_epoca",
+        lambda *a, **k: {
+            "a": [-5.0] * 6,
+            "b": [5.0] * 6,
+            "c": [5.0] * 6,
+            "n": [10] * 6,
+        },
+    )
+    ajuste = koopman_hp.fit_hp(
+        red, dinamica, pares, v, config, 4, 0, cortes=()
+    )
+    ultima = ajuste["historial"][-1]
+    assert all(v <= 0.0 for v in ultima["a"])
+    assert all(1.0 <= v <= 2.0 for v in ultima["b"])
+    assert all(v >= 0.0 for v in ultima["c"])
+    assert ultima["a"] == pytest.approx([-1.5] * 6)
+    assert ultima["b"] == pytest.approx([2.0] * 6)
+    assert ultima["c"] == pytest.approx([1.5] * 6)
+
+
+def test_ajustar_hp_epoca_ridge_corte_5_trio_y_evaluacion(monkeypatch):
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    v = _ventana_bloques_gec(10)
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 4,
+        "capas": [8, 8],
+        "dinamica": "ridge_epoca",
+        "w_lin_base": 1.0,
+        "calibracion": CAL_EPOCA,
+    }
+    monkeypatch.setattr(
+        koopman_hp,
+        "_calibrar_epoca",
+        lambda *a, **k: {
+            "a": [-1.0] * 6,
+            "b": [1.5] * 6,
+            "c": [0.2] * 6,
+            "n": [10] * 6,
+        },
+    )
+    combo = {"w_lin_factor": 1, "param_r": "sigmoide"}
+    ajuste = koopman_hp.ajustar_hp(
+        v, config, combo, seed=0, cortes=(5,), con_redes=True
+    )
+    corte = ajuste["cortes"][5]
+    assert isinstance(corte["dinamica"], koopman_hp.DinamicaRidge)
+    datos = corte["calibracion"]
+    assert datos["epoca"] == 5
+    assert datos["a"] == pytest.approx([-0.51] * 6)
+    assert datos["b"] == pytest.approx([1.255] * 6)
+    assert datos["c"] == pytest.approx([0.102] * 6)
+    assert datos["n"] == [10] * 6
+    crudo = corte["predicciones"]["sin_calibrar"]["valid"]
+    calibrada = corte["predicciones"]["aprendida"]["valid"]
+    assert not np.allclose(calibrada, crudo, equal_nan=True)
+    assert "red" in corte and "dinamica" in corte
