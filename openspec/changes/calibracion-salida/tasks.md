@@ -58,7 +58,7 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
 
 Fin del tramo: **parada** (decisión del operador sobre el Grupo 2). **Parada (caso 2)** antes si una campaña quedó `FAILED` o se pasó de su `max_runtime_s`.
 
-- [ ] 5.1 Verificar el lote (`lote-status`): por campaña `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota. Importar las 4 (`--con-redes` en AE y Koopman) y verificar `verificacion.json` sin faltantes y `calibracion.json` con `a`, `b` finitos por ventana, semilla y serie:
+- [x] 5.1 Verificar el lote (`lote-status`): por campaña `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota. Importar las 4 (`--con-redes` en AE y Koopman) y verificar `verificacion.json` sin faltantes y `calibracion.json` con `a`, `b` finitos por ventana, semilla y serie (lote `COMPLETA`; tiempos 2202/541/1770/2922 s, dentro de `max_runtime_s`; `khp-lc` 2202 s ≤ cota 2368,5, `ae` 1770 ≤ 2776,9, `dmdc` 2922 sobre cota 2595 y `khp-rid-c` 541 sobre cota 519,1 — se anota y sigue; 4 importadas con `--con-redes`, 7 runs nuevas cada una, `verificacion.json` de Koopman `{"faltan": [], "vacios": []}`, `calibracion.json` con 222/666/234/234 filas y 0 `a`/`b` no finitos):
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña> --con-redes
   ```
