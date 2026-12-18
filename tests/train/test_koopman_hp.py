@@ -3468,3 +3468,45 @@ def test_ajustar_hp_epoca_ridge_corte_5_trio_y_evaluacion(monkeypatch):
     calibrada = corte["predicciones"]["aprendida"]["valid"]
     assert not np.allclose(calibrada, crudo, equal_nan=True)
     assert "red" in corte and "dinamica" in corte
+
+
+def test_fit_hp_epoca_control_identidad_y_misma_perdida_epoca_1(monkeypatch):
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana_bloques_gec(10)
+    base = {"h": 6, "m": 2, "d": 4, "capas": [8, 8]}
+    cfg_ep = {**base, "calibracion": CAL_EPOCA}
+    cfg_ctl = {**base, "calibracion": CAL_EPOCA_CTL}
+    monkeypatch.setattr(
+        koopman_hp,
+        "_calibrar_epoca",
+        lambda *a, **k: {
+            "a": [-1.0] * 6,
+            "b": [1.5] * 6,
+            "c": [0.2] * 6,
+            "n": [10] * 6,
+        },
+    )
+    pares_a, red_a, din_a, _ = _ajuste_base_epoca(v, cfg_ep)
+    pares_b, red_b, din_b, _ = _ajuste_base_epoca(v, cfg_ctl)
+    aux = koopman_hp.fit_hp(
+        red_a, din_a, pares_a, v, cfg_ep, 4, 3, cortes=()
+    )
+    ctl = koopman_hp.fit_hp(
+        red_b, din_b, pares_b, v, cfg_ctl, 4, 3, cortes=()
+    )
+    hist_ep = aux["historial"]
+    hist_ctl = ctl["historial"]
+    assert hist_ep[0]["a"] == [0.0] * 6
+    assert hist_ep[0]["b"] == [1.0] * 6
+    assert hist_ep[0]["c"] == [0.0] * 6
+    assert hist_ep[0]["cal"] == pytest.approx(hist_ctl[0]["cal"])
+    assert hist_ep[0]["rec"] == pytest.approx(hist_ctl[0]["rec"])
+    for fila in hist_ctl:
+        assert fila["a"] == [0.0] * 6
+        assert fila["b"] == [1.0] * 6
+        assert fila["c"] == [0.0] * 6
+    assert hist_ep[3]["a"] == pytest.approx([-0.3] * 6)
+    assert hist_ep[3]["b"] == pytest.approx([1.15] * 6)
+    assert hist_ep[3]["c"] == pytest.approx([0.06] * 6)

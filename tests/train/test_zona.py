@@ -1510,6 +1510,138 @@ def test_zona_koopman_hp_sin_calibracion_sin_calibracion_json(khp_out):
         assert not (zona_dir / "bloques_predicciones.parquet").exists()
 
 
+def test_zona_koopman_hp_calibracion_epoca_y_control(khp_validated):
+    for control in (False, True):
+        monkeypatch = _khp_monkeypatch()
+        # Test dentro de la temporada GEC (junio) para que la calibracion aplique.
+        monkeypatch.setattr(partition, "TEST_INI", "2025-06-01 00:00")
+        monkeypatch.setattr(partition, "TEST_FIN", "2025-06-20 23:00")
+        monkeypatch.setattr(partition, "TEST_TRAIN_INI", "2024-01-01 00:00")
+        monkeypatch.setattr(partition, "REF_INI", "2025-06-05 00:00")
+        monkeypatch.setattr(partition, "REF_FIN", "2025-06-10 23:00")
+        monkeypatch.setattr(
+            koopman_hp,
+            "_calibrar_epoca",
+            lambda *a, **k: {
+                "a": [-1.0] * 6,
+                "b": [1.5] * 6,
+                "c": [0.2] * 6,
+                "n": [10] * 6,
+            },
+        )
+        try:
+            campaign = _campaign(khp_validated, "koopman_hp", KHP_CONFIG)
+            out = khp_validated / f"out-khp-calep-{int(control)}"
+            redes = {"ventanas": ["2023-01", "test"], "semillas": [0]}
+            params = {
+                **KHP_CONFIG,
+                "fase": "busqueda",
+                "semillas": 1,
+                "factores_w_lin": [1],
+                "params_r": ["sigmoide"],
+                "cortes": [1, 2],
+                "redes_busqueda": redes,
+                "calibracion": {
+                    "modo": "epoca",
+                    "alpha": 0.02,
+                    "control": control,
+                },
+            }
+            zona.run(
+                {
+                    "campana": CAMPANA,
+                    "modelo": "koopman_hp",
+                    "params": params,
+                    "series": config.ZONA,
+                    "image_tag": "test",
+                },
+                str(khp_validated / "data"),
+                str(out),
+                campaign,
+            )
+        finally:
+            monkeypatch.undo()
+
+        base = out / "training" / CAMPANA
+        _khp_archivos(base)
+        zona_dir = base / config.ZONA
+        assert not (zona_dir / "bloques_predicciones.parquet").exists()
+        cal = json.loads(
+            (zona_dir / "calibracion.json").read_text(encoding="utf-8")
+        )
+        assert cal["modo"] == "epoca"
+        assert cal["control"] is control
+        assert set(cal["bloques"]) == {"2023-01", "2023-02", "test"}
+        filas = cal["filas"]
+        assert len(filas) == 3 * 1 * 1 * 2 * 6
+        assert {
+            (f["ventana"], f["semilla"], f["combo"], f["corte"], f["serie"])
+            for f in filas
+        } == {
+            (ventana, 0, "x1_sigmoide", corte, slug)
+            for ventana in ("2023-01", "2023-02", "test")
+            for corte in (1, 2)
+            for slug in config.ALL_SERIES
+        }
+        for fila in filas:
+            assert {"a", "b", "c", "epoca", "n"} <= set(fila)
+            assert fila["epoca"] == fila["corte"]
+            assert fila["n"] == 10
+            # Epocas 1 y 2 quedan en identidad (3 epocas de identidad, design 7).
+            assert fila["a"] == 0.0
+            assert fila["b"] == 1.0
+            assert fila["c"] == 0.0
+
+        configs = json.loads(
+            (zona_dir / "configs.json").read_text(encoding="utf-8")
+        )
+        assert len(configs["configs"]) == 2
+        for fila_cfg in configs["configs"]:
+            assert {"a", "b", "c", "n", "epoca"} <= set(fila_cfg)
+            assert fila_cfg["epoca"] == fila_cfg["corte"]
+            assert all(
+                np.all(np.isfinite(fila_cfg[k])) for k in ("a", "b", "c")
+            )
+            assert fila_cfg["a"] == [0.0] * 6
+            assert fila_cfg["b"] == [1.0] * 6
+            assert fila_cfg["c"] == [0.0] * 6
+
+        archivos_red = sorted((zona_dir / "redes").glob("*.pt"))
+        assert len(archivos_red) == 4
+        for path in archivos_red:
+            meta = koopman_hp.cargar_red(path.read_bytes())["meta"]
+            assert {"a", "b", "c", "epoca"} <= set(meta)
+            assert meta["epoca"] in (1, 2)
+            assert meta["a"] == [0.0] * 6
+            assert meta["b"] == [1.0] * 6
+            assert meta["c"] == [0.0] * 6
+
+        pred = pd.read_parquet(zona_dir / "hp_predicciones.parquet")
+        assert "sin_calibrar" in set(pred["variante"])
+        assert {"aprendida", "ridge", "pre", "sin_calibrar"} == set(
+            pred["variante"]
+        )
+        claves = ["ventana", "semilla", "combo", "corte", "timestamp"]
+        aprendida = pred[pred["variante"] == "aprendida"].set_index(claves)
+        sin_cal = pred[pred["variante"] == "sin_calibrar"].set_index(claves)
+        sin_cal = sin_cal.loc[aprendida.index]
+        cols = list(config.ALL_SERIES)
+        assert np.allclose(
+            aprendida[cols].to_numpy(),
+            sin_cal[cols].to_numpy(),
+            equal_nan=True,
+        )
+
+        curvas = json.loads(
+            (zona_dir / "hp_curvas.json").read_text(encoding="utf-8")
+        )
+        assert any(
+            {"cal", "a", "b", "c"} <= set(fila)
+            for c in curvas["curvas"]
+            for fila in c["historial"]
+        )
+
+
 def test_zona_ae_dmd_gec_calibracion_final_guarda_bloques(validated):
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(aedmd, "CONFIGS_GEC", GEC_CONFIGS)
