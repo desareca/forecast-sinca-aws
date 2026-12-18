@@ -1,0 +1,17 @@
+{
+  "nombre": "cal-dmdc",
+  "modelo": "dmd_entradas",
+  "params": {
+    "entradas": ["meteo", "calendario"],
+    "pesos": false,
+    "seed": 0,
+    "n_boot": 100,
+    "boot_seed": 0,
+    "espacio": "ampliado",
+    "calibracion": {"modo": "final"}
+  },
+  "series": "zona",
+  "instancia": "ml.m5.2xlarge",
+  "spot": false,
+  "max_runtime_s": 72000
+}

@@ -1,0 +1,25 @@
+{
+  "nombre": "cal-khp-lc",
+  "modelo": "koopman_hp",
+  "params": {
+    "fase": "busqueda",
+    "aumentado": false,
+    "decoder": "mlp",
+    "ponderar": false,
+    "factores_w_lin": [5],
+    "params_r": ["sigmoide"],
+    "cortes": [15],
+    "semillas_busqueda": [0, 1, 2],
+    "w_lin_base": 0.4579790994,
+    "l_lin": "centrada",
+    "redes_busqueda": {
+      "ventanas": ["2023-07", "2024-01", "2024-10", "2025-04", "test"],
+      "semillas": [0]
+    },
+    "calibracion": {"modo": "final"}
+  },
+  "series": "zona",
+  "instancia": "ml.m5.2xlarge",
+  "spot": false,
+  "max_runtime_s": 72000
+}
