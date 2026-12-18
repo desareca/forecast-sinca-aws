@@ -180,3 +180,16 @@ Suma de cotas 2,2943 h (<24 h); suma de `max_runtime_s` 25 200 s (7,00 h); gasto
 
 La diferencia entre `ŷ` de entrenamiento y de predicción (24 pasos) es pequeña (la mayor, 5,0 % de MAE relativo en `khp-rid-c`); se anota sin cambiar el diseño. Sin paradas.
 
+**Tramo 8, 8.3 (cotas).** AE = 105·16·t_es_ép + 6·5·t_fijo_ép + 111·t_pred_ajuste (bloques por época ya incluidos en `fit_ae_es`/`fit_ae`; 16 ép. media del homólogo `aedmdg-mlp-b0` y 5 ép. `E`, como en 4.3). Koopman = `cota_horas_hp(..., epocas=30/5, n_combos=1, n_semillas=3, n_cortes=4/1, calibracion=False)` con pre extrapolado a `E0=30` y `ent` por época incluyendo bloques (neto de `evaluar_corte`).
+
+| campaña | cota (h) | cota (s) | `max_runtime_s` | gasto esperado | gasto máximo |
+|---|---|---|---|---|---|
+| calep-ae-b0 | 1,2613 | 4 540,5 | 13 800 | 0,58 USD | 1,76 USD |
+| calep-ae-b0-ctl | 1,3794 | 4 965,8 | 15 000 | 0,63 USD | 1,92 USD |
+| calep-khp-lc | 1,3228 | 4 762,2 | 14 400 | 0,61 USD | 1,84 USD |
+| calep-khp-lc-ctl | 1,2053 | 4 338,9 | 13 200 | 0,55 USD | 1,69 USD |
+| calep-khp-rid-c | 0,1501 | 540,3 | 1 800 | 0,07 USD | 0,23 USD |
+| calep-khp-rid-c-ctl | 0,1374 | 494,7 | 1 800 | 0,06 USD | 0,23 USD |
+
+Suma de cotas 5,4562 h (19 642,4 s < 24 h; con las del Grupo 1, 7,7505 h); suma de `max_runtime_s` 60 000 s (16,67 h); gasto esperado 2,51 USD y máximo 7,67 USD (0,46 USD/h). `campaigns/calep-*.json` actualizados y `tests/train/test_calep_campaigns.py` fija los 6 valores. `make test`: 1650 passed.
+

@@ -18,6 +18,14 @@ ORDEN = (
     "calep-khp-rid-c",
     "calep-khp-rid-c-ctl",
 )
+MAX_RUNTIME = {
+    "calep-ae-b0": 13800,
+    "calep-ae-b0-ctl": 15000,
+    "calep-khp-lc": 14400,
+    "calep-khp-lc-ctl": 13200,
+    "calep-khp-rid-c": 1800,
+    "calep-khp-rid-c-ctl": 1800,
+}
 
 
 def _load_campaign_script():
@@ -41,7 +49,7 @@ def test_campana_calep_g2_valida(campaign, nombre):
     assert spec["series"] == config.ZONA
     assert spec["instancia"] == "ml.m5.2xlarge"
     assert spec["spot"] is False
-    assert spec["max_runtime_s"] > 0
+    assert spec["max_runtime_s"] == MAX_RUNTIME[nombre]  # cota medida x 3 (8.3)
     assert spec["max_runtime_s"] % 600 == 0
 
     validados = config.validate_params(spec["modelo"], spec["params"])
