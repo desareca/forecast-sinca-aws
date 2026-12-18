@@ -52,7 +52,7 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
   ```
   Verificar la ejecución `RUNNING` y los 2 primeros jobs creados. Informar nombre y hora estimada de término. Dejar el traspaso y terminar.
 
-> Traspaso: Tramo 4 completo: consulta 4.4 aprobada y tabla corregida (gasto máximo por fila = `max_runtime_s` × 0,46 USD/h: 1,00 / 1,07 / 0,92 / 0,23; total 3,22 USD). Imagen `sinca-train:6d7a2071ac34` empujada (digest `sha256:47294375…`). Lote `cal-g1-20261217-2219` lanzado 22:19 (`RUNNING`; `cal-khp-lc` y `cal-khp-rid-c` `InProgress`, `cal-ae-b0` y `cal-dmdc` `en_espera`); término estimado ~23:45 (tope ~02:40); gasto máximo 3,22 USD. Tramo cerrado por lote lanzado (caso 5); el operador abre el Tramo 5 al terminar.
+> Traspaso: Tramo 8 completo: 6 campañas `calep-*` (con `cortes [15]` en `khp-lc` y `-ctl` por orden del operador), smoke sin inf/NaN ni faltantes, cotas 4,26 h (máx 6,06 USD) y `max_runtime_s` fijados (47 400 s). Imagen `cd294aff5c91` empujada (digest `sha256:95646815…`). Lote `cal-g2-20261218-1458` lanzado 14:58 (`RUNNING`; `calep-khp-rid-c` y `calep-khp-rid-c-ctl` `InProgress`, el resto `en_espera`); término estimado ~17:12 (tope ~21:50). Tramo cerrado por lote lanzado (caso 5); el operador abre el Tramo 9 al terminar. Tramo 4 completo: consulta 4.4 aprobada y tabla corregida (gasto máximo por fila = `max_runtime_s` × 0,46 USD/h: 1,00 / 1,07 / 0,92 / 0,23; total 3,22 USD). Imagen `sinca-train:6d7a2071ac34` empujada (digest `sha256:47294375…`). Lote `cal-g1-20261217-2219` lanzado 22:19 (`RUNNING`; `cal-khp-lc` y `cal-khp-rid-c` `InProgress`, `cal-ae-b0` y `cal-dmdc` `en_espera`); término estimado ~23:45 (tope ~02:40); gasto máximo 3,22 USD. Tramo cerrado por lote lanzado (caso 5); el operador abre el Tramo 5 al terminar.
 
 ## Tramo 5 — Import, análisis y lectura del Grupo 1 (el operador abre la sesión cuando el lote terminó)
 
@@ -106,7 +106,7 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**. **Parada (caso 2)
 - [x] 8.2 Smoke local por campaña (imagen `sinca-train:smoke`, `--cpus 8`, 1 ventana + test, 4 épocas, 1 semilla): anotar tiempo por época con predicción de bloques, `a`, `b`, `c` por época, la diferencia entre `ŷ` de entrenamiento (pasos del entrenamiento) y de predicción (24 pasos), sin inf/NaN y `verificacion.json` sin faltantes.
 - [x] 8.3 Cota por campaña con los tiempos de 8.2: anotar las 6 cotas, su suma, `max_runtime_s` (cota × 3, múltiplo de 600), gasto esperado y máximo; actualizar los JSON. Correr `make test`.
 - [x] 8.4 **[OPERADOR]** Consulta antes de lanzar: tabla (campaña, cota, `max_runtime_s`, gasto esperado y máximo). Espera el visto bueno.
-- [ ] 8.5 Build, push de la imagen y lote (anotar tag, digest, nombre y hora). Verificar `RUNNING`, informar hora estimada de término, dejar el traspaso y terminar:
+- [x] 8.5 Build, push de la imagen y lote (anotar tag, digest, nombre y hora). Verificar `RUNNING`, informar hora estimada de término, dejar el traspaso y terminar. Hecho: imagen `sinca-train:cd294aff5c91`, digest `sha256:9564681585206e1fa8c2324f90917d8ef234d26d19884d4da45e3e1b134d3e7e`; lote `cal-g2-20261218-1458` lanzado 14:58, `RUNNING` con `calep-khp-rid-c` y `calep-khp-rid-c-ctl` `InProgress` y las otras 4 `en_espera`:
   ```powershell
   python scripts/campaign.py build
   pwsh -File scripts/push_image.ps1 <sha>
