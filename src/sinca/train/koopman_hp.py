@@ -71,6 +71,34 @@ def perdida_pred(pred, objetivo, pesos, mascara, ponderar: bool = True):
     return (w * err).sum() / w.sum().clamp(min=1e-12)
 
 
+def perdida_cal(
+    pred,
+    y_cal,
+    w_cal,
+    mascara_cal,
+    sigma,
+    media,
+    g_t,
+    z_cal,
+    a,
+    b,
+    c,
+):
+    """`L_cal` de V2+V4+V1 por serie y media sobre las 6 series (design 6).
+
+    `pred` es `(n, |K|, 6)` en unidades normalizadas; `y_cal`, `w_cal`, `g_t`
+    y `z_cal` por fila y serie (o `(n, 1)` para `g_t`); `sigma` y `media` por
+    serie; `a`, `b`, `c` vectores por serie sin gradiente. `ŷ` es la media de
+    `pred` sobre los pasos del entrenamiento y `ȳ_cal` la formula V2+V4+V1.
+    """
+    yhat = pred.mean(dim=1) * sigma + media
+    ycal = yhat + g_t * (a + (b - 1.0) * yhat + c * z_cal)
+    err = w_cal * ((y_cal - ycal) / sigma) ** 2
+    mb = mascara_cal
+    den = (mb[:, None] * w_cal).sum(dim=0).clamp(min=1.0)
+    return ((err * mb[:, None]).sum(dim=0) / den).mean()
+
+
 def perdida_lin(zhat, objetivo, mascara):
     """`num_lin`, `den_lin` y `lin = num_lin / den_lin` (design 5).
 
@@ -774,7 +802,7 @@ def _tensores_fit(pares, ventana, config: dict) -> dict:
         pesos = pesos * mascara[:, None, None]
     else:
         pesos = np.broadcast_to(mascara[:, None, None], raw_obj.shape).astype(float)
-    return {
+    salida = {
         "mascara": mascara,
         "pesos": pesos,
         "x0": np.asarray(pares.x0, dtype=float),
@@ -784,6 +812,22 @@ def _tensores_fit(pares, ventana, config: dict) -> dict:
         "con_calendario": con_calendario,
         "ks_t": ks - 1,
     }
+    cal = config.get("calibracion")
+    if cal is not None and str(cal.get("modo", "final")) == "epoca":
+        from . import calibracion
+
+        target = np.asarray(ventana.target, dtype=float)
+        t_y = np.minimum(t + aedmd.HORIZONTE, len(target) - 1)
+        y_cal = target[t_y][:, :SERIES_MP]
+        mascara_cal = fila_ok & np.isfinite(y_cal).all(axis=1) & ok_c
+        alpha = float(cal.get("alpha", calibracion.ALPHA))
+        w_cal = 1.0 + alpha * np.maximum(
+            0.0, np.nan_to_num(y_cal) - umbrales[None, :]
+        )
+        salida["y_cal"] = y_cal
+        salida["pesos_cal"] = w_cal
+        salida["mascara_cal"] = mascara_cal
+    return salida
 
 
 def fit_hp(
@@ -802,9 +846,12 @@ def fit_hp(
 
     Adam 1e-3 y lote 256, `epocas` fijas, sin scheduler ni parada. El historial
     trae por epoca `rec`, `pred`, `lin`, `num_lin` y `den_lin` (medias de los
-    lotes; `lin = num_lin / den_lin`). En cada epoca de `cortes` llama a
-    `en_corte(epoca, red, dinamica)` con una copia profunda del estado (la copia
-    no sobrevive al corte salvo lo que `en_corte` guarde).
+    lotes; `lin = num_lin / den_lin`). Con `calibracion = {modo: epoca}` (design
+    6) `L_pred` se reemplaza por `L_cal` con V2+V4+V1 y `a`, `b`, `c` fijos por
+    epoca y sin gradiente; el historial trae `cal`, `a`, `b` y `c`. En cada
+    epoca de `cortes` llama a `en_corte(epoca, red, dinamica, cal_epoca=...)`
+    con una copia profunda del estado (la copia no sobrevive al corte salvo lo
+    que `en_corte` guarde).
     """
     import copy
 
@@ -825,6 +872,40 @@ def fit_hp(
     pesos = datos["pesos"]
     b_din = dinamica.B if con_calendario else None
 
+    cal = config.get("calibracion")
+    epoca_cal = cal is not None and str(cal.get("modo", "final")) == "epoca"
+    control = bool(cal.get("control", False)) if epoca_cal else False
+    if epoca_cal:
+        from . import calibracion, gec as gec_mod
+
+        alpha = float(cal.get("alpha", calibracion.ALPHA))
+        umbral_np = np.asarray(ventana.umbrales, dtype=float)[:SERIES_MP]
+        umbral_t = torch.tensor(umbral_np, dtype=torch.float32)
+        desv_np = np.asarray(ventana.desv, dtype=float)[:SERIES_MP]
+        sigma_t = torch.tensor(
+            np.where(desv_np > 0, desv_np, 1.0), dtype=torch.float32
+        )
+        media_t = torch.tensor(
+            np.asarray(ventana.media, dtype=float)[:SERIES_MP], dtype=torch.float32
+        )
+        y_cal_t = torch.tensor(np.nan_to_num(datos["y_cal"]), dtype=torch.float32)
+        w_cal_t = torch.tensor(
+            np.nan_to_num(datos["pesos_cal"]), dtype=torch.float32
+        )
+        mask_cal_t = torch.tensor(datos["mascara_cal"], dtype=torch.float32)
+        t_pos = np.asarray(pares.pos, dtype=int) - 1
+        xt_np = calibracion.media_movil_24h(ventana.raw)[t_pos][:, :SERIES_MP]
+        z_cal_t = torch.tensor(
+            calibracion.exceso_v241(xt_np, umbral_np), dtype=torch.float32
+        )
+        g_t = torch.tensor(
+            gec_mod.zone_mask(ventana.index)[t_pos].astype(float)[:, None],
+            dtype=torch.float32,
+        )
+        a_vig = np.zeros(SERIES_MP)
+        b_vig = np.ones(SERIES_MP)
+        c_vig = np.zeros(SERIES_MP)
+
     torch.manual_seed(int(seed))
     opt = _optimizador_hp(net, dinamica.parametros(), config.get("weight_decay", 0.0))
     cortes = tuple(sorted(int(c) for c in cortes))
@@ -838,7 +919,14 @@ def fit_hp(
             net.eval()
             dinamica.actualizar(net, pares.x0, pares.x1, pares.c)
         net.train()
-        suma = {"rec": 0.0, "pred": 0.0, "num_lin": 0.0, "den_lin": 0.0}
+        suma = {"rec": 0.0, "num_lin": 0.0, "den_lin": 0.0}
+        if epoca_cal:
+            suma["cal"] = 0.0
+            a_t = torch.tensor(a_vig, dtype=torch.float32)
+            b_t = torch.tensor(b_vig, dtype=torch.float32)
+            c_t = torch.tensor(c_vig, dtype=torch.float32)
+        else:
+            suma["pred"] = 0.0
         if centrada:
             suma["lin"] = 0.0
             suma["eps_lin"] = 0.0
@@ -860,13 +948,30 @@ def fit_hp(
             pred = net.decode(zhat.reshape(-1, zhat.shape[-1])).reshape(
                 len(idx), len(datos["ks_t"]), -1
             )
-            l_pred = perdida_pred(
-                pred[:, :, :SERIES_MP],
-                mp_t[idx],
-                pesos[idx_np],
-                mb,
-                ponderar=bool(config.get("ponderar", True)),
-            )
+            if epoca_cal:
+                l_cal = perdida_cal(
+                    pred[:, :, :SERIES_MP],
+                    y_cal_t[idx],
+                    w_cal_t[idx],
+                    mask_cal_t[idx],
+                    sigma_t,
+                    media_t,
+                    g_t[idx],
+                    z_cal_t[idx],
+                    a_t,
+                    b_t,
+                    c_t,
+                )
+                largo = l_rec + l_cal
+            else:
+                l_pred = perdida_pred(
+                    pred[:, :, :SERIES_MP],
+                    mp_t[idx],
+                    pesos[idx_np],
+                    mb,
+                    ponderar=bool(config.get("ponderar", True)),
+                )
+                largo = l_rec + l_pred
             objetivo = net.encode(xk_t[idx].reshape(-1, xk_t.shape[-1])).reshape(
                 len(idx), len(datos["ks_t"]), -1
             )
@@ -875,12 +980,15 @@ def fit_hp(
                 num, den, eps, lin = perdida_lin_centrada(zhat, z8, mb)
             else:
                 num, den, lin = perdida_lin(zhat, objetivo, mb)
-            loss = l_rec + l_pred + float(w_lin) * lin
+            loss = largo + float(w_lin) * lin
             opt.zero_grad()
             loss.backward()
             opt.step()
             suma["rec"] += float(l_rec.detach())
-            suma["pred"] += float(l_pred.detach())
+            if epoca_cal:
+                suma["cal"] += float(l_cal.detach())
+            else:
+                suma["pred"] += float(l_pred.detach())
             suma["num_lin"] += float(num.detach())
             suma["den_lin"] += float(den.detach())
             if centrada:
@@ -888,6 +996,11 @@ def fit_hp(
                 suma["eps_lin"] += float(eps.detach())
             lotes += 1
         medias = {clave: valor / lotes for clave, valor in suma.items()}
+        if epoca_cal:
+            medias["pred"] = None
+            medias["a"] = [float(v) for v in a_vig]
+            medias["b"] = [float(v) for v in b_vig]
+            medias["c"] = [float(v) for v in c_vig]
         if not centrada:
             medias["lin"] = medias["num_lin"] / max(medias["den_lin"], 1e-12)
         if ridge:
@@ -901,7 +1014,18 @@ def fit_hp(
             copia_red = copy.deepcopy(net)
             copia_din = copy.deepcopy(dinamica)
             if en_corte is not None:
-                evaluaciones[epoca] = en_corte(epoca, copia_red, copia_din)
+                if epoca_cal:
+                    trio = {
+                        "a": [float(v) for v in a_vig],
+                        "b": [float(v) for v in b_vig],
+                        "c": [float(v) for v in c_vig],
+                        "epoca": int(epoca),
+                    }
+                    evaluaciones[epoca] = en_corte(
+                        epoca, copia_red, copia_din, cal_epoca=trio
+                    )
+                else:
+                    evaluaciones[epoca] = en_corte(epoca, copia_red, copia_din)
             else:
                 evaluaciones[epoca] = {"red": copia_red, "dinamica": copia_din}
             net.train()

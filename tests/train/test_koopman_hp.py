@@ -3062,3 +3062,184 @@ def test_evaluar_corte_con_calibracion_final_difiere_y_guarda_ab():
         esperada = np.maximum(0.0, datos["a"][s] + datos["b"][s] * crudo[:, s])
         assert np.allclose(calibrada[:, s], esperada, equal_nan=True)
     assert not np.allclose(calibrada, crudo, equal_nan=True)
+
+
+# --- Calibracion Grupo 2 en koopman_hp (design 6 y 7) -------------------------
+CAL_EPOCA = {"modo": "epoca", "alpha": 0.02, "control": False}
+CAL_EPOCA_CTL = {"modo": "epoca", "alpha": 0.02, "control": True}
+
+
+def _ajuste_base_epoca(v, config: dict, param_r: str = "sigmoide"):
+    """Precalentado y dinamica modal con los pares sin bloques (modo epoca)."""
+    import copy
+
+    from sinca.train import koopman_hp
+
+    pares = koopman_hp._pares_sin_bloques(
+        v, int(config["h"]), int(config["m"]), config.get("calibracion")
+    )
+    red, _curva = koopman_hp.calentar_hp(pares, v, config, seed=0, epocas=1)
+    pre = koopman_hp.iniciar_hp(red, pares, config)
+    modal = pre["modal"]
+    red = copy.deepcopy(pre["red"])
+    dinamica = koopman_hp.DinamicaHP(
+        int(np.asarray(modal["P"]).shape[0]),
+        n2=modal["n2"],
+        n1=modal["n1"],
+        param_r=param_r,
+        con_aumentado=bool(config.get("aumentado", False)),
+        P_init=modal["P"],
+        B_init=pre["B_r"],
+        r_init=modal["r"],
+        theta_init=modal["theta"],
+    )
+    return pares, red, dinamica, pre
+
+
+def test_tensores_fit_epoca_trae_y_cal_y_pesos():
+    from sinca.train import calibracion, koopman_hp
+
+    v = _ventana_bloques(10)
+    config = {"h": 6, "m": 2, "d": 4, "calibracion": CAL_EPOCA}
+    pares = koopman_hp._pares_sin_bloques(v, 6, 2, CAL_EPOCA)
+    datos = koopman_hp._tensores_fit(pares, v, config)
+    t = np.asarray(pares.pos, dtype=int) - 1
+    target = np.asarray(v.target, dtype=float)
+    esperado = target[t + 24][:, :6]
+    assert np.allclose(datos["y_cal"], esperado, equal_nan=True)
+    umbrales = np.asarray(v.umbrales, dtype=float)[:6]
+    pesos = 1.0 + calibracion.ALPHA * np.maximum(0.0, esperado - umbrales)
+    assert np.allclose(datos["pesos_cal"], pesos, equal_nan=True)
+    assert set(datos["mascara_cal"]) <= {False, True}
+    assert datos["mascara_cal"].any()
+    base = koopman_hp._tensores_fit(pares, v, {"h": 6, "m": 2, "d": 4})
+    assert "y_cal" not in base and "pesos_cal" not in base
+
+
+def test_perdida_cal_valor_a_mano():
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    torch.manual_seed(0)
+    n, k = 4, 3
+    pred = torch.randn(n, k, 6, dtype=torch.float32)
+    y_cal = torch.randn(n, 6, dtype=torch.float32)
+    w_cal = torch.ones(n, 6, dtype=torch.float32)
+    suma = np.array([1.0, 1.0, 1.0])
+    sigma = torch.tensor([2.0, 1.0, 0.5, 3.0, 1.5, 2.5], dtype=torch.float32)
+    media = torch.tensor([0.1, -0.2, 0.3, 0.0, 0.5, -0.1], dtype=torch.float32)
+    g_t = torch.tensor([[1.0], [0.0], [1.0], [1.0]], dtype=torch.float32)
+    z_cal = torch.randn(n, 6, dtype=torch.float32)
+    mascara = torch.tensor([1.0, 1.0, 0.0, 1.0], dtype=torch.float32)
+    ceros = torch.zeros(6)
+    unos = torch.ones(6)
+    obtenido = koopman_hp.perdida_cal(
+        pred,
+        y_cal,
+        w_cal,
+        mascara,
+        sigma,
+        media,
+        g_t,
+        z_cal,
+        ceros,
+        unos,
+        ceros,
+    )
+    yhat = pred.mean(dim=1).numpy() * sigma.numpy() + media.numpy()
+    error = ((y_cal.numpy() - yhat) / sigma.numpy()) ** 2
+    sel = mascara.numpy()[:, None]
+    esperado = float(
+        np.mean((error * sel).sum(axis=0) / np.maximum(sel.sum(axis=0), 1.0))
+    )
+    assert float(obtenido) == pytest.approx(esperado, rel=1e-5)
+    assert np.isfinite(float(obtenido))
+
+
+def test_fit_hp_sin_calibracion_regresion():
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana(n=200, train_fin=140)
+    base = {"h": 6, "m": 2, "d": 4, "capas": [8, 8]}
+    pares_a, red_a, din_a, _ = _ajuste_base(v, base)
+    pares_b = dmdc.train_pairs(v, 6, m=2)
+    red_b, _curva = koopman_hp.calentar_hp(pares_b, v, base, seed=0, epocas=2)
+    pre_b = koopman_hp.iniciar_hp(red_b, pares_b, base)
+    modal = pre_b["modal"]
+    din_b = koopman_hp.DinamicaHP(
+        int(np.asarray(modal["P"]).shape[0]),
+        n2=modal["n2"],
+        n1=modal["n1"],
+        param_r="sigmoide",
+        P_init=modal["P"],
+        B_init=pre_b["B_r"],
+        r_init=modal["r"],
+        theta_init=modal["theta"],
+    )
+    import copy
+
+    red_b = copy.deepcopy(pre_b["red"])
+    sin = koopman_hp.fit_hp(red_a, din_a, pares_a, v, base, 2, 0, cortes=(2,))
+    con = koopman_hp.fit_hp(
+        red_b, din_b, pares_b, v, {**base, "calibracion": None}, 2, 0, cortes=(2,)
+    )
+    for fila_sin, fila_con in zip(sin["historial"], con["historial"]):
+        assert set(fila_sin) == set(fila_con)
+        for clave, valor in fila_sin.items():
+            assert valor == pytest.approx(fila_con[clave])
+    for nombre, valor in sin["net"].state_dict().items():
+        assert float((valor - con["net"].state_dict()[nombre]).abs().max()) < 1e-6
+
+
+def test_fit_hp_epoca_abe_sin_gradiente_y_perdida_finita(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana_bloques(10)
+    config = {"h": 6, "m": 2, "d": 4, "capas": [8, 8], "calibracion": CAL_EPOCA}
+    pares, red, dinamica, _pre = _ajuste_base_epoca(v, config)
+    vistos = {}
+    original_cal = koopman_hp.perdida_cal
+
+    def capturar(*args, **kwargs):
+        a, b, c = args[-3], args[-2], args[-1]
+        vistos.setdefault("abc", []).append((a, b, c))
+        return original_cal(*args, **kwargs)
+
+    monkeypatch.setattr(koopman_hp, "perdida_cal", capturar)
+    parametros = []
+    original_opt = koopman_hp._optimizador_hp
+
+    def espia(red_arg, params_din, weight_decay=0.0):
+        parametros.append((red_arg, list(params_din)))
+        return original_opt(red_arg, params_din, weight_decay)
+
+    monkeypatch.setattr(koopman_hp, "_optimizador_hp", espia)
+    net_inicial = {
+        k: v.clone() for k, v in red.state_dict().items()
+    }
+    ajuste = koopman_hp.fit_hp(
+        red, dinamica, pares, v, config, 2, 0, w_lin=1.0, cortes=()
+    )
+    assert len(parametros) == 1
+    red_arg, params_din = parametros[0]
+    ids_red = {id(p) for p in red_arg.parameters()}
+    ids_din = {id(p) for p in params_din}
+    for a, b, c in vistos["abc"]:
+        for tensor in (a, b, c):
+            assert not tensor.requires_grad
+    assert ids_red.isdisjoint(ids_din)
+    historial = ajuste["historial"]
+    assert len(historial) == 2
+    for fila in historial:
+        assert np.isfinite(fila["cal"]) and fila["cal"] >= 0
+        assert fila["pred"] is None
+        assert fila["a"] == [0.0] * 6
+        assert fila["b"] == [1.0] * 6
+        assert fila["c"] == [0.0] * 6
+    cambio = sum(
+        float((valor - net_inicial[nombre]).abs().max())
+        for nombre, valor in ajuste["net"].state_dict().items()
+    )
+    assert cambio > 0
