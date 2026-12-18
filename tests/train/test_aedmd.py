@@ -1197,6 +1197,22 @@ def test_repass_gec_calibracion_guarda_ab_y_alternativa(monkeypatch):
     assert set(doc["bloques"]) == {gec.nombre, otra.nombre, test.nombre}
     assert doc["bloques"][gec.nombre]["pares_perdidos_pct"] > 0
 
+    bloques_pred = repaso["bloques_predicciones"]
+    assert list(bloques_pred.columns) == [
+        "ventana",
+        "semilla",
+        "serie",
+        "timestamp",
+        "y_true",
+        "y_pred",
+    ]
+    assert set(bloques_pred["ventana"]) == {gec.nombre, otra.nombre, test.nombre}
+    assert set(bloques_pred["semilla"]) == {0}
+    assert set(bloques_pred["serie"]) == set(config.ALL_SERIES)
+    conteos = bloques_pred.groupby(["ventana", "serie"]).size().to_dict()
+    for fila in doc["filas"]:
+        assert conteos[(fila["ventana"], fila["serie"])] == fila["n"]
+
     red = busqueda["redes"][("2023-04", 16, 0)]
     assert {"a", "b", "n"} <= set(red["calibracion"])
     fila = next(

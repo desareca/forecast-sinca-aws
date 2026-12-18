@@ -74,6 +74,47 @@ def aplicar(yhat, a: float, b: float) -> np.ndarray:
     return np.maximum(0.0, float(a) + float(b) * yhat)
 
 
+COLUMNAS_BLOQUES = (
+    "ventana",
+    "semilla",
+    "serie",
+    "timestamp",
+    "y_true",
+    "y_pred",
+)
+
+
+def filas_bloques_predicciones(
+    ventana_nombre, semilla, timestamps, y, yhat, slugs
+):
+    """Filas largas de los bloques: ventana, semilla, serie, timestamp, y_true, y_pred."""
+    import pandas as pd
+
+    y = np.asarray(y, dtype=float)
+    yhat = np.asarray(yhat, dtype=float)
+    index = pd.DatetimeIndex(timestamps)
+    partes = []
+    for s, slug in enumerate(list(slugs)[: y.shape[1]]):
+        ok = np.isfinite(y[:, s]) & np.isfinite(yhat[:, s])
+        if not ok.any():
+            continue
+        partes.append(
+            pd.DataFrame(
+                {
+                    "ventana": str(ventana_nombre),
+                    "semilla": int(semilla),
+                    "serie": str(slug),
+                    "timestamp": index[ok],
+                    "y_true": y[ok, s],
+                    "y_pred": yhat[ok, s],
+                }
+            )
+        )
+    if not partes:
+        return pd.DataFrame(columns=list(COLUMNAS_BLOQUES))
+    return pd.concat(partes, ignore_index=True)
+
+
 def actualizar(
     ab_vigente,
     ab_ajustado,

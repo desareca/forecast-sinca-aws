@@ -2987,7 +2987,7 @@ def test_koopman_hp_sin_calibracion_defaults_identicos(monkeypatch):
 
 
 def test_calibrar_corte_valor_a_mano(monkeypatch):
-    from sinca.train import calibracion, koopman_hp
+    from sinca.train import calibracion, config, koopman_hp
 
     v = _ventana_bloques()
     bloques = calibracion.bloques(v, 6)
@@ -2997,8 +2997,9 @@ def test_calibrar_corte_valor_a_mano(monkeypatch):
         return 2.0 * np.asarray(ventana.target, dtype=float)[ini + rel] + 1.0
 
     monkeypatch.setattr(koopman_hp, "predecir_filas_hp", falso)
+    salida = []
     datos = koopman_hp._calibrar_corte(
-        v, None, None, None, 6, 2, bloques, 0.02
+        v, None, None, None, 6, 2, bloques, 0.02, semilla=1, salida=salida
     )
     esperado_n = sum(
         int(np.sum(bloques.calibracion[ini : fin + 1]))
@@ -3009,6 +3010,22 @@ def test_calibrar_corte_valor_a_mano(monkeypatch):
         assert datos["a"][s] == pytest.approx(-0.5, abs=1e-9)
         assert datos["b"][s] == pytest.approx(0.5, abs=1e-9)
         assert datos["n"][s] == esperado_n
+    assert len(salida) == 1
+    tabla = salida[0]
+    assert list(tabla.columns) == [
+        "ventana",
+        "semilla",
+        "serie",
+        "timestamp",
+        "y_true",
+        "y_pred",
+    ]
+    assert set(tabla["semilla"]) == {1}
+    assert set(tabla["ventana"]) == {v.nombre}
+    for slug in config.ALL_SERIES:
+        sub = tabla[tabla["serie"] == slug]
+        assert len(sub) == esperado_n
+        assert np.allclose(sub["y_pred"], 2.0 * sub["y_true"] + 1.0)
 
 
 def test_evaluar_corte_con_calibracion_final_difiere_y_guarda_ab():

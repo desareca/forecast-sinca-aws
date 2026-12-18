@@ -1150,13 +1150,24 @@ def predecir_filas_hp(
     return out
 
 
-def _calibrar_corte(ventana, red, A, B, h: int, m: int, bloques, alpha: float) -> dict:
+def _calibrar_corte(
+    ventana,
+    red,
+    A,
+    B,
+    h: int,
+    m: int,
+    bloques,
+    alpha: float,
+    semilla: int | None = None,
+    salida: list | None = None,
+) -> dict:
     """`a`, `b` y `n` por serie con la red y la dinamica de un corte (design 5)."""
     from . import calibracion
 
     target = np.asarray(ventana.target, dtype=float)
     n_series = target.shape[1]
-    ys, yhats = [], []
+    ys, yhats, stamps = [], [], []
     for ini, fin in bloques.rangos:
         rel = np.arange(0, fin - ini + 1, dtype=int)
         pred = predecir_filas_hp(ventana, red, A, B, h, m, ini, fin, rel)
@@ -1165,12 +1176,30 @@ def _calibrar_corte(ventana, red, A, B, h: int, m: int, bloques, alpha: float) -
             continue
         ys.append(target[ini : fin + 1][sel])
         yhats.append(pred[sel])
+        if salida is not None:
+            stamps.append(ventana.index[ini : fin + 1][sel])
     if ys:
         y = np.concatenate(ys, axis=0)
         yhat = np.concatenate(yhats, axis=0)
     else:
         y = np.zeros((0, n_series), dtype=float)
         yhat = np.zeros((0, n_series), dtype=float)
+    if salida is not None and stamps:
+        from .config import ALL_SERIES
+
+        ts = stamps[0]
+        for extra in stamps[1:]:
+            ts = ts.append(extra)
+        salida.append(
+            calibracion.filas_bloques_predicciones(
+                ventana.nombre,
+                0 if semilla is None else semilla,
+                ts,
+                y,
+                yhat,
+                ALL_SERIES,
+            )
+        )
     a, b, n = [], [], []
     for s in range(n_series):
         av, bv = calibracion.ajustar(y[:, s], yhat[:, s], ventana.umbrales[s], alpha)
@@ -1202,6 +1231,7 @@ def evaluar_corte(
     combo=None,
     corte: int = 0,
     bloques=None,
+    bloques_salida=None,
 ):
     """Un corte (design 6): predicciones y diagnosticos de la aprendida, ridge y pre.
 
@@ -1256,6 +1286,8 @@ def evaluar_corte(
             m,
             bloques,
             float(cal.get("alpha", calibracion.ALPHA)),
+            semilla=semilla,
+            salida=bloques_salida,
         )
         sin_calibrar = {}
         for t in tramos:
@@ -1382,6 +1414,7 @@ def ajustar_hp(
     cortes=CORTES,
     tramo: str = "valid",
     con_redes: bool = False,
+    bloques_salida=None,
 ) -> dict:
     """Una ventana, un combo y una semilla hasta `max(cortes)` (design 5).
 
@@ -1428,6 +1461,7 @@ def ajustar_hp(
             combo=combo,
             corte=int(epoca),
             bloques=bloques,
+            bloques_salida=bloques_salida,
         )
         if con_redes:
             evaluacion["red"] = red_corte
@@ -1561,6 +1595,17 @@ def _anotar_bloques(doc, ventana, h: int) -> None:
         doc["bloques"][ventana.nombre] = _bloques_hp(ventana, h).registro
 
 
+def _concat_bloques(filas) -> "object":
+    """Concatena las tablas de predicciones de bloques (o vacia con columnas)."""
+    import pandas as pd
+
+    from . import calibracion
+
+    if not filas:
+        return pd.DataFrame(columns=list(calibracion.COLUMNAS_BLOQUES))
+    return pd.concat(filas, ignore_index=True)
+
+
 def _anotar_calibracion(
     doc,
     ventana_nombre: str,
@@ -1628,6 +1673,10 @@ def search_hp(
             raise ValueError(f"redes_busqueda: ventana desconocida: {nombre!r}")
     redes_guardadas: dict[str, bytes] = {}
     cal_doc = _cal_doc(config)
+    bloques_pred: list | None = [] if cal_doc is not None else None
+    extra_bloques = (
+        {} if bloques_pred is None else {"bloques_salida": bloques_pred}
+    )
     h = int(config["h"])
 
     def guardar_redes(ventana, nombre_combo: str, semilla: int, ajuste: dict) -> None:
@@ -1702,6 +1751,7 @@ def search_hp(
                     cortes=cortes,
                     tramo="valid",
                     con_redes=guardar,
+                    **extra_bloques,
                 )
                 curvas.append(_fila_curva(ventana, s, combo, ajuste))
                 modos += ajuste["modos_inicio"]
@@ -1809,6 +1859,7 @@ def search_hp(
                 cortes=cortes,
                 tramo="test",
                 con_redes=guardar,
+                **extra_bloques,
             )
             curvas.append(_fila_curva(ventana_test, s, combo, ajuste))
             modos += ajuste["modos_inicio"]
@@ -1945,6 +1996,9 @@ def search_hp(
         "redes": redes_guardadas if quiere_redes else None,
         "redes_esperadas": redes_esperadas,
         "calibracion": cal_doc,
+        "bloques_predicciones": (
+            None if bloques_pred is None else _concat_bloques(bloques_pred)
+        ),
     }
 
 
@@ -1987,6 +2041,10 @@ def repass_hp(
     error: list[dict] = []
     modos: list[dict] = []
     cal_doc = _cal_doc(config)
+    bloques_pred: list | None = [] if cal_doc is not None else None
+    extra_bloques = (
+        {} if bloques_pred is None else {"bloques_salida": bloques_pred}
+    )
     h = int(config["h"])
 
     for ventana in list(ventanas) + [ventana_test]:
@@ -2004,6 +2062,7 @@ def repass_hp(
                 cortes=pedidos,
                 tramo=tramo,
                 con_redes=True,
+                **extra_bloques,
             )
             curvas.append(_fila_curva(ventana, semilla, combo, ajuste))
             modos += ajuste["modos_inicio"]
@@ -2092,6 +2151,9 @@ def repass_hp(
         "error": error,
         "modos": modos,
         "calibracion": cal_doc,
+        "bloques_predicciones": (
+            None if bloques_pred is None else _concat_bloques(bloques_pred)
+        ),
     }
 
 
@@ -3277,6 +3339,8 @@ def model(frame, params: dict, escritor=None):
     archivos = _archivos_hp(hp_predicciones, diagnostico)
     if resultado.get("calibracion") is not None:
         archivos["calibracion"] = resultado["calibracion"]
+    if resultado.get("bloques_predicciones") is not None:
+        archivos["bloques_predicciones"] = resultado["bloques_predicciones"]
     tiempos = {f"{fase}_s": float(time.perf_counter() - inicio)}
     extra = {
         "entradas": list(params["entradas"]),

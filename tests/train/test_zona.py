@@ -1467,6 +1467,22 @@ def test_zona_koopman_hp_calibracion_final_salidas(khp_validated):
         assert np.isfinite(fila["a"]) and np.isfinite(fila["b"])
         assert fila["n"] > 0
 
+    bloques_pred = pd.read_parquet(zona_dir / "bloques_predicciones.parquet")
+    assert list(bloques_pred.columns) == [
+        "ventana",
+        "semilla",
+        "serie",
+        "timestamp",
+        "y_true",
+        "y_pred",
+    ]
+    assert set(bloques_pred["ventana"]) == {"2023-01", "2023-02", "test"}
+    assert set(bloques_pred["semilla"]) == {0}
+    assert set(bloques_pred["serie"]) == set(config.ALL_SERIES)
+    conteos = bloques_pred.groupby(["ventana", "serie"]).size().to_dict()
+    for fila in filas:
+        assert conteos[(fila["ventana"], fila["serie"])] == fila["n"]
+
     configs = json.loads((zona_dir / "configs.json").read_text(encoding="utf-8"))
     assert len(configs["configs"]) == 1
     assert set(configs["elegida"]) == {"w_lin_factor", "param_r", "corte"}
@@ -1491,3 +1507,44 @@ def test_zona_koopman_hp_sin_calibracion_sin_calibracion_json(khp_out):
     for out in (busqueda, reajuste):
         zona_dir = out / "training" / CAMPANA / config.ZONA
         assert not (zona_dir / "calibracion.json").exists()
+        assert not (zona_dir / "bloques_predicciones.parquet").exists()
+
+
+def test_zona_ae_dmd_gec_calibracion_final_guarda_bloques(validated):
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(aedmd, "CONFIGS_GEC", GEC_CONFIGS)
+    monkeypatch.setattr(aedmd, "RIDGES_GEC", (1e-4,))
+    monkeypatch.setattr(partition, "N_WINDOWS", 8)
+    out = validated / "out-gec-cal"
+    params = {
+        **GEC_PARAMS,
+        "calibracion": {"modo": "final", "alpha": 0.02, "control": False},
+    }
+    try:
+        code = runner.main(
+            [
+                "--data", str(validated / "data"),
+                "--out", str(out),
+                "--campaign", _campaign(validated, "ae_dmd", params),
+                "--run", config.ZONA,
+            ]
+        )
+    finally:
+        monkeypatch.undo()
+    assert code == 0
+    zona_dir = out / "training" / CAMPANA / config.ZONA
+    cal = json.loads((zona_dir / "calibracion.json").read_text(encoding="utf-8"))
+    bloques_pred = pd.read_parquet(zona_dir / "bloques_predicciones.parquet")
+    assert list(bloques_pred.columns) == [
+        "ventana",
+        "semilla",
+        "serie",
+        "timestamp",
+        "y_true",
+        "y_pred",
+    ]
+    assert len(bloques_pred) > 0
+    assert set(bloques_pred["serie"]) == set(config.ALL_SERIES)
+    conteos = bloques_pred.groupby(["ventana", "serie"]).size().to_dict()
+    for fila in cal["filas"]:
+        assert conteos[(fila["ventana"], fila["serie"])] == fila["n"]
