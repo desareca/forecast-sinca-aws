@@ -129,6 +129,24 @@ def test_busqueda_con_redes_faltantes():
     assert doc["faltan"] == ["zona/redes/ (8 archivos .pt; hay 6)"]
 
 
+def test_verificar_salidas_calibracion_pide_calibracion_json():
+    fuente = _fuente()
+    assert "zona/calibracion.json" not in koopman_hp.verificar_salidas(
+        fuente, "busqueda"
+    )["faltan"]
+    assert koopman_hp.verificar_salidas(
+        fuente, "busqueda", calibracion=True
+    )["faltan"] == ["zona/calibracion.json"]
+    fuente["zona/calibracion.json"] = _contenido("zona/calibracion.json")
+    assert koopman_hp.verificar_salidas(
+        fuente, "busqueda", calibracion=True
+    ) == {"faltan": [], "vacios": []}
+    fuente["zona/calibracion.json"] = b"{}"
+    assert koopman_hp.verificar_salidas(
+        fuente, "busqueda", calibracion=True
+    ) == {"faltan": [], "vacios": ["zona/calibracion.json"]}
+
+
 def test_verificar_salidas_ridge_pide_hp_corte():
     fuente = _fuente()
     assert "zona/hp_corte.parquet" not in koopman_hp.verificar_salidas(

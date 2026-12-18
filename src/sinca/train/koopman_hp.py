@@ -2066,7 +2066,10 @@ def _parquet_vacio(datos: bytes) -> bool:
 
 
 def _requeridos(
-    fase: str, dinamica: str = "modal", ridge_epoca: bool = False
+    fase: str,
+    dinamica: str = "modal",
+    ridge_epoca: bool = False,
+    calibracion: bool = False,
 ) -> list[str]:
     """Salidas obligatorias de una fase, relativas a la campana (design 11)."""
     from .config import ALL_SERIES
@@ -2076,6 +2079,8 @@ def _requeridos(
         dinamica = "ridge_epoca"
     if dinamica == "ridge_epoca":
         requeridos.append("zona/hp_corte.parquet")
+    if calibracion:
+        requeridos.append("zona/calibracion.json")
     for slug in ALL_SERIES:
         requeridos += [f"{slug}/{nombre}" for nombre in SALIDAS_SERIE]
     return requeridos
@@ -2088,6 +2093,7 @@ def verificar_salidas(
     redes_esperadas=None,
     dinamica: str = "modal",
     ridge_epoca: bool = False,
+    calibracion: bool = False,
 ) -> dict:
     """Salidas obligatorias de `fase` que faltan o estan vacias (design 11).
 
@@ -2098,14 +2104,15 @@ def verificar_salidas(
     `REDES_ESPERADAS` archivos `.pt` (o los que diga `redes_esperadas`, para las
     salidas reducidas de la prueba). En la busqueda, `redes/` solo se exige si
     se pasa `redes_esperadas`. Con `dinamica = "ridge_epoca"` exige ademas
-    `zona/hp_corte.parquet`. Devuelve `{faltan: [...], vacios: [...]}`.
+    `zona/hp_corte.parquet`. Con `calibracion` exige `zona/calibracion.json`.
+    Devuelve `{faltan: [...], vacios: [...]}`.
     """
     if fase not in FASES_SALIDAS:
         raise ValueError(f"fase desconocida: {fase!r}")
     if ridge_epoca:
         dinamica = "ridge_epoca"
     claves = set(_claves(fuente, prefijo))
-    requeridos = _requeridos(fase, dinamica)
+    requeridos = _requeridos(fase, dinamica, calibracion=calibracion)
     faltan = [ruta for ruta in requeridos if ruta not in claves]
     vacios: list[str] = []
     for ruta in requeridos:
