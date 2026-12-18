@@ -43,7 +43,7 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
 - [x] 4.2 Smoke local por campaña (imagen `sinca-train:smoke`, `--cpus 8`, 1 ventana + test, 3 épocas, 1 semilla; scripts desechables en `data/tmp`): anotar por campaña tiempo por época y de predicción de bloques, tamaño de las redes, `a`, `b` por serie y el % de train perdido por los bloques con los días con episodio en ellos; sin inf/NaN; `verificacion.json` sin faltantes. Parada (caso 2) si el % perdido pasa de ~25 %.
 - [x] 4.3 Cota por campaña con los tiempos de 4.2 (design 10): anotar las 4 cotas, su suma, `max_runtime_s` = cota × 3 (múltiplo de 600), gasto esperado y máximo; actualizar los JSON. Correr `make test`.
 - [x] 4.4 **[OPERADOR]** Consulta antes de lanzar: el implementador deja la tabla (campaña, cota, `max_runtime_s`, gasto esperado y máximo) y pide el visto bueno. La referencia local de DMDc ya está fijada (D65, criterio a1): `dmda-meteo-cal-sin-pesos`, `a` y `b` con el train, α 0,02; valid 35 meses, 14 035 h, 116 días con episodio: sin calibrar 18,0 / F1 0,78 y calibrado 17,3 / 0,76; test sin calibrar 25,2 / 0,65 y calibrado 22,1 / 0,69. No hay que pedir más cifras. No sigue hasta que el operador confirme.
-- [ ] 4.5 Con el árbol limpio, construir la imagen, empujarla y lanzar el lote (anotar tag, digest, nombre y hora):
+- [x] 4.5 Con el árbol limpio, construir la imagen, empujarla y lanzar el lote (anotar tag, digest, nombre y hora). Hecho: imagen `sinca-train:6d7a2071ac34`, digest `sha256:472943751da601e0e4d9b9818db6bbcabcb7be34d8311e5054feb8975b194bfe`; lote `cal-g1-20261217-2219` lanzado 22:19, `RUNNING` con `cal-khp-lc` y `cal-khp-rid-c` `InProgress` y las otras dos `en_espera`:
   ```powershell
   python scripts/campaign.py build
   pwsh -File scripts/push_image.ps1 <sha>
@@ -52,7 +52,7 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
   ```
   Verificar la ejecución `RUNNING` y los 2 primeros jobs creados. Informar nombre y hora estimada de término. Dejar el traspaso y terminar.
 
-> Traspaso:
+> Traspaso: Tramo 4 completo: consulta 4.4 aprobada y tabla corregida (gasto máximo por fila = `max_runtime_s` × 0,46 USD/h: 1,00 / 1,07 / 0,92 / 0,23; total 3,22 USD). Imagen `sinca-train:6d7a2071ac34` empujada (digest `sha256:47294375…`). Lote `cal-g1-20261217-2219` lanzado 22:19 (`RUNNING`; `cal-khp-lc` y `cal-khp-rid-c` `InProgress`, `cal-ae-b0` y `cal-dmdc` `en_espera`); término estimado ~23:45 (tope ~02:40); gasto máximo 3,22 USD. Tramo cerrado por lote lanzado (caso 5); el operador abre el Tramo 5 al terminar.
 
 ## Tramo 5 — Import, análisis y lectura del Grupo 1 (el operador abre la sesión cuando el lote terminó)
 
