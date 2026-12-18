@@ -538,6 +538,10 @@ def _optimizador_hp(red, params_dinamica, weight_decay: float = 0.0):
     return torch.optim.Adam(params_red + params_din, lr=aedmd.LR)
 
 
+# Cache de bloques apartados por contenido de la ventana (design 2 y 5).
+_CACHE_BLOQUES: dict = {}
+
+
 # --- Precalentado (design 4) ----------------------------------------------------
 def calentar_hp(pares, ventana, config: dict, seed: int, epocas: int | None = None):
     """AE beta 0 de `E0_HP` epocas con `L_rec` (design 4).
@@ -693,6 +697,34 @@ def medir_w_lin_hp(red, A_r, B_r, pares, ventana, config: dict) -> float:
 
 
 # --- Entrenamiento con cortes (design 5) ---------------------------------------
+def _bloques_hp(ventana, h: int):
+    """`calibracion.bloques(ventana, h)` cacheado por contenido de la ventana."""
+    from . import calibracion
+
+    target = np.ascontiguousarray(np.asarray(ventana.target, dtype=float))
+    digest = hashlib.blake2b(target.tobytes(), digest_size=8).digest()
+    tramos = tuple(sorted((str(k), tuple(int(v) for v in r)) for k, r in ventana.tramos.items()))
+    clave = (ventana.nombre, int(h), len(ventana.index), tramos, digest)
+    if clave not in _CACHE_BLOQUES:
+        _CACHE_BLOQUES[clave] = calibracion.bloques(ventana, h)
+    return _CACHE_BLOQUES[clave]
+
+
+def _pares_sin_bloques(ventana, h: int, m: int, cal: dict | None):
+    """Pares del train sin los que tocan los bloques apartados (design 2 y 5)."""
+    pares = dmdc.train_pairs(ventana, h, m=m)
+    if cal is None:
+        return pares
+    mask = _bloques_hp(ventana, h).mascara_pares(pares.pos)
+    return dmdc.Pares(
+        x0=pares.x0[mask],
+        c=None if pares.c is None else pares.c[mask],
+        x1=pares.x1[mask],
+        w=pares.w[mask],
+        pos=pares.pos[mask],
+    )
+
+
 def combo_id(combo: dict) -> str:
     """Nombre corto del combo (`x5_exp`, `x0.2_sigmoide`; design 2)."""
     factor = float(combo["w_lin_factor"])
@@ -1118,6 +1150,46 @@ def predecir_filas_hp(
     return out
 
 
+def _calibrar_corte(ventana, red, A, B, h: int, m: int, bloques, alpha: float) -> dict:
+    """`a`, `b` y `n` por serie con la red y la dinamica de un corte (design 5)."""
+    from . import calibracion
+
+    target = np.asarray(ventana.target, dtype=float)
+    n_series = target.shape[1]
+    ys, yhats = [], []
+    for ini, fin in bloques.rangos:
+        rel = np.arange(0, fin - ini + 1, dtype=int)
+        pred = predecir_filas_hp(ventana, red, A, B, h, m, ini, fin, rel)
+        sel = bloques.calibracion[ini : fin + 1]
+        if not sel.any():
+            continue
+        ys.append(target[ini : fin + 1][sel])
+        yhats.append(pred[sel])
+    if ys:
+        y = np.concatenate(ys, axis=0)
+        yhat = np.concatenate(yhats, axis=0)
+    else:
+        y = np.zeros((0, n_series), dtype=float)
+        yhat = np.zeros((0, n_series), dtype=float)
+    a, b, n = [], [], []
+    for s in range(n_series):
+        av, bv = calibracion.ajustar(y[:, s], yhat[:, s], ventana.umbrales[s], alpha)
+        a.append(float(av))
+        b.append(float(bv))
+        n.append(int(np.sum(np.isfinite(y[:, s]) & np.isfinite(yhat[:, s]))))
+    return {"a": a, "b": b, "n": n}
+
+
+def _aplicar_calibracion(pred: np.ndarray, datos: dict) -> np.ndarray:
+    """Aplica `max(0, a + b*yhat)` por serie a la prediccion `pred`."""
+    from . import calibracion
+
+    out = np.empty_like(pred, dtype=float)
+    for s in range(pred.shape[1]):
+        out[:, s] = calibracion.aplicar(pred[:, s], datos["a"][s], datos["b"][s])
+    return out
+
+
 def evaluar_corte(
     ventana,
     red,
@@ -1129,14 +1201,18 @@ def evaluar_corte(
     semilla: int = 0,
     combo=None,
     corte: int = 0,
+    bloques=None,
 ):
     """Un corte (design 6): predicciones y diagnosticos de la aprendida, ridge y pre.
 
     Predice el tramo (`train` si la ventana no tiene el tramo pedido) con la
     dinamica entrenada (aprendida), con el ridge 1e-4 del latente del corte
-    (`@ridge`) y con el precalentado (`@pre`). Devuelve `predicciones`,
-    `linealidad`, `error`, `modos`, `A_ridge`, `B_ridge`, `lambda_max` y
-    `hp_corte` (una fila si la dinamica es `ridge_epoca`, vacia si no).
+    (`@ridge`) y con el precalentado (`@pre`). Con `calibracion` final (design
+    5) calibra la `aprendida` con los bloques apartados (`a`, `b` y `n` en
+    `calibracion`) y deja la prediccion sin calibrar en `sin_calibrar`.
+    Devuelve `predicciones`, `linealidad`, `error`, `modos`, `A_ridge`,
+    `B_ridge`, `lambda_max`, `hp_corte` (una fila si la dinamica es
+    `ridge_epoca`, vacia si no) y `calibracion` (o `None`).
     """
     import torch
 
@@ -1164,6 +1240,31 @@ def evaluar_corte(
         }
         for nombre, (r, A, B) in variantes.items()
     }
+    cal_doc = None
+    cal = config.get("calibracion")
+    if cal is not None and str(cal.get("modo", "final")) == "final":
+        from . import calibracion
+
+        if bloques is None:
+            bloques = _bloques_hp(ventana, h)
+        cal_doc = _calibrar_corte(
+            ventana,
+            red,
+            a_ap,
+            b_ap,
+            h,
+            m,
+            bloques,
+            float(cal.get("alpha", calibracion.ALPHA)),
+        )
+        sin_calibrar = {}
+        for t in tramos:
+            pred = predicciones["aprendida"].get(t)
+            if pred is None:
+                continue
+            sin_calibrar[t] = pred
+            predicciones["aprendida"][t] = _aplicar_calibracion(pred, cal_doc)
+        predicciones["sin_calibrar"] = sin_calibrar
     filas_lin: list[dict] = []
     filas_err: list[dict] = []
     for variante in ("aprendida", "ridge"):
@@ -1215,6 +1316,7 @@ def evaluar_corte(
         "B_ridge": b_r,
         "lambda_max": float(dinamica.lambda_max()),
         "hp_corte": hp_corte,
+        "calibracion": cal_doc,
     }
 
 
@@ -1226,6 +1328,17 @@ _CACHE_PRE: dict = {}
 def limpiar_cache_pre() -> None:
     """Vacia el cache del precalentado (tests y cambios de ventana)."""
     _CACHE_PRE.clear()
+
+
+def _calibracion_llave(cal: dict | None):
+    """Huella hashable de `params.calibracion` para caches y comparaciones."""
+    if not cal:
+        return None
+    return (
+        str(cal.get("modo", "final")),
+        float(cal.get("alpha", 0.02)),
+        bool(cal.get("control", False)),
+    )
 
 
 def _llave_pre(ventana, config: dict, seed: int) -> tuple:
@@ -1240,6 +1353,7 @@ def _llave_pre(ventana, config: dict, seed: int) -> tuple:
         tuple(int(c) for c in (config.get("capas") or (512, 256))),
         float(config.get("dropout", 0.0)),
         float(config.get("weight_decay", 0.0)),
+        _calibracion_llave(config.get("calibracion")),
     )
 
 
@@ -1249,7 +1363,7 @@ def _precalentado(ventana, config: dict, seed: int) -> dict:
     if llave in _CACHE_PRE:
         return _CACHE_PRE[llave]
     h, m = int(config["h"]), int(config["m"])
-    pares = dmdc.train_pairs(ventana, h, m=m)
+    pares = _pares_sin_bloques(ventana, h, m, config.get("calibracion"))
     if len(pares) == 0:
         raise ValueError("sin pares para ajustar")
     red, curva = calentar_hp(pares, ventana, config, seed)
@@ -1296,6 +1410,10 @@ def ajustar_hp(
     w_lin = float(combo["w_lin_factor"]) * float(config.get("w_lin_base", 1.0))
     modos_inicio = _filas_modos_hp(ventana, seed, combo, 0, "inicio", dinamica)
     evaluaciones: dict[int, dict] = {}
+    bloques = None
+    cal = config.get("calibracion")
+    if cal is not None and str(cal.get("modo", "final")) == "final":
+        bloques = _bloques_hp(ventana, int(config["h"]))
 
     def en_corte(epoca, red_corte, din_corte):
         evaluacion = evaluar_corte(
@@ -1309,6 +1427,7 @@ def ajustar_hp(
             semilla=seed,
             combo=combo,
             corte=int(epoca),
+            bloques=bloques,
         )
         if con_redes:
             evaluacion["red"] = red_corte
@@ -1418,6 +1537,60 @@ def _ensamble(valores: list) -> np.ndarray | None:
     return np.mean(np.stack(pila, axis=0), axis=0)
 
 
+def _cal_doc(config: dict) -> dict | None:
+    """Documento base de `calibracion.json` o `None` sin `params.calibracion`."""
+    if config.get("calibracion") is None:
+        return None
+    from . import calibracion
+
+    cal = config["calibracion"]
+    return {
+        "modo": str(cal.get("modo", "final")),
+        "alpha": float(cal.get("alpha", calibracion.ALPHA)),
+        "control": bool(cal.get("control", False)),
+        "filas": [],
+        "bloques": {},
+    }
+
+
+def _anotar_bloques(doc, ventana, h: int) -> None:
+    """Registra en `doc["bloques"]` el registro de bloques de la ventana."""
+    if doc is None:
+        return
+    if ventana.nombre not in doc["bloques"]:
+        doc["bloques"][ventana.nombre] = _bloques_hp(ventana, h).registro
+
+
+def _anotar_calibracion(
+    doc,
+    ventana_nombre: str,
+    semilla: int,
+    combo_nombre,
+    corte,
+    datos: dict | None,
+) -> None:
+    """Agrega una fila por serie con `a`, `b` y `n` de un corte (design 5 y 9)."""
+    if doc is None or not datos:
+        return
+    from .config import ALL_SERIES
+
+    for s, slug in enumerate(ALL_SERIES):
+        if s >= len(datos.get("a", [])):
+            break
+        doc["filas"].append(
+            {
+                "ventana": str(ventana_nombre),
+                "semilla": int(semilla),
+                "combo": None if combo_nombre is None else str(combo_nombre),
+                "corte": None if corte is None else int(corte),
+                "serie": slug,
+                "a": float(datos["a"][s]),
+                "b": float(datos["b"][s]),
+                "n": int(datos.get("n", [0] * (s + 1))[s]),
+            }
+        )
+
+
 def search_hp(
     ventanas: list,
     ventana_test,
@@ -1454,6 +1627,8 @@ def search_hp(
         for nombre in sorted(ventanas_redes - conocidas):
             raise ValueError(f"redes_busqueda: ventana desconocida: {nombre!r}")
     redes_guardadas: dict[str, bytes] = {}
+    cal_doc = _cal_doc(config)
+    h = int(config["h"])
 
     def guardar_redes(ventana, nombre_combo: str, semilla: int, ajuste: dict) -> None:
         """Serializa en el acto las redes de los cortes y las quita del ajuste."""
@@ -1474,6 +1649,10 @@ def search_hp(
                 "h": int(config["h"]),
                 "m": int(config["m"]),
             }
+            cal_corte = evaluacion.get("calibracion")
+            if cal_corte:
+                meta["a"] = list(cal_corte["a"])
+                meta["b"] = list(cal_corte["b"])
             nombre = nombre_red_busqueda(
                 ventana.nombre, nombre_combo, semilla, corte
             )
@@ -1503,6 +1682,7 @@ def search_hp(
         return ci * n_cortes + cortes.index(int(corte))
 
     for ventana in ventanas:
+        _anotar_bloques(cal_doc, ventana, h)
         preds: list = [None] * total
         preds_sem = {s: [None] * total for s in semillas}
         for ci, combo in enumerate(combos):
@@ -1531,12 +1711,24 @@ def search_hp(
                     error += evaluacion["error"]
                     modos += evaluacion["modos"]
                     hp_corte += evaluacion.get("hp_corte") or []
+                    _anotar_calibracion(
+                        cal_doc,
+                        ventana.nombre,
+                        s,
+                        nombre_combo,
+                        corte,
+                        evaluacion.get("calibracion"),
+                    )
                     predicciones = evaluacion["predicciones"]
                     aprendida = predicciones["aprendida"].get("valid")
-                    por_semilla[(int(corte), int(s))] = {
+                    dato = {
                         "aprendida": aprendida,
                         "ridge": predicciones["ridge"].get("valid"),
                     }
+                    sin = predicciones.get("sin_calibrar", {}).get("valid")
+                    if sin is not None:
+                        dato["sin_calibrar"] = sin
+                    por_semilla[(int(corte), int(s))] = dato
                     preds_sem[s][indice(ci, corte)] = aprendida
                     if (ventana.nombre, s) not in pre_semillas:
                         valores_pre = predicciones["pre"].get("valid")
@@ -1553,11 +1745,17 @@ def search_hp(
                 ens_aprendida = _ensamble(
                     [dato_sem[s]["aprendida"] for s in semillas]
                 )
-                candidatos[(ventana.nombre, nombre_combo, corte)] = {
+                candidato = {
                     "aprendida": ens_aprendida,
                     "ridge": _ensamble([dato_sem[s]["ridge"] for s in semillas]),
                     "por_semilla": dato_sem,
                 }
+                ens_sin = _ensamble(
+                    [dato_sem[s].get("sin_calibrar") for s in semillas]
+                )
+                if ens_sin is not None:
+                    candidato["sin_calibrar"] = ens_sin
+                candidatos[(ventana.nombre, nombre_combo, corte)] = candidato
                 preds[i] = ens_aprendida
         filas = dmd.common_rows(preds)
         if filas.size and filas.any():
@@ -1593,6 +1791,7 @@ def search_hp(
                 conteos_sem[s][i][3] += tn
 
     test_metricas: dict[int, dict] = {}
+    _anotar_bloques(cal_doc, ventana_test, h)
     for ci, combo in enumerate(combos):
         nombre_combo = combo_id(combo)
         por_semilla: dict[tuple[int, int], dict] = {}
@@ -1619,11 +1818,23 @@ def search_hp(
                 error += evaluacion["error"]
                 modos += evaluacion["modos"]
                 hp_corte += evaluacion.get("hp_corte") or []
+                _anotar_calibracion(
+                    cal_doc,
+                    ventana_test.nombre,
+                    s,
+                    nombre_combo,
+                    corte,
+                    evaluacion.get("calibracion"),
+                )
                 predicciones = evaluacion["predicciones"]
-                por_semilla[(int(corte), int(s))] = {
+                dato = {
                     "aprendida": predicciones["aprendida"].get("test"),
                     "ridge": predicciones["ridge"].get("test"),
                 }
+                sin = predicciones.get("sin_calibrar", {}).get("test")
+                if sin is not None:
+                    dato["sin_calibrar"] = sin
+                por_semilla[(int(corte), int(s))] = dato
                 if (ventana_test.nombre, s) not in pre_semillas:
                     valores_pre = predicciones["pre"].get("test")
                     pre_semillas[(ventana_test.nombre, s)] = valores_pre
@@ -1637,11 +1848,17 @@ def search_hp(
             ens_aprendida = _ensamble(
                 [dato_sem[s]["aprendida"] for s in semillas]
             )
-            candidatos[(ventana_test.nombre, nombre_combo, corte)] = {
+            candidato = {
                 "aprendida": ens_aprendida,
                 "ridge": _ensamble([dato_sem[s]["ridge"] for s in semillas]),
                 "por_semilla": dato_sem,
             }
+            ens_sin = _ensamble(
+                [dato_sem[s].get("sin_calibrar") for s in semillas]
+            )
+            if ens_sin is not None:
+                candidato["sin_calibrar"] = ens_sin
+            candidatos[(ventana_test.nombre, nombre_combo, corte)] = candidato
             if ens_aprendida is None:
                 test_metricas[i] = {"rmse_pond": None, "f1": None}
             else:
@@ -1727,6 +1944,7 @@ def search_hp(
         ),
         "redes": redes_guardadas if quiere_redes else None,
         "redes_esperadas": redes_esperadas,
+        "calibracion": cal_doc,
     }
 
 
@@ -1768,8 +1986,11 @@ def repass_hp(
     linealidad: list[dict] = []
     error: list[dict] = []
     modos: list[dict] = []
+    cal_doc = _cal_doc(config)
+    h = int(config["h"])
 
     for ventana in list(ventanas) + [ventana_test]:
+        _anotar_bloques(cal_doc, ventana, h)
         tramo = "test" if "test" in ventana.tramos else "valid"
         pedidos = tuple(cortes) if tramo == "test" else (E,)
         resultados: list[dict] = []
@@ -1791,6 +2012,14 @@ def repass_hp(
                 linealidad += evaluacion["linealidad"]
                 error += evaluacion["error"]
                 modos += evaluacion["modos"]
+                _anotar_calibracion(
+                    cal_doc,
+                    ventana.nombre,
+                    semilla,
+                    combo_id(combo),
+                    corte,
+                    evaluacion.get("calibracion"),
+                )
                 red = evaluacion.get("red")
                 dinamica = evaluacion.get("dinamica")
                 if red is None or dinamica is None:
@@ -1806,6 +2035,10 @@ def repass_hp(
                     "h": int(config["h"]),
                     "m": int(config["m"]),
                 }
+                cal_corte = evaluacion.get("calibracion")
+                if cal_corte:
+                    meta["a"] = list(cal_corte["a"])
+                    meta["b"] = list(cal_corte["b"])
                 redes[nombre_red(ventana.nombre, semilla, corte)] = serializar_red(
                     red, dinamica, None, meta
                 )
@@ -1829,9 +2062,11 @@ def repass_hp(
             continue
         for corte in cortes:
             por_variante: dict[str, np.ndarray] = {}
-            for variante in ("aprendida", "ridge"):
+            for variante in ("aprendida", "ridge", "sin_calibrar"):
                 valores = [
-                    r["cortes"][corte]["predicciones"][variante].get("test")
+                    r["cortes"][corte]["predicciones"]
+                    .get(variante, {})
+                    .get("test")
                     for r in resultados
                 ]
                 valores = [
@@ -1856,6 +2091,7 @@ def repass_hp(
         "linealidad": linealidad,
         "error": error,
         "modos": modos,
+        "calibracion": cal_doc,
     }
 
 
@@ -2159,6 +2395,7 @@ def _config_hp(params: dict, d: int | None = None) -> dict:
         "weight_decay": float(params.get("weight_decay", 0.0)),
         "cortes": list(params.get("cortes", CORTES)),
         "redes_busqueda": params.get("redes_busqueda"),
+        "calibracion": params.get("calibracion"),
     }
 
 
@@ -2269,7 +2506,7 @@ def _filas_busqueda(resultado: dict, ventanas_pred, slugs):
                 continue
             por_semilla = dato.get("por_semilla") or {}
             for s in sorted(int(clave) for clave in por_semilla):
-                for variante in ("aprendida", "ridge"):
+                for variante in ("aprendida", "ridge", "sin_calibrar"):
                     valores = por_semilla.get(s, {}).get(variante)
                     if valores is None:
                         valores = por_semilla.get(str(s), {}).get(variante)
@@ -2280,7 +2517,7 @@ def _filas_busqueda(resultado: dict, ventanas_pred, slugs):
                                 variante, valores, slugs,
                             )
                         )
-            for variante in ("aprendida", "ridge"):
+            for variante in ("aprendida", "ridge", "sin_calibrar"):
                 valores = dato.get(variante)
                 if valores is not None:
                     filas.append(
@@ -2310,7 +2547,7 @@ def _filas_reajuste(resultado: dict, ventana_test, elegida: dict, slugs):
     )
     filas = []
     for corte in sorted(resultado["test_cortes"]):
-        for variante in ("aprendida", "ridge"):
+        for variante in ("aprendida", "ridge", "sin_calibrar"):
             valores = resultado["test_cortes"][corte].get(variante)
             if valores is not None:
                 filas.append(
@@ -3032,6 +3269,8 @@ def model(frame, params: dict, escritor=None):
         raise ValueError(f"fase desconocida: {fase!r}")
 
     archivos = _archivos_hp(hp_predicciones, diagnostico)
+    if resultado.get("calibracion") is not None:
+        archivos["calibracion"] = resultado["calibracion"]
     tiempos = {f"{fase}_s": float(time.perf_counter() - inicio)}
     extra = {
         "entradas": list(params["entradas"]),

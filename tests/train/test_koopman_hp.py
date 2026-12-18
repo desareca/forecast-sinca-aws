@@ -2888,3 +2888,160 @@ def test_serializar_red_con_aumentado_guarda_v_y_p(monkeypatch):
     )
 
 
+
+
+# --- Calibracion Grupo 1 en koopman_hp (design 2, 5 y 9) ------------------------
+CAL_FINAL = {"modo": "final", "alpha": 0.02, "control": False}
+
+
+def _ventana_bloques(semanas: int = 42):
+    """Ventana sintetica con train de `semanas` y bloques apartados."""
+    n = (semanas + 2) * 168
+    train_fin = semanas * 168 - 1
+    v = _ventana(n=n, train_fin=train_fin)
+    v.nombre = "bloques"
+    v.tramos = {"train": (0, train_fin), "valid": (train_fin + 1, n - 1)}
+    return v
+
+
+def test_pares_sin_bloques_koopman_hp_sin_fuga():
+    from sinca.train import calibracion, koopman_hp
+
+    v = _ventana_bloques()
+    pares = koopman_hp._pares_sin_bloques(v, 6, 2, CAL_FINAL)
+    completos = dmdc.train_pairs(v, 6, m=2)
+    assert 0 < len(pares) < len(completos)
+    bloques = calibracion.bloques(v, 6)
+    base = np.asarray(pares.pos, dtype=int) - 1
+    assert bloques.entrenamiento[base].all()
+    for b_ini, b_fin in bloques.rangos:
+        cruza = (base + 24 >= b_ini) & (base - 6 + 1 <= b_fin)
+        assert not cruza.any()
+
+
+def test_precalentado_ajustar_hp_usan_pares_sin_bloques(monkeypatch):
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    koopman_hp.limpiar_cache_pre()
+    v = _ventana_bloques()
+    config = {"h": 6, "m": 2, "d": 4, "capas": [8, 8], "calibracion": CAL_FINAL}
+    base_cfg = {k: val for k, val in config.items() if k != "calibracion"}
+    assert koopman_hp._llave_pre(v, base_cfg, 0) != koopman_hp._llave_pre(v, config, 0)
+
+    pre = koopman_hp._precalentado(v, config, 0)
+    bloques = koopman_hp._bloques_hp(v, 6)
+    assert bloques.registro["pares_perdidos_pct"] > 0
+    base = np.asarray(pre["pares"].pos, dtype=int) - 1
+    assert bloques.entrenamiento[base].all()
+    assert len(pre["pares"]) < len(dmdc.train_pairs(v, 6, m=2))
+
+    capturados = []
+
+    def fit_falso(red, dinamica, pares, ventana, cfg, epocas, seed, **kwargs):
+        capturados.append(pares)
+        return {"historial": [], "cortes": {}, "lambda_max": 0.9}
+
+    monkeypatch.setattr(koopman_hp, "fit_hp", fit_falso)
+    koopman_hp.ajustar_hp(
+        v, config, {"w_lin_factor": 1, "param_r": "sigmoide"}, seed=0, cortes=(1,)
+    )
+    assert len(capturados) == 1
+    base = np.asarray(capturados[0].pos, dtype=int) - 1
+    assert bloques.entrenamiento[base].all()
+
+
+def test_koopman_hp_sin_calibracion_defaults_identicos(monkeypatch):
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    v = _ventana(n=200, train_fin=140)
+    base = {"h": 6, "m": 2, "d": 8, "capas": [16, 16], "w_lin_base": 1.0}
+    combo = {"w_lin_factor": 1, "param_r": "sigmoide"}
+    sin = koopman_hp.ajustar_hp(
+        v, base, combo, seed=0, cortes=(1,), con_redes=True
+    )
+    koopman_hp.limpiar_cache_pre()
+    con = koopman_hp.ajustar_hp(
+        v, {**base, "calibracion": None}, combo, seed=0, cortes=(1,), con_redes=True
+    )
+    assert sin["cortes"][1]["calibracion"] is None
+    assert "sin_calibrar" not in sin["cortes"][1]["predicciones"]
+    assert "sin_calibrar" not in con["cortes"][1]["predicciones"]
+    for clave in ("aprendida", "ridge", "pre"):
+        np.testing.assert_allclose(
+            sin["cortes"][1]["predicciones"][clave]["valid"],
+            con["cortes"][1]["predicciones"][clave]["valid"],
+            equal_nan=True,
+        )
+    for fila_a, fila_b in zip(sin["historial"], con["historial"]):
+        assert fila_a == pytest.approx(fila_b)
+    for nombre, valor in sin["cortes"][1]["red"].state_dict().items():
+        assert float(
+            (valor - con["cortes"][1]["red"].state_dict()[nombre]).abs().max()
+        ) < 1e-6
+
+
+def test_calibrar_corte_valor_a_mano(monkeypatch):
+    from sinca.train import calibracion, koopman_hp
+
+    v = _ventana_bloques()
+    bloques = calibracion.bloques(v, 6)
+
+    def falso(ventana, red, A, B, h, m, ini, fin, filas):
+        rel = np.asarray(filas, dtype=int)
+        return 2.0 * np.asarray(ventana.target, dtype=float)[ini + rel] + 1.0
+
+    monkeypatch.setattr(koopman_hp, "predecir_filas_hp", falso)
+    datos = koopman_hp._calibrar_corte(
+        v, None, None, None, 6, 2, bloques, 0.02
+    )
+    esperado_n = sum(
+        int(np.sum(bloques.calibracion[ini : fin + 1]))
+        for ini, fin in bloques.rangos
+    )
+    assert esperado_n > 0
+    for s in range(6):
+        assert datos["a"][s] == pytest.approx(-0.5, abs=1e-9)
+        assert datos["b"][s] == pytest.approx(0.5, abs=1e-9)
+        assert datos["n"][s] == esperado_n
+
+
+def test_evaluar_corte_con_calibracion_final_difiere_y_guarda_ab():
+    pytest.importorskip("torch")
+    from sinca.train import aedmd, koopman_hp
+
+    v = _ventana_bloques()
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 2,
+        "calibracion": dict(CAL_FINAL),
+    }
+    pares = koopman_hp._pares_sin_bloques(v, 6, 2, CAL_FINAL)
+    A = np.diag([0.5, 0.5])
+    red = _NetFalso()
+    pre = {"pre": {"red": red, "A": A, "B": None}, "red": red, "A": A, "B": None}
+    dinamica = koopman_hp.DinamicaRidge(2, A_init=A, B_init=None)
+    resultado = koopman_hp.evaluar_corte(
+        v, red, dinamica, pre, pares, config, tramo="valid", semilla=0, corte=1
+    )
+    datos = resultado["calibracion"]
+    assert datos is not None
+    for s in range(6):
+        assert np.isfinite(datos["a"][s]) and np.isfinite(datos["b"][s])
+        assert datos["n"][s] > 0
+    assert "sin_calibrar" in resultado["predicciones"]
+    ini, fin = v.tramos["valid"]
+    crudo = resultado["predicciones"]["sin_calibrar"]["valid"]
+    crudo_esperado = aedmd.predict_range_ae(v, red, A, None, 6, 2, ini, fin)
+    assert np.allclose(crudo, crudo_esperado, equal_nan=True)
+    calibrada = resultado["predicciones"]["aprendida"]["valid"]
+    for s in range(6):
+        esperada = np.maximum(0.0, datos["a"][s] + datos["b"][s] * crudo[:, s])
+        assert np.allclose(calibrada[:, s], esperada, equal_nan=True)
+    assert not np.allclose(calibrada, crudo, equal_nan=True)

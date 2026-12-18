@@ -1407,3 +1407,87 @@ def test_khp_import_run_acepta_y_listar_incluye(khp_out):
 
     nombres = {item.nombre for item in campaigns.listar(str(out)).campanas}
     assert CAMPANA in nombres
+
+
+def test_zona_koopman_hp_calibracion_final_salidas(khp_validated):
+    monkeypatch = _khp_monkeypatch()
+    try:
+        campaign = _campaign(khp_validated, "koopman_hp", KHP_CONFIG)
+        out = khp_validated / "out-khp-cal"
+        redes = {"ventanas": ["2023-01", "test"], "semillas": [0]}
+        params = {
+            **KHP_CONFIG,
+            "fase": "busqueda",
+            "semillas": 1,
+            "factores_w_lin": [1],
+            "params_r": ["sigmoide"],
+            "cortes": [2],
+            "redes_busqueda": redes,
+            "calibracion": {"modo": "final", "alpha": 0.02, "control": False},
+        }
+        zona.run(
+            {
+                "campana": CAMPANA,
+                "modelo": "koopman_hp",
+                "params": params,
+                "series": config.ZONA,
+                "image_tag": "test",
+            },
+            str(khp_validated / "data"),
+            str(out),
+            campaign,
+        )
+    finally:
+        monkeypatch.undo()
+
+    base = out / "training" / CAMPANA
+    _khp_archivos(base)
+    zona_dir = base / config.ZONA
+    cal = json.loads((zona_dir / "calibracion.json").read_text(encoding="utf-8"))
+    assert cal["modo"] == "final"
+    assert cal["alpha"] == pytest.approx(0.02)
+    assert cal["control"] is False
+    assert set(cal["bloques"]) == {"2023-01", "2023-02", "test"}
+    for registro in cal["bloques"].values():
+        assert registro["pares_train"] > 0
+        assert registro["pares_perdidos_pct"] >= 0.0
+        assert set(registro["filas_calibracion"]) == set(config.ALL_SERIES)
+        assert set(registro["dias_episodio"]) == set(config.ALL_SERIES)
+    filas = cal["filas"]
+    assert len(filas) == 3 * 1 * 1 * 1 * 6
+    assert {
+        (f["ventana"], f["semilla"], f["combo"], f["corte"], f["serie"])
+        for f in filas
+    } == {
+        (ventana, 0, "x1_sigmoide", 2, slug)
+        for ventana in ("2023-01", "2023-02", "test")
+        for slug in config.ALL_SERIES
+    }
+    for fila in filas:
+        assert np.isfinite(fila["a"]) and np.isfinite(fila["b"])
+        assert fila["n"] > 0
+
+    configs = json.loads((zona_dir / "configs.json").read_text(encoding="utf-8"))
+    assert len(configs["configs"]) == 1
+    assert set(configs["elegida"]) == {"w_lin_factor", "param_r", "corte"}
+
+    archivos_red = sorted((zona_dir / "redes").glob("*.pt"))
+    assert len(archivos_red) == 2
+    for path in archivos_red:
+        cargada = koopman_hp.cargar_red(path.read_bytes())
+        assert "a" in cargada["meta"] and "b" in cargada["meta"]
+        assert len(cargada["meta"]["a"]) == 6
+        assert len(cargada["meta"]["b"]) == 6
+        assert all(np.isfinite(cargada["meta"]["a"]))
+        assert all(np.isfinite(cargada["meta"]["b"]))
+
+    pred = pd.read_parquet(zona_dir / "hp_predicciones.parquet")
+    assert "sin_calibrar" in set(pred["variante"])
+    assert {"aprendida", "ridge", "pre", "sin_calibrar"} == set(pred["variante"])
+
+
+def test_zona_koopman_hp_sin_calibracion_sin_calibracion_json(khp_out):
+    busqueda, reajuste, _campaign_path = khp_out
+    for out in (busqueda, reajuste):
+        zona_dir = out / "training" / CAMPANA / config.ZONA
+        assert not (zona_dir / "calibracion.json").exists()
