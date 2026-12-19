@@ -132,7 +132,7 @@ Fin del tramo: **pase** al Tramo 10. **Parada (caso 2)** si una campaña quedó 
 Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo con la orden del operador).
 
 - [x] 10.1 Resumen de ambos grupos al inicio de las entradas de `EXPERIMENT-LOG.md` (o la nota de que el Grupo 2 no corrió por decisión del operador) y `HALLAZGO:` solo con cifras.
-- [ ] 10.2 Tests `real` nuevos (lectura de las campañas importadas y de `calibracion.json`) y `make test-real` (D45: el change toca el job).
+- [x] 10.2 Tests `real` nuevos (lectura de las campañas importadas y de `calibracion.json`) y `make test-real` (D45: el change toca el job). Hecho: `tests/dashboard/test_calibracion_salida_real.py` (56 tests: `calibracion.json`, controles en identidad, bloques, `verificacion.json`, salidas calibrada/alternativa, `configs.json` del Grupo 2 y los dos `calibracion-salida-g*.md`); `pytest -q -m real`: 230 passed, 1658 deselected (33:43).
 - [ ] 10.3 Verificar el criterio de cierre de `proposal.md` punto por punto y anotarlo en el traspaso. Correr `make test`.
 
 > Traspaso:
