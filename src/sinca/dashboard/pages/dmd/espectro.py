@@ -10,7 +10,8 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from ... import filters, models
-from ...calc import modes, precalc
+from ...calc import cobertura as calc_cobertura
+from ...calc import hp_modos, modes, precalc
 from ....train import config
 
 TITLE = "Espectro"
@@ -134,34 +135,48 @@ def render() -> None:
     st.caption(
         "¿Dónde están los modos en el plano complejo? Color por banda; los "
         "λ fuera del círculo unitario van marcados con ×. En 2023-01, 2025-01 "
-        "y el test se suman en gris los λ del bootstrap."
+        "y el test se suman en gris los λ del bootstrap (DMD). Koopman HP "
+        "grafica λ = r·e^{iθ} sin réplicas."
     )
 
-    seleccion = filters.dmd_sidebar(con_ventana=True)
+    seleccion = filters.dmd_sidebar(
+        con_ventana=True, seccion=calc_cobertura.DINAMICA
+    )
     if seleccion is None:
         return
     filters.aviso_log_dmd(seleccion.campana)
+    hp = models.usa_hp_modos(seleccion.campana)
     if seleccion.ventana is None:
-        st.info("Sin ventanas en `zona/modos.parquet`.")
+        origen = "zona/hp_modos.parquet" if hp else "zona/modos.parquet"
+        st.info(f"Sin ventanas en `{origen}`.")
         return
-    if not models.avisar_precalc(seleccion.campana, (precalc.ESPECTRO_FILE,)):
-        return
+    if hp:
+        frame = seleccion.filtrar(
+            hp_modos.preparar(models.load_hp_modos(seleccion.campana))
+        )
+        replicas = pd.DataFrame()
+    else:
+        if not models.avisar_precalc(seleccion.campana, (precalc.ESPECTRO_FILE,)):
+            return
+        frame = seleccion.filtrar(models.load_espectro(seleccion.campana))
+        replicas = modes.replicas(frame, seleccion.ventana)
 
-    frame = seleccion.filtrar(models.load_espectro(seleccion.campana))
     ajuste = modes.de_ventana(frame, seleccion.ventana)
     if ajuste.empty:
         st.info(f"Sin modos en la ventana {seleccion.ventana}.")
         return
 
     st.subheader(f"Ventana {seleccion.ventana}")
-    st.plotly_chart(_grafico(ajuste, modes.replicas(frame, seleccion.ventana)),
-                    use_container_width=True)
+    st.plotly_chart(_grafico(ajuste, replicas), use_container_width=True)
 
     pesos = modes.pesos_modo(
         frame, seleccion.ventana, seleccion.banda, seleccion.modo
     )
     if pesos.empty:
-        st.info("Sin peso por serie para ese modo en la ventana.")
+        if hp:
+            st.info("Koopman HP no guarda peso por serie.")
+        else:
+            st.info("Sin peso por serie para ese modo en la ventana.")
         return
     st.subheader(f"Forma del modo {seleccion.modo} {seleccion.banda}")
     st.caption(

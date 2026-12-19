@@ -9,7 +9,8 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from ... import filters, models
-from ...calc import precalc, windows
+from ...calc import cobertura as calc_cobertura
+from ...calc import hp_modos, precalc, windows
 from ....train import partition
 
 TITLE = "Estabilidad"
@@ -37,15 +38,16 @@ def _grafico(tabla: pd.DataFrame, columna: str, eje: str) -> None:
             opacity=0.12,
             line_width=0,
         )
-    for fila in tabla[tabla["n"] > 0].itertuples():
-        fig.add_shape(
-            type="line",
-            x0=posicion[str(fila.ventana)],
-            x1=posicion[str(fila.ventana)],
-            y0=fila.bajo,
-            y1=fila.alto,
-            line=dict(color="black", width=2),
-        )
+    if "n" in tabla.columns:
+        for fila in tabla[tabla["n"] > 0].itertuples():
+            fig.add_shape(
+                type="line",
+                x0=posicion[str(fila.ventana)],
+                x1=posicion[str(fila.ventana)],
+                y0=fila.bajo,
+                y1=fila.alto,
+                line=dict(color="black", width=2),
+            )
     fig.update_layout(
         height=400,
         margin=dict(l=0, r=0, t=10, b=0),
@@ -89,31 +91,48 @@ def _similitud(tabla: pd.DataFrame) -> None:
 
 def render() -> None:
     st.title(TITLE)
-    st.caption(
-        "¿El modo elegido se mantiene en el tiempo? |λ| y período por ventana "
-        "(36 valid y el test). Franjas naranjas: ventana GEC. Barras negras: "
-        "p5–p95 del bootstrap en 2023-01, 2025-01 y el test."
-    )
-
-    seleccion = filters.dmd_sidebar()
+    hp = False
+    seleccion = filters.dmd_sidebar(seccion=calc_cobertura.DINAMICA)
     if seleccion is None:
+        _caption_generica()
         return
+    hp = models.usa_hp_modos(seleccion.campana)
+    if hp:
+        st.caption(
+            "¿El modo elegido se mantiene en el tiempo? |λ|, período y vida "
+            "media por ventana. Franjas naranjas: ventana GEC. Koopman HP no "
+            "tiene bootstrap ni Φ."
+        )
+    else:
+        _caption_generica()
     filters.aviso_log_dmd(seleccion.campana)
 
-    if not models.avisar_precalc(seleccion.campana, (precalc.ESTABILIDAD_FILE,)):
-        return
-
-    frame = models.load_estabilidad(seleccion.campana)
-    filtro = (frame["banda"] == seleccion.banda) & (
-        frame["modo"].astype(int) == int(seleccion.modo)
-    )
-    tabla = frame[filtro].reset_index(drop=True)
+    if hp:
+        frame = seleccion.filtrar(
+            hp_modos.preparar(models.load_hp_modos(seleccion.campana))
+        )
+        tabla = hp_modos.estabilidad(frame, seleccion.banda, seleccion.modo)
+    else:
+        if not models.avisar_precalc(seleccion.campana, (precalc.ESTABILIDAD_FILE,)):
+            return
+        frame = models.load_estabilidad(seleccion.campana)
+        filtro = (frame["banda"] == seleccion.banda) & (
+            frame["modo"].astype(int) == int(seleccion.modo)
+        )
+        tabla = frame[filtro].reset_index(drop=True)
     if tabla.empty or tabla["modulo"].isna().all():
         st.info("Sin modos de esa banda en las ventanas de la campaña.")
         return
 
     _grafico(tabla, "modulo", "|λ| del modo elegido")
     _grafico(tabla, "periodo", "Período del modo elegido (h)")
+    if hp:
+        _grafico(tabla, "vida_media", "Vida media del modo elegido (h)")
+        st.info(
+            "Koopman HP no tiene bootstrap ni Φ: sin barras p5–p95 y la "
+            "forma por serie no aplica."
+        )
+        return
 
     con_bootstrap = tabla[tabla["n"] > 0]
     if not con_bootstrap.empty:
@@ -135,3 +154,11 @@ def render() -> None:
         "con 2025-12."
     )
     _similitud(similitud)
+
+
+def _caption_generica() -> None:
+    st.caption(
+        "¿El modo elegido se mantiene en el tiempo? |λ| y período por ventana "
+        "(36 valid y el test). Franjas naranjas: ventana GEC. Barras negras: "
+        "p5–p95 del bootstrap en 2023-01, 2025-01 y el test."
+    )
