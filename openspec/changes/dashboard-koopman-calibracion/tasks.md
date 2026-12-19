@@ -1,0 +1,84 @@
+# Tareas — dashboard-koopman-calibracion
+
+Change exploratorio (D13). Tramos base + `## Iteraciones`.
+
+- [ ] [OPERADOR] Revisar tramos, paradas y criterio de cierre.
+
+## Tramo 1 — Predicciones V2+V4+V1
+
+- [ ] 1.1 Extender `scripts/calibracion_variantes.py` con `--guardar`: DMDc (operadores), AE (ensamble de semillas) y Koopman (por semilla, promedio); valid y test; escribe `predictions_v241.parquet` y `zona/calibracion_v241.json`; aborta si falta la alternativa.
+- [ ] 1.2 Con `--guardar`, escribir `<slug>/predictions_bc.parquet` de Koopman cuando falte, desde `hp_predicciones.parquet` (`sin_calibrar`, semilla `-1`, combo y corte elegidos).
+- [ ] 1.3 Tests sintéticos del cálculo y del contrato: `a ≤ 0`, `b ≥ 1`, `c ≥ 0`, aplicación solo en GEC, proyección con `θ`/bandas no interviene, `y_true` se copia y `tramo ∈ {valid, test}`.
+- [ ] 1.4 Correr `docker compose run --rm dev python scripts/calibracion_variantes.py --guardar` y verificar 6 runs por campaña, 13 ventanas en Koopman, 36–37 en DMDc/AE y `calibracion_v241.json` completo. Solo agrega archivos.
+- [ ] 1.5 `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 2 — Modelos con calibrados y filtro
+
+- [ ] 2.1 `src/sinca/train/compare.py`: sufijo `v241` en `ALTERNAS` y generalizar `es_alterna`, `nombre_corto` y `base_campana` a todos los sufijos.
+- [ ] 2.2 `calc/campaigns.py`: listar `<campaña>@v241` cuando todos los runs traen el archivo; etiquetas `calibrada V0`, `calibrada por época`, `control`, `V2+V4+V1` y `sin calibrar` para el `@bc` de calibradas.
+- [ ] 2.3 `calc/cobertura.py`: quitar la exclusión de `koopman_hp` en fase búsqueda; excluir de Modelos los `*-ctl` y el `@bc` de `cal-*`/`calep-*` con su motivo.
+- [ ] 2.4 `filters.models_sidebar`: filtro `Calibrados` (Sí/No/Solo) persistente, aplicado a las campañas visibles; `models.cache_key` incluye el archivo de la alterna del sufijo.
+- [ ] 2.5 Nota de campañas Koopman de búsqueda en Resumen, Ventanas, Test, Época y Episodios.
+- [ ] 2.6 Tests: sufijo, listado `@v241`, etiquetas, cobertura (incluye `khp-rid-c` y `khp-mlp-lc`), filtro y clave de caché.
+- [ ] 2.7 `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 3 — Calibración: Resumen y Coeficientes
+
+- [ ] 3.1 `calc/calibracion.py`: roles por `campaign.json.nombre` (carpeta más nueva), predicciones comunes, `Ventana` liviana desde las predicciones y métricas con `calibracion_analisis` (`estadisticas_semanas`, `metricas_desde_estadisticas`); `rmse_pond`, F1, fn, fp en valid y test.
+- [ ] 3.2 `calc/calibracion.py`: diferencia e IC 95 % con `bootstrap_diferencia` (semilla 0, 1000 réplicas) y veredicto D65 contra la referencia; original y alternativa informan.
+- [ ] 3.3 Página `pages/calibracion/resumen.py` con la tabla por modelo y el bloque de diferencia e IC.
+- [ ] 3.4 `calc/coeficientes.py` y página `pages/calibracion/coeficientes.py`: `a`, `b`, `c` desde `calibracion.json` y `calibracion_v241.json`; filtros, G1 por ventana, G2 por época; líneas `b = 1` y `b = 2`.
+- [ ] 3.5 `registry.py`: sección Calibración; barra lateral con multiselect de modelos y claves propias.
+- [ ] 3.6 Tests sintéticos de roles, IC (caso con diferencia 0 dentro del IC), métricas y coeficientes.
+- [ ] 3.7 `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 4 — Calibración: Bloques y Series
+
+- [ ] 4.1 `calc/calibracion.py`: leer `calibracion.json.bloques` y armar el porcentaje de train perdido por ventana y los días con episodio por serie; DMDc sin bloques.
+- [ ] 4.2 Página `pages/calibracion/bloques.py`.
+- [ ] 4.3 `calc/series_calibracion.py` y página `pages/calibracion/series.py`: observado, `@bc` y calibrado para una ventana o el test, con umbral del contaminante y franjas GEC.
+- [ ] 4.4 Completar la barra lateral de Calibración (ventana, serie y semilla donde aplique) y registrar las páginas.
+- [ ] 4.5 Tests sintéticos de bloques y de la serie (GEC, umbral, filas faltantes).
+- [ ] 4.6 `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 5 — Koopman en Espectro y Estabilidad
+
+- [ ] 5.1 `calc/hp_modos.py`: de `hp_modos.parquet` a `λ_re`, `λ_im`, `modulo`, `periodo_h`, `vida_media_h`, banda (D34) y modo por `r` descendente; solo `θ ≥ 0`; filtros corte y momento.
+- [ ] 5.2 `filters.dmd_sidebar`: rama Koopman HP (semilla, corte y momento si hay más de uno; sin familia) con claves propias; campañas de Espectro/Estabilidad según cobertura.
+- [ ] 5.3 Espectro: aceptar Koopman HP, sin bootstrap y con aviso de que no hay peso por serie.
+- [ ] 5.4 Estabilidad: aceptar Koopman HP, sumar vida media y avisar que no hay bootstrap ni Φ.
+- [ ] 5.5 Renombrar la sección y el subheader a `Dinámica`; cobertura por página (Resumen/Energía/Familias DMD; Espectro/Estabilidad ambas; motivos).
+- [ ] 5.6 Tests: conversión `r, θ → λ, período, vida media`, bandas, filtros y cobertura.
+- [ ] 5.7 `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 6 — Linealidad
+
+- [ ] 6.1 `calc/linealidad.py`: ρ(k) por campaña, tramo, zona y variante desde `hp_linealidad.parquet`; `den_lin` informativo; `pre` ausente con nota.
+- [ ] 6.2 `calc/linealidad.py`: brecha `rmse_eval / rmse_train` y tabla desde `hp_corte.parquet`; campañas sin archivo, no aplicables.
+- [ ] 6.3 Página `pages/dmd/linealidad.py` y registro en la sección Dinámica; selector (campaña, tramo, zona, variante, semilla, corte).
+- [ ] 6.4 Tests sintéticos de ρ (suma de ventanas), brecha y motivos de cobertura.
+- [ ] 6.5 `make test` en verde y commit.
+
+> Traspaso:
+
+## Cierre
+
+- [ ] C.1 `make test-real` y smoke `real`: Modelos, Calibración y Dinámica cargan con `cal-*`, `calep-*` y `@v241`; Calibración muestra los roles y el IC; anotar las cifras vistas.
+- [ ] C.2 `[OPERADOR]` Revisar el smoke y el criterio de cierre; ordenar `/opsx-archive` y el push.
+- [ ] C.3 Con la orden: `/opsx-archive dashboard-koopman-calibracion`, tag `dashboard-koopman-calibracion` y push.
+
+## Iteraciones
+
+<!-- El operador agrega ítems: - [ ] I<n> [<página o módulo>] <qué> -->
+
+## Notas de implementación
