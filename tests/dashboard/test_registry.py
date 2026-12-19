@@ -49,6 +49,7 @@ def test_modelos_y_dmd_estan():
         "dmd_estabilidad",
         "dmd_familias",
         "dmd_energia",
+        "dmd_linealidad",
     } <= ids
     modelos = next(section for section in sections() if section.title == "Modelos")
     assert [page.title for page in modelos.pages] == [
@@ -66,6 +67,7 @@ def test_modelos_y_dmd_estan():
         "Estabilidad",
         "Familias",
         "Energía y método",
+        "Linealidad",
     ]
 
 
