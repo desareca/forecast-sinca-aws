@@ -18,6 +18,7 @@ import streamlit as st
 from ..train import compare, config, descartes, gec
 from .calc import calibracion as calc_calibracion
 from .calc import coeficientes as calc_coeficientes
+from .calc import series_calibracion as calc_series_calibracion
 from .calc import dmd_shap, familias, precalc
 from .calc.campaigns import (
     CONFIGS_FILE,
@@ -510,4 +511,34 @@ def load_coeficientes(
     directory = str(data_dir() if directory is None else directory)
     return _fuentes_coeficientes(
         directory, modelo_id, coeficientes_key(modelo_id, directory)
+    )
+
+
+@st.cache_data(show_spinner=False)
+def _bloques_calibracion(directory: str, modelo_id: str, key: str):
+    return calc_calibracion.bloques_modelo(directory, modelo_id)
+
+
+def load_bloques_calibracion(
+    modelo_id: str, directory: str | Path | None = None
+) -> calc_calibracion.BloquesModelo:
+    """Bloques apartados por ventana de un modelo de Calibración."""
+    directory = str(data_dir() if directory is None else directory)
+    return _bloques_calibracion(
+        directory, modelo_id, coeficientes_key(modelo_id, directory)
+    )
+
+
+@st.cache_data(show_spinner="Cargando series de calibración…")
+def _series_calibracion(directory: str, modelo_id: str, key: str):
+    return calc_series_calibracion.cargar_modelo(directory, modelo_id)
+
+
+def load_series_calibracion(
+    modelo_id: str, directory: str | Path | None = None
+) -> calc_series_calibracion.SerieModelo:
+    """Predicciones `@bc` y calibradas G1 de un modelo de Calibración."""
+    directory = str(data_dir() if directory is None else directory)
+    return _series_calibracion(
+        directory, modelo_id, calibracion_key(modelo_id, directory)
     )

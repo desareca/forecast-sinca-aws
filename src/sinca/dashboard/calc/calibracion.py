@@ -181,6 +181,28 @@ class ModeloResumen:
     comunes: int
 
 
+@dataclass(frozen=True)
+class BloqueVentana:
+    """Bloques apartados del train de una ventana (`calibracion.json.bloques`)."""
+
+    ventana: str
+    pares_train: int
+    pares_perdidos: int
+    pares_perdidos_pct: float
+    dias_episodio: dict[str, int]
+
+
+@dataclass(frozen=True)
+class BloquesModelo:
+    """Bloques apartados de un modelo; `ventanas` vacío si no hay bloques."""
+
+    id: str
+    nombre: str
+    campana: str | None
+    ventanas: tuple[BloqueVentana, ...]
+    texto_sin_bloques: str = "no aplica: calibra con todo el train"
+
+
 def definicion(modelo_id: str) -> DefinicionModelo:
     """Definición del modelo; falla si no existe."""
     try:
@@ -263,6 +285,68 @@ def resolver_roles(directory: str | Path) -> dict[str, dict[str, str | None]]:
     return {
         defn.id: _resolver_definicion(por_nombre, defn) for defn in MODELOS
     }
+
+
+def _leer_json(path: Path) -> dict:
+    import json
+
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def _entero(valor) -> int:
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _flotante(valor) -> float:
+    try:
+        return float(valor)
+    except (TypeError, ValueError):
+        return float("nan")
+
+
+def bloques_modelo(directory: str | Path, modelo_id: str) -> BloquesModelo:
+    """Bloques apartados por ventana de la campaña calibrada G1 del modelo.
+
+    Lee `zona/calibracion.json.bloques` de la campaña del rol `g1_v0`.
+    DMDc no calibra por bloques: `ventanas` queda vacío y la página lo informa.
+    """
+    defn = definicion(modelo_id)
+    campana = resolver_roles(directory)[defn.id].get("g1_v0")
+    if campana is None:
+        return BloquesModelo(defn.id, defn.nombre, None, ())
+    folder = calc_campaigns.carpeta(directory, campana) / calc_campaigns.ZONA_DIR
+    doc = _leer_json(folder / "calibracion.json")
+    bloques = doc.get("bloques")
+    if not isinstance(bloques, dict) or not bloques:
+        return BloquesModelo(defn.id, defn.nombre, campana, ())
+    orden = _orden_ventanas(bloques.keys())
+    ventanas: list[BloqueVentana] = []
+    for nombre in orden:
+        item = bloques.get(nombre)
+        if not isinstance(item, dict):
+            continue
+        dias = item.get("dias_episodio")
+        dias_episodio = {
+            str(serie): _entero(valor)
+            for serie, valor in (dias.items() if isinstance(dias, dict) else ())
+        }
+        ventanas.append(
+            BloqueVentana(
+                ventana=str(nombre),
+                pares_train=_entero(item.get("pares_train")),
+                pares_perdidos=_entero(item.get("pares_perdidos")),
+                pares_perdidos_pct=_flotante(item.get("pares_perdidos_pct")),
+                dias_episodio=dias_episodio,
+            )
+        )
+    return BloquesModelo(defn.id, defn.nombre, campana, tuple(ventanas))
 
 
 def cargar_predicciones(directory: str | Path, nombre: str) -> pd.DataFrame:
