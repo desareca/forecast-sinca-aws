@@ -670,6 +670,135 @@ def test_listar_suma_la_alterna(tmp_path):
     assert nombres == ["dmd-log-20261207-1643", "dmd-log-20261207-1643@bc"]
 
 
+def _v241(folder, *runs: str) -> None:
+    """`predictions_v241.parquet` en los runs de la campaña (sin métricas)."""
+    for run in runs:
+        path = folder / run
+        path.mkdir(exist_ok=True)
+        pd.DataFrame({"y_pred": []}).to_parquet(
+            path / campaigns.V241_PREDICCIONES, index=False
+        )
+
+
+def test_listar_suma_v241_cuando_todos_los_runs_traen_el_archivo(tmp_path):
+    folder = _campana(tmp_path, "cal-khp-lc-20261218-0235", _resumen("SUCCEEDED"))
+    _series(folder, "pm25-enc", "pm10-enc")
+    _v241(folder, "pm25-enc", "pm10-enc")
+
+    nombres = [item.nombre for item in campaigns.listar(tmp_path).campanas]
+
+    assert nombres == [
+        "cal-khp-lc-20261218-0235",
+        "cal-khp-lc-20261218-0235@v241",
+    ]
+
+
+def test_v241_no_aparece_si_falta_un_run(tmp_path):
+    folder = _campana(tmp_path, "cal-khp-lc-20261218-0235", _resumen("SUCCEEDED"))
+    _series(folder, "pm25-enc", "pm10-enc")
+    _v241(folder, "pm25-enc")
+
+    nombres = [item.nombre for item in campaigns.listar(tmp_path).campanas]
+
+    assert nombres == ["cal-khp-lc-20261218-0235"]
+
+
+def test_sufijos_de_alterna_se_generalizan():
+    nombre = "cal-khp-rid-c-20261218-0236@v241"
+    assert campaigns.es_alterna(nombre)
+    assert campaigns.es_alterna("dmd-20260101-0000@ridge")
+    assert campaigns.es_alterna("dmd-20260101-0000@pre")
+    assert campaigns.sufijo_alterna(nombre) == "v241"
+    assert campaigns.base_campana(nombre) == "cal-khp-rid-c-20261218-0236"
+    assert campaigns.nombre_corto(nombre) == "cal-khp-rid-c@v241"
+    assert not campaigns.es_alterna("dmd-20260101-0000")
+
+
+def test_descriptivo_de_calibracion(tmp_path):
+    v0 = _campana(tmp_path, "cal-dmdc-20261217-2223")
+    _campaign_json(
+        v0,
+        "dmd_entradas",
+        {"entradas": ["meteo"], "calibracion": {"modo": "final"}},
+    )
+    epoca = _campana(tmp_path, "calep-khp-lc-20261218-1501")
+    _campaign_json(
+        epoca,
+        "koopman_hp",
+        {"entradas": ["meteo"], "calibracion": {"modo": "epoca"}},
+    )
+    control = _campana(tmp_path, "calep-khp-lc-ctl-20261218-1502")
+    _campaign_json(
+        control,
+        "koopman_hp",
+        {"entradas": ["meteo"], "calibracion": {"modo": "epoca", "control": True}},
+    )
+
+    assert campaigns.descriptivo(v0) == "DMDc · meteo · calibrada V0"
+    assert campaigns.descriptivo(epoca).endswith("calibrada por época")
+    assert campaigns.descriptivo(control).endswith("calibrada por época · control")
+
+
+def test_opcion_y_etiquetas_de_v241_y_bc_calibrada(tmp_path):
+    folder = _campana(tmp_path, "cal-khp-rid-c-20261218-0236", _resumen("SUCCEEDED"))
+    _campaign_json(
+        folder,
+        "koopman_hp",
+        {
+            "entradas": ["meteo"],
+            "decoder": "mlp",
+            "aumentado": False,
+            "calibracion": {"modo": "final"},
+        },
+    )
+    v241 = f"{folder.name}@v241"
+    bc = f"{folder.name}@bc"
+
+    assert campaigns.opcion(v241, folder).endswith(
+        "calibrada V0 · V2+V4+V1"
+    )
+    assert campaigns.opcion(bc, folder).endswith("calibrada V0 · sin calibrar")
+    etiquetas = campaigns.etiquetas_tabla([folder.name, v241, bc], tmp_path)
+    assert etiquetas[v241].endswith("calibrada V0 · V2+V4+V1")
+    assert etiquetas[bc].endswith("calibrada V0 · sin calibrar")
+    assert "corrección σ²/2" not in etiquetas[bc]
+
+
+def test_filtro_calibrados(tmp_path):
+    folder = _campana(tmp_path, "cal-khp-rid-c-20261218-0236", _resumen("SUCCEEDED"))
+    _campaign_json(folder, "koopman_hp", {"calibracion": {"modo": "final"}})
+    ctl = _campana(tmp_path, "calep-khp-rid-c-ctl-20261218-1459", _resumen("SUCCEEDED"))
+    _campaign_json(
+        ctl, "koopman_hp", {"calibracion": {"modo": "epoca", "control": True}}
+    )
+    base = _campana(tmp_path, "persistencia-20261127-2352", _resumen("SUCCEEDED"))
+    _campaign_json(base, "persistencia")
+
+    nombres = [
+        "persistencia-20261127-2352",
+        ctl.name,
+        f"{folder.name}@bc",
+        folder.name,
+        f"{folder.name}@v241",
+    ]
+
+    assert not campaigns.campana_calibrada(tmp_path, nombres[0])
+    assert not campaigns.campana_calibrada(tmp_path, ctl.name)
+    assert not campaigns.campana_calibrada(tmp_path, f"{folder.name}@bc")
+    assert campaigns.campana_calibrada(tmp_path, folder.name)
+    assert campaigns.campana_calibrada(tmp_path, f"{folder.name}@v241")
+    assert campaigns.filtrar_calibrados(tmp_path, nombres, "Sí") == nombres
+    assert campaigns.filtrar_calibrados(tmp_path, nombres, "No") == [
+        nombres[0],
+        ctl.name,
+        f"{folder.name}@bc",
+    ]
+    assert campaigns.filtrar_calibrados(tmp_path, nombres, "Solo") == [
+        folder.name,
+        f"{folder.name}@v241",
+    ]
+
+
 def test_alterna_sin_salida_no_aparece(tmp_path):
     folder = _campana(tmp_path, "dmd-20261207-1643", _resumen("SUCCEEDED"))
     _series(folder, "pm25-enc", "pm10-enc")

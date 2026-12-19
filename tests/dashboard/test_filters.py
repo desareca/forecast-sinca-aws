@@ -65,3 +65,49 @@ def test_memorizar_guarda_grupo_y_campanas(monkeypatch):
     state[filters.MEMORIA_CAMPANAS].append("otra")
     assert state[filters.MEMORIA_CAMPANAS] == [*VISIBLES, "otra"]
     assert VISIBLES == ["a-20261207-0001", "b-20261207-0002"]
+
+
+def test_calibrados_previos_por_defecto_y_memoria():
+    assert filters.calibrados_previos(_estado()) == "Sí"
+    assert filters.calibrados_previos(_estado(**{filters.MEMORIA_CALIBRADOS: "Solo"})) == "Solo"
+    assert filters.calibrados_previos(_estado(**{filters.MEMORIA_CALIBRADOS: "otra"})) == "Sí"
+
+
+def _nota_campaign(root, nombre: str, modelo: str, params: dict):
+    import json
+
+    folder = root / "training" / nombre
+    folder.mkdir(parents=True)
+    (folder / "campaign.json").write_text(
+        json.dumps({"campana": nombre, "modelo": modelo, "params": params}),
+        encoding="utf-8",
+    )
+    return folder
+
+
+def test_notas_modelos_koopman_busqueda_y_ae_v241(tmp_path):
+    _nota_campaign(
+        tmp_path,
+        "khp-mlp-lc-20261215-2228",
+        "koopman_hp",
+        {"fase": "busqueda"},
+    )
+    _nota_campaign(
+        tmp_path,
+        "cal-ae-b0-20261218-0238",
+        "ae_dmd",
+        {"calibracion": {"modo": "final"}},
+    )
+
+    assert filters.notas_modelos(
+        ["khp-mlp-lc-20261215-2228"], tmp_path
+    ) == [filters.NOTA_KOOPMAN_BUSQUEDA]
+    assert filters.notas_modelos(
+        ["cal-ae-b0-20261218-0238@v241"], tmp_path
+    ) == [filters.NOTA_AE_V241]
+    assert filters.notas_modelos(
+        ["cal-ae-b0-20261218-0238@bc"], tmp_path
+    ) == []
+    assert filters.notas_modelos(
+        ["persistencia-20261127-2352"], tmp_path
+    ) == []

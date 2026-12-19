@@ -186,6 +186,37 @@ def test_cache_key_suma_el_mtime_de_la_alterna(datos_sinteticos):
     assert antes != despues
 
 
+def test_cache_key_suma_el_mtime_de_v241(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("SINCA_DATA_DIR", str(tmp_path))
+    folder = tmp_path / "training" / "cal-khp-lc-20261218-0235"
+    run = folder / config.ALL_SERIES[0]
+    run.mkdir(parents=True)
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "campana": folder.name,
+                "modelo": "koopman_hp",
+                "params": {},
+                "series": [config.ALL_SERIES[0]],
+            }
+        ),
+        encoding="utf-8",
+    )
+    path = run / compare.ALTERNAS["v241"]
+    pd.DataFrame({"y_pred": []}).to_parquet(path, index=False)
+    nombre = f"{folder.name}@v241"
+
+    antes = models.cache_key([nombre])
+    assert "predictions_v241.parquet" in antes
+    estado = path.stat()
+    os.utime(path, ns=(estado.st_atime_ns, estado.st_mtime_ns + 1_000_000))
+    despues = models.cache_key([nombre])
+
+    assert antes != despues
+
+
 # --- GEC / fuera de GEC (design 4) -------------------------------------------
 def test_load_gec_igual_a_gec_build(datos_sinteticos):
     from sinca.train import gec

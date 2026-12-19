@@ -633,6 +633,20 @@ def test_alterna_ridge_y_pre_leen_su_archivo(tmp_path):
     assert valor("cmp-a@pre") == pytest.approx(np.sqrt(5.0))
 
 
+def test_alterna_v241_lee_predictions_v241(tmp_path):
+    folder = _write_campaign(tmp_path, "cmp-a", _frames())
+    _write_alterna(folder, "v241", 2.0)
+    _write_campaign(tmp_path, "cmp-b", _frames())
+
+    comparison = compare.build(
+        ["cmp-a", "cmp-a@v241", "cmp-b"], data_dir=tmp_path, nombre="v241"
+    )
+
+    assert comparison.campanas == ("cmp-a", "cmp-a@v241", "cmp-b")
+    assert compare.split_alterna("cmp-a@v241") == ("cmp-a", "v241")
+    assert comparison.comunes == len(BASE_ROWS) * len(ALL_SERIES)
+
+
 def test_alterna_bc_no_usa_metricas_parquet(tmp_path):
     """`@bc` no corre `check_metricas`: sin `metricas.parquet` no falla."""
     folder = _write_campaign(tmp_path, "cmp-a", _frames(), alterna=0.0)

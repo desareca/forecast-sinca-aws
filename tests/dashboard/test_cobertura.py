@@ -247,8 +247,48 @@ def test_koopman_hp_reajuste_entra_en_modelos_y_fuera_del_resto(tmp_path):
     assert cobertura.motivo(cobertura.AE, folder) == cobertura.MOTIVO_NO_AE
 
 
-def test_koopman_hp_busqueda_fuera_de_modelos(tmp_path):
-    folder = _koopman_hp(tmp_path, "khp-lin-20261213-0002", "busqueda")
+def test_koopman_hp_busqueda_entra_en_modelos(tmp_path):
+    for nombre in ("khp-mlp-lc-20261215-2228", "khp-rid-c-20261216-2354"):
+        folder = _koopman_hp(tmp_path, nombre, "busqueda")
+        assert cobertura.motivo(cobertura.MODELOS, folder) is None
+        assert cobertura.motivo(cobertura.DMD, folder) == (
+            "sin modos DMD: modelo koopman_hp"
+        )
 
-    assert cobertura.motivo(cobertura.MODELOS, folder) == cobertura.MOTIVO_BUSQUEDA
-    assert cobertura.MOTIVO_BUSQUEDA == "búsqueda, no es el modelo final"
+
+def test_control_y_alterna_de_calibrada_fuera_de_modelos(tmp_path):
+    ctl = _koopman_hp(tmp_path, "calep-khp-lc-ctl-20261218-1502", "busqueda")
+    (ctl / "campaign.json").write_text(
+        json.dumps(
+            {
+                "campana": ctl.name,
+                "modelo": "koopman_hp",
+                "params": {
+                    "fase": "busqueda",
+                    "calibracion": {"modo": "epoca", "control": True},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    cal = _campana(tmp_path, "cal-khp-lc-20261218-0235", "koopman_hp")
+    (cal / "campaign.json").write_text(
+        json.dumps(
+            {
+                "campana": cal.name,
+                "modelo": "koopman_hp",
+                "params": {"fase": "busqueda", "calibracion": {"modo": "final"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert cobertura.motivo(cobertura.MODELOS, ctl) == cobertura.MOTIVO_CONTROL
+    assert cobertura.MOTIVO_CONTROL == "control de calibración"
+    assert cobertura.motivo(cobertura.MODELOS, cal) is None
+    assert cobertura.motivo(
+        cobertura.MODELOS, cal, alterna=True, sufijo="bc"
+    ) == cobertura.MOTIVO_ALTERNA_CALIBRADA
+    assert cobertura.motivo(
+        cobertura.MODELOS, cal, alterna=True, sufijo="v241"
+    ) is None
