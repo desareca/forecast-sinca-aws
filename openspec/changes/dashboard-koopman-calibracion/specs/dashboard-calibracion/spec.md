@@ -57,6 +57,11 @@ Resumen SHALL mostrar por modelo una tabla con los roles como filas y `rmse_pond
 - **WHEN** se arma la tabla
 - **THEN** no hay filas de control ni calibrado por época
 
+#### Scenario: Nota de AE
+- **GIVEN** el modelo AE β0
+- **WHEN** se arma la tabla
+- **THEN** la fila de AE lleva la nota `AE · V2+V4+V1 ajustado sobre el promedio de semillas (no por semilla)`
+
 ### Requirement: Coeficientes de calibración
 
 Coeficientes SHALL mostrar `a`, `b` y `c` por ventana y serie para el Grupo 1 y por época para el Grupo 2, leídos de `zona/calibracion.json` y `zona/calibracion_v241.json`. SHALL ofrecer modelo, calibración (V0 o V2+V4+V1), ventana, serie y semilla; combo y corte SHALL ofrecerse solo si hay más de un valor. SHALL marcar las líneas `b = 1` y `b = 2`.

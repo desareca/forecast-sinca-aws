@@ -144,3 +144,17 @@ Las páginas de Modelos SHALL mostrar una nota cuando la selección incluya una 
 - **GIVEN** una selección solo con persistencia
 - **WHEN** se abre Resumen
 - **THEN** no aparece la nota
+
+### Requirement: Nota de AE calibrada por ensamble
+
+Las páginas de Modelos SHALL mostrar la nota `AE · V2+V4+V1 ajustado sobre el promedio de semillas (no por semilla)` cuando la selección incluya `cal-ae-b0@v241`.
+
+#### Scenario: Selección con AE V2+V4+V1
+- **GIVEN** una selección con `cal-ae-b0@v241`
+- **WHEN** se abre Resumen, Ventanas, Test, Época o Episodios
+- **THEN** aparece la nota del ajuste sobre el promedio de semillas
+
+#### Scenario: Sin AE V2+V4+V1
+- **GIVEN** una selección sin `cal-ae-b0@v241`
+- **WHEN** se abre Resumen
+- **THEN** la nota no aparece

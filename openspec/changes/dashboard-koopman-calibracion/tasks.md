@@ -20,7 +20,7 @@ Change exploratorio (D13). Tramos base + `## Iteraciones`.
 - [ ] 2.2 `calc/campaigns.py`: listar `<campaña>@v241` cuando todos los runs traen el archivo; etiquetas `calibrada V0`, `calibrada por época`, `control`, `V2+V4+V1` y `sin calibrar` para el `@bc` de calibradas.
 - [ ] 2.3 `calc/cobertura.py`: quitar la exclusión de `koopman_hp` en fase búsqueda; excluir de Modelos los `*-ctl` y el `@bc` de `cal-*`/`calep-*` con su motivo.
 - [ ] 2.4 `filters.models_sidebar`: filtro `Calibrados` (Sí/No/Solo) persistente, aplicado a las campañas visibles; `models.cache_key` incluye el archivo de la alterna del sufijo.
-- [ ] 2.5 Nota de campañas Koopman de búsqueda en Resumen, Ventanas, Test, Época y Episodios.
+- [ ] 2.5 Nota de campañas Koopman de búsqueda en Resumen, Ventanas, Test, Época y Episodios; y nota `AE · V2+V4+V1 ajustado sobre el promedio de semillas (no por semilla)` cuando la selección incluya `cal-ae-b0@v241`.
 - [ ] 2.6 Tests: sufijo, listado `@v241`, etiquetas, cobertura (incluye `khp-rid-c` y `khp-mlp-lc`), filtro y clave de caché.
 - [ ] 2.7 `make test` en verde y commit.
 
@@ -30,7 +30,7 @@ Change exploratorio (D13). Tramos base + `## Iteraciones`.
 
 - [ ] 3.1 `calc/calibracion.py`: roles por `campaign.json.nombre` (carpeta más nueva), predicciones comunes, `Ventana` liviana desde las predicciones y métricas con `calibracion_analisis` (`estadisticas_semanas`, `metricas_desde_estadisticas`); `rmse_pond`, F1, fn, fp en valid y test.
 - [ ] 3.2 `calc/calibracion.py`: diferencia e IC 95 % con `bootstrap_diferencia` (semilla 0, 1000 réplicas) y veredicto D65 contra la referencia; original y alternativa informan.
-- [ ] 3.3 Página `pages/calibracion/resumen.py` con la tabla por modelo y el bloque de diferencia e IC.
+- [ ] 3.3 Página `pages/calibracion/resumen.py` con la tabla por modelo y el bloque de diferencia e IC, más la nota `AE · V2+V4+V1 ajustado sobre el promedio de semillas (no por semilla)` en la fila de AE.
 - [ ] 3.4 `calc/coeficientes.py` y página `pages/calibracion/coeficientes.py`: `a`, `b`, `c` desde `calibracion.json` y `calibracion_v241.json`; filtros, G1 por ventana, G2 por época; líneas `b = 1` y `b = 2`.
 - [ ] 3.5 `registry.py`: sección Calibración; barra lateral con multiselect de modelos y claves propias.
 - [ ] 3.6 Tests sintéticos de roles, IC (caso con diferencia 0 dentro del IC), métricas y coeficientes.
