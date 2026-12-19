@@ -18,17 +18,13 @@ HAY = (ZONA / "verificacion.json").is_file()
 
 @pytest.mark.real
 @pytest.mark.skipif(not HAY, reason="sin la campana khp-mlp-lc en data/")
-def test_busqueda_fuera_de_modelos():
-    """La campana carga en cobertura con motivo de busqueda."""
-    incluidas, fuera = cobertura.seccion(cobertura.MODELOS, RAIZ / "data")
+def test_busqueda_en_modelos():
+    """La campana de busqueda carga en Modelos (P5)."""
+    incluidas, _ = cobertura.seccion(cobertura.MODELOS, RAIZ / "data")
     nombres = {item.nombre for item in incluidas}
-    motivos = {item.nombre: motivo for item, motivo in fuera}
 
-    assert CAMPANA not in nombres
-    assert motivos[CAMPANA] == cobertura.MOTIVO_BUSQUEDA
-    assert cobertura.motivo(cobertura.MODELOS, ZONA.parent) == (
-        cobertura.MOTIVO_BUSQUEDA
-    )
+    assert CAMPANA in nombres
+    assert cobertura.motivo(cobertura.MODELOS, ZONA.parent) is None
 
 
 @pytest.mark.real

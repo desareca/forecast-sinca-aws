@@ -27,17 +27,13 @@ def _zona(campana: str) -> Path:
 @pytest.mark.real
 @pytest.mark.skipif(not HAY_DOS, reason="sin las 2 campanas koopman-hp-sp en data/")
 @pytest.mark.parametrize("campana", CAMPANAS)
-def test_busqueda_fuera_de_modelos(campana):
-    """Las 2 campanas cargan en cobertura con motivo de busqueda."""
-    incluidas, fuera = cobertura.seccion(cobertura.MODELOS, RAIZ / "data")
+def test_busqueda_en_modelos(campana):
+    """Las 2 campanas de busqueda cargan en Modelos (P5)."""
+    incluidas, _ = cobertura.seccion(cobertura.MODELOS, RAIZ / "data")
     nombres = {item.nombre for item in incluidas}
-    motivos = {item.nombre: motivo for item, motivo in fuera}
 
-    assert campana not in nombres
-    assert motivos[campana] == cobertura.MOTIVO_BUSQUEDA
-    assert cobertura.motivo(cobertura.MODELOS, _zona(campana).parent) == (
-        cobertura.MOTIVO_BUSQUEDA
-    )
+    assert campana in nombres
+    assert cobertura.motivo(cobertura.MODELOS, _zona(campana).parent) is None
 
 
 @pytest.mark.real

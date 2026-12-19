@@ -74,21 +74,20 @@ def _ventana_test(entradas: tuple[str, ...]):
 
 @pytest.mark.real
 @pytest.mark.skipif(not HAY_OCHO, reason="sin las 8 campanas koopman_hp en data/")
-def test_reajuste_en_modelos_y_busqueda_fuera():
-    """Las 4 de reajuste cargan en Modelos; las 4 de busqueda quedan fuera."""
-    incluidas, fuera = cobertura.seccion(cobertura.MODELOS, RAIZ / "data")
+def test_reajuste_y_busqueda_en_modelos():
+    """Las 8 campanas koopman_hp cargan en Modelos (P5)."""
+    incluidas, _ = cobertura.seccion(cobertura.MODELOS, RAIZ / "data")
     nombres_incluidas = {campana.nombre for campana in incluidas}
-    motivos = {campana.nombre: motivo for campana, motivo in fuera}
     dmd = {c.nombre for c in campaigns.listar_dmd(RAIZ / "data").campanas}
 
     assert set(REAJUSTE) <= nombres_incluidas
+    assert set(BUSQUEDA) <= nombres_incluidas
     assert not set(REAJUSTE) & dmd
-    for nombre in BUSQUEDA:
-        assert nombre not in nombres_incluidas
-        assert motivos[nombre] == cobertura.MOTIVO_BUSQUEDA
-    for nombre in REAJUSTE:
+    for nombre in (*BUSQUEDA, *REAJUSTE):
         carpeta = _carpeta(nombre)
         assert cobertura.motivo(cobertura.MODELOS, carpeta) is None
+    for nombre in REAJUSTE:
+        carpeta = _carpeta(nombre)
         assert cobertura.motivo(cobertura.DMD, carpeta) == (
             "sin modos DMD: modelo koopman_hp"
         )
