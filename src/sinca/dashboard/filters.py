@@ -7,6 +7,7 @@ pull.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -17,6 +18,7 @@ from . import models
 from .calc import calibracion as calc_calibracion
 from .calc import campaigns as calc_campaigns
 from .calc import cobertura as calc_cobertura
+from .calc import hp_modos
 from .calc import modes
 from .data import data_dir, pull_info
 
@@ -96,10 +98,11 @@ class CalibracionSeleccion:
 
 @dataclass(frozen=True)
 class DmdSeleccion:
-    """Campaña, banda y modo elegidos en la barra lateral de DMD.
+    """Campaña, banda y modo elegidos en la barra lateral de Dinámica.
 
     `familia` y `semilla` son `None` si `modos.parquet` trae un solo valor;
-    `ventana` solo la pide Espectro.
+    `ventana` solo la pide Espectro. En Koopman HP no hay familia y se suman
+    `corte` y `momento`.
     """
 
     campana: str
@@ -108,14 +111,20 @@ class DmdSeleccion:
     familia: str | None = None
     semilla: int | None = None
     ventana: str | None = None
+    corte: int | None = None
+    momento: str | None = None
 
     def filtrar(self, frame: pd.DataFrame) -> pd.DataFrame:
-        """Modos de la familia y semilla elegidas (todas si son únicas)."""
+        """Modos de la familia, semilla, corte y momento elegidos."""
         out = frame
         if self.familia is not None:
             out = out[out["familia"] == self.familia]
         if self.semilla is not None:
             out = out[out["semilla"] == int(self.semilla)]
+        if self.corte is not None and "corte" in out.columns:
+            out = out[out["corte"].astype(int) == int(self.corte)]
+        if self.momento is not None and "momento" in out.columns:
+            out = out[out["momento"].astype(str) == str(self.momento)]
         return out
 
 
@@ -199,6 +208,32 @@ def aviso_log_dmd(campana: str) -> None:
     """Aviso en la página (no solo en la barra) si la campaña es log1p (I14)."""
     if calc_campaigns.es_log(calc_campaigns.carpeta(data_dir(), campana)):
         st.warning(AVISO_LOG_DMD)
+
+
+AVISO_KOOPMAN_SIN_PESO = (
+    "Koopman HP no trae peso por serie ni Φ: sus campañas se ven en "
+    "Espectro y Estabilidad."
+)
+
+
+def hay_koopman_hp(directory=None) -> bool:
+    """Hay alguna campaña con `zona/hp_modos.parquet` en `data/training/`."""
+    base = data_dir() if directory is None else directory
+    training = Path(base) / calc_campaigns.TRAINING_DIR
+    try:
+        return any(
+            (folder / calc_campaigns.ZONA_DIR / calc_campaigns.HP_MODOS_FILE).is_file()
+            for folder in training.iterdir()
+            if folder.is_dir()
+        )
+    except OSError:
+        return False
+
+
+def aviso_koopman_sin_peso() -> None:
+    """Aviso de Energía y Familias: Koopman HP no trae peso ni Φ."""
+    if hay_koopman_hp():
+        st.caption(AVISO_KOOPMAN_SIN_PESO)
 
 
 def _estado(state=None):
@@ -436,24 +471,90 @@ def calibracion_semilla_select(opciones) -> int | None:
         return int(st.selectbox("Semilla", valores, key="cal_semilla"))
 
 
+def _dmd_sidebar_seleccion(
+    campana: str,
+    frame: pd.DataFrame,
+    con_ventana: bool,
+    *,
+    prefijo: str,
+    familia: str | None = None,
+    semilla: int | None = None,
+    corte: int | None = None,
+    momento: str | None = None,
+) -> DmdSeleccion:
+    """Banda, modo y ventana de la campaña; claves propias del prefijo."""
+    seleccion = DmdSeleccion(
+        campana,
+        BANDAS_DMD[0],
+        1,
+        familia,
+        semilla,
+        None,
+        corte,
+        momento,
+    )
+    frame = seleccion.filtrar(frame)
+    _opcionvalida(f"{prefijo}_banda", list(BANDAS_DMD))
+    banda = st.selectbox("Banda", list(BANDAS_DMD), key=f"{prefijo}_banda")
+    posiciones = list(range(1, _modos_maximos(frame, banda) + 1))
+    _opcionvalida(f"{prefijo}_modo", posiciones)
+    modo = st.selectbox("Modo de la banda", posiciones, key=f"{prefijo}_modo")
+    if len(posiciones) == 1:
+        st.caption("La banda trae un solo modo.")
+    ventana = None
+    if con_ventana:
+        ventanas = _ventanas(frame)
+        if ventanas:
+            defecto = (
+                ventanas.index(partition.TEST_WINDOW)
+                if partition.TEST_WINDOW in ventanas
+                else len(ventanas) - 1
+            )
+            _opcionvalida(f"{prefijo}_ventana", ventanas)
+            st.session_state.setdefault(f"{prefijo}_ventana", ventanas[defecto])
+            ventana = st.selectbox("Ventana", ventanas, key=f"{prefijo}_ventana")
+    return DmdSeleccion(
+        campana,
+        banda,
+        int(modo),
+        familia,
+        semilla,
+        ventana,
+        corte,
+        momento,
+    )
+
+
 def dmd_sidebar(
-    con_ventana: bool = False, con_modo: bool = True
+    con_ventana: bool = False,
+    con_modo: bool = True,
+    seccion: str = calc_cobertura.DMD,
 ) -> DmdSeleccion | None:
-    """Selector de DMD: una campaña, banda, modo y (opcional) ventana.
+    """Selector de Dinámica: una campaña, banda, modo y (opcional) ventana.
 
     Familia y semilla solo se ofrecen si `modos.parquet` trae más de un valor.
-    Sin campañas aptas devuelve `None` y muestra un aviso. `con_modo=False`
-    deja solo la campaña (página Familias) y devuelve la banda y el modo por
-    defecto, que esa página no usa.
+    Con `hp_modos.parquet` no hay familia y se ofrecen semilla, corte y
+    momento (estos dos últimos solo si hay más de uno). Sin campañas aptas
+    devuelve `None` y muestra un aviso. `con_modo=False` deja solo la campaña
+    (página Familias) y devuelve la banda y el modo por defecto, que esa
+    página no usa.
     """
-    incluidas, fuera = calc_cobertura.seccion(calc_cobertura.DMD, data_dir())
+    incluidas, fuera = calc_cobertura.seccion(seccion, data_dir())
     aptas = [item.nombre for item in incluidas]
     with st.sidebar:
-        st.subheader("DMD")
+        st.subheader("Dinámica")
         if not aptas:
-            st.info(
-                "Sin campañas DMD en `data/training/`: falta `zona/modos.parquet`."
-            )
+            if seccion == calc_cobertura.DINAMICA:
+                mensaje = (
+                    "Sin campañas de Dinámica en `data/training/`: faltan "
+                    "`zona/modos.parquet` y `zona/hp_modos.parquet`."
+                )
+            else:
+                mensaje = (
+                    "Sin campañas DMD en `data/training/`: falta "
+                    "`zona/modos.parquet`."
+                )
+            st.info(mensaje)
             fuera_sidebar(fuera)
             return None
         _opcionvalida("dmd_campana", aptas)
@@ -474,6 +575,58 @@ def dmd_sidebar(
             format_func=lambda nombre: opcion_campana(data_dir(), nombre),
         )
         fuera_sidebar(fuera)
+        if models.usa_hp_modos(campana):
+            if not con_modo:
+                return DmdSeleccion(campana, BANDAS_DMD[0], 1)
+            raw = models.load_hp_modos(campana)
+            semillas = sorted(int(value) for value in pd.unique(raw["semilla"]))
+            _opcionvalida("hp_semilla", semillas)
+            if semillas and st.session_state.get("hp_semilla") not in semillas:
+                st.session_state["hp_semilla"] = semillas[0]
+            semilla = int(st.selectbox("Semilla", semillas, key="hp_semilla"))
+            cortes = (
+                sorted(int(value) for value in pd.unique(raw["corte"]))
+                if "corte" in raw.columns
+                else []
+            )
+            if len(cortes) > 1:
+                _opcionvalida("hp_corte", cortes)
+                corte = int(st.selectbox("Corte", cortes, key="hp_corte"))
+            else:
+                corte = cortes[0] if cortes else None
+            base = (
+                raw[raw["corte"].astype(int) == int(corte)]
+                if corte is not None and "corte" in raw.columns
+                else raw
+            )
+            momentos = (
+                sorted(str(value) for value in pd.unique(raw["momento"]))
+                if "momento" in raw.columns
+                else []
+            )
+            if len(momentos) > 1:
+                _opcionvalida("hp_momento", momentos)
+                validos = (
+                    sorted(str(value) for value in pd.unique(base["momento"]))
+                    if "momento" in base.columns
+                    else []
+                )
+                if validos and st.session_state.get("hp_momento") not in validos:
+                    st.session_state["hp_momento"] = validos[0]
+                momento = st.selectbox("Momento", momentos, key="hp_momento")
+            else:
+                momento = momentos[0] if momentos else None
+            frame = hp_modos.preparar(raw)
+            return _dmd_sidebar_seleccion(
+                campana,
+                frame,
+                con_ventana,
+                prefijo="hp",
+                semilla=semilla,
+                corte=corte,
+                momento=momento,
+            )
+
         frame = models.load_modos(campana)
         if not con_modo:
             return DmdSeleccion(campana, BANDAS_DMD[0], 1)
@@ -490,31 +643,14 @@ def dmd_sidebar(
             semilla = st.selectbox("Semilla", semillas, key="dmd_semilla")
         else:
             semilla = semillas[0] if semillas else None
-
-        seleccion = DmdSeleccion(campana, BANDAS_DMD[0], 1, familia, semilla)
-        frame = seleccion.filtrar(frame)
-
-        _opcionvalida("dmd_banda", list(BANDAS_DMD))
-        banda = st.selectbox("Banda", list(BANDAS_DMD), key="dmd_banda")
-        posiciones = list(range(1, _modos_maximos(frame, banda) + 1))
-        _opcionvalida("dmd_modo", posiciones)
-        modo = st.selectbox("Modo de la banda", posiciones, key="dmd_modo")
-        if len(posiciones) == 1:
-            st.caption("La banda trae un solo modo.")
-
-        ventana = None
-        if con_ventana:
-            ventanas = _ventanas(frame)
-            if ventanas:
-                defecto = (
-                    ventanas.index(partition.TEST_WINDOW)
-                    if partition.TEST_WINDOW in ventanas
-                    else len(ventanas) - 1
-                )
-                _opcionvalida("dmd_ventana", ventanas)
-                st.session_state.setdefault("dmd_ventana", ventanas[defecto])
-                ventana = st.selectbox("Ventana", ventanas, key="dmd_ventana")
-    return DmdSeleccion(campana, banda, int(modo), familia, semilla, ventana)
+        return _dmd_sidebar_seleccion(
+            campana,
+            frame,
+            con_ventana,
+            prefijo="dmd",
+            familia=familia,
+            semilla=semilla,
+        )
 
 
 def ae_sidebar(multiple: bool = False) -> AeSeleccion | None:

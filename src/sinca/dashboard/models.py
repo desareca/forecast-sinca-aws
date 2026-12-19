@@ -22,6 +22,7 @@ from .calc import series_calibracion as calc_series_calibracion
 from .calc import dmd_shap, familias, precalc
 from .calc.campaigns import (
     CONFIGS_FILE,
+    HP_MODOS_FILE,
     METRICAS_FILE,
     MODOS_FILE,
     OPERADORES_FILE,
@@ -258,6 +259,26 @@ def _modos(campana: str, key: str) -> pd.DataFrame:
 def load_modos(campana: str) -> pd.DataFrame:
     """`zona/modos.parquet` de una campaña."""
     return _modos(campana, zona_key(campana))
+
+
+def usa_hp_modos(campana: str) -> bool:
+    """La campaña de Dinámica se lee de `hp_modos.parquet` (no de DMD)."""
+    zona = _zona(campana)
+    return (zona / HP_MODOS_FILE).is_file() and not (zona / MODOS_FILE).is_file()
+
+
+def _hp_key(campana: str) -> str:
+    return f"{campana}/{ZONA_DIR}/{HP_MODOS_FILE}:{_mtime(_zona(campana) / HP_MODOS_FILE)}"
+
+
+@st.cache_data(show_spinner=False)
+def _hp_modos(campana: str, key: str) -> pd.DataFrame:
+    return pd.read_parquet(_zona(campana) / HP_MODOS_FILE)
+
+
+def load_hp_modos(campana: str) -> pd.DataFrame:
+    """`zona/hp_modos.parquet` de una campaña Koopman HP."""
+    return _hp_modos(campana, _hp_key(campana))
 
 
 @st.cache_data(show_spinner=False)

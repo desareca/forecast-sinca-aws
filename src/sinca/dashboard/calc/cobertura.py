@@ -13,13 +13,15 @@ from . import campaigns as calc_campaigns
 
 MODELOS = "modelos"
 DMD = "dmd"
+DINAMICA = "dinamica"
 DIAGNOSTICO = "diagnostico"
 AE = "ae"
 
-SECCIONES: tuple[str, ...] = (MODELOS, DMD, DIAGNOSTICO, AE)
+SECCIONES: tuple[str, ...] = (MODELOS, DMD, DINAMICA, DIAGNOSTICO, AE)
 
 MOTIVO_LOG = "log1p: Σ SHAP + media ≠ y_pred (expm1)"
 MOTIVO_SIN_MODOS = "sin modos DMD: modelo {modelo}"
+MOTIVO_SIN_MODOS_HP = "sin modos Koopman HP: modelo {modelo}"
 MOTIVO_SIN_OPERADORES = "sin operadores"
 MOTIVO_NO_AE = "no es AE"
 MOTIVO_ALTERNA = "variante @bc: entra solo en Modelos"
@@ -53,15 +55,18 @@ def motivo(
         return None
     if alterna:
         return MOTIVO_ALTERNA
-    if modelo == "koopman_hp":
-        if seccion == DMD:
-            return MOTIVO_SIN_MODOS.format(modelo=modelo)
-        if seccion == DIAGNOSTICO:
-            return MOTIVO_SIN_OPERADORES
-        return MOTIVO_NO_AE
     if seccion == DMD:
         if (zona / calc_campaigns.MODOS_FILE).is_file():
             return None
+        return MOTIVO_SIN_MODOS.format(modelo=modelo)
+    if seccion == DINAMICA:
+        if (
+            (zona / calc_campaigns.MODOS_FILE).is_file()
+            or (zona / calc_campaigns.HP_MODOS_FILE).is_file()
+        ):
+            return None
+        if modelo == "koopman_hp":
+            return MOTIVO_SIN_MODOS_HP.format(modelo=modelo)
         return MOTIVO_SIN_MODOS.format(modelo=modelo)
     if seccion == DIAGNOSTICO:
         if not (zona / calc_campaigns.OPERADORES_FILE).is_file():
