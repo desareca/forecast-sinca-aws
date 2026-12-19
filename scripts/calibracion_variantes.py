@@ -1022,6 +1022,42 @@ def _guardar_koopman(carpeta: Path, frame, vents: dict) -> tuple[dict, list[dict
     return preds, filas
 
 
+def _guardar_bc_koopman(carpeta: Path) -> list[Path]:
+    """Escribe `predictions_bc.parquet` de Koopman si falta (P3)."""
+    faltan = [
+        slug
+        for slug in SERIES
+        if not (carpeta / slug / "predictions_bc.parquet").is_file()
+    ]
+    if not faltan:
+        return []
+    combo, corte = _elegida_koopman(carpeta)
+    hp = _leer_hp_predicciones(carpeta)
+    hp = hp[
+        (hp["variante"].astype(str) == "sin_calibrar")
+        & (pd.to_numeric(hp["semilla"], errors="coerce") == -1)
+        & (hp["combo"].astype(str) == str(combo))
+        & (pd.to_numeric(hp["corte"], errors="coerce") == int(corte))
+    ].copy()
+    if hp.empty:
+        raise FileNotFoundError(
+            f"{carpeta.name}: hp_predicciones sin sin_calibrar semilla -1"
+        )
+    hp["ventana"] = hp["ventana"].astype(str)
+    hp["tramo"] = hp["tramo"].astype(str)
+    escritas: list[Path] = []
+    for slug in faltan:
+        base = pd.read_parquet(carpeta / slug / "predictions.parquet")
+        calc = hp[["ventana", "tramo", "timestamp", slug]].rename(
+            columns={slug: "y_pred"}
+        )
+        out = _componer_predicciones(base, calc, slug)
+        path = carpeta / slug / "predictions_bc.parquet"
+        out.to_parquet(path, index=False)
+        escritas.append(path)
+    return escritas
+
+
 def _guardar_todas(data_dir: Path, frame, ventana_fn) -> int:
     for nombre in CAMPANAS:
         carpeta = _encontrar_campana(data_dir, nombre)
@@ -1049,6 +1085,8 @@ def _guardar_todas(data_dir: Path, frame, ventana_fn) -> int:
             preds, filas = _guardar_koopman(carpeta, frame, vents)
             ajuste = "koopman_semilla"
         _guardar_campana(carpeta, preds, filas, ajuste)
+        if nombre not in ("cal-dmdc", "cal-ae-b0"):
+            _guardar_bc_koopman(carpeta)
         print(
             f"{nombre}: {len(ventanas)} ventanas, {len(filas)} filas; "
             f"predictions_v241 y calibracion_v241 guardados"
