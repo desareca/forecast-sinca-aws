@@ -712,6 +712,350 @@ def _variantes_koopman(carpeta, frame, vents, comunes):
     return {v: ha.agregar_metricas(medidas[v]) for v in VARIANTES}
 
 
+# --- Guardado de V2+V4+V1 como variante `@v241` (P1, P2) ----------------------
+V241_COLUMNAS = ("ventana", "tramo", "timestamp", "y_true", "y_pred")
+TRAMOS_V241 = ("valid", "test")
+
+
+def _n_ajuste(y, yhat) -> list[int]:
+    y = np.asarray(y, dtype=float)
+    yhat = np.asarray(yhat, dtype=float)
+    return [
+        int(np.sum(np.isfinite(y[:, s]) & np.isfinite(yhat[:, s])))
+        for s in range(y.shape[1])
+    ]
+
+
+def _filas_parametros_v241(
+    nombre, ajuste, n: list[int], *, semilla=None, combo=None, corte=None
+) -> list[dict]:
+    filas: list[dict] = []
+    for s, slug in enumerate(SERIES):
+        a, b, c = ajuste[s]
+        fila: dict = {"ventana": str(nombre)}
+        if semilla is not None:
+            fila["semilla"] = int(semilla)
+        if combo is not None:
+            fila["combo"] = str(combo)
+        if corte is not None:
+            fila["corte"] = int(corte)
+        fila.update(
+            {
+                "serie": slug,
+                "a": float(a),
+                "b": float(b),
+                "c": float(c),
+                "n": int(n[s]),
+            }
+        )
+        filas.append(fila)
+    return filas
+
+
+def _componer_predicciones(
+    base: pd.DataFrame, calc: pd.DataFrame, etiqueta: str = ""
+) -> pd.DataFrame:
+    """Alinea `calc` (ventana, tramo, timestamp, y_pred) a las filas de `base`."""
+    salida = base[["ventana", "tramo", "timestamp", "y_true"]].copy()
+    salida["ventana"] = salida["ventana"].astype(str)
+    salida["tramo"] = salida["tramo"].astype(str)
+    tramos = set(salida["tramo"].unique().tolist())
+    fuera = tramos - set(TRAMOS_V241)
+    if fuera:
+        raise ValueError(
+            f"{etiqueta}: tramo fuera de valid/test: {', '.join(sorted(fuera))}"
+        )
+    calculadas = calc[["ventana", "tramo", "timestamp", "y_pred"]].copy()
+    calculadas["ventana"] = calculadas["ventana"].astype(str)
+    calculadas["tramo"] = calculadas["tramo"].astype(str)
+    calculadas["timestamp"] = pd.to_datetime(calculadas["timestamp"])
+    if calculadas.duplicated(["ventana", "tramo", "timestamp"]).any():
+        raise ValueError(f"{etiqueta}: claves repetidas en las predicciones calculadas")
+    salida["timestamp"] = pd.to_datetime(salida["timestamp"])
+    salida["_orden"] = np.arange(len(salida))
+    unido = salida.merge(
+        calculadas,
+        on=["ventana", "tramo", "timestamp"],
+        how="left",
+        sort=False,
+        indicator=True,
+    )
+    faltan = unido["_merge"] != "both"
+    if faltan.any():
+        primera = (
+            unido.loc[faltan, ["ventana", "tramo", "timestamp"]]
+            .iloc[0]
+            .to_dict()
+        )
+        raise ValueError(
+            f"{etiqueta}: {int(faltan.sum())} filas sin prediccion V241; "
+            f"p.ej. {primera}"
+        )
+    out = unido.sort_values("_orden")[list(V241_COLUMNAS)].reset_index(drop=True)
+    return out
+
+
+def _predicciones_archivo(base: pd.DataFrame, preds: dict, slug: str) -> pd.DataFrame:
+    s = SERIES.index(slug)
+    partes: list[pd.DataFrame] = []
+    for (ventana, tramo), (index, arr) in preds.items():
+        arr = np.asarray(arr, dtype=float)
+        if arr.ndim != 2 or arr.shape[1] < len(SERIES):
+            raise ValueError(
+                f"prediccion con forma invalida en {ventana}/{tramo}: {arr.shape}"
+            )
+        partes.append(
+            pd.DataFrame(
+                {
+                    "ventana": str(ventana),
+                    "tramo": str(tramo),
+                    "timestamp": pd.DatetimeIndex(index),
+                    "y_pred": arr[:, s],
+                }
+            )
+        )
+    calc = (
+        pd.concat(partes, ignore_index=True)
+        if partes
+        else pd.DataFrame(columns=["ventana", "tramo", "timestamp", "y_pred"])
+    )
+    return _componer_predicciones(base, calc, slug)
+
+
+def _guardar_campana(
+    carpeta: Path, preds: dict, filas: list[dict], ajuste: str
+) -> None:
+    carpeta = Path(carpeta)
+    for slug in SERIES:
+        base = pd.read_parquet(carpeta / slug / "predictions.parquet")
+        out = _predicciones_archivo(base, preds, slug)
+        out.to_parquet(carpeta / slug / "predictions_v241.parquet", index=False)
+    doc = {
+        "modo": "v241",
+        "alpha": float(ALPHA),
+        "ajuste": str(ajuste),
+        "filas": filas,
+    }
+    zona = carpeta / "zona"
+    zona.mkdir(parents=True, exist_ok=True)
+    (zona / "calibracion_v241.json").write_text(
+        json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def _guardar_dmdc(carpeta: Path, frame, vents: dict) -> tuple[dict, list[dict]]:
+    params = _json(carpeta / "zona" / "params.json")
+    cfg = params["elegida"]
+    ops = np.load(carpeta / "zona" / "operadores.npz")
+    preds: dict = {}
+    filas: list[dict] = []
+    for nombre, vent in vents.items():
+        ini_tr, fin_tr = vent.tramos["train"]
+        y_tr = np.asarray(vent.target[ini_tr : fin_tr + 1], dtype=float)
+        x_tr = _pred_operadores(vent, ops, cfg, "train")
+        idx_tr = vent.index[ini_tr : fin_tr + 1]
+        xt_all = _xt_all(vent)
+        x_t_tr = xt_all[ini_tr : fin_tr + 1]
+        mask_tr = gec.zone_mask(idx_tr)
+        ajuste = _ajustar_unidad(
+            y_tr, x_tr, x_t_tr, vent.umbrales, mask_tr, idx_tr, alpha=ALPHA
+        )["V2+V4+V1"]
+        n = _n_ajuste(y_tr, x_tr)
+        filas.extend(_filas_parametros_v241(nombre, ajuste, n))
+        for tramo in TRAMOS_V241:
+            if tramo not in vent.tramos:
+                continue
+            ini, fin = vent.tramos[tramo]
+            yh = _pred_operadores(vent, ops, cfg, tramo)
+            arr = _aplicar_variante(
+                "V2+V4+V1",
+                {"V2+V4+V1": ajuste},
+                yh,
+                xt_all[ini : fin + 1],
+                vent.umbrales,
+                gec.zone_mask(vent.index[ini : fin + 1]),
+            )
+            preds[(str(nombre), tramo)] = (vent.index[ini : fin + 1], arr)
+    return preds, filas
+
+
+def _guardar_ae(
+    carpeta: Path, frame, vents: dict, alt_wide: pd.DataFrame
+) -> tuple[dict, list[dict]]:
+    bloques = _bloques_ae(carpeta, frame, vents)
+    preds: dict = {}
+    filas: list[dict] = []
+    for nombre, vent in vents.items():
+        b = bloques[str(nombre)]
+        ajuste = _ajustar_unidad(
+            b["y"],
+            b["yhat"],
+            b["x_t"],
+            b["umbral"],
+            b["mask"],
+            b["ts"],
+            alpha=ALPHA,
+        )["V2+V4+V1"]
+        n = _n_ajuste(b["y"], b["yhat"])
+        filas.extend(_filas_parametros_v241(nombre, ajuste, n))
+        xt_all = _xt_all(vent)
+        for tramo in TRAMOS_V241:
+            if tramo not in vent.tramos:
+                continue
+            arr_alt = _por_ventana(alt_wide, {str(nombre): vent}, tramo).get(
+                str(nombre)
+            )
+            if arr_alt is None:
+                raise FileNotFoundError(
+                    f"{nombre}: falta la alternativa en {tramo}"
+                )
+            ini, fin = vent.tramos[tramo]
+            arr = _aplicar_variante(
+                "V2+V4+V1",
+                {"V2+V4+V1": ajuste},
+                arr_alt,
+                xt_all[ini : fin + 1],
+                vent.umbrales,
+                gec.zone_mask(vent.index[ini : fin + 1]),
+            )
+            preds[(str(nombre), tramo)] = (vent.index[ini : fin + 1], arr)
+    return preds, filas
+
+
+def _leer_hp_predicciones(carpeta: Path) -> pd.DataFrame:
+    path = carpeta / "zona" / "hp_predicciones.parquet"
+    if not path.is_file():
+        raise FileNotFoundError(f"falta {path}")
+    return pd.read_parquet(
+        path,
+        columns=[
+            "variante",
+            "corte",
+            "combo",
+            "semilla",
+            "tramo",
+            "ventana",
+            "timestamp",
+            *SERIES,
+        ],
+    )
+
+
+def _guardar_koopman(carpeta: Path, frame, vents: dict) -> tuple[dict, list[dict]]:
+    unidades = _unidades_koopman(carpeta, frame, vents)
+    params_v: dict = {}
+    filas: list[dict] = []
+    for key, u in unidades.items():
+        nombre, semilla, combo, corte = key
+        ajuste = _ajustar_unidad(
+            u["y"],
+            u["yhat"],
+            u["x_t"],
+            u["umbral"],
+            u["mask"],
+            u["ts"],
+            alpha=ALPHA,
+        )["V2+V4+V1"]
+        n = _n_ajuste(u["y"], u["yhat"])
+        filas.extend(
+            _filas_parametros_v241(
+                nombre, ajuste, n, semilla=semilla, combo=combo, corte=corte
+            )
+        )
+        params_v[key] = ajuste
+    hp = _leer_hp_predicciones(carpeta)
+    hp = hp[hp["variante"].astype(str) == "sin_calibrar"].copy()
+    hp["ventana"] = hp["ventana"].astype(str)
+    hp["tramo"] = hp["tramo"].astype(str)
+    hp["combo"] = hp["combo"].astype(str)
+    hp["semilla"] = pd.to_numeric(hp["semilla"], errors="coerce")
+    hp["corte"] = pd.to_numeric(hp["corte"], errors="coerce")
+    hp = hp[hp["semilla"].isin(SEMILLAS)]
+    hp["semilla"] = hp["semilla"].astype(int)
+    hp["corte"] = hp["corte"].astype(int)
+    preds: dict = {}
+    for nombre, vent in vents.items():
+        xt_all = _xt_all(vent)
+        claves = [k for k in unidades if k[0] == str(nombre)]
+        for tramo in TRAMOS_V241:
+            if tramo not in vent.tramos:
+                continue
+            if not claves:
+                raise FileNotFoundError(
+                    f"{nombre}: sin unidades de calibracion para {tramo}"
+                )
+            ini, fin = vent.tramos[tramo]
+            idx = vent.index[ini : fin + 1]
+            x_t = xt_all[ini : fin + 1]
+            mask_v = gec.zone_mask(idx)
+            por_semilla = []
+            for key in claves:
+                _v, semilla, combo, corte = key
+                sub = hp[
+                    (hp["ventana"] == str(nombre))
+                    & (hp["tramo"] == tramo)
+                    & (hp["semilla"] == int(semilla))
+                    & (hp["combo"] == str(combo))
+                    & (hp["corte"] == int(corte))
+                ].set_index("timestamp")
+                if sub.empty:
+                    raise FileNotFoundError(
+                        f"hp_predicciones sin {key} en {tramo}"
+                    )
+                yh = sub.reindex(idx)[list(SERIES)].to_numpy(dtype=float)
+                por_semilla.append(
+                    _aplicar_variante(
+                        "V2+V4+V1",
+                        {"V2+V4+V1": params_v[key]},
+                        yh,
+                        x_t,
+                        vent.umbrales,
+                        mask_v,
+                    )
+                )
+            stack = np.stack(por_semilla, axis=0)
+            fin_mask = np.isfinite(stack)
+            cnt = fin_mask.sum(axis=0)
+            suma = np.where(fin_mask, stack, 0.0).sum(axis=0)
+            ens = np.where(cnt > 0, suma / np.maximum(cnt, 1), np.nan)
+            preds[(str(nombre), tramo)] = (idx, ens)
+    return preds, filas
+
+
+def _guardar_todas(data_dir: Path, frame, ventana_fn) -> int:
+    for nombre in CAMPANAS:
+        carpeta = _encontrar_campana(data_dir, nombre)
+        actual = _cargar_modelo(carpeta)
+        if actual["alternativa"] is None:
+            raise FileNotFoundError(f"{nombre}: falta la alternativa")
+        ventanas = sorted(
+            {
+                str(v)
+                for df in (actual["calibrada"], actual["alternativa"])
+                if df is not None
+                for v in df["ventana"].dropna().unique()
+            }
+        )
+        vents = {v: ventana_fn(v) for v in ventanas}
+        if nombre == "cal-dmdc":
+            preds, filas = _guardar_dmdc(carpeta, frame, vents)
+            ajuste = "dmdc"
+        elif nombre == "cal-ae-b0":
+            preds, filas = _guardar_ae(
+                carpeta, frame, vents, actual["alternativa"]
+            )
+            ajuste = "ae_ensamble"
+        else:
+            preds, filas = _guardar_koopman(carpeta, frame, vents)
+            ajuste = "koopman_semilla"
+        _guardar_campana(carpeta, preds, filas, ajuste)
+        print(
+            f"{nombre}: {len(ventanas)} ventanas, {len(filas)} filas; "
+            f"predictions_v241 y calibracion_v241 guardados"
+        )
+    return 0
+
+
 # --- Salida -------------------------------------------------------------------
 def _fmt_celda(valores) -> str:
     if not valores:
@@ -723,8 +1067,11 @@ def _fmt_celda(valores) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    data_dir = Path(argv[0]) if argv else DATA_DIR
-    out_dir = Path(argv[1]) if argv and len(argv) > 1 else OUT_DIR
+    args = list(sys.argv[1:] if argv is None else argv)
+    guardar = "--guardar" in args
+    args = [a for a in args if a != "--guardar"]
+    data_dir = Path(args[0]) if args else DATA_DIR
+    out_dir = Path(args[1]) if len(args) > 1 else OUT_DIR
     frame = zona_frame.load(
         Store(str(data_dir.parent)), entradas=("meteo", "calendario")
     )
@@ -734,6 +1081,9 @@ def main(argv: list[str] | None = None) -> int:
         if nombre not in cache:
             cache[nombre] = zona_frame.ventana_data(frame, nombre)
         return cache[nombre]
+
+    if guardar:
+        return _guardar_todas(data_dir, frame, ventana)
 
     resultados: dict[str, dict] = {}
     controles: dict[str, tuple] = {}
