@@ -28,15 +28,15 @@ Change exploratorio (D13). Tramos base + `## Iteraciones`.
 
 ## Tramo 3 — Calibración: Resumen y Coeficientes
 
-- [ ] 3.1 `calc/calibracion.py`: roles por `campaign.json.nombre` (carpeta más nueva), predicciones comunes, `Ventana` liviana desde las predicciones y métricas con `calibracion_analisis` (`estadisticas_semanas`, `metricas_desde_estadisticas`); `rmse_pond`, F1, fn, fp en valid y test.
-- [ ] 3.2 `calc/calibracion.py`: diferencia e IC 95 % con `bootstrap_diferencia` (semilla 0, 1000 réplicas) y veredicto D65 contra la referencia; original y alternativa informan.
-- [ ] 3.3 Página `pages/calibracion/resumen.py` con la tabla por modelo y el bloque de diferencia e IC, más la nota `AE · V2+V4+V1 ajustado sobre el promedio de semillas (no por semilla)` en la fila de AE.
-- [ ] 3.4 `calc/coeficientes.py` y página `pages/calibracion/coeficientes.py`: `a`, `b`, `c` desde `calibracion.json` y `calibracion_v241.json`; filtros, G1 por ventana, G2 por época; líneas `b = 1` y `b = 2`.
-- [ ] 3.5 `registry.py`: sección Calibración; barra lateral con multiselect de modelos y claves propias.
-- [ ] 3.6 Tests sintéticos de roles, IC (caso con diferencia 0 dentro del IC), métricas y coeficientes.
-- [ ] 3.7 `make test` en verde y commit.
+- [x] 3.1 `calc/calibracion.py`: roles por `campaign.json.nombre` (carpeta más nueva), predicciones comunes, `Ventana` liviana desde las predicciones y métricas con `calibracion_analisis` (`estadisticas_semanas`, `metricas_desde_estadisticas`); `rmse_pond`, F1, fn, fp en valid y test.
+- [x] 3.2 `calc/calibracion.py`: diferencia e IC 95 % con `bootstrap_diferencia` (semilla 0, 1000 réplicas) y veredicto D65 contra la referencia; original y alternativa informan.
+- [x] 3.3 Página `pages/calibracion/resumen.py` con la tabla por modelo y el bloque de diferencia e IC, más la nota `AE · V2+V4+V1 ajustado sobre el promedio de semillas (no por semilla)` en la fila de AE.
+- [x] 3.4 `calc/coeficientes.py` y página `pages/calibracion/coeficientes.py`: `a`, `b`, `c` desde `calibracion.json` y `calibracion_v241.json`; filtros, G1 por ventana, G2 por época; líneas `b = 1` y `b = 2`.
+- [x] 3.5 `registry.py`: sección Calibración; barra lateral con multiselect de modelos y claves propias.
+- [x] 3.6 Tests sintéticos de roles, IC (caso con diferencia 0 dentro del IC), métricas y coeficientes.
+- [x] 3.7 `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 3 listo: `calc/calibracion.py` resuelve roles por `campaign.json.nombre` (carpeta más nueva), métricas en horas comunes con `estadisticas_semanas`/`metricas_desde_estadisticas`, diferencia e IC 95 % (1000 réplicas, semilla 0) y veredicto D65 en valid; `calc/coeficientes.py` y páginas Resumen/Coeficientes con sección Calibración y sidebar de modelos; tests sintéticos de roles, métricas, IC (incluye 0), G2 y coeficientes. `make test` en verde (1690 passed). Sigue Tramo 4 (Bloques y Series). Sin desvíos.
 
 ## Tramo 4 — Calibración: Bloques y Series
 
