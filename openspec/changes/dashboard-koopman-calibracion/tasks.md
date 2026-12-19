@@ -2,17 +2,17 @@
 
 Change exploratorio (D13). Tramos base + `## Iteraciones`.
 
-- [ ] [OPERADOR] Revisar tramos, paradas y criterio de cierre.
+- [x] [OPERADOR] Revisar tramos, paradas y criterio de cierre.
 
 ## Tramo 1 — Predicciones V2+V4+V1
 
-- [ ] 1.1 Extender `scripts/calibracion_variantes.py` con `--guardar`: DMDc (operadores), AE (ensamble de semillas) y Koopman (por semilla, promedio); valid y test; escribe `predictions_v241.parquet` y `zona/calibracion_v241.json`; aborta si falta la alternativa.
-- [ ] 1.2 Con `--guardar`, escribir `<slug>/predictions_bc.parquet` de Koopman cuando falte, desde `hp_predicciones.parquet` (`sin_calibrar`, semilla `-1`, combo y corte elegidos).
-- [ ] 1.3 Tests sintéticos del cálculo y del contrato: `a ≤ 0`, `b ≥ 1`, `c ≥ 0`, aplicación solo en GEC, proyección con `θ`/bandas no interviene, `y_true` se copia y `tramo ∈ {valid, test}`.
-- [ ] 1.4 Correr `docker compose run --rm dev python scripts/calibracion_variantes.py --guardar` y verificar 6 runs por campaña, 13 ventanas en Koopman, 36–37 en DMDc/AE y `calibracion_v241.json` completo. Solo agrega archivos.
-- [ ] 1.5 `make test` en verde y commit.
+- [x] 1.1 Extender `scripts/calibracion_variantes.py` con `--guardar`: DMDc (operadores), AE (ensamble de semillas) y Koopman (por semilla, promedio); valid y test; escribe `predictions_v241.parquet` y `zona/calibracion_v241.json`; aborta si falta la alternativa.
+- [x] 1.2 Con `--guardar`, escribir `<slug>/predictions_bc.parquet` de Koopman cuando falte, desde `hp_predicciones.parquet` (`sin_calibrar`, semilla `-1`, combo y corte elegidos).
+- [x] 1.3 Tests sintéticos del cálculo y del contrato: `a ≤ 0`, `b ≥ 1`, `c ≥ 0`, aplicación solo en GEC, proyección con `θ`/bandas no interviene, `y_true` se copia y `tramo ∈ {valid, test}`.
+- [x] 1.4 Correr `docker compose run --rm dev python scripts/calibracion_variantes.py --guardar` y verificar 6 runs por campaña, 13 ventanas en Koopman, 36–37 en DMDc/AE y `calibracion_v241.json` completo. Solo agrega archivos.
+- [x] 1.5 `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 1 listo: `--guardar` escribe `predictions_v241.parquet` en los 6 runs de cada campaña y `calibracion_v241.json` (216 filas DMDc/AE, 234 Koopman por semilla; 13 ventanas Koopman, 36 DMDc/AE) y crea los `predictions_bc.parquet` faltantes de Koopman; tests sintéticos de cotas, GEC, promedio AE, Koopman y contrato. `make test` en verde (1665 passed). Sigue Tramo 2 (Modelos con calibrados y filtro). Sin desvíos.
 
 ## Tramo 2 — Modelos con calibrados y filtro
 
