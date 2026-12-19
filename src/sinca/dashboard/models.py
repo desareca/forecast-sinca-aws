@@ -22,6 +22,8 @@ from .calc import series_calibracion as calc_series_calibracion
 from .calc import dmd_shap, familias, precalc
 from .calc.campaigns import (
     CONFIGS_FILE,
+    HP_CORTE_FILE,
+    HP_LINEALIDAD_FILE,
     HP_MODOS_FILE,
     METRICAS_FILE,
     MODOS_FILE,
@@ -279,6 +281,40 @@ def _hp_modos(campana: str, key: str) -> pd.DataFrame:
 def load_hp_modos(campana: str) -> pd.DataFrame:
     """`zona/hp_modos.parquet` de una campaña Koopman HP."""
     return _hp_modos(campana, _hp_key(campana))
+
+
+def _zona_archivo_key(campana: str, filename: str) -> str:
+    return (
+        f"{campana}/{ZONA_DIR}/{filename}:"
+        f"{_mtime(_zona(campana) / filename)}"
+    )
+
+
+@st.cache_data(show_spinner=False)
+def _hp_linealidad(campana: str, key: str) -> pd.DataFrame:
+    return pd.read_parquet(_zona(campana) / HP_LINEALIDAD_FILE)
+
+
+def load_hp_linealidad(campana: str) -> pd.DataFrame:
+    """`zona/hp_linealidad.parquet` de una campaña Koopman HP."""
+    return _hp_linealidad(
+        campana, _zona_archivo_key(campana, HP_LINEALIDAD_FILE)
+    )
+
+
+def hay_hp_corte(campana: str) -> bool:
+    """La campaña trae `zona/hp_corte.parquet`."""
+    return (_zona(campana) / HP_CORTE_FILE).is_file()
+
+
+@st.cache_data(show_spinner=False)
+def _hp_corte(campana: str, key: str) -> pd.DataFrame:
+    return pd.read_parquet(_zona(campana) / HP_CORTE_FILE)
+
+
+def load_hp_corte(campana: str) -> pd.DataFrame:
+    """`zona/hp_corte.parquet` de una campaña Koopman HP."""
+    return _hp_corte(campana, _zona_archivo_key(campana, HP_CORTE_FILE))
 
 
 @st.cache_data(show_spinner=False)

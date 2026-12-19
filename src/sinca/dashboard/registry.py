@@ -17,7 +17,7 @@ from .pages.calibracion import bloques as calibracion_bloques
 from .pages.calibracion import coeficientes as calibracion_coeficientes
 from .pages.calibracion import resumen as calibracion_resumen
 from .pages.calibracion import series as calibracion_series
-from .pages.dmd import energia, espectro, estabilidad, familias
+from .pages.dmd import energia, espectro, estabilidad, familias, linealidad
 from .pages.dmd import resumen as dmd_resumen
 from .pages.modelos import diagnostico, episodios as modelos_episodios
 from .pages.modelos import epoca, resumen, test, ventanas
@@ -113,6 +113,12 @@ def sections() -> tuple[Section, ...]:
                 ),
                 Page("dmd_familias", familias.TITLE, familias.RANGO, familias.render),
                 Page("dmd_energia", energia.TITLE, energia.RANGO, energia.render),
+                Page(
+                    "dmd_linealidad",
+                    linealidad.TITLE,
+                    linealidad.RANGO,
+                    linealidad.render,
+                ),
             ),
         ),
         Section(

@@ -14,14 +14,23 @@ from . import campaigns as calc_campaigns
 MODELOS = "modelos"
 DMD = "dmd"
 DINAMICA = "dinamica"
+LINEALIDAD = "linealidad"
 DIAGNOSTICO = "diagnostico"
 AE = "ae"
 
-SECCIONES: tuple[str, ...] = (MODELOS, DMD, DINAMICA, DIAGNOSTICO, AE)
+SECCIONES: tuple[str, ...] = (
+    MODELOS,
+    DMD,
+    DINAMICA,
+    LINEALIDAD,
+    DIAGNOSTICO,
+    AE,
+)
 
 MOTIVO_LOG = "log1p: Σ SHAP + media ≠ y_pred (expm1)"
 MOTIVO_SIN_MODOS = "sin modos DMD: modelo {modelo}"
 MOTIVO_SIN_MODOS_HP = "sin modos Koopman HP: modelo {modelo}"
+MOTIVO_SIN_HP_LINEALIDAD = "sin hp_linealidad: modelo {modelo}"
 MOTIVO_SIN_OPERADORES = "sin operadores"
 MOTIVO_NO_AE = "no es AE"
 MOTIVO_ALTERNA = "variante @bc: entra solo en Modelos"
@@ -68,6 +77,10 @@ def motivo(
         if modelo == "koopman_hp":
             return MOTIVO_SIN_MODOS_HP.format(modelo=modelo)
         return MOTIVO_SIN_MODOS.format(modelo=modelo)
+    if seccion == LINEALIDAD:
+        if (zona / calc_campaigns.HP_LINEALIDAD_FILE).is_file():
+            return None
+        return MOTIVO_SIN_HP_LINEALIDAD.format(modelo=modelo)
     if seccion == DIAGNOSTICO:
         if not (zona / calc_campaigns.OPERADORES_FILE).is_file():
             return MOTIVO_SIN_OPERADORES

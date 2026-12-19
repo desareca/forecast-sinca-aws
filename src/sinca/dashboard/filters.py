@@ -19,6 +19,7 @@ from .calc import calibracion as calc_calibracion
 from .calc import campaigns as calc_campaigns
 from .calc import cobertura as calc_cobertura
 from .calc import hp_modos
+from .calc import linealidad as calc_linealidad
 from .calc import modes
 from .data import data_dir, pull_info
 
@@ -126,6 +127,18 @@ class DmdSeleccion:
         if self.momento is not None and "momento" in out.columns:
             out = out[out["momento"].astype(str) == str(self.momento)]
         return out
+
+
+@dataclass(frozen=True)
+class LinealidadSeleccion:
+    """Campaña, tramo, zona y variantes elegidos en Linealidad (P8)."""
+
+    campana: str
+    tramo: str
+    zona: str
+    variantes: tuple[str, ...]
+    semilla: int | None = None
+    corte: int | None = None
 
 
 # Sin scipy no hay Kendall; ver `calc/relations.py`.
@@ -651,6 +664,104 @@ def dmd_sidebar(
             familia=familia,
             semilla=semilla,
         )
+
+
+def linealidad_sidebar() -> LinealidadSeleccion | None:
+    """Selector de Linealidad: campaña, tramo, zona, variante, semilla y corte.
+
+    Solo campañas con `zona/hp_linealidad.parquet`; las demás quedan en "Fuera
+    de esta sección". Semilla y corte se ofrecen solo si hay más de un valor.
+    Claves propias para no mezclarse con el resto de Dinámica.
+    """
+    incluidas, fuera = calc_cobertura.seccion(
+        calc_cobertura.LINEALIDAD, data_dir()
+    )
+    aptas = [item.nombre for item in incluidas]
+    with st.sidebar:
+        st.subheader("Dinámica")
+        if not aptas:
+            st.info(
+                "Sin campañas de Linealidad en `data/training/`: falta "
+                "`zona/hp_linealidad.parquet`."
+            )
+            fuera_sidebar(fuera)
+            return None
+        etiquetas = _etiquetas_grupo(data_dir(), aptas)
+        _opcionvalida("lin_grupo", list(etiquetas))
+        grupo = st.selectbox(
+            "Grupo",
+            list(etiquetas),
+            format_func=etiquetas.get,
+            key="lin_grupo",
+            help="Fecha de creación de la campaña; hoy coincide con el change.",
+        )
+        visibles = calc_campaigns.en_grupo(aptas, grupo)
+        _opcionvalida("lin_campana", visibles)
+        if st.session_state.get("lin_campana") not in visibles:
+            st.session_state["lin_campana"] = visibles[0]
+        campana = st.selectbox(
+            "Campaña",
+            visibles,
+            key="lin_campana",
+            format_func=lambda nombre: opcion_campana(data_dir(), nombre),
+        )
+        fuera_sidebar(fuera)
+        raw = models.load_hp_linealidad(campana)
+
+        tramos = calc_linealidad.opciones_tramo(raw) or ["valid"]
+        if st.session_state.get("lin_tramo") not in tramos:
+            st.session_state["lin_tramo"] = (
+                "valid" if "valid" in tramos else tramos[0]
+            )
+        tramo = st.selectbox("Tramo", tramos, key="lin_tramo")
+
+        zonas = calc_linealidad.opciones_zona(raw) or ["gec"]
+        if st.session_state.get("lin_zona") not in zonas:
+            st.session_state["lin_zona"] = "gec" if "gec" in zonas else zonas[0]
+        zona = st.selectbox("Zona", zonas, key="lin_zona")
+
+        opciones_variante = calc_linealidad.opciones_variante(raw)
+        previas = st.session_state.get("lin_variantes")
+        if previas is None:
+            st.session_state["lin_variantes"] = list(opciones_variante)
+        else:
+            validas = [
+                variante for variante in previas if variante in opciones_variante
+            ]
+            if validas != list(previas):
+                st.session_state["lin_variantes"] = validas or list(
+                    opciones_variante
+                )
+        variantes = st.multiselect(
+            "Variante", opciones_variante, key="lin_variantes"
+        )
+
+        semillas = calc_linealidad.opciones_semilla(raw)
+        semilla = None
+        if len(semillas) > 1:
+            var_semilla = semillas[0]
+            if st.session_state.get("lin_semilla") not in semillas:
+                st.session_state["lin_semilla"] = var_semilla
+            semilla = int(st.selectbox("Semilla", semillas, key="lin_semilla"))
+        elif semillas:
+            semilla = semillas[0]
+
+        cortes = calc_linealidad.opciones_corte(raw)
+        corte = None
+        if len(cortes) > 1:
+            if st.session_state.get("lin_corte") not in cortes:
+                st.session_state["lin_corte"] = cortes[0]
+            corte = int(st.selectbox("Corte", cortes, key="lin_corte"))
+        elif cortes:
+            corte = cortes[0]
+    return LinealidadSeleccion(
+        campana=campana,
+        tramo=tramo,
+        zona=zona,
+        variantes=tuple(variantes),
+        semilla=semilla,
+        corte=corte,
+    )
 
 
 def ae_sidebar(multiple: bool = False) -> AeSeleccion | None:
