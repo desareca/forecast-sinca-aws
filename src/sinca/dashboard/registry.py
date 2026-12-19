@@ -13,6 +13,8 @@ from .pages.datos import calidad, episodios, meteo, relaciones, series
 from .pages.ae import configs as ae_configs
 from .pages.ae import entrenamiento as ae_entrenamiento
 from .pages.ae import reconstruccion as ae_reconstruccion
+from .pages.calibracion import coeficientes as calibracion_coeficientes
+from .pages.calibracion import resumen as calibracion_resumen
 from .pages.dmd import energia, espectro, estabilidad, familias
 from .pages.dmd import resumen as dmd_resumen
 from .pages.modelos import diagnostico, episodios as modelos_episodios
@@ -64,6 +66,23 @@ def sections() -> tuple[Section, ...]:
                     diagnostico.TITLE,
                     diagnostico.RANGO,
                     diagnostico.render,
+                ),
+            ),
+        ),
+        Section(
+            "Calibración",
+            (
+                Page(
+                    "calibracion_resumen",
+                    calibracion_resumen.TITLE,
+                    calibracion_resumen.RANGO,
+                    calibracion_resumen.render,
+                ),
+                Page(
+                    "calibracion_coeficientes",
+                    calibracion_coeficientes.TITLE,
+                    calibracion_coeficientes.RANGO,
+                    calibracion_coeficientes.render,
                 ),
             ),
         ),

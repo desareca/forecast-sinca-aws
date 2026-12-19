@@ -16,6 +16,8 @@ import pandas as pd
 import streamlit as st
 
 from ..train import compare, config, descartes, gec
+from .calc import calibracion as calc_calibracion
+from .calc import coeficientes as calc_coeficientes
 from .calc import dmd_shap, familias, precalc
 from .calc.campaigns import (
     CONFIGS_FILE,
@@ -26,6 +28,7 @@ from .calc.campaigns import (
     TRAINING_DIR,
     ZONA_DIR,
     base_campana,
+    campaign_doc,
     sufijo_alterna,
 )
 from .data import data_dir
@@ -433,3 +436,78 @@ def load_diagnostics(campanas) -> dict[str, dict[str, dict]]:
     if not names:
         return {}
     return _diagnostics(names, cache_key(names))
+
+
+# --- Calibración (sección propia, design P6) ----------------------------------
+def _archivo_key(nombre: str, filename: str) -> list[str]:
+    """`mtime` de un archivo de predicciones en cada run de la campaña."""
+    base = base_campana(nombre)
+    folder = _folder(nombre)
+    doc = campaign_doc(folder)
+    return [
+        f"{base}/{item.get('run')}/{filename}:"
+        f"{_mtime(folder / str(item.get('run')) / filename)}"
+        for item in config.series_runs(doc)
+    ]
+
+
+def calibracion_key(modelo_id: str, directory: str | Path | None = None) -> str:
+    """Clave de caché: roles del modelo y `mtime` de sus predicciones."""
+    directory = str(data_dir() if directory is None else directory)
+    roles = calc_calibracion.resolver_roles(directory)[modelo_id]
+    parts: list[str] = []
+    for rol, nombre in roles.items():
+        parts.append(f"{rol}:{nombre}")
+        if nombre is None:
+            continue
+        sufijo = sufijo_alterna(nombre)
+        filename = (
+            compare.ALTERNAS[sufijo] if sufijo is not None else "predictions.parquet"
+        )
+        parts.extend(_archivo_key(nombre, filename))
+    return "|".join(parts)
+
+
+@st.cache_data(show_spinner="Calculando calibración…")
+def _resumen_calibracion(directory: str, modelo_id: str, key: str):
+    return calc_calibracion.resumen_modelo(directory, modelo_id)
+
+
+def load_resumen_calibracion(
+    modelo_id: str, directory: str | Path | None = None
+) -> calc_calibracion.ModeloResumen:
+    """Roles, métricas, diferencia e IC de un modelo de Calibración."""
+    directory = str(data_dir() if directory is None else directory)
+    return _resumen_calibracion(
+        directory, modelo_id, calibracion_key(modelo_id, directory)
+    )
+
+
+def coeficientes_key(modelo_id: str, directory: str | Path | None = None) -> str:
+    """Clave de caché: `mtime` de `calibracion*.json` de los roles del modelo."""
+    directory = str(data_dir() if directory is None else directory)
+    roles = calc_calibracion.resolver_roles(directory)[modelo_id]
+    parts: list[str] = []
+    for rol, nombre in roles.items():
+        parts.append(f"{rol}:{nombre}")
+        if nombre is None:
+            continue
+        folder = _folder(nombre) / ZONA_DIR
+        for archivo in ("calibracion.json", "calibracion_v241.json"):
+            parts.append(f"{base_campana(nombre)}/{archivo}:{_mtime(folder / archivo)}")
+    return "|".join(parts)
+
+
+@st.cache_data(show_spinner=False)
+def _fuentes_coeficientes(directory: str, modelo_id: str, key: str):
+    return calc_coeficientes.fuentes_modelo(directory, modelo_id)
+
+
+def load_coeficientes(
+    modelo_id: str, directory: str | Path | None = None
+) -> dict[str, calc_coeficientes.Fuente]:
+    """Fuentes de coeficientes (`V0`, `V2+V4+V1`, `G2`) de un modelo."""
+    directory = str(data_dir() if directory is None else directory)
+    return _fuentes_coeficientes(
+        directory, modelo_id, coeficientes_key(modelo_id, directory)
+    )

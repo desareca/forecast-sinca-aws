@@ -14,6 +14,7 @@ import streamlit as st
 from ..ingest.config import STATIONS, TARGET_VARS, TIMEZONE
 from ..train import partition
 from . import models
+from .calc import calibracion as calc_calibracion
 from .calc import campaigns as calc_campaigns
 from .calc import cobertura as calc_cobertura
 from .calc import modes
@@ -55,9 +56,10 @@ NOTA_KOOPMAN_BUSQUEDA = (
     "Koopman de búsqueda: valid de 12 ventanas, usado para elegir la "
     "configuración; comparar sobre todo en test"
 )
-NOTA_AE_V241 = (
-    "AE · V2+V4+V1 ajustado sobre el promedio de semillas (no por semilla)"
-)
+NOTA_AE_V241 = calc_calibracion.NOTA_AE_V241
+
+# Memoria de la selección de modelos de Calibración (entre sus 4 páginas).
+MEMORIA_MODELOS_CAL = "calibracion_modelos_memoria"
 
 # Memoria de la sección AE (iteración I16): el grupo y la campaña se recuerdan
 # entre páginas; la Reconstrucción recuerda además sus campañas (I12).
@@ -83,6 +85,13 @@ class AeSeleccion:
     """Campañas AE elegidas en la barra lateral (design 9)."""
 
     campanas: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CalibracionSeleccion:
+    """Modelos elegidos en la barra lateral de Calibración."""
+
+    modelos: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -332,6 +341,41 @@ def models_sidebar() -> Seleccion | None:
     if not seleccion.campanas:
         st.info("Elige al menos una campaña en la barra lateral.")
     return seleccion
+
+
+def modelos_calibracion_previos(state=None, disponibles=()) -> list[str]:
+    """Modelos de Calibración recordados entre páginas; por defecto, todos."""
+    state = _estado(state)
+    guardados = state.get(MEMORIA_MODELOS_CAL)
+    if guardados is None:
+        return list(disponibles)
+    return [modelo for modelo in guardados if modelo in set(disponibles)]
+
+
+def calibracion_sidebar() -> CalibracionSeleccion | None:
+    """Selector de Calibración: multiselect de modelos con su memoria propia."""
+    directory = data_dir()
+    disponibles = calc_calibracion.modelos_disponibles(directory)
+    etiquetas = {defn.id: defn.nombre for defn in calc_calibracion.MODELOS}
+    with st.sidebar:
+        st.subheader("Calibración")
+        if not disponibles:
+            st.info(
+                "Sin campañas de calibración en `data/training/`: "
+                "faltan las campañas `cal-*` o `calep-*`."
+            )
+            return None
+        previos = modelos_calibracion_previos(st.session_state, disponibles)
+        modelos = st.multiselect(
+            "Modelos",
+            disponibles,
+            default=previos,
+            format_func=lambda modelo: etiquetas.get(modelo, modelo),
+        )
+        st.session_state[MEMORIA_MODELOS_CAL] = list(modelos)
+    if not modelos:
+        st.info("Elige al menos un modelo en la barra lateral.")
+    return CalibracionSeleccion(tuple(modelos))
 
 
 def _ventanas(frame: pd.DataFrame) -> list[str]:
