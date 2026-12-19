@@ -101,7 +101,7 @@ def sections() -> tuple[Section, ...]:
             ),
         ),
         Section(
-            "DMD",
+            "Dinámica",
             (
                 Page("dmd_resumen", dmd_resumen.TITLE, dmd_resumen.RANGO, dmd_resumen.render),
                 Page("dmd_espectro", espectro.TITLE, espectro.RANGO, espectro.render),
