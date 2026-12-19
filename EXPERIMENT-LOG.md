@@ -1704,3 +1704,46 @@ Semilla 0, `variante = aprendida`, combo y corte de la elegida de `configs.json`
   - `HALLAZGO:` V2+V4+V1 baja `rmse_pond` frente a V0 en DMDc (16,95 vs 17,31), AE β0 (17,73 vs 18,63), `khp-lc` (17,81 vs 19,13) y `khp-rid-c` (17,78 vs 18,82), y frente a la calibrada de 5.4 en las 4; F1: 0,7576 / 0,7519 / 0,7957 / 0,8182.
   - `HALLAZGO:` V4 sola también baja `rmse_pond` en las 4 (17,47 / 17,69 / 17,85 / 18,25) y sube F1 frente a V0 en las 4; V7 (log) empeora en DMDc y Koopman.
 - **Decisión / siguiente paso:** el operador decide en 5.6 correr el Grupo 2 con la calibración por época definida como V2+V4+V1 y comparar contra el control y contra el Grupo 1 con V2+V4+V1.
+
+---
+
+## 2026-12-18 - calibracion-salida: calibración de salida D65 (Grupo 2)
+
+- **Hipótesis:** calibrar por época con V2+V4+V1 dentro de la pérdida (`L_cal` reemplaza a `L_pred`) cambia lo que aprende la red; cada campaña se compara contra su control (misma pérdida y bloques, `a = 0`, `b = 1`, `c = 0` fijos) con la regla D65. Contra el Grupo 1 con V2+V4+V1 del mismo modelo solo informa (en AE β0 con `L_cal` ya no es β0 puro; la comparación limpia es contra el control).
+- **Qué se probó:** 6 series `zona`, `ml.m5.2xlarge` on-demand, 3 semillas, `valid` de 35 meses (37 ventanas en AE, 13 en Koopman) y `test`; 6 campañas con `params.calibracion = {modo: "epoca", alpha: 0.02, control: false/true}`:
+  - `calep-ae-b0` y `-ctl`: `ae_dmd` GEC `aedmdg-mlp-b0` (`beta = 0`, `h = 144`, `m = 24`, `busqueda = "gec"`, `config_fija = {d: 64, ridge: 1e-3}`, `pasos_entrenamiento = 6`), bloques apartados, `L_red = L_rec + L_cal`, calibración por época con 24 pasos y actualización suave; elección de época sobre `rmse_pond` de valid con `ŷ_cal` (control sin calibrar).
+  - `calep-khp-lc` y `-ctl`: `koopman_hp` `khp-mlp-lc` (`fase = busqueda`, `decoder = mlp`, `aumentado = false`, `ponderar = false`, `factores_w_lin = [5]`, `params_r = ["sigmoide"]`, `cortes = [15]`, `l_lin = "centrada"`, `w_lin_base = 0,4579790994`, `redes_busqueda` 5 ventanas × 1 semilla).
+  - `calep-khp-rid-c` y `-ctl`: `koopman_hp` `khp-rid-c` (`dinamica = "ridge_epoca"`, `capas = [128, 64]`, `d = 64`, `factores_w_lin = [1]`, `cortes = [5]`, `l_lin = "centrada"`, `w_lin_base = 0,900998509`, `redes_busqueda` 5 ventanas × 1 semilla; corte 5 fijo sin elección de corte).
+  - Imagen `sinca-train:cd294aff5c91` (digest `sha256:95646815…`), lote `cal-g2-20261218-1458` (concurrencia 2, lanzado 2026-12-18 14:58) `COMPLETA`; 6 importadas con `--con-redes`, `verificacion.json` de Koopman `{"faltan": [], "vacios": []}` (AE no lo escribe), `calibracion.json` con `a`, `b`, `c` finitos por ventana, semilla y serie (234/234/234/234/666/666 filas) y controles en identidad (`a = 0`, `b = 1`, `c = 0`). Análisis en `data/comparacion/calibracion-salida-g2.md`; control de filas: V2+V4+V1 del Grupo 1 reproduce `calibracion-variantes.md` (17,73 / 17,81 / 17,78).
+- **Cotas y tiempos reales** (`max_runtime_s = cota × 3`, suma de cotas 4,2623 h < 24 h; con el Grupo 1, 6,5566 h; gasto esperado 1,96 USD, máximo 6,06 USD):
+
+| campaña | cota (s) | `max_runtime_s` | `tiempo_s` = `facturable_s` | tiempo / cota |
+|---|---:|---:|---:|---:|
+| calep-ae-b0 | 4 540,5 | 13 800 | 3 382 | 0,745 |
+| calep-ae-b0-ctl | 4 965,8 | 15 000 | 3 223 | 0,649 |
+| calep-khp-lc | 2 563,4 | 7 800 | 2 259 | 0,881 |
+| calep-khp-lc-ctl | 2 239,1 | 7 200 | 2 267 | 1,012 |
+| calep-khp-rid-c | 540,3 | 1 800 | 576 | 1,066 |
+| calep-khp-rid-c-ctl | 494,7 | 1 800 | 572 | 1,156 |
+
+- **Regla D65 contra el control (fijada antes de lanzar):** en valid, filas comunes de original, control, calibrada y alternativa (AE 14 059 h; Koopman 6 507 h); referencia de la regla = el control `calep-*-ctl` de la misma campaña. (i) `rmse_pond` < 0,98 × ref y F1 ≥ ref − 0,03; (ii) F1 ≥ ref + 0,03 y `rmse_pond` ≤ 1,02 × ref. El intervalo es bootstrap por bloques de semanas de la diferencia calibrada − control (n = 1 000, semilla 0), informativo.
+
+| campaña | rmse ctl | f1 ctl | rmse cal | f1 cal | dif rmse [IC] | dif F1 [IC] | (i) | (ii) | veredicto |
+|---|---:|---:|---:|---:|---|---|---|---|---|
+| calep-ae-b0 | 16,19 | 0,7407 | 16,00 | 0,7454 | -0,20 [-0,31; 0,19] | +0,005 [-0,014; 0,024] | no | no | no |
+| calep-khp-lc | 22,58 | 0,5517 | 22,12 | 0,6383 | -0,46 [-0,95; 1,19] | +0,087 [-0,015; 0,190] | sí | sí | i y ii |
+| calep-khp-rid-c | 21,41 | 0,6800 | 20,47 | 0,6939 | -0,93 [-1,26; 0,19] | +0,014 [-0,016; 0,045] | sí | no | i |
+
+  - Lectura: `calep-ae-b0` no cumple (i) ni (ii) contra su control; `calep-khp-lc` mejora (i y ii); `calep-khp-rid-c` mejora (i).
+- **Informado (no decide):**
+  - Test, filas comunes (original / control / calibrada / alternativa, `rmse_pond` / F1): `calep-ae-b0` 28,24 / 0,6774 / 24,35 / 0,6250 / 23,58 / 0,6562 / 25,45 / 0,6129; `calep-khp-lc` 25,51 / 0,6269 / 35,28 / 0,5000 / 31,57 / 0,5763 / 56,64 / 0,1702; `calep-khp-rid-c` 26,03 / 0,6032 / 25,86 / 0,6494 / 24,45 / 0,6575 / 27,59 / 0,5974.
+  - Grupo 1 con V2+V4+V1 (valid, mismas filas comunes; solo informa): AE β0 17,73 / 0,7519; `khp-lc` 17,81 / 0,7957; `khp-rid-c` 17,78 / 0,8182.
+  - `a`, `b`, `c` por serie (mediana; orden `pm25-plc2 / pm10-plc2 / pm25-nie / pm10-nie / pm25-enc / pm10-enc`): `calep-ae-b0` a 0 en las 6; b 1,00 en las 6; c 0 en las 6 (épocas elegidas 1–20, mediana 6; por época en `calibracion-salida-g2.md`). `calep-khp-lc` (corte 15) a -1,61 / -2,67 / -4,91 / -10,94 / -2,21 / -5,14; b 1,00 / 1,01 / 1,00 / 1,00 / 1,00 / 1,01; c 0,87 / 0,27 / 1,06 / 0,00 / 0,71 / 0,00. `calep-khp-rid-c` (corte 5) a -2,18 / -1,19 / -1,13 / -1,61 / -0,49 / -1,62; b 1,00 / 1,02 / 1,00 / 1,01 / 1,01 / 1,00; c 0,18 / 0,07 / 0,21 / 0,00 / 0,18 / 0,00.
+  - Bloques apartados: AE 20,24 % de pares de train perdidos (13,92-24,29 %, 37 ventanas); Koopman 21,21 % (18,73-24,29 %, 13 ventanas). Días con episodio en los bloques (mediana por ventana, mismo orden de series): AE 26 / 3 / 11 / 0 / 18 / 0; Koopman `khp-lc` y `khp-rid-c` 26 / 4 / 12 / 0 / 18 / 2.
+  - Brecha train/valid: `calep-ae-b0` 26,07 / 16,15 (0,62); `calep-khp-lc` sin `hp_corte` (modal); `calep-khp-rid-c` valid 20,97 / 10,88 (0,52) y test 20,94 / 17,76 (0,85).
+  - `sesgo_picos` de la calibrada valid / test: `calep-ae-b0` -22,86 / -32,75; `calep-khp-lc` -32,86 / -55,88; `calep-khp-rid-c` -28,51 / -44,29.
+- **Hallazgos:**
+  - `HALLAZGO:` contra su control, `calep-ae-b0` no cumple (i) ni (ii) (rmse 16,00 vs 16,19, dif -0,20 [-0,31; 0,19]; F1 0,7454 vs 0,7407); `calep-khp-lc` mejora (i y ii) (22,12 vs 22,58; F1 0,6383 vs 0,5517; dif -0,46 [-0,95; 1,19] y +0,087 [-0,015; 0,190]); `calep-khp-rid-c` mejora (i) (20,47 vs 21,41; F1 0,6939 vs 0,6800; dif -0,93 [-1,26; 0,19] y +0,014 [-0,016; 0,045]). Los intervalos de rmse incluyen 0 en las 3.
+  - `HALLAZGO:` reentrenar con `L_cal` frente al Grupo 1 con V2+V4+V1 (valid, mismas filas): AE 16,00 vs 17,73 (baja), `khp-lc` 22,12 vs 17,81 (sube; alternativa sin calibrar 30,97), `khp-rid-c` 20,47 vs 17,78 (sube; alternativa 21,87); test de las calibradas: AE 23,58 / 0,6562, lc 31,57 / 0,5763, rid-c 24,45 / 0,6575.
+  - `HALLAZGO:` % de train perdido igual que el Grupo 1 (20,24 % AE, 21,21 % Koopman); tiempos reales: AE 3 382 s (0,745× cota), AE ctl 3 223 s (0,649×), lc 2 259 s (0,881×), lc ctl 2 267 s (1,012×), rid-c 576 s (1,066×), rid-c ctl 572 s (1,156×), todas dentro de su `max_runtime_s`.
+- **Decisión / siguiente paso:** lectura informativa: hay mejora (i)/(ii) contra el control en `calep-khp-lc` y (i) en `calep-khp-rid-c`, no en `calep-ae-b0`; el resultado no condiciona el cierre. Pasa al Tramo 10 (registro y cierre).
