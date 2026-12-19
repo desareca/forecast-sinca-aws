@@ -16,15 +16,15 @@ Change exploratorio (D13). Tramos base + `## Iteraciones`.
 
 ## Tramo 2 — Modelos con calibrados y filtro
 
-- [ ] 2.1 `src/sinca/train/compare.py`: sufijo `v241` en `ALTERNAS` y generalizar `es_alterna`, `nombre_corto` y `base_campana` a todos los sufijos.
-- [ ] 2.2 `calc/campaigns.py`: listar `<campaña>@v241` cuando todos los runs traen el archivo; etiquetas `calibrada V0`, `calibrada por época`, `control`, `V2+V4+V1` y `sin calibrar` para el `@bc` de calibradas.
-- [ ] 2.3 `calc/cobertura.py`: quitar la exclusión de `koopman_hp` en fase búsqueda; excluir de Modelos los `*-ctl` y el `@bc` de `cal-*`/`calep-*` con su motivo.
-- [ ] 2.4 `filters.models_sidebar`: filtro `Calibrados` (Sí/No/Solo) persistente, aplicado a las campañas visibles; `models.cache_key` incluye el archivo de la alterna del sufijo.
-- [ ] 2.5 Nota de campañas Koopman de búsqueda en Resumen, Ventanas, Test, Época y Episodios; y nota `AE · V2+V4+V1 ajustado sobre el promedio de semillas (no por semilla)` cuando la selección incluya `cal-ae-b0@v241`.
-- [ ] 2.6 Tests: sufijo, listado `@v241`, etiquetas, cobertura (incluye `khp-rid-c` y `khp-mlp-lc`), filtro y clave de caché.
-- [ ] 2.7 `make test` en verde y commit.
+- [x] 2.1 `src/sinca/train/compare.py`: sufijo `v241` en `ALTERNAS` y generalizar `es_alterna`, `nombre_corto` y `base_campana` a todos los sufijos.
+- [x] 2.2 `calc/campaigns.py`: listar `<campaña>@v241` cuando todos los runs traen el archivo; etiquetas `calibrada V0`, `calibrada por época`, `control`, `V2+V4+V1` y `sin calibrar` para el `@bc` de calibradas.
+- [x] 2.3 `calc/cobertura.py`: quitar la exclusión de `koopman_hp` en fase búsqueda; excluir de Modelos los `*-ctl` y el `@bc` de `cal-*`/`calep-*` con su motivo.
+- [x] 2.4 `filters.models_sidebar`: filtro `Calibrados` (Sí/No/Solo) persistente, aplicado a las campañas visibles; `models.cache_key` incluye el archivo de la alterna del sufijo.
+- [x] 2.5 Nota de campañas Koopman de búsqueda en Resumen, Ventanas, Test, Época y Episodios; y nota `AE · V2+V4+V1 ajustado sobre el promedio de semillas (no por semilla)` cuando la selección incluya `cal-ae-b0@v241`.
+- [x] 2.6 Tests: sufijo, listado `@v241`, etiquetas, cobertura (incluye `khp-rid-c` y `khp-mlp-lc`), filtro y clave de caché.
+- [x] 2.7 `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 2 listo: `@v241` en `ALTERNAS` con sufijos generalizados, listado y etiquetas de calibración, cobertura sin exclusión de Koopman búsqueda y con `*-ctl`/`@bc` de calibradas fuera, filtro `Calibrados` persistente, `cache_key` por sufijo y notas de Koopman búsqueda/AE `v241` en las 5 páginas. Tests añadidos; `make test` en verde (1676 passed). Sigue Tramo 3 (Calibración: Resumen y Coeficientes). Sin desvíos.
 
 ## Tramo 3 — Calibración: Resumen y Coeficientes
 
