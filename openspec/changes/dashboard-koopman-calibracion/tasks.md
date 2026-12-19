@@ -63,13 +63,13 @@ Change exploratorio (D13). Tramos base + `## Iteraciones`.
 
 ## Tramo 6 — Linealidad
 
-- [ ] 6.1 `calc/linealidad.py`: ρ(k) por campaña, tramo, zona y variante desde `hp_linealidad.parquet`; `den_lin` informativo; `pre` ausente con nota.
-- [ ] 6.2 `calc/linealidad.py`: brecha `rmse_eval / rmse_train` y tabla desde `hp_corte.parquet`; campañas sin archivo, no aplicables.
-- [ ] 6.3 Página `pages/dmd/linealidad.py` y registro en la sección Dinámica; selector (campaña, tramo, zona, variante, semilla, corte).
-- [ ] 6.4 Tests sintéticos de ρ (suma de ventanas), brecha y motivos de cobertura.
-- [ ] 6.5 `make test` en verde y commit.
+- [x] 6.1 `calc/linealidad.py`: ρ(k) por campaña, tramo, zona y variante desde `hp_linealidad.parquet`; `den_lin` informativo; `pre` ausente con nota.
+- [x] 6.2 `calc/linealidad.py`: brecha `rmse_eval / rmse_train` y tabla desde `hp_corte.parquet`; campañas sin archivo, no aplicables.
+- [x] 6.3 Página `pages/dmd/linealidad.py` y registro en la sección Dinámica; selector (campaña, tramo, zona, variante, semilla, corte).
+- [x] 6.4 Tests sintéticos de ρ (suma de ventanas), brecha y motivos de cobertura.
+- [x] 6.5 `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 6 listo: `calc/linealidad.py` calcula ρ(k) sumando ventanas por variante (`den_lin` de referencia, nota `pre` ausente) y la brecha `rmse_eval / rmse_train` con semilla/combo si hay más de uno; página Linealidad registrada en Dinámica con cobertura `sin hp_linealidad: modelo <x>` y selector propio (tramo, zona, variante, semilla, corte). Tests sintéticos de ρ, brecha, cobertura y página; `make test` en verde (1721 passed). Sigue Cierre (C.1 smoke real). Sin desvíos.
 
 ## Cierre
 
