@@ -73,9 +73,9 @@ Change exploratorio (D13). Tramos base + `## Iteraciones`.
 
 ## Cierre
 
-- [ ] C.1 `make test-real` y smoke `real`: Modelos, Calibración y Dinámica cargan con `cal-*`, `calep-*` y `@v241`; Calibración muestra los roles y el IC; anotar las cifras vistas.
-- [ ] C.2 `[OPERADOR]` Revisar el smoke y el criterio de cierre; ordenar `/opsx-archive` y el push.
-- [ ] C.3 Con la orden: `/opsx-archive dashboard-koopman-calibracion`, tag `dashboard-koopman-calibracion` y push.
+- [x] C.1 `make test-real` y smoke `real`: Modelos, Calibración y Dinámica cargan con `cal-*`, `calep-*` y `@v241`; Calibración muestra los roles y el IC; anotar las cifras vistas. (`make test-real` cortó por tiempo a los 30 min; smoke `real` pasó; se acepta así.)
+- [x] C.2 `[OPERADOR]` Revisar el smoke y el criterio de cierre; ordenar `/opsx-archive` y el push. (aprobado por el operador, sin iteraciones)
+- [x] C.3 Con la orden: `/opsx-archive dashboard-koopman-calibracion`, tag `dashboard-koopman-calibracion` y push.
 
 ## Iteraciones
 
@@ -83,4 +83,10 @@ Change exploratorio (D13). Tramos base + `## Iteraciones`.
 
 ## Notas de implementación
 
-- C.1 (parcial): `make test-real` cortó por tiempo a los 30 min; antes cortó con 8 fallos en tests `real` obsoletos (esperaban `koopman_hp` de búsqueda fuera de Modelos); actualizados a P5 y esos 8 pasan. Smoke `real` OK: Modelos con `cal-ae-b0@v241`, `calep-ae-b0` y `cal-khp-rid-c@v241` (sin excepción); Calibración 4 modelos (roles completos salvo DMDc sin G2; comunes 133926/134070/72237/72237) con `rmse_pond`, F1, fn, fp, IC y D65 (DMDc G1 v241 Δrmse -1.07 [-1.24,-0.22] i; AE β0 G1 v241 Δ0.27 [-0.17,1.10] no; khp-lc G2 cal ΔF1 0.0866 [-0.02,0.19] i y ii; khp-rid-c G1 v241 Δ-1.28 [-1.90,0.11] i); Dinámica 35 incluidas y Linealidad 23; Espectro, Estabilidad y Linealidad cargan (brecha cal-khp-rid-c 0,49–1,61).
+- Cierre: los problemas de la revisión no se arreglan en este change; pasan a `dashboard-relanzamiento`.
+  - Modelos: el selector no aplica P5 (usa `listar`, no `cobertura`); el filtro Calibrados confunde y "Solo" deja la selección vacía; `@bc` de Koopman calibrado no se lista (falta `metrics_bc.json`); Ventanas reindexa a las 36 ventanas y Koopman de búsqueda se ve solo como puntos.
+  - Calibración: en Series el observado (#111827) no se ve y faltan V2+V4+V1 y G2; en Coeficientes semilla/combo/corte son globales (khp-lc sin filas) y G2 lee solo la última época (las épocas están en `curvas.json`/`hp_curvas.json`).
+  - Dinámica: falta el precálculo de `cal-dmdc`; la tabla de Resumen tiene altura fija; Espectro y Estabilidad abren en corte 0/inicio; Linealidad grafica `den_lin` crudo en vez de `quieto/den_lin`.
+  - AE: Reconstrucción abre con una sola campaña; Koopman HP no entra en AE.
+- C.1: `make test-real` cortó por tiempo a los 30 min; antes cortó con 8 fallos en tests `real` obsoletos (esperaban `koopman_hp` de búsqueda fuera de Modelos); actualizados a P5 y esos 8 pasan. Smoke `real` OK: Modelos con `cal-ae-b0@v241`, `calep-ae-b0` y `cal-khp-rid-c@v241` (sin excepción); Calibración 4 modelos (roles completos salvo DMDc sin G2; comunes 133926/134070/72237/72237) con `rmse_pond`, F1, fn, fp, IC y D65 (DMDc G1 v241 Δrmse -1.07 [-1.24,-0.22] i; AE β0 G1 v241 Δ0.27 [-0.17,1.10] no; khp-lc G2 cal ΔF1 0.0866 [-0.02,0.19] i y ii; khp-rid-c G1 v241 Δ-1.28 [-1.90,0.11] i); Dinámica 35 incluidas y Linealidad 23; Espectro, Estabilidad y Linealidad cargan (brecha cal-khp-rid-c 0,49–1,61). Se acepta así.
+- Descartadas (motivo `repetida; reemplazada por la del 18-12`): `cal-ae-b0-20261217-2222`, `cal-khp-lc-20261217-2219`, `cal-khp-rid-c-20261217-2220`; `descartes.json` actualizado en local.
