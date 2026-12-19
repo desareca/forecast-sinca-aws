@@ -7,7 +7,7 @@ Las campañas de AE y Koopman HP se corrieron con configuraciones distintas (ven
 - **Bloques de D65 sin calibrar:** `calibracion = {modo: "apartar"}` aparta los bloques del entrenamiento, no calibra y registra fechas, pares perdidos y días con episodio por ventana (`bloques.json`).
 - **Flujo `fija`** (AE `busqueda = "fija"`, Koopman `fase = "fija"`): 36 valid + test, 3 semillas, épocas fijas, sin búsqueda ni elección, con cortes informativos.
 - **AE** (β 0): 3 campañas (MLP meteo, MLP meteo + calendario, Conv1D meteo). Salidas nuevas: A y B, redes, linealidad, brecha, reconstrucción, curvas y predicciones por corte.
-- **Koopman HP:** 2 campañas (`modal` y `ridge_epoca`), aumentado con `ridge_epoca` (se levanta el rechazo de D64), `w_lin` ×1 y ×5 juntos (×5 como salida alterna `@x5`, visible en métricas y dashboard), `w_lin_base` medido por el job, época 0 (sin dropout, reproduce `w_lin_base`), `hp_corte` siempre, reconstrucción y redes con V_r.
+- **Koopman HP:** 2 campañas (`modal` y `ridge_epoca`), aumentado con `ridge_epoca` (se levanta el rechazo de D64), `w_lin` ×1 y ×5 juntos (×5 como salida alterna `@x5`, cargable con `compare` con métricas al vuelo, D51; el dashboard lo listará en `dashboard-relanzamiento`), `w_lin_base` medido por el job, época 0 (sin dropout, reproduce `w_lin_base`), `hp_corte` siempre, reconstrucción y redes con V_r.
 - Smoke local, un lote de 5 campañas (~10 h de jobs, ~4,6 USD), import y registro.
 - Las campañas existentes no se tocan (D66).
 

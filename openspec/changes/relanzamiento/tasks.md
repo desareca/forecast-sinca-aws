@@ -116,7 +116,7 @@ Fin del tramo: **pase** al Tramo 10. **Parada (caso 2)** si una campaña quedó 
   docker compose run --rm dev python scripts/import_run.py <campaña> --con-redes
   ```
 - [ ] 9.3 Tests `real` nuevos (marca `real`; `tests/train/test_relanzamiento_real.py`), solo lectura de las 5 importadas: 111 redes por campaña AE y 222 por Koopman; `bloques.json` con 37 ventanas y las mismas fechas en las 5; `w_lin_base.json` con 4 valores y su mediana igual a la usada; época 0 y `curva_pre` de 30 épocas en `hp_curvas.json`, y la mediana de `rec`/`lin` de la época 0 (semilla 0) de 2023-07, 2024-01, 2024-10 y 2025-04 igual al `valor` de `w_lin_base.json` (en las 2 Koopman); `predictions_x5.parquet` en las series de las 2 Koopman y `<campaña>@x5` cargable con `compare.load_campaign` con métricas al vuelo; `hp_predicciones` con los tramos `valid`, `test` y `bloques`, semillas 0–2 y −1, y los cortes 20/30 (AE) y 10/20/30 (Koopman); sin columnas calibradas.
-- [ ] 9.4 Cargar el dashboard con las 5 campañas nuevas (solo carga de cada página; `@x5` entra solo a la lista de campañas por `compare.ALTERNAS`). Si una página falla por ellas o por `@x5`, anotar `HALLAZGO:` sin corregirlo (es de un change posterior). Correr `make test`.
+- [ ] 9.4 Cargar el dashboard con las 5 campañas nuevas (solo carga de cada página: verificar que las 5 campañas no rompan las páginas). Si una página falla por ellas, anotar `HALLAZGO:` sin corregirlo (es de un change posterior). Correr `make test`.
 
 > Traspaso:
 
