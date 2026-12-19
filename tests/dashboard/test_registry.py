@@ -13,7 +13,7 @@ def test_secciones_y_paginas():
         "Datos",
         "Modelos",
         "Calibración",
-        "DMD",
+        "Dinámica",
         "AE",
     ]
     for section in secs:
@@ -59,7 +59,7 @@ def test_modelos_y_dmd_estan():
         "Episodios",
         "Diagnóstico",
     ]
-    dmd = next(section for section in sections() if section.title == "DMD")
+    dmd = next(section for section in sections() if section.title == "Dinámica")
     assert [page.title for page in dmd.pages] == [
         "Resumen",
         "Espectro",
