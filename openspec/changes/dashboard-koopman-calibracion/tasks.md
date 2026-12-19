@@ -40,14 +40,14 @@ Change exploratorio (D13). Tramos base + `## Iteraciones`.
 
 ## Tramo 4 — Calibración: Bloques y Series
 
-- [ ] 4.1 `calc/calibracion.py`: leer `calibracion.json.bloques` y armar el porcentaje de train perdido por ventana y los días con episodio por serie; DMDc sin bloques.
-- [ ] 4.2 Página `pages/calibracion/bloques.py`.
-- [ ] 4.3 `calc/series_calibracion.py` y página `pages/calibracion/series.py`: observado, `@bc` y calibrado para una ventana o el test, con umbral del contaminante y franjas GEC.
-- [ ] 4.4 Completar la barra lateral de Calibración (ventana, serie y semilla donde aplique) y registrar las páginas.
-- [ ] 4.5 Tests sintéticos de bloques y de la serie (GEC, umbral, filas faltantes).
-- [ ] 4.6 `make test` en verde y commit.
+- [x] 4.1 `calc/calibracion.py`: leer `calibracion.json.bloques` y armar el porcentaje de train perdido por ventana y los días con episodio por serie; DMDc sin bloques.
+- [x] 4.2 Página `pages/calibracion/bloques.py`.
+- [x] 4.3 `calc/series_calibracion.py` y página `pages/calibracion/series.py`: observado, `@bc` y calibrado para una ventana o el test, con umbral del contaminante y franjas GEC.
+- [x] 4.4 Completar la barra lateral de Calibración (ventana, serie y semilla donde aplique) y registrar las páginas.
+- [x] 4.5 Tests sintéticos de bloques y de la serie (GEC, umbral, filas faltantes).
+- [x] 4.6 `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 4 listo: `bloques_modelo` lee `calibracion.json.bloques` del rol G1 V0 (DMDc sin bloques), con páginas Bloques y Series registradas; `series_calibracion` combina `@bc` y calibrada G1 por ventana/tramo/serie con outer join, umbral y franjas GEC; sidebar de Calibración suma ventana/serie con claves propias y semilla si aplica; tests sintéticos de bloques, GEC, umbral, filas faltantes y páginas. `make test` en verde (1699 passed). Sigue Tramo 5 (Koopman en Espectro y Estabilidad). Sin desvíos.
 
 ## Tramo 5 — Koopman en Espectro y Estabilidad
 
