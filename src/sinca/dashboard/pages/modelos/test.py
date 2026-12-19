@@ -145,6 +145,7 @@ def render() -> None:
     seleccion = filters.models_sidebar()
     if seleccion is None or not seleccion.campanas:
         return
+    filters.mostrar_notas_modelos(seleccion.campanas)
 
     predicciones = models.load_predictions(seleccion.campanas, seleccion.base)
     if predicciones.error:

@@ -26,7 +26,7 @@ from .calc.campaigns import (
     TRAINING_DIR,
     ZONA_DIR,
     base_campana,
-    es_alterna,
+    sufijo_alterna,
 )
 from .data import data_dir
 
@@ -69,7 +69,7 @@ def empty_table() -> pd.DataFrame:
 
 
 def _folder(nombre: str) -> Path:
-    """Carpeta de la campaña; en `<c>@bc`, la de su base."""
+    """Carpeta de la campaña; en `<c>@<sufijo>`, la de su base."""
     return data_dir() / TRAINING_DIR / base_campana(nombre)
 
 
@@ -82,15 +82,16 @@ def _mtime(path: Path) -> int:
     return path.stat().st_mtime_ns if path.is_file() else 0
 
 
-def _alterna_files(base: str, folder: Path) -> list[str]:
-    """`mtime` de `predictions_bc.parquet` de cada run de la base."""
+def _alterna_files(base: str, folder: Path, sufijo: str) -> list[str]:
+    """`mtime` del archivo de la alterna de `sufijo` en cada run de la base."""
+    filename = compare.ALTERNAS[sufijo]
     try:
         doc = json.loads((folder / "campaign.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return [f"{base}/{compare.ALTERNA_FILE}:0"]
+        return [f"{base}/{filename}:0"]
     return [
-        f"{base}/{item.get('run')}/{compare.ALTERNA_FILE}:"
-        f"{_mtime(folder / str(item.get('run')) / compare.ALTERNA_FILE)}"
+        f"{base}/{item.get('run')}/{filename}:"
+        f"{_mtime(folder / str(item.get('run')) / filename)}"
         for item in config.series_runs(doc)
     ]
 
@@ -104,8 +105,9 @@ def cache_key(campanas) -> str:
         base = base_campana(name)
         for fname in (METRICAS_FILE, descartes.FILE):
             parts.append(f"{base}/{fname}:{_mtime(folder / fname)}")
-        if es_alterna(name):
-            parts.extend(_alterna_files(base, folder))
+        sufijo = sufijo_alterna(name)
+        if sufijo is not None:
+            parts.extend(_alterna_files(base, folder, sufijo))
     return "|".join(parts)
 
 
@@ -124,7 +126,7 @@ def _todas(campanas: tuple[str, ...], key: str, base: str) -> Tabla:
         if alterna:
             try:
                 campaign = compare.load_campaign(
-                    _training_dir(), base_name, alterna=True, nombre=name
+                    _training_dir(), base_name, alterna=alterna, nombre=name
                 )
             except compare.CompareError as exc:
                 return Tabla(base, empty_table(), error=str(exc))
@@ -172,7 +174,7 @@ def load_table(campanas, base: str = compare.COMUNES) -> Tabla:
 
 
 def _load_campaign(name: str) -> compare.Campaign:
-    """Campaña base o su alterna `<c>@bc` (design 3)."""
+    """Campaña base o su alterna `<c>@<sufijo>` (design 3)."""
     base_name, alterna = compare.split_alterna(name)
     return compare.load_campaign(
         _training_dir(), base_name, alterna=alterna, nombre=name

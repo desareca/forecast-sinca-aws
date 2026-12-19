@@ -23,25 +23,33 @@ MOTIVO_SIN_MODOS = "sin modos DMD: modelo {modelo}"
 MOTIVO_SIN_OPERADORES = "sin operadores"
 MOTIVO_NO_AE = "no es AE"
 MOTIVO_ALTERNA = "variante @bc: entra solo en Modelos"
-MOTIVO_BUSQUEDA = "búsqueda, no es el modelo final"
+MOTIVO_CONTROL = "control de calibración"
+MOTIVO_ALTERNA_CALIBRADA = "alternativa @bc de calibrada: va en Calibración"
 
 
-def motivo(seccion: str, folder: str | Path, alterna: bool | None = None) -> str | None:
+def motivo(
+    seccion: str,
+    folder: str | Path,
+    alterna: bool | None = None,
+    sufijo: str | None = None,
+) -> str | None:
     """Motivo de exclusión de `folder` en `seccion`, o `None` si le toca."""
     if seccion not in SECCIONES:
         raise ValueError(f"sección desconocida: {seccion!r}")
     folder = Path(folder)
+    if sufijo is None and alterna:
+        sufijo = calc_campaigns.sufijo_alterna(folder.name) or "bc"
     if alterna is None:
-        alterna = calc_campaigns.es_alterna(folder.name)
+        sufijo = sufijo or calc_campaigns.sufijo_alterna(folder.name)
+        alterna = sufijo is not None
     zona = folder / calc_campaigns.ZONA_DIR
     modelo = calc_campaigns.modelo(folder) or "desconocido"
 
     if seccion == MODELOS:
-        if (
-            modelo == "koopman_hp"
-            and calc_campaigns.fase(folder) == "busqueda"
-        ):
-            return MOTIVO_BUSQUEDA
+        if calc_campaigns.es_control(folder):
+            return MOTIVO_CONTROL
+        if sufijo == "bc" and calc_campaigns.es_de_calibracion(folder):
+            return MOTIVO_ALTERNA_CALIBRADA
         return None
     if alterna:
         return MOTIVO_ALTERNA
@@ -90,7 +98,13 @@ def cobertura(
 
 def seccion(nombre: str, directory: str | Path):
     """Campañas incluidas y excluidas de una sección, como `Campana`."""
-    from .campaigns import TRAINING_DIR, base_campana, es_alterna, listar
+    from .campaigns import (
+        TRAINING_DIR,
+        base_campana,
+        es_alterna,
+        listar,
+        sufijo_alterna,
+    )
 
     inventario = listar(directory)
     root = Path(directory) / TRAINING_DIR
@@ -98,7 +112,12 @@ def seccion(nombre: str, directory: str | Path):
     fuera = []
     for item in inventario.campanas:
         folder = root / base_campana(item.nombre)
-        razon = motivo(nombre, folder, es_alterna(item.nombre))
+        razon = motivo(
+            nombre,
+            folder,
+            es_alterna(item.nombre),
+            sufijo_alterna(item.nombre),
+        )
         if razon is None:
             incluidas.append(item)
         else:

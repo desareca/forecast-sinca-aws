@@ -79,6 +79,7 @@ ALTERNAS: dict[str, str] = {
     "bc": "predictions_bc.parquet",
     "ridge": "predictions_ridge.parquet",
     "pre": "predictions_pre.parquet",
+    "v241": "predictions_v241.parquet",
 }
 ALTERNA_SUFFIX = "bc"
 ALTERNA_FILE = ALTERNAS[ALTERNA_SUFFIX]
@@ -136,8 +137,9 @@ def load_campaign(
     """Predicciones y `metricas.parquet` de una campana importada.
 
     Sin el flag, los runs descartados no entran en las predicciones. Con
-    `alterna` (sufijo `bc`, `ridge` o `pre`, o `True` = `bc`) lee el archivo de
-    esa salida, no trae `metricas` y la campana se llama `nombre`.
+    `alterna` (sufijo de `ALTERNAS` —`bc`, `ridge`, `pre` o `v241`—, o
+    `True` = `bc`) lee el archivo de esa salida, no trae `metricas` y la
+    campana se llama `nombre`.
     """
     folder = Path(data_dir) / campana
     nombre = str(nombre or campana)

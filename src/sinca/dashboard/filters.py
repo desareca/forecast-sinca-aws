@@ -48,6 +48,16 @@ HORAS = {"Comunes (horas comunes)": "comunes", "Todas las horas": "todas"}
 # `key` y su valor sale de estas dos claves, que sí sobreviven.
 MEMORIA_GRUPO = "modelos_grupo_memoria"
 MEMORIA_CAMPANAS = "modelos_campanas_memoria"
+MEMORIA_CALIBRADOS = "modelos_calibrados_memoria"
+
+# Notas fijas de Modelos (design P5).
+NOTA_KOOPMAN_BUSQUEDA = (
+    "Koopman de búsqueda: valid de 12 ventanas, usado para elegir la "
+    "configuración; comparar sobre todo en test"
+)
+NOTA_AE_V241 = (
+    "AE · V2+V4+V1 ajustado sobre el promedio de semillas (no por semilla)"
+)
 
 # Memoria de la sección AE (iteración I16): el grupo y la campaña se recuerdan
 # entre páginas; la Reconstrucción recuerda además sus campañas (I12).
@@ -217,13 +227,57 @@ def memorizar(grupo: str, campanas) -> None:
     state[MEMORIA_CAMPANAS] = list(campanas)
 
 
+def calibrados_previos(state=None) -> str:
+    """Opción del filtro `Calibrados` guardada entre páginas (`Sí` por defecto)."""
+    state = _estado(state)
+    valor = state.get(MEMORIA_CALIBRADOS)
+    return valor if valor in calc_campaigns.CALIBRADOS else calc_campaigns.CALIBRADOS_TODOS
+
+
+def _es_koopman_busqueda(directory, nombre: str) -> bool:
+    folder = calc_campaigns.carpeta(directory, nombre)
+    return (
+        calc_campaigns.modelo(folder) == "koopman_hp"
+        and calc_campaigns.fase(folder) == "busqueda"
+    )
+
+
+def _es_ae_v241(directory, nombre: str) -> bool:
+    if calc_campaigns.sufijo_alterna(nombre) != "v241":
+        return False
+    folder = calc_campaigns.carpeta(directory, nombre)
+    doc = calc_campaigns.campaign_doc(folder)
+    if str(doc.get("nombre") or "") == "cal-ae-b0":
+        return True
+    base = calc_campaigns.base_campana(nombre)
+    return base == "cal-ae-b0" or base.startswith("cal-ae-b0-")
+
+
+def notas_modelos(campanas, directory=None) -> list[str]:
+    """Notas fijas de la selección de Modelos (Koopman búsqueda y AE ensamble)."""
+    directory = data_dir() if directory is None else directory
+    nombres = [str(nombre) for nombre in campanas]
+    notas: list[str] = []
+    if any(_es_koopman_busqueda(directory, nombre) for nombre in nombres):
+        notas.append(NOTA_KOOPMAN_BUSQUEDA)
+    if any(_es_ae_v241(directory, nombre) for nombre in nombres):
+        notas.append(NOTA_AE_V241)
+    return notas
+
+
+def mostrar_notas_modelos(campanas) -> None:
+    """Muestra las notas fijas de Modelos en la página."""
+    for nota in notas_modelos(campanas):
+        st.caption(nota)
+
+
 def models_sidebar() -> Seleccion | None:
     """Selector global de Modelos: grupo, campañas y horas comunes o todas.
 
     Sin campañas importadas devuelve `None`; sin ninguna seleccionada,
-    devuelve la `Seleccion` vacía para que la página se detenga. Grupo y
-    campañas no llevan `key`: su valor se toma de la memoria de la selección,
-    que sobrevive al cambio de página (iteración I4).
+    devuelve la `Seleccion` vacía para que la página se detenga. Grupo,
+    calibrados y campañas no llevan `key`: su valor se toma de la memoria de
+    la selección, que sobrevive al cambio de página (iteración I4).
     """
     inventario = calc_campaigns.listar(data_dir())
     nombres = [item.nombre for item in inventario.campanas]
@@ -247,6 +301,18 @@ def models_sidebar() -> Seleccion | None:
             help="Fecha de creación de la campaña; hoy coincide con el change.",
         )
         visibles = calc_campaigns.en_grupo(nombres, grupo)
+        calibrados = st.selectbox(
+            "Calibrados",
+            list(calc_campaigns.CALIBRADOS),
+            index=list(calc_campaigns.CALIBRADOS).index(
+                calibrados_previos(st.session_state)
+            ),
+            help="Sí: todas; No: sin calibradas; Solo: solo calibradas.",
+        )
+        st.session_state[MEMORIA_CALIBRADOS] = calibrados
+        visibles = calc_campaigns.filtrar_calibrados(
+            data_dir(), visibles, calibrados
+        )
         campanas = st.multiselect(
             "Campañas",
             visibles,

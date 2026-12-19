@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from ...train import config, descartes
+from ...train import compare, config, descartes
 
 TRAINING_DIR = "training"
 METRICAS_FILE = "metricas.parquet"
@@ -29,6 +29,11 @@ RESUMEN_FILE = "resumen.json"
 ALTERNA = "@bc"
 BC_PREDICCIONES = "predictions_bc.parquet"
 BC_METRICAS = "metrics_bc.json"
+V241_PREDICCIONES = compare.ALTERNAS["v241"]
+
+# Filtro `Calibrados` de la barra lateral de Modelos.
+CALIBRADOS: tuple[str, ...] = ("Sí", "No", "Solo")
+CALIBRADOS_TODOS = CALIBRADOS[0]
 
 # Artefactos del run multiserie `zona` que necesita la sección DMD.
 ZONA_DIR = "zona"
@@ -158,20 +163,82 @@ def _descartada(folder: Path) -> bool:
     return descartes.campana_descartada(doc) or bool(descartes.runs_descartados(doc))
 
 
+def sufijo_alterna(nombre: str) -> str | None:
+    """Sufijo de alterna de `<campaña>@<sufijo>`, o `None`."""
+    nombre = str(nombre)
+    for sufijo in compare.ALTERNAS:
+        if nombre.endswith(f"@{sufijo}"):
+            return sufijo
+    return None
+
+
 def es_alterna(nombre: str) -> bool:
-    """`<campaña>@bc`: variante con la corrección σ²/2 (design 3)."""
-    return str(nombre).endswith(ALTERNA)
+    """`<campaña>@<sufijo>` de cualquier alterna de `compare.ALTERNAS`."""
+    return sufijo_alterna(nombre) is not None
 
 
 def base_campana(nombre: str) -> str:
-    """Nombre de la campaña base; `<c>@bc` sin el sufijo."""
+    """Nombre de la campaña base; `<c>@<sufijo>` sin el sufijo."""
     nombre = str(nombre)
-    return nombre[: -len(ALTERNA)] if es_alterna(nombre) else nombre
+    sufijo = sufijo_alterna(nombre)
+    return nombre[: -(len(sufijo) + 1)] if sufijo is not None else nombre
 
 
 def carpeta(directory: str | Path, nombre: str) -> Path:
-    """Carpeta de la campaña; en `<c>@bc`, la de su base."""
+    """Carpeta de la campaña; en `<c>@<sufijo>`, la de su base."""
     return Path(directory) / TRAINING_DIR / base_campana(nombre)
+
+
+def _calibracion(folder: str | Path) -> dict:
+    """`params.calibracion` de una campaña base; `{}` si falta."""
+    _, params = _datos(folder)
+    valor = params.get("calibracion")
+    return valor if isinstance(valor, dict) else {}
+
+
+def tiene_calibracion(folder: str | Path) -> bool:
+    """La campaña base trae `params.calibracion`."""
+    return bool(_calibracion(folder))
+
+
+def es_control(folder: str | Path) -> bool:
+    """Campaña de control de calibración (`params.calibracion.control` o `*-ctl`)."""
+    folder = Path(folder)
+    if _calibracion(folder).get("control"):
+        return True
+    return _FECHA.sub("", folder.name).endswith("-ctl")
+
+
+def es_calibrada(folder: str | Path) -> bool:
+    """Campaña base con `params.calibracion` sin `control`."""
+    cal = _calibracion(folder)
+    return bool(cal) and not bool(cal.get("control"))
+
+
+def es_de_calibracion(folder: str | Path) -> bool:
+    """Campaña calibrada o de control (`cal-*` / `calep-*` o con calibración)."""
+    folder = Path(folder)
+    return tiene_calibracion(folder) or folder.name.startswith(("cal-", "calep-"))
+
+
+def campana_calibrada(directory: str | Path, nombre: str) -> bool:
+    """Definición del filtro `Calibrados`: base calibrada o `<c>@v241`."""
+    sufijo = sufijo_alterna(nombre)
+    if sufijo == "v241":
+        return True
+    if sufijo is not None:
+        return False
+    return es_calibrada(carpeta(directory, nombre))
+
+
+def filtrar_calibrados(directory: str | Path, nombres, opcion: str) -> list[str]:
+    """Aplica el filtro `Calibrados` (`Sí`, `No` o `Solo`) a `nombres`."""
+    nombres = list(nombres)
+    if opcion == "No":
+        return [nombre for nombre in nombres if not campana_calibrada(directory, nombre)]
+    if opcion == "Solo":
+        return [nombre for nombre in nombres if campana_calibrada(directory, nombre)]
+    return nombres
 
 
 def _tiene_alterna(folder: Path) -> bool:
@@ -181,6 +248,14 @@ def _tiene_alterna(folder: Path) -> bool:
         (folder / str(run) / BC_PREDICCIONES).is_file()
         and (folder / str(run) / BC_METRICAS).is_file()
         for run in runs
+    )
+
+
+def _tiene_v241(folder: Path) -> bool:
+    """`predictions_v241.parquet` en todos sus runs."""
+    runs = [item.get("run") for item in config.series_runs(campaign_doc(folder))]
+    return bool(runs) and all(
+        (folder / str(run) / V241_PREDICCIONES).is_file() for run in runs
     )
 
 
@@ -296,6 +371,14 @@ def listar(directory: str | Path) -> Inventario:
                     corridas=tuple(doc.get("corridas") or ()),
                 )
             )
+        if _tiene_v241(folder):
+            campanas.append(
+                Campana(
+                    nombre=f"{folder.name}@v241",
+                    estado=state,
+                    corridas=tuple(doc.get("corridas") or ()),
+                )
+            )
     return Inventario(tuple(sorted(campanas, key=lambda item: item.nombre)), tuple(avisos))
 
 
@@ -391,7 +474,7 @@ def _parte_entradas(modelo: str, params: dict) -> str | None:
 
 
 def _parte_variante(modelo: str, params: dict) -> list[str]:
-    """Variantes: pesos, búsqueda GEC, log1p y corrección de la alterna."""
+    """Variantes: pesos, búsqueda GEC, log1p y calibración."""
     partes: list[str] = []
     if modelo in ("dmd", "dmd_entradas"):
         pesos = params.get("pesos")
@@ -403,6 +486,15 @@ def _parte_variante(modelo: str, params: dict) -> list[str]:
         partes.append("búsqueda GEC")
     if params.get("transformacion") == "log1p":
         partes.append("log1p")
+    cal = params.get("calibracion")
+    if isinstance(cal, dict):
+        modo = str(cal.get("modo") or "")
+        if modo == "final":
+            partes.append("calibrada V0")
+        elif modo == "epoca":
+            partes.append("calibrada por época")
+        if cal.get("control"):
+            partes.append("control")
     return partes
 
 
@@ -424,11 +516,24 @@ def descriptivo(folder: str | Path) -> str:
     return " · ".join(partes)
 
 
-def familia_corta(folder: str | Path, alterna: bool = False) -> str:
+def _marca_alterna(sufijo: str, folder: str | Path) -> str | None:
+    """Marca del sufijo de alterna en las etiquetas.
+
+    `@v241` agrega `V2+V4+V1`; `@bc` agrega `sin calibrar` si la base está
+    calibrada y `corrección σ²/2` si no. `@ridge` y `@pre` no agregan marca.
+    """
+    if sufijo == "v241":
+        return "V2+V4+V1"
+    if sufijo == "bc":
+        return "sin calibrar" if tiene_calibracion(folder) else "corrección σ²/2"
+    return None
+
+
+def familia_corta(folder: str | Path, alterna: bool | str = False) -> str:
     """Familia para la etiqueta del grupo: modelo y variante gruesa.
 
     La AE va sin encoder ni β, para que la búsqueda GEC cuente como una sola
-    familia. La alterna agrega `corrección σ²/2` para no contarse con su base.
+    familia. La alterna agrega su marca para no contarse con su base.
     """
     modelo, params = _datos(folder)
     if modelo == "ae_dmd":
@@ -446,24 +551,31 @@ def familia_corta(folder: str | Path, alterna: bool = False) -> str:
             )
             if parte
         ]
-    if alterna:
-        partes.append("corrección σ²/2")
+    sufijo = "bc" if alterna is True else (str(alterna) if alterna else None)
+    if sufijo:
+        marca = _marca_alterna(sufijo, folder)
+        if marca:
+            partes.append(marca)
     return " · ".join(partes) or "otras"
 
 
 def nombre_corto(nombre: str) -> str:
-    """Nombre sin sufijo `-AAAAMMDD-HHMM`; `@bc` se conserva al final."""
-    if nombre.endswith("@bc"):
-        return nombre_corto(nombre[:-3]) + "@bc"
-    return _FECHA.sub("", str(nombre))
+    """Nombre sin sufijo `-AAAAMMDD-HHMM`; la alterna se conserva al final."""
+    nombre = str(nombre)
+    sufijo = sufijo_alterna(nombre)
+    corto = _FECHA.sub("", base_campana(nombre))
+    return f"{corto}@{sufijo}" if sufijo is not None else corto
 
 
 def opcion(nombre: str, folder: str | Path) -> str:
     """Opción del selector: `<nombre corto> — <descriptivo>` (design 1)."""
     partes = [nombre_corto(nombre)]
     descripcion = descriptivo(folder)
-    if nombre.endswith("@bc"):
-        descripcion = " · ".join(part for part in (descripcion, "corrección σ²/2") if part)
+    sufijo = sufijo_alterna(nombre)
+    if sufijo is not None:
+        marca = _marca_alterna(sufijo, folder)
+        if marca:
+            descripcion = " · ".join(part for part in (descripcion, marca) if part)
     if descripcion:
         partes.append(descripcion)
     return " — ".join(partes)
@@ -486,13 +598,15 @@ def etiquetas_tabla(
         root = Path(directory) / TRAINING_DIR
         etiquetas = {}
         for nombre in nombres:
-            etiqueta = descriptivo(root / base_campana(nombre))
-            if es_alterna(nombre):
-                etiqueta = " · ".join(
-                    parte
-                    for parte in (etiqueta, "corrección σ²/2")
-                    if parte
-                )
+            folder = root / base_campana(nombre)
+            etiqueta = descriptivo(folder)
+            sufijo = sufijo_alterna(nombre)
+            if sufijo is not None:
+                marca = _marca_alterna(sufijo, folder)
+                if marca:
+                    etiqueta = " · ".join(
+                        parte for parte in (etiqueta, marca) if parte
+                    )
             etiquetas[nombre] = etiqueta or cortos[nombre]
     cuenta = Counter(etiquetas.values())
     cuenta_corta = Counter(cortos.values())
@@ -578,7 +692,10 @@ def familias(directory: str | Path, nombres, seleccion: str) -> str:
     root = Path(directory) / TRAINING_DIR
     vistas: list[str] = []
     for nombre in en_grupo(nombres, seleccion):
-        familia = familia_corta(root / base_campana(nombre), es_alterna(nombre))
+        sufijo = sufijo_alterna(nombre)
+        familia = familia_corta(
+            root / base_campana(nombre), sufijo if sufijo is not None else False
+        )
         familia = familia.replace(" · ", " ")
         if familia not in vistas:
             vistas.append(familia)

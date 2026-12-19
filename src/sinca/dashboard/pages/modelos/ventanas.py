@@ -115,6 +115,7 @@ def render() -> None:
     seleccion = filters.models_sidebar()
     if seleccion is None or not seleccion.campanas:
         return
+    filters.mostrar_notas_modelos(seleccion.campanas)
 
     cargada = models.load_table(seleccion.campanas, seleccion.base)
     if cargada.error:
