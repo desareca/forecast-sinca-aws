@@ -69,13 +69,23 @@ def test_modelos_y_dmd_estan():
     ]
 
 
-def test_calibracion_tiene_resumen_y_coeficientes():
+def test_calibracion_tiene_cuatro_paginas():
     ids = {page.id for page in all_pages()}
-    assert {"calibracion_resumen", "calibracion_coeficientes"} <= ids
+    assert {
+        "calibracion_resumen",
+        "calibracion_coeficientes",
+        "calibracion_bloques",
+        "calibracion_series",
+    } <= ids
     calibracion = next(
         section for section in sections() if section.title == "Calibración"
     )
-    assert [page.title for page in calibracion.pages] == ["Resumen", "Coeficientes"]
+    assert [page.title for page in calibracion.pages] == [
+        "Resumen",
+        "Coeficientes",
+        "Bloques",
+        "Series",
+    ]
 
 
 def test_ae_tiene_tres_paginas():
