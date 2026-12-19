@@ -9,7 +9,13 @@ from sinca.dashboard.registry import all_pages, find, sections
 def test_secciones_y_paginas():
     secs = sections()
 
-    assert [section.title for section in secs] == ["Datos", "Modelos", "DMD", "AE"]
+    assert [section.title for section in secs] == [
+        "Datos",
+        "Modelos",
+        "Calibración",
+        "DMD",
+        "AE",
+    ]
     for section in secs:
         for page in section.pages:
             assert page.title
@@ -61,6 +67,15 @@ def test_modelos_y_dmd_estan():
         "Familias",
         "Energía y método",
     ]
+
+
+def test_calibracion_tiene_resumen_y_coeficientes():
+    ids = {page.id for page in all_pages()}
+    assert {"calibracion_resumen", "calibracion_coeficientes"} <= ids
+    calibracion = next(
+        section for section in sections() if section.title == "Calibración"
+    )
+    assert [page.title for page in calibracion.pages] == ["Resumen", "Coeficientes"]
 
 
 def test_ae_tiene_tres_paginas():
