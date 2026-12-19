@@ -51,15 +51,15 @@ Change exploratorio (D13). Tramos base + `## Iteraciones`.
 
 ## Tramo 5 — Koopman en Espectro y Estabilidad
 
-- [ ] 5.1 `calc/hp_modos.py`: de `hp_modos.parquet` a `λ_re`, `λ_im`, `modulo`, `periodo_h`, `vida_media_h`, banda (D34) y modo por `r` descendente; solo `θ ≥ 0`; filtros corte y momento.
-- [ ] 5.2 `filters.dmd_sidebar`: rama Koopman HP (semilla, corte y momento si hay más de uno; sin familia) con claves propias; campañas de Espectro/Estabilidad según cobertura.
-- [ ] 5.3 Espectro: aceptar Koopman HP, sin bootstrap y con aviso de que no hay peso por serie.
-- [ ] 5.4 Estabilidad: aceptar Koopman HP, sumar vida media y avisar que no hay bootstrap ni Φ.
-- [ ] 5.5 Renombrar la sección y el subheader a `Dinámica`; cobertura por página (Resumen/Energía/Familias DMD; Espectro/Estabilidad ambas; motivos).
-- [ ] 5.6 Tests: conversión `r, θ → λ, período, vida media`, bandas, filtros y cobertura.
-- [ ] 5.7 `make test` en verde y commit.
+- [x] 5.1 `calc/hp_modos.py`: de `hp_modos.parquet` a `λ_re`, `λ_im`, `modulo`, `periodo_h`, `vida_media_h`, banda (D34) y modo por `r` descendente; solo `θ ≥ 0`; filtros corte y momento.
+- [x] 5.2 `filters.dmd_sidebar`: rama Koopman HP (semilla, corte y momento si hay más de uno; sin familia) con claves propias; campañas de Espectro/Estabilidad según cobertura.
+- [x] 5.3 Espectro: aceptar Koopman HP, sin bootstrap y con aviso de que no hay peso por serie.
+- [x] 5.4 Estabilidad: aceptar Koopman HP, sumar vida media y avisar que no hay bootstrap ni Φ.
+- [x] 5.5 Renombrar la sección y el subheader a `Dinámica`; cobertura por página (Resumen/Energía/Familias DMD; Espectro/Estabilidad ambas; motivos).
+- [x] 5.6 Tests: conversión `r, θ → λ, período, vida media`, bandas, filtros y cobertura.
+- [x] 5.7 `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 5 listo: `calc/hp_modos.py` convierte `hp_modos.parquet` a λ, período, vida media (vacía con r ≥ 1), banda D34 y modo por `r`; selector de Dinámica con rama Koopman HP (semilla, corte y momento; claves propias) y cobertura por página; Espectro y Estabilidad aceptan HP sin precálculo, con avisos de peso y de bootstrap/Φ; sección y subheader `Dinámica` y aviso en Energía/Familias. Tests sintéticos de conversión, filtros, cobertura y páginas; `make test` en verde (1713 passed). Sigue Tramo 6 (Linealidad). Sin desvíos.
 
 ## Tramo 6 — Linealidad
 
