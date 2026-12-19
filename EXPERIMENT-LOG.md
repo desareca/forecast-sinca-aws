@@ -21,6 +21,17 @@ Una entrada por experimento o change de modelado. Breve: lo que no cabe aquí va
 
 ---
 
+## Resumen — calibracion-salida: calibración de salida D65 (Grupos 1 y 2)
+
+- **Grupo 1 (calibración al final, 4 campañas `cal-*`, lote `cal-g1-20261217-2219`):** en valid (filas comunes, `rmse_pond` / F1) `cal-dmdc` 17,31 / 0,7596 (alternativa 18,07 / 0,7837); `cal-ae-b0` 19,09 / 0,7234 (alternativa 17,52 / 0,7581); `cal-khp-lc` 19,13 / 0,7308 (alternativa 18,63 / 0,7912); `cal-khp-rid-c` 18,82 / 0,7451 (alternativa 19,06 / 0,8140). Criterios para seguir: (a1) sí (17,31 vs 17,3 local), (a2) AE y `khp-lc` no bajan y `khp-rid-c` baja, (b) no (falla `cal-khp-rid-c`: alternativa 1,057× la original). El operador decidió correr el Grupo 2.
+- **Grupo 2 (calibración por época, 6 campañas `calep-*` contra su control, lote `cal-g2-20261218-1458`):** en valid (filas comunes, `rmse_pond` / F1) `calep-ae-b0` 16,00 / 0,7454 vs control 16,19 / 0,7407 (no cumple (i) ni (ii)); `calep-khp-lc` 22,12 / 0,6383 vs control 22,58 / 0,5517 (mejora (i y ii)); `calep-khp-rid-c` 20,47 / 0,6939 vs control 21,41 / 0,6800 (mejora (i)).
+- `HALLAZGO:` calibración al final en DMDc: `rmse_pond` 18,07 → 17,31 y F1 0,7837 → 0,7596 en valid; test 24,88 / 0,6761 → 22,02 / 0,7073.
+- `HALLAZGO:` entrenar sin bloques (20,24 % de pares en AE, 21,21 % en Koopman) y calibrar al final no baja `rmse_pond` en AE (+1,57 [0,75; 1,93]) ni en Koopman `khp-lc` (+0,50 [0,07; 0,97]); `khp-rid-c` −0,24 [−0,67; 0,60].
+- `HALLAZGO:` calibración por época contra su control: AE 16,00 vs 16,19 (F1 0,7454 vs 0,7407), `khp-lc` 22,12 vs 22,58 (0,6383 vs 0,5517), `khp-rid-c` 20,47 vs 21,41 (0,6939 vs 0,6800); los intervalos de `rmse_pond` incluyen 0 en las 3.
+- `HALLAZGO:` tiempos reales dentro de `max_runtime_s` en las 10 campañas; sobre cota `cal-dmdc` 1,126×, `cal-khp-rid-c` 1,042×, `calep-khp-rid-c` 1,066×, `calep-khp-lc-ctl` 1,012× y `calep-khp-rid-c-ctl` 1,156×.
+
+---
+
 ## 2026-11-27 — entrenamiento-aws: 26.62 frente a 31.09 en el tramo `ref`
 
 - **Hipótesis:** la diferencia entre el `rmse_pond` de persistencia de la campaña (26.62, media de las 6 series en `ref`) y la referencia 31.09 se explica por la ventana, la regla de filas evaluadas o la forma de promediar.
