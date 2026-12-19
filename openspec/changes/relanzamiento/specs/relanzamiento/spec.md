@@ -49,11 +49,19 @@ Ambos modelos SHALL guardar `hp_predicciones.parquet` con las predicciones sin c
 - **THEN** `n_train` cuenta solo filas fuera de los bloques
 
 ### Requirement: Salidas de Koopman HP
-`koopman_hp` `fija` SHALL escribir `hp_corte` (modal y ridge), `hp_reconstruccion`, `hp_modos` y `hp_linealidad` por corte, `hp_curvas.json` con cada pérdida (`rec`, `pred`, `lin`, `num_lin`, `den_lin`) por época, una época 0 y `curva_pre`, y las redes del corte final con `V_r` de las 37 ventanas, 3 semillas y 2 combos. `w_lin` ×1 y ×5 SHALL compartir el precalentado y quedar ambos como modelos sin elección. `ridge_epoca` SHALL aceptar `aumentado`.
+`koopman_hp` `fija` SHALL escribir `hp_corte` (modal y ridge), `hp_reconstruccion`, `hp_modos` y `hp_linealidad` por corte, `hp_curvas.json` con cada pérdida (`rec`, `pred`, `lin`, `num_lin`, `den_lin`) por época, una época 0 y `curva_pre`, y las redes del corte final con `V_r` de las 37 ventanas, 3 semillas y 2 combos. `w_lin` ×1 y ×5 SHALL compartir el precalentado y quedar ambos como modelos sin elección: ×1 en `predictions.parquet` y ×5 (aprendida, ensamble, corte final) en `predictions_x5.parquet` por serie, como salida alterna `@x5` registrada en `compare.ALTERNAS`. La época 0 SHALL medirse en el mismo modo que `w_lin_base` (sin dropout). `ridge_epoca` SHALL aceptar `aumentado`.
 
 #### Scenario: Época 0
 - **WHEN** corre un ajuste `fija` sintético
 - **THEN** `historial` trae una época 0 con las 5 pérdidas finitas, antes de la época 1, y sin pasos del optimizador (los pesos no cambian)
+
+#### Scenario: Época 0 reproduce `w_lin_base`
+- **WHEN** se compara la época 0 de una ventana y semilla con la medición de `w_lin_base` sobre el mismo precalentado
+- **THEN** `rec` / `lin` de la época 0 es igual al valor medido, y la mediana de ese cociente en 2023-07, 2024-01, 2024-10 y 2025-04 (semilla 0) es el `valor` de `w_lin_base.json`
+
+#### Scenario: Salida alterna `@x5`
+- **WHEN** se carga `<campaña>@x5` de una campaña Koopman `fija` sintética con `factores_w_lin` [1, 5]
+- **THEN** `compare.load_campaign` la lee, trae las predicciones del combo ×5 y sus métricas se calculan al vuelo; `predictions.parquet` sigue siendo ×1
 
 #### Scenario: Aumentado con ridge
 - **WHEN** corre `ridge_epoca` con `aumentado` y `d` = 128
@@ -74,7 +82,7 @@ Sin `params.w_lin_base`, el job SHALL medir `L_rec⁰/L_lin⁰` con el precalent
 Ambos modelos SHALL escribir `zona/verificacion.json` con las listas `faltan` y `vacios`, que SHALL quedar vacías cuando están todas las salidas de `fija` (111 redes en AE y 222 en Koopman).
 
 #### Scenario: Salida faltante
-- **WHEN** falta `hp_reconstruccion.parquet` o una red
+- **WHEN** falta `hp_reconstruccion.parquet`, una red o `predictions_x5.parquet` de una serie (Koopman)
 - **THEN** `faltan` lo nombra
 
 #### Scenario: Salida vacía
