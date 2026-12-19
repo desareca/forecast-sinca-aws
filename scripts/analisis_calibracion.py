@@ -55,6 +55,33 @@ COTAS_S = {
 A1_ALTERNATIVA_REF = 18.0
 SEMILLAS = (0, 1, 2)
 
+# Grupo 2 (calibracion por epoca, design 7, 8 y 11).
+CAMPANAS_G2 = ("calep-ae-b0", "calep-khp-lc", "calep-khp-rid-c")
+CONTROLES_G2 = {
+    "calep-ae-b0": "calep-ae-b0-ctl",
+    "calep-khp-lc": "calep-khp-lc-ctl",
+    "calep-khp-rid-c": "calep-khp-rid-c-ctl",
+}
+G1_DE_G2 = {
+    "calep-ae-b0": "cal-ae-b0",
+    "calep-khp-lc": "cal-khp-lc",
+    "calep-khp-rid-c": "cal-khp-rid-c",
+}
+ORIGINALES_G2 = {
+    "calep-ae-b0": "aedmdg-mlp-b0",
+    "calep-khp-lc": "khp-mlp-lc",
+    "calep-khp-rid-c": "khp-rid-c",
+}
+# Cota por campana de 8.3 (segundos, design 10).
+COTAS_S_G2 = {
+    "calep-ae-b0": 4540.5,
+    "calep-ae-b0-ctl": 4965.8,
+    "calep-khp-lc": 2563.4,
+    "calep-khp-lc-ctl": 2239.1,
+    "calep-khp-rid-c": 540.3,
+    "calep-khp-rid-c-ctl": 494.7,
+}
+
 
 def _json(path: Path, default=None):
     if not path.is_file():
@@ -442,14 +469,23 @@ def _cargar_campaign_script():
     return module
 
 
-def _tiempos_lote(lote_id: str) -> dict:
+def _cargar_variantes_script():
+    path = ROOT / "scripts" / "calibracion_variantes.py"
+    spec = importlib.util.spec_from_file_location("calibracion_variantes_cal", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _tiempos_lote(lote_id: str, campanas=CAMPANAS) -> dict:
     campaign = _cargar_campaign_script()
     result = campaign.lote_status(lote_id)
     tiempos: dict[str, dict] = {}
+    nombres = sorted(campanas, key=len, reverse=True)
     for item in result.get("campanas", []):
         campana_id = str(item.get("campana", ""))
         logica = None
-        for nombre in CAMPANAS:
+        for nombre in nombres:
             if campana_id == nombre or campana_id.startswith(nombre + "-"):
                 logica = nombre
                 break
@@ -502,12 +538,415 @@ def _texto_criterios(criterios: list[dict], a1_ok: bool, b_ok: bool) -> str:
     return " ".join(partes) + "\n\n" + lectura
 
 
+def _g1_v241(info_g1: dict, frame, vents: dict, comunes: dict) -> dict:
+    """Metricas de V2+V4+V1 del Grupo 1 sobre las filas comunes dadas."""
+    variants = _cargar_variantes_script()
+    ventanas_uso = {v: vents[v] for v in comunes}
+    if info_g1["modelo"] == "koopman_hp":
+        resultado = variants._variantes_koopman(
+            info_g1["carpeta"], frame, ventanas_uso, comunes
+        )
+    else:
+        alt = variants._por_ventana(
+            info_g1["alternativa"], ventanas_uso, "valid"
+        )
+        resultado = variants._variantes_ae(
+            info_g1["carpeta"], frame, ventanas_uso, comunes, alt
+        )
+    return resultado["V2+V4+V1"]
+
+
+def _control_identidad(carpeta: Path) -> tuple[int, int]:
+    doc = _json(carpeta / "zona" / "calibracion.json") or {}
+    filas = doc.get("filas") or []
+    ok = 0
+    for fila in filas:
+        try:
+            a = float(fila.get("a"))
+            b = float(fila.get("b"))
+            c = float(fila.get("c"))
+        except (TypeError, ValueError):
+            continue
+        if a == 0.0 and b == 1.0 and c == 0.0:
+            ok += 1
+    return ok, len(filas)
+
+
+def _main_grupo2(data_dir: Path, out_dir: Path, lote: str | None) -> int:
+    prueba: dict[str, dict] = {}
+    for nombre in CAMPANAS_G2:
+        cal = _cargar_modelo(data_dir, nombre)
+        control = _cargar_modelo(data_dir, CONTROLES_G2[nombre])
+        original = _cargar_modelo(data_dir, ORIGINALES_G2[nombre])
+        g1 = _cargar_modelo(data_dir, G1_DE_G2[nombre])
+        if cal["alternativa"] is None:
+            raise FileNotFoundError(f"{nombre}: falta la salida alternativa")
+        prueba[nombre] = {
+            "cal": cal,
+            "control": control,
+            "original": original,
+            "g1": g1,
+        }
+
+    frame = zona_frame.load(Store(str(data_dir.parent)), entradas=())
+    cache: dict[str, object] = {}
+
+    def ventana(nombre: str):
+        if nombre not in cache:
+            cache[nombre] = zona_frame.ventana_data(frame, nombre)
+        return cache[nombre]
+
+    filas_valid_tabla: list[dict] = []
+    filas_test_tabla: list[dict] = []
+    filas_regla: list[dict] = []
+    filas_abc: list[dict] = []
+    identidades: list[str] = []
+    filas_bloques: list[dict] = []
+    filas_dias: list[dict] = []
+    filas_brecha: list[dict] = []
+    resultados: dict[str, dict] = {}
+
+    for nombre in CAMPANAS_G2:
+        cal = prueba[nombre]["cal"]
+        control = prueba[nombre]["control"]
+        orig = prueba[nombre]["original"]
+        g1 = prueba[nombre]["g1"]
+        cal_wide = cal["calibrada"]
+        ctl_wide = control["calibrada"]
+        orig_wide = orig["calibrada"]
+        alt_wide = cal["alternativa"]
+
+        ventanas_validas = sorted(
+            set(
+                str(v)
+                for df in (orig_wide, ctl_wide, cal_wide, alt_wide)
+                for v in df.loc[
+                    df["tramo"].astype(str) == "valid", "ventana"
+                ].dropna().unique()
+                if str(v) != "test"
+            )
+        )
+        vents = {v: ventana(v) for v in ventanas_validas}
+        preds_valid = {
+            "original": _por_ventana(orig_wide, vents, "valid"),
+            "control": _por_ventana(ctl_wide, vents, "valid"),
+            "calibrada": _por_ventana(cal_wide, vents, "valid"),
+            "alternativa": _por_ventana(alt_wide, vents, "valid"),
+        }
+        agg_valid, comunes_valid, horas_valid = _metricas_grupo(
+            vents, preds_valid, "valid"
+        )
+
+        vents_test = {"test": ventana("test")}
+        preds_test = {
+            "original": _por_ventana(orig_wide, vents_test, "test"),
+            "control": _por_ventana(ctl_wide, vents_test, "test"),
+            "calibrada": _por_ventana(cal_wide, vents_test, "test"),
+            "alternativa": _por_ventana(alt_wide, vents_test, "test"),
+        }
+        agg_test, _comunes_test, horas_test = _metricas_grupo(
+            vents_test, preds_test, "test"
+        )
+
+        g1_v241 = _g1_v241(g1, frame, vents, comunes_valid)
+
+        etiquetas = {
+            "original": ORIGINALES_G2[nombre],
+            "control": CONTROLES_G2[nombre],
+            "calibrada": nombre,
+            "alternativa": f"{nombre} alternativa",
+        }
+        for clave in ("original", "control", "calibrada", "alternativa"):
+            valores = agg_valid.get(clave) or {}
+            filas_valid_tabla.append(
+                {
+                    "campana": nombre,
+                    "fila": etiquetas[clave],
+                    "rmse_pond": valores.get("rmse_pond"),
+                    "f1": valores.get("f1"),
+                    "tp": valores.get("tp"),
+                    "fp": valores.get("fp"),
+                    "fn": valores.get("fn"),
+                    "tn": valores.get("tn"),
+                    "sesgo_picos": valores.get("sesgo_picos"),
+                    "dias": valores.get("dias"),
+                    "horas_comunes": horas_valid,
+                }
+            )
+            valores_t = agg_test.get(clave) or {}
+            filas_test_tabla.append(
+                {
+                    "campana": nombre,
+                    "fila": etiquetas[clave],
+                    "rmse_pond": valores_t.get("rmse_pond"),
+                    "f1": valores_t.get("f1"),
+                    "tp": valores_t.get("tp"),
+                    "fp": valores_t.get("fp"),
+                    "fn": valores_t.get("fn"),
+                    "tn": valores_t.get("tn"),
+                    "sesgo_picos": valores_t.get("sesgo_picos"),
+                    "dias": valores_t.get("dias"),
+                    "horas_comunes": horas_test,
+                }
+            )
+        filas_valid_tabla.append(
+            {
+                "campana": nombre,
+                "fila": f"Grupo 1 {G1_DE_G2[nombre]} V2+V4+V1",
+                "rmse_pond": g1_v241.get("rmse_pond"),
+                "f1": g1_v241.get("f1"),
+                "tp": g1_v241.get("tp"),
+                "fp": g1_v241.get("fp"),
+                "fn": g1_v241.get("fn"),
+                "tn": g1_v241.get("tn"),
+                "sesgo_picos": g1_v241.get("sesgo_picos"),
+                "dias": g1_v241.get("dias"),
+                "horas_comunes": horas_valid,
+            }
+        )
+
+        agg_cal = agg_valid.get("calibrada") or {}
+        agg_ctl = agg_valid.get("control") or {}
+        regla = ca.evaluar_grupo2(agg_cal, agg_ctl)
+
+        vents_uso = {v: vents[v] for v in comunes_valid}
+        filas_masc = {v: comunes_valid[v] for v in comunes_valid}
+        est_cal = ca.estadisticas_semanas(
+            vents_uso,
+            {v: preds_valid["calibrada"][v] for v in comunes_valid},
+            filas=filas_masc,
+            tramo="valid",
+        )
+        est_ctl = ca.estadisticas_semanas(
+            vents_uso,
+            {v: preds_valid["control"][v] for v in comunes_valid},
+            filas=filas_masc,
+            tramo="valid",
+        )
+        boot = ca.bootstrap_diferencia(est_cal, est_ctl)
+        filas_regla.append(
+            {
+                "campana": nombre,
+                "referencia": CONTROLES_G2[nombre],
+                "rmse_ref": agg_ctl.get("rmse_pond"),
+                "f1_ref": agg_ctl.get("f1"),
+                "rmse_cal": agg_cal.get("rmse_pond"),
+                "f1_cal": agg_cal.get("f1"),
+                "dif_rmse": boot["rmse_pond"]["dif"],
+                "ic_rmse": f"[{_fmt(boot['rmse_pond']['lo'])}, "
+                f"{_fmt(boot['rmse_pond']['hi'])}]",
+                "dif_f1": boot["f1"]["dif"],
+                "ic_f1": f"[{_fmt(boot['f1']['lo'])}, {_fmt(boot['f1']['hi'])}]",
+                "i": regla["i"],
+                "ii": regla["ii"],
+                "veredicto": regla["veredicto"],
+            }
+        )
+
+        carpeta = cal["carpeta"]
+        doc_cal = _json(carpeta / "zona" / "calibracion.json")
+        if not doc_cal:
+            raise FileNotFoundError(f"falta calibracion.json en {carpeta}")
+        for fila in ca.resumen_parametros(
+            doc_cal.get("filas") or [],
+            SERIES,
+            campos=("a", "b", "c"),
+            por_epoca=True,
+        ):
+            filas_abc.append({"campana": nombre, **fila})
+        ok_ctl, n_ctl = _control_identidad(control["carpeta"])
+        identidades.append(
+            f"`{CONTROLES_G2[nombre]}`: {ok_ctl}/{n_ctl} filas en identidad"
+        )
+
+        res_bloques, dias = _resumen_bloques(carpeta, nombre)
+        if res_bloques is not None:
+            filas_bloques.append(res_bloques)
+            filas_dias.extend(dias)
+
+        if cal["modelo"] == "koopman_hp":
+            filas_b = _brecha_koopman(carpeta, nombre)
+        else:
+            filas_b = _brecha_metricas(carpeta, nombre)
+        if not filas_b:
+            filas_b = [
+                {
+                    "campana": nombre,
+                    "tramo": "valid",
+                    "rmse_train": np.nan,
+                    "rmse_eval": np.nan,
+                    "cociente": np.nan,
+                    "n": 0,
+                    "fuente": "no disponible",
+                }
+            ]
+        filas_brecha.extend(filas_b)
+
+        resultados[nombre] = {
+            "agg_valid": agg_valid,
+            "agg_test": agg_test,
+            "regla": regla,
+            "boot": boot,
+            "horas_valid": horas_valid,
+            "horas_test": horas_test,
+            "carpeta": carpeta,
+        }
+
+    nombres_tiempos = list(CAMPANAS_G2) + [
+        CONTROLES_G2[c] for c in CAMPANAS_G2
+    ]
+    tiempos: dict[str, dict] = {}
+    if lote:
+        tiempos = _tiempos_lote(lote, nombres_tiempos)
+    filas_tiempos: list[dict] = []
+    for nombre in nombres_tiempos:
+        carpeta = _encontrar_campana(data_dir, nombre)
+        doc = _json(carpeta / "campaign.json", {}) or {}
+        max_runtime = doc.get("max_runtime_s")
+        cota_s = COTAS_S_G2.get(nombre)
+        info_t = tiempos.get(nombre, {})
+        tiempo_s = info_t.get("tiempo_s")
+        facturable_s = info_t.get("facturable_s")
+        filas_tiempos.append(
+            {
+                "campana": nombre,
+                "tiempo_s": tiempo_s,
+                "facturable_s": facturable_s,
+                "cota_s": cota_s,
+                "max_runtime_s": max_runtime,
+                "tiempo_cota": (
+                    float(tiempo_s) / cota_s
+                    if tiempo_s is not None and cota_s
+                    else None
+                ),
+                "dentro_max": (
+                    bool(float(tiempo_s) <= float(max_runtime))
+                    if tiempo_s is not None and max_runtime
+                    else None
+                ),
+            }
+        )
+
+    columnas_metricas = [
+        "campana",
+        "fila",
+        "rmse_pond",
+        "f1",
+        "tp",
+        "fp",
+        "fn",
+        "tn",
+        "sesgo_picos",
+        "dias",
+        "horas_comunes",
+    ]
+    df_valid = pd.DataFrame(filas_valid_tabla)[columnas_metricas]
+    df_test = pd.DataFrame(filas_test_tabla)[columnas_metricas]
+    df_regla = pd.DataFrame(filas_regla)
+    df_abc = pd.DataFrame(filas_abc)
+    df_bloques = pd.DataFrame(filas_bloques)
+    df_dias = pd.DataFrame(filas_dias)
+    df_brecha = pd.DataFrame(filas_brecha)
+    df_tiempos = pd.DataFrame(filas_tiempos)
+
+    lectura = []
+    for fila in filas_regla:
+        veredicto = str(fila["veredicto"])
+        if veredicto == "no":
+            texto = "no cumple (i) ni (ii) contra su control"
+        else:
+            texto = f"mejora ({veredicto}) contra su control"
+        lectura.append(f"- `{fila['campana']}`: {texto}.")
+
+    partes = [
+        "# calibracion-salida: Grupo 2 (regla D65 contra el control e informados)",
+        "",
+        "Filas comunes en valid por campana (original, control, calibrada, "
+        "alternativa sin calibrar y Grupo 1 con V2+V4+V1); `rmse_pond` y F1 "
+        "primero. Ensamble de 3 semillas donde aplica.",
+        "",
+        "En AE β0 con `L_cal` la red ya no es β0 puro: la comparación limpia "
+        "es contra su control. Contra el Grupo 1 con V2+V4+V1 del mismo "
+        "modelo solo informa.",
+        "",
+        "## Tabla en valid (filas comunes)",
+        "",
+        md_table(df_valid),
+        "",
+        "## Regla D65 contra el control (valid, filas comunes)",
+        "",
+        "Referencia de la regla: el control de la misma campana (`a = 0`, "
+        "`b = 1`, `c = 0`). Regla (i) / (ii) de D64/D65 sobre los valores "
+        "puntuales; el intervalo es bootstrap por bloques de semanas "
+        f"(n = {ca.N_BOOT}, semilla {ca.SEED_BOOT}) de la diferencia "
+        "calibrada - control, informativo.",
+        "",
+        md_table(df_regla),
+        "",
+        "## Lectura",
+        "",
+        *lectura,
+        "",
+        "## Informado (no decide)",
+        "",
+        "### Test (filas comunes)",
+        "",
+        md_table(df_test),
+        "",
+        "### `a`, `b` y `c` por serie y epoca (calibradas: mediana, minimo y maximo)",
+        "",
+        md_table(df_abc),
+        "",
+        "### Controles",
+        "",
+        "- " + "; ".join(identidades) + ".",
+        "",
+        "### Bloques apartados: % de pares de train perdidos",
+        "",
+        md_table(df_bloques),
+        "",
+        "### Bloques apartados: dias con episodio por serie",
+        "",
+        md_table(df_dias),
+        "",
+        "### Brecha train/valid",
+        "",
+        md_table(df_brecha),
+        "",
+        "### Tiempos contra cota",
+        "",
+        md_table(df_tiempos),
+        "",
+    ]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / "calibracion-salida-g2.md"
+    path.write_text("\n".join(partes), encoding="utf-8")
+    print(f"escrito: {path}")
+    for nombre in CAMPANAS_G2:
+        r = resultados[nombre]
+        regla = r["regla"]
+        print(
+            f"{nombre}: rmse cal={_fmt(r['agg_valid']['calibrada'].get('rmse_pond'))} "
+            f"ctl={_fmt(r['agg_valid']['control'].get('rmse_pond'))} "
+            f"f1 cal={_fmt(r['agg_valid']['calibrada'].get('f1'))} "
+            f"ctl={_fmt(r['agg_valid']['control'].get('f1'))} "
+            f"veredicto={regla['veredicto']}"
+        )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Analisis local de calibracion-salida (Grupo 1)."
+        description="Analisis local de calibracion-salida (Grupo 1 o Grupo 2)."
     )
     parser.add_argument("--data", default=str(DATA_DIR), help="carpeta data/training")
     parser.add_argument("--out", default=str(OUT_DIR), help="carpeta de salida")
+    parser.add_argument(
+        "--grupo",
+        choices=("1", "2"),
+        default="1",
+        help="grupo a analizar (por defecto 1)",
+    )
     parser.add_argument(
         "--lote",
         default=None,
@@ -517,6 +956,8 @@ def main(argv: list[str] | None = None) -> int:
 
     data_dir = Path(args.data)
     out_dir = Path(args.out)
+    if args.grupo == "2":
+        return _main_grupo2(data_dir, out_dir, args.lote)
     prueba_por_campana: dict[str, dict] = {}
     for nombre in CAMPANAS:
         info = _cargar_modelo(data_dir, nombre)

@@ -93,6 +93,78 @@ def test_baja_rmse_a2():
     assert ca.baja_rmse(None, 17.0) is False
 
 
+# --- Regla del Grupo 2 contra su control -------------------------------------
+def test_evaluar_grupo2_usa_el_control_como_referencia():
+    control = {"rmse_pond": 20.0, "f1": 0.80}
+    calibrada = {"rmse_pond": 0.97 * 20.0, "f1": 0.78}
+
+    regla = ca.evaluar_grupo2(calibrada, control)
+
+    assert regla == {"i": True, "ii": False, "mejora": True, "veredicto": "i"}
+
+
+def test_evaluar_grupo2_misma_red_no_mejora():
+    valor = {"rmse_pond": 20.0, "f1": 0.80}
+
+    regla = ca.evaluar_grupo2(valor, dict(valor))
+
+    assert regla["mejora"] is False
+    assert regla["veredicto"] == "no"
+
+
+@pytest.mark.parametrize(
+    "rmse,f1,esperado",
+    [
+        (1.02 * 20.0, 0.83, {"i": False, "ii": True, "mejora": True, "veredicto": "ii"}),
+        (0.98 * 20.0, 0.80, {"i": False, "ii": False, "mejora": False, "veredicto": "no"}),
+        (0.97 * 20.0, 0.77 - 0.0001, {"i": False, "ii": False, "mejora": False, "veredicto": "no"}),
+        (1.02 * 20.0 + 0.01, 0.83, {"i": False, "ii": False, "mejora": False, "veredicto": "no"}),
+    ],
+)
+def test_evaluar_grupo2_bordes_de_la_regla(rmse, f1, esperado):
+    regla = ca.evaluar_grupo2(
+        {"rmse_pond": rmse, "f1": f1}, {"rmse_pond": 20.0, "f1": 0.80}
+    )
+
+    assert regla == esperado
+
+
+def test_evaluar_grupo2_sin_datos_no_mejora():
+    assert ca.evaluar_grupo2({}, {"rmse_pond": 20.0, "f1": 0.80})["mejora"] is False
+    assert ca.evaluar_grupo2(None, None)["veredicto"] == "no"
+
+
+# --- Resumen de a, b, c por serie y epoca ------------------------------------
+def test_resumen_parametros_por_serie_y_epoca():
+    filas = [
+        {"serie": "pm25-plc2", "epoca": 2, "a": -1.0, "b": 1.1, "c": 0.2},
+        {"serie": "pm25-plc2", "epoca": 2, "a": -3.0, "b": np.nan, "c": 0.4},
+        {"serie": "pm25-plc2", "epoca": 1, "a": 0.0, "b": 1.0, "c": 0.0},
+        {"serie": "otra", "epoca": 9, "a": 5.0, "b": 1.0, "c": 0.0},
+    ]
+
+    resumen = ca.resumen_parametros(
+        filas, ("pm25-plc2",), campos=("a", "b", "c")
+    )
+
+    assert [r["epoca"] for r in resumen] == [1, 2]
+    assert resumen[0]["n"] == 1
+    assert resumen[0]["a_med"] == pytest.approx(0.0)
+    assert resumen[1]["n"] == 2
+    assert resumen[1]["a_med"] == pytest.approx(-2.0)
+    assert resumen[1]["a_min"] == pytest.approx(-3.0)
+    assert resumen[1]["a_max"] == pytest.approx(-1.0)
+    assert resumen[1]["b_med"] == pytest.approx(1.1)
+    assert resumen[1]["c_med"] == pytest.approx(0.3)
+
+    sin_epoca = ca.resumen_parametros(
+        filas, ("pm25-plc2",), campos=("a",), por_epoca=False
+    )
+    assert len(sin_epoca) == 1
+    assert "epoca" not in sin_epoca[0]
+    assert sin_epoca[0]["a_med"] == pytest.approx(-1.0)
+
+
 # --- Bootstrap de semanas ----------------------------------------------------
 def test_indices_bootstrap_reproducible_y_con_suma_de_semanas():
     m1 = ca.indices_bootstrap(12, n_boot=50, seed=7)

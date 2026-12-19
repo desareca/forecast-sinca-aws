@@ -6,6 +6,8 @@ con semilla fija para el intervalo de la diferencia calibrada - referencia.
 
 - `filas_comunes`, `evaluar_regla`, `cumple_i`, `cumple_ii`, `veredicto`.
 - `criterio_a1`, `criterio_b`, `baja_rmse` (a2).
+- `evaluar_grupo2` (regla de D65 contra el control) y
+  `resumen_parametros` (`a`, `b`, `c` por serie y epoca).
 - `estadisticas_semanas`, `metricas_desde_estadisticas`,
   `indices_bootstrap`, `bootstrap_diferencia`.
 """
@@ -123,6 +125,94 @@ def baja_rmse(rmse_cal, rmse_alt) -> bool:
     if not _fin(rmse_cal, rmse_alt):
         return False
     return bool(float(rmse_cal) < float(rmse_alt))
+
+
+def evaluar_grupo2(
+    calibrada: dict,
+    control: dict,
+    tol_f1: float = TOLERANCIA_F1,
+    tol_rmse: float = TOLERANCIA_RMSE,
+) -> dict:
+    """Regla D65 del Grupo 2: la calibrada se compara contra su control.
+
+    Misma regla (i) / (ii) que D64 con el control como referencia. Los
+    valores faltantes o no finitos dejan la regla en no.
+    """
+    calibrada = calibrada or {}
+    control = control or {}
+    regla = evaluar_regla(
+        calibrada.get("rmse_pond"),
+        calibrada.get("f1"),
+        control.get("rmse_pond"),
+        control.get("f1"),
+        tol_f1,
+        tol_rmse,
+    )
+    return {**regla, "veredicto": veredicto(regla)}
+
+
+def resumen_parametros(
+    filas,
+    series,
+    campos=("a", "b", "c"),
+    por_epoca: bool = True,
+) -> list[dict]:
+    """Mediana, minimo y maximo de `campos` por serie y epoca.
+
+    Ignora los valores faltantes o no finitos. Si `por_epoca`, agrupa por
+    `(serie, epoca)`; si no, solo por serie. `n` cuenta las filas del grupo
+    con al menos un valor finito.
+    """
+    grupos: dict[tuple[str, int | None], dict] = {}
+    for fila in filas or []:
+        serie = str(fila.get("serie"))
+        if serie not in series:
+            continue
+        epoca = fila.get("epoca")
+        clave = (
+            serie,
+            int(epoca) if (por_epoca and epoca is not None) else None,
+        )
+        grupo = grupos.setdefault(clave, {"n": 0, "valores": {c: [] for c in campos}})
+        aporta = False
+        for campo in campos:
+            valor = fila.get(campo)
+            if valor is None:
+                continue
+            try:
+                numero = float(valor)
+            except (TypeError, ValueError):
+                continue
+            if np.isfinite(numero):
+                grupo["valores"][campo].append(numero)
+                aporta = True
+        if aporta:
+            grupo["n"] += 1
+
+    salida: list[dict] = []
+    for serie in series:
+        claves = sorted(
+            (k for k in grupos if k[0] == serie),
+            key=lambda k: -1 if k[1] is None else k[1],
+        )
+        for clave in claves:
+            grupo = grupos[clave]
+            item: dict = {"serie": serie}
+            if por_epoca:
+                item["epoca"] = clave[1]
+            item["n"] = int(grupo["n"])
+            for campo in campos:
+                arr = np.asarray(grupo["valores"][campo], dtype=float)
+                if arr.size == 0:
+                    item[f"{campo}_med"] = np.nan
+                    item[f"{campo}_min"] = np.nan
+                    item[f"{campo}_max"] = np.nan
+                else:
+                    item[f"{campo}_med"] = float(np.median(arr))
+                    item[f"{campo}_min"] = float(np.min(arr))
+                    item[f"{campo}_max"] = float(np.max(arr))
+            salida.append(item)
+    return salida
 
 
 # --- Bootstrap de semanas (design 11) ---------------------------------------
