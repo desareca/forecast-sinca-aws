@@ -4,10 +4,11 @@
 TBD - created by archiving change dashboard-dmd. Update Purpose after archive.
 ## Requirements
 ### Requirement: Selector y filtros de DMD
-La barra lateral de DMD SHALL ofrecer una sola campaña a la vez, tomada de las carpetas de `data/training/` que cumplan las reglas de D26 (`metricas.parquet` y `resumen.json`, sin descartes ni estado `FALLIDA`) y además tengan `zona/modos.parquet`. NO SHALL omitir campañas por sus entradas: las campañas con meteo, con calendario, sin entradas y las de 009 SHALL aparecer. `entradas`, `h` y `dim_estado` SHALL leerse de `zona/params.json`; sin `entradas` la campaña se trata como 009 (`dim_estado` = 6·h) y con el archivo ausente o ilegible SHALL mantenerse. La misma regla SHALL aplicar a Diagnóstico → DMD (con `zona/operadores.npz`). SHALL ofrecer la banda (diario, semidiario, lento) y el modo de esa banda (defecto 1). SHALL ofrecer familia y semilla solo si `modos.parquet` trae más de un valor. Espectro SHALL ofrecer además la ventana (las 37). Las claves SHALL ser fijas para que persistan entre páginas. Sin campañas aplicables SHALL mostrar un aviso. Solo lectura.
+
+La barra lateral de Dinámica SHALL ofrecer una sola campaña a la vez, tomada de las carpetas de `data/training/` que cumplan las reglas de D26 (`metricas.parquet` y `resumen.json`, sin descartes ni estado `FALLIDA`) y además tengan `zona/modos.parquet` o `zona/hp_modos.parquet`. NO SHALL omitir campañas por sus entradas: las campañas con meteo, con calendario, sin entradas y las de 009 SHALL aparecer. `entradas`, `h` y `dim_estado` SHALL leerse de `zona/params.json`; sin `entradas` la campaña se trata como 009 (`dim_estado` = 6·h) y con el archivo ausente o ilegible SHALL mantenerse. La misma regla SHALL aplicar a Diagnóstico → DMD (con `zona/operadores.npz`). SHALL ofrecer la banda (diario, semidiario, lento) y el modo de esa banda (defecto 1). SHALL ofrecer familia y semilla solo si `modos.parquet` trae más de un valor. Con `hp_modos.parquet` NO SHALL ofrecer familia y SÍ semilla, corte y momento, estos dos últimos solo si traen más de un valor. Espectro SHALL ofrecer además la ventana. Las claves SHALL ser fijas para que persistan entre páginas y distintas entre DMD y Koopman HP. Sin campañas aplicables SHALL mostrar un aviso. Solo lectura.
 
 #### Scenario: Campaña sin modos
-- **GIVEN** una campaña LightGBM sin `zona/modos.parquet`
+- **GIVEN** una campaña LightGBM sin `zona/modos.parquet` ni `zona/hp_modos.parquet`
 - **WHEN** se arma el selector
 - **THEN** no aparece
 
@@ -23,7 +24,7 @@ La barra lateral de DMD SHALL ofrecer una sola campaña a la vez, tomada de las 
 
 #### Scenario: Campaña con meteo
 - **GIVEN** una campaña con `zona/modos.parquet` y `entradas = ["meteo"]` en `zona/params.json`
-- **WHEN** se arma el selector de DMD o el de Diagnóstico → DMD
+- **WHEN** se arma el selector de Dinámica o el de Diagnóstico → DMD
 - **THEN** aparece, con sus `entradas`, `h` y `dim_estado` de `params.json`
 
 #### Scenario: Solo calendario o sin entradas
@@ -40,6 +41,16 @@ La barra lateral de DMD SHALL ofrecer una sola campaña a la vez, tomada de las 
 - **GIVEN** una campaña con `zona/params.json` ilegible
 - **WHEN** se arma el selector
 - **THEN** aparece y se trata como sin entradas
+
+#### Scenario: Koopman HP con tres semillas
+- **GIVEN** una campaña `koopman_hp` con `hp_modos.parquet` de 3 semillas y dos cortes
+- **WHEN** se arma el selector de Espectro
+- **THEN** se ofrecen semilla, corte y momento, y no se ofrece familia
+
+#### Scenario: Corte único
+- **GIVEN** un `hp_modos.parquet` con un solo corte
+- **WHEN** se arma el selector
+- **THEN** no se ofrece el filtro de corte
 
 ### Requirement: Bandas y modo elegido
 Cada modo SHALL asignarse a una banda por el período `2π/|ángulo de λ|` (Im ≥ 0): diario 22–26 h, semidiario 11–13 h, lento > 72 h o λ real; el resto SHALL ir a "otras". Los modos de una banda en una ventana SHALL ordenarse por |λ| descendente y el filtro elige uno (defecto 1). El número SHALL ser un orden y no una identidad: no se empareja entre ventanas ni réplicas. Todo modo con |λ| > 1 SHALL marcarse siempre. Una ventana sin modos en la banda SHALL quedar vacía, sin error.
@@ -83,23 +94,35 @@ Resumen SHALL mostrar una tabla con las campañas elegidas en columnas (esta pá
 - **THEN** la tabla tiene 3 columnas; sin ninguna, se muestra un aviso
 
 ### Requirement: Espectro
-Espectro SHALL graficar los λ de la ventana elegida en el plano complejo con el círculo unitario, color por banda y los λ con |λ| > 1 marcados. En `2023-01`, `2025-01` y `test` SHALL mostrar en gris los λ de las réplicas del bootstrap (`replica ≥ 1`).
+
+Espectro SHALL graficar los λ de la ventana elegida en el plano complejo con el círculo unitario, color por banda y los λ con |λ| > 1 marcados. En `2023-01`, `2025-01` y `test` SHALL mostrar en gris los λ de las réplicas del bootstrap (`replica ≥ 1`) cuando la fuente sea `modos.parquet`. Con `hp_modos.parquet` SHALL graficar λ = r·e^{iθ} de la semilla, corte y momento elegidos, solo con θ ≥ 0, y NO SHALL mostrar bootstrap. En ambos casos, si el modo no trae columnas `peso_<slug>`, SHALL avisar que no hay peso por serie.
 
 #### Scenario: Con bootstrap
-- **WHEN** se elige la ventana `test`
+- **WHEN** se elige la ventana `test` de una campaña DMD
 - **THEN** se ven los λ de las 100 réplicas en gris y los del ajuste original por banda
 
 #### Scenario: Sin bootstrap
-- **WHEN** se elige la ventana `2023-02`
+- **WHEN** se elige la ventana `2023-02` de una campaña DMD
 - **THEN** se ven solo los λ del ajuste original
 
+#### Scenario: Koopman HP
+- **GIVEN** una campaña con `hp_modos.parquet`
+- **WHEN** se abre Espectro en la ventana `test`
+- **THEN** se ven sus λ por banda, sin réplicas, y el aviso de que no hay peso por serie
+
 ### Requirement: Estabilidad
-Estabilidad SHALL graficar, por ventana, |λ| y el período del modo elegido de la banda. En `2023-01`, `2025-01` y `test` SHALL agregar p5–p95 del bootstrap, aplicando la misma regla de banda y el mismo k a cada réplica; una réplica sin ese modo se omite y la página muestra el n usado.
+
+Estabilidad SHALL graficar, por ventana, |λ| y el período del modo elegido de la banda. Con `modos.parquet`, en `2023-01`, `2025-01` y `test` SHALL agregar p5–p95 del bootstrap, aplicando la misma regla de banda y el mismo k a cada réplica; una réplica sin ese modo se omite y la página muestra el n usado. Con `hp_modos.parquet` SHALL graficar además la vida media `ln(0,5)/ln(r)` del modo elegido por ventana, sin bootstrap y sin comparación de forma Φ, avisando que la forma por serie no aplica. Un `r ≥ 1` SHALL dejar la vida media en vacío.
 
 #### Scenario: Banda de bootstrap
 - **GIVEN** réplicas con |λ| del modo 1 diario conocidos
 - **WHEN** se calcula la banda
 - **THEN** p5 y p95 salen de las réplicas que tienen ese modo y el n es su cantidad
+
+#### Scenario: Koopman HP
+- **GIVEN** una campaña con `hp_modos.parquet` y semilla, corte y momento elegidos
+- **WHEN** se abre Estabilidad
+- **THEN** se ven |λ|, período y vida media por ventana, sin barras de bootstrap ni bloque de Φ
 
 ### Requirement: Familias de modos
 La página Familias SHALL seguir cada modo entre ventanas por su forma Φ = U_r·W de `eig(K)` (`operadores.npz`, alineada con `ordered_indices`, solo Im ≥ 0, cada columna a norma 1), sin usar el orden por |λ|. Φ SHALL ser la del estado completo (incluida la meteo si la hay). Entre ventanas consecutivas (2023-01 … 2025-12, `test`) SHALL calcular la similitud `|⟨Φa,Φb⟩|` de todos contra todos y emparejar 1 a 1 maximizando la similitud (`linear_sum_assignment`); un par con similitud ≥ umbral SHALL continuar la familia y uno bajo el umbral SHALL empezar otra. La persistencia de una familia SHALL ser su nº de ventanas. Filtros: campaña (barra lateral), umbral 0,8 / 0,9 / 0,95 (defecto 0,9), persistencia mínima 10 / 20 / 30 / 37 (defecto 30) y |λ| medio ≥ 0,85 (defecto). Mapa: familias en filas, de la más lenta a la más rápida, ventanas en columnas, color |λ| y vacío si no existe, con el período en el hover. Detalle: selector de familia con etiqueta `F<n> · período · serie dominante`, donde `n` SHALL asignarse sobre la lista completa del umbral elegido (antes de los filtros), ordenada por persistencia descendente y luego |λ| medio descendente, de modo que no cambie al mover persistencia ni |λ| medio; |λ| y período por ventana; peso por serie (|Φ|² de las 6 filas de MP en `t`; la meteo no tiene peso); y forma (parte real de Φ con la fase alineada a su mayor componente, escala relativa común). La forma SHALL separar el bloque de MP (reshape (`h`, 6), bloque de `t` primero, 6 curvas de 0 a `h−1` h atrás) y, si la campaña tiene meteo, el bloque de meteo (reshape (24, 5), 5 curvas de 0 a 23 h atrás); sin meteo SHALL quedar igual que antes. Solo lectura, con caché; scipy se declara en el extra `dashboard` (ya está en la imagen).
@@ -220,9 +243,10 @@ La pestaña DMD de Diagnóstico SHALL mostrar el SHAP lineal exacto de la predic
 - **THEN** hay uno por serie sumando sus 48 retardos y la suma exacta se cumple
 
 ### Requirement: Cobertura de las páginas DMD
-Las 5 páginas de DMD SHALL ofrecer toda campaña no descartada y no `FALLIDA` que tenga `zona/modos.parquet`, sin excluir por transformación. Diagnóstico → DMD SHALL ofrecer las que tengan además `zona/operadores.npz` y no sean log1p. Las campañas fuera de cada una SHALL listarse con su motivo (`sin modos DMD: modelo <x>`, `log1p: Σ SHAP + media ≠ y_pred (expm1)`, `sin operadores`). Una campaña log1p SHALL mostrar en las páginas DMD un aviso de que sus modos y operadores están en espacio log1p y no se comparan con los de su homóloga.
 
-#### Scenario: Campaña log en las páginas DMD
+Las páginas de Dinámica SHALL ofrecer toda campaña no descartada y no `FALLIDA` que tenga la fuente de la página, sin excluir por transformación: Resumen, Energía y Familias piden `zona/modos.parquet`; Espectro y Estabilidad aceptan `zona/modos.parquet` o `zona/hp_modos.parquet`; Linealidad pide `zona/hp_linealidad.parquet`. Diagnóstico → DMD SHALL ofrecer las que tengan además `zona/operadores.npz` y no sean log1p. Las campañas fuera de cada una SHALL listarse con su motivo (`sin modos DMD: modelo <x>`, `sin modos Koopman HP: modelo <x>`, `sin hp_linealidad: modelo <x>`, `log1p: Σ SHAP + media ≠ y_pred (expm1)`, `sin operadores`). Una campaña log1p SHALL mostrar en las páginas de Dinámica un aviso de que sus modos y operadores están en espacio log1p y no se comparan con los de su homóloga. Energía y Familias SHALL avisar que Koopman HP no trae peso por serie ni Φ.
+
+#### Scenario: Campaña log en las páginas de Dinámica
 - **GIVEN** una campaña con `modos.parquet` y `params.transformacion = "log1p"`
 - **WHEN** se arma el selector de Resumen, Espectro, Estabilidad, Familias y Energía
 - **THEN** aparece, con el aviso del espacio log1p
@@ -233,12 +257,18 @@ Las 5 páginas de DMD SHALL ofrecer toda campaña no descartada y no `FALLIDA` q
 - **THEN** no aparece y su motivo es `log1p: Σ SHAP + media ≠ y_pred (expm1)`
 
 #### Scenario: AE
-- **GIVEN** una campaña AE sin `modos.parquet`
-- **WHEN** se abre una página DMD
+- **GIVEN** una campaña AE sin `modos.parquet` ni `hp_modos.parquet`
+- **WHEN** se abre una página de Dinámica
 - **THEN** figura en "Fuera de esta sección" con `sin modos DMD: modelo ae_dmd`
 
+#### Scenario: Koopman en Energía
+- **GIVEN** una campaña `koopman_hp`
+- **WHEN** se abre Energía
+- **THEN** figura fuera con su motivo y el aviso de que no trae peso por serie
+
 ### Requirement: Las páginas DMD leen el precálculo
-Resumen, Espectro, Estabilidad, Familias, Energía y la pestaña DMD de Diagnóstico SHALL leer SHAP, empuje, condición, formas, emparejamientos, estabilidad, energía, reparto, espectro y resumen de `data/precalc/<campaña>/`, sin calcularlos al abrirse la página. Una página NO SHALL leer `operadores.npz` ni llamar a la imputación de meteo. Si falta un archivo, SHALL mostrar un error con el comando exacto de `scripts/precalc_dmd.py` y no calcular. Si `fuentes.json` indica que una fuente cambió, SHALL mostrar un aviso con las fuentes y el comando con `--forzar`, y seguir mostrando lo guardado. Las cifras SHALL ser las que daba el cálculo directo.
+
+Resumen, Espectro, Estabilidad, Familias, Energía y la pestaña DMD de Diagnóstico con `modos.parquet` SHALL leer SHAP, empuje, condición, formas, emparejamientos, estabilidad, energía, reparto, espectro y resumen de `data/precalc/<campaña>/`, sin calcularlos al abrirse la página. Una página NO SHALL leer `operadores.npz` ni llamar a la imputación de meteo. Si falta un archivo, SHALL mostrar un error con el comando exacto de `scripts/precalc_dmd.py` y no calcular. Si `fuentes.json` indica que una fuente cambió, SHALL mostrar un aviso con las fuentes y el comando con `--forzar`, y seguir mostrando lo guardado. Las cifras SHALL ser las que daba el cálculo directo. Las páginas con `hp_modos.parquet`, `hp_linealidad.parquet` y `hp_corte.parquet` SHALL leer esos archivos del run `zona` directamente, sin precálculo, porque los escribe el job y son livianos.
 
 #### Scenario: Falta el precálculo
 - **GIVEN** una campaña sin `data/precalc/<campaña>/shap.npz`
@@ -252,13 +282,18 @@ Resumen, Espectro, Estabilidad, Familias, Energía y la pestaña DMD de Diagnós
 
 #### Scenario: Sin cálculo al abrir
 - **GIVEN** el precálculo completo de una campaña
-- **WHEN** se abre cada página DMD
+- **WHEN** se abre cada página de Dinámica
 - **THEN** no se llama a `dmd_shap.cargar`, `empuje.calcular`, `modes.condicion` ni a la imputación de meteo
 
 #### Scenario: Igual que el cálculo directo
 - **GIVEN** el precálculo de una campaña y el cálculo directo con las mismas fuentes
 - **WHEN** se comparan SHAP, empuje, condición y resumen
 - **THEN** coinciden (atol 1e-6)
+
+#### Scenario: Koopman HP sin precálculo
+- **GIVEN** una campaña `koopman_hp` sin `data/precalc/<campaña>/`
+- **WHEN** se abre Espectro, Estabilidad o Linealidad
+- **THEN** la página carga desde `zona/hp_*.parquet`, sin error de precálculo
 
 ### Requirement: Las campañas con transformación no entran al SHAP
 `listar_dmd` NO SHALL excluir por `params.transformacion`: las campañas log1p con `modos.parquet` SHALL entrar a las páginas DMD (con el aviso del espacio log1p). La pestaña DMD de Diagnóstico y el precálculo del SHAP SHALL excluir las campañas cuyo `zona/params.json` traiga `params.transformacion = "log1p"`, porque Σ SHAP + media = `y_pred` no vale con `expm1`. Sin ese archivo o sin ese campo NO SHALL filtrar. `listar` (Modelos) NO SHALL cambiar y las campañas log SHALL cargar ahí con la salida principal.
@@ -270,4 +305,16 @@ Resumen, Espectro, Estabilidad, Familias, Energía y la pestaña DMD de Diagnós
 #### Scenario: Campaña sin transformación
 - **WHEN** una campaña DMD no trae `transformacion`
 - **THEN** `listar_dmd` y la pestaña de SHAP la incluyen como antes
+
+### Requirement: Sección Dinámica
+
+El menú SHALL mostrar la sección `Dinámica` (antes `DMD`) con las páginas Resumen, Espectro, Estabilidad, Familias, Energía y Linealidad, en ese orden. La barra lateral de la sección SHALL titularse `Dinámica`. Los títulos de las páginas NO SHALL cambiar.
+
+#### Scenario: Menú
+- **WHEN** se abre el dashboard
+- **THEN** el menú muestra `Dinámica` con las seis páginas y no muestra `DMD`
+
+#### Scenario: Páginas previas
+- **WHEN** se abre Resumen, Espectro, Estabilidad, Familias o Energía
+- **THEN** se comportan como antes del change
 
