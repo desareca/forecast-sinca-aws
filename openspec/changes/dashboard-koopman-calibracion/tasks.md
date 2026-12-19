@@ -82,3 +82,5 @@ Change exploratorio (D13). Tramos base + `## Iteraciones`.
 <!-- El operador agrega ítems: - [ ] I<n> [<página o módulo>] <qué> -->
 
 ## Notas de implementación
+
+- C.1 (parcial): `make test-real` cortó por tiempo a los 30 min; antes cortó con 8 fallos en tests `real` obsoletos (esperaban `koopman_hp` de búsqueda fuera de Modelos); actualizados a P5 y esos 8 pasan. Smoke `real` OK: Modelos con `cal-ae-b0@v241`, `calep-ae-b0` y `cal-khp-rid-c@v241` (sin excepción); Calibración 4 modelos (roles completos salvo DMDc sin G2; comunes 133926/134070/72237/72237) con `rmse_pond`, F1, fn, fp, IC y D65 (DMDc G1 v241 Δrmse -1.07 [-1.24,-0.22] i; AE β0 G1 v241 Δ0.27 [-0.17,1.10] no; khp-lc G2 cal ΔF1 0.0866 [-0.02,0.19] i y ii; khp-rid-c G1 v241 Δ-1.28 [-1.90,0.11] i); Dinámica 35 incluidas y Linealidad 23; Espectro, Estabilidad y Linealidad cargan (brecha cal-khp-rid-c 0,49–1,61).
