@@ -91,7 +91,7 @@ Fin del tramo: **parada** al terminar el Tramo. **Parada (caso 2)** en las condi
 
 Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene. **Parada (caso 2)** en las condiciones de la cabecera. El operador aprobó el lote en D66: no pide autorización aparte si el smoke pasó.
 
-- [ ] 8.1 Cota por campaña con los tiempos de 7.3 y 7.4 (design 10), `max_runtime_s` = cota × 3 (múltiplo de 600, mínimo 3600); actualizar los 5 JSON y fijar los valores en el test de 7.1. Dejar en el traspaso las 5 cotas, su suma, el gasto esperado y el máximo (Σ `max_runtime_s` × 0,46 USD/h). Correr `make test`.
+- [x] 8.1 Cota por campaña con los tiempos de 7.3 y 7.4 (design 10), `max_runtime_s` = cota × 3 (múltiplo de 600, mínimo 3600); actualizar los 5 JSON y fijar los valores en el test de 7.1. Dejar en el traspaso las 5 cotas, su suma, el gasto esperado y el máximo (Σ `max_runtime_s` × 0,46 USD/h). Correr `make test`.
 - [ ] 8.2 Con el árbol limpio, construir la imagen y empujarla (anotar tag y digest):
   ```powershell
   python scripts/campaign.py build

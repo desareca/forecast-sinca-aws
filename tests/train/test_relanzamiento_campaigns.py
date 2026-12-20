@@ -13,7 +13,13 @@ ROOT = Path(__file__).resolve().parents[2]
 AE = ("rl-ae-mlp", "rl-ae-mlp-cal", "rl-ae-conv")
 KHP = ("rl-khp-modal", "rl-khp-ridge")
 ORDEN = (*AE, *KHP)
-MAX_RUNTIME = {nombre: 21600 for nombre in ORDEN}
+MAX_RUNTIME = {
+    "rl-ae-mlp": 15000,
+    "rl-ae-mlp-cal": 13800,
+    "rl-ae-conv": 18000,
+    "rl-khp-modal": 43200,
+    "rl-khp-ridge": 52200,
+}
 
 
 def _load_campaign_script():
@@ -38,7 +44,7 @@ def test_campana_rl_valida(campaign, nombre):
     assert spec["series"] == config.ZONA
     assert spec["instancia"] == "ml.m5.2xlarge"
     assert spec["spot"] is False
-    assert spec["max_runtime_s"] == MAX_RUNTIME[nombre]  # provisorio 21600 (7.1)
+    assert spec["max_runtime_s"] == MAX_RUNTIME[nombre]  # cota x 3 (8.1)
     assert spec["max_runtime_s"] % 600 == 0
 
     validados = config.validate_params(spec["modelo"], spec["params"])
