@@ -1666,20 +1666,22 @@ KHP_FIJA_CONFIG = {
 def khp_fija_out(khp_validated):
     """`zona.run` sintetico con `fase = 'fija'`, 2 combos, 2 semillas y cortes (1, 2)."""
     monkeypatch = _khp_monkeypatch()
-    monkeypatch.setattr(aedmd, "REEMPLAZO_BUSQUEDA", {"2023-01": "2023-02"})
+    original_choose = dmdc.choose_elegida
+    original_reemplazo = aedmd.REEMPLAZO_BUSQUEDA
+    original_calentar = koopman_hp.calentar_hp
 
     def prohibido(*args, **kwargs):
         raise AssertionError("choose_elegida no aplica con fase 'fija'")
 
-    monkeypatch.setattr(dmdc, "choose_elegida", prohibido)
     conteo = {"pre": 0}
-    original = koopman_hp.calentar_hp
 
     def contar(*args, **kwargs):
         conteo["pre"] += 1
-        return original(*args, **kwargs)
+        return original_calentar(*args, **kwargs)
 
-    monkeypatch.setattr(koopman_hp, "calentar_hp", contar)
+    dmdc.choose_elegida = prohibido
+    aedmd.REEMPLAZO_BUSQUEDA = {"2023-01": "2023-02"}
+    koopman_hp.calentar_hp = contar
     try:
         koopman_hp.limpiar_cache_pre()
         koopman_hp.limpiar_cache_v()
@@ -1701,6 +1703,11 @@ def khp_fija_out(khp_validated):
         (base / "campaign.json").write_text(
             Path(campaign).read_text(encoding="utf-8"), encoding="utf-8"
         )
+    finally:
+        dmdc.choose_elegida = original_choose
+        aedmd.REEMPLAZO_BUSQUEDA = original_reemplazo
+        koopman_hp.calentar_hp = original_calentar
+    try:
         yield out, conteo
     finally:
         monkeypatch.undo()
