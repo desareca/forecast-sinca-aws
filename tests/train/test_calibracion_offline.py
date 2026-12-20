@@ -1,11 +1,12 @@
 """Tests del nucleo de calibracion offline (D67, tareas 1.1, 1.3, 1.4)."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
-
-from pathlib import Path
 
 from sinca.train import calibracion, calibracion_offline as co, config, gec
 from sinca.train.zona_frame import Ventana
@@ -203,3 +204,120 @@ def test_leer_bloques_koopman_por_combo(tmp_path: Path) -> None:
         x5[list(config.ALL_SERIES)].to_numpy()[[0, 2]]
     )
     assert datos_x5.yhat - datos_x1.yhat == pytest.approx(100.0)
+
+
+# --- 1.4 Escritura de alternas y JSON -----------------------------------------
+def _carpeta_base(tmp_path: Path, ventana: Ventana, con_x5: bool = False) -> Path:
+    carpeta = tmp_path / "campana"
+    for s, slug in enumerate(config.ALL_SERIES):
+        run = carpeta / slug
+        run.mkdir(parents=True)
+        filas = []
+        for i, pos in enumerate((0, 2, 4, 6)):
+            filas.append(
+                {
+                    "ventana": ventana.nombre,
+                    "tramo": "valid",
+                    "timestamp": ventana.index[pos],
+                    "y_true": float(ventana.target[pos, s]),
+                    "y_pred": 10.0 + i + s,
+                }
+            )
+        base = pd.DataFrame(filas)
+        base.to_parquet(run / "predictions.parquet", index=False)
+        if con_x5:
+            alterna = base.copy()
+            alterna["y_pred"] = alterna["y_pred"] + 5.0
+            alterna.to_parquet(run / "predictions_x5.parquet", index=False)
+    return carpeta
+
+
+def _filas_identidad(ventana: Ventana, *, combo=None, c: bool = False) -> list[dict]:
+    filas = []
+    for slug in config.ALL_SERIES:
+        if c:
+            filas.append(
+                co.fila_parametros(
+                    ventana.nombre, slug, 0.0, 1.0, 12, c=0.0, combo=combo
+                )
+            )
+        else:
+            filas.append(
+                co.fila_parametros(ventana.nombre, slug, 0.0, 1.0, 12, combo=combo)
+            )
+    return filas
+
+
+def test_guardar_campana_identidad_y_json(tmp_path: Path) -> None:
+    ventana = _ventana()
+    carpeta = _carpeta_base(tmp_path, ventana)
+    contextos = {ventana.nombre: co.contexto_ventana(ventana)}
+    filas_v0 = _filas_identidad(ventana)
+    filas_v241 = _filas_identidad(ventana, c=True)
+
+    co.guardar_campana(
+        carpeta, filas_v0, filas_v241, contextos, ajuste="bloques"
+    )
+
+    for slug in config.ALL_SERIES:
+        base = pd.read_parquet(carpeta / slug / "predictions.parquet")
+        v0 = pd.read_parquet(carpeta / slug / "predictions_v0.parquet")
+        v241 = pd.read_parquet(carpeta / slug / "predictions_v241.parquet")
+        assert list(v0.columns) == list(co.COLUMNAS_SALIDA)
+        assert list(v241.columns) == list(co.COLUMNAS_SALIDA)
+        pd.testing.assert_frame_equal(v0, base[list(co.COLUMNAS_SALIDA)])
+        pd.testing.assert_frame_equal(v241, base[list(co.COLUMNAS_SALIDA)])
+        assert not (carpeta / slug / "predictions_x5_v0.parquet").exists()
+
+    doc_v0 = json.loads((carpeta / "zona" / "calibracion_v0.json").read_text())
+    doc_v241 = json.loads((carpeta / "zona" / "calibracion_v241.json").read_text())
+    assert doc_v0["modo"] == "v0"
+    assert doc_v0["alpha"] == pytest.approx(calibracion.ALPHA)
+    assert doc_v0["ajuste"] == "bloques"
+    assert doc_v241["modo"] == "v241"
+    assert doc_v241["ajuste"] == "bloques"
+    assert len(doc_v0["filas"]) == len(config.ALL_SERIES)
+    assert len(doc_v241["filas"]) == len(config.ALL_SERIES)
+    assert all("combo" not in fila for fila in doc_v0["filas"])
+    assert all("c" not in fila for fila in doc_v0["filas"])
+    assert all(fila["c"] == 0.0 for fila in doc_v241["filas"])
+    assert {fila["serie"] for fila in doc_v0["filas"]} == set(config.ALL_SERIES)
+
+
+def test_guardar_campana_koopman_x5_y_combo(tmp_path: Path) -> None:
+    ventana = _ventana()
+    carpeta = _carpeta_base(tmp_path, ventana, con_x5=True)
+    contextos = {ventana.nombre: co.contexto_ventana(ventana)}
+    filas_v0 = _filas_identidad(ventana, combo="x1_sigmoide")
+    filas_v241 = _filas_identidad(ventana, combo="x1_sigmoide", c=True)
+    filas_x5_v0 = _filas_identidad(ventana, combo="x5_sigmoide")
+    filas_x5_v241 = _filas_identidad(ventana, combo="x5_sigmoide", c=True)
+
+    co.guardar_campana(
+        carpeta,
+        filas_v0,
+        filas_v241,
+        contextos,
+        filas_x5_v0=filas_x5_v0,
+        filas_x5_v241=filas_x5_v241,
+        ajuste="bloques",
+    )
+
+    for slug in config.ALL_SERIES:
+        base = pd.read_parquet(carpeta / slug / "predictions.parquet")
+        base_x5 = pd.read_parquet(carpeta / slug / "predictions_x5.parquet")
+        x5_v0 = pd.read_parquet(carpeta / slug / "predictions_x5_v0.parquet")
+        x5_v241 = pd.read_parquet(carpeta / slug / "predictions_x5_v241.parquet")
+        pd.testing.assert_frame_equal(x5_v0, base_x5[list(co.COLUMNAS_SALIDA)])
+        pd.testing.assert_frame_equal(x5_v241, base_x5[list(co.COLUMNAS_SALIDA)])
+        assert set(base["y_pred"]) == set(
+            pd.read_parquet(carpeta / slug / "predictions_v0.parquet")["y_pred"]
+        )
+
+    for archivo in ("calibracion_v0.json", "calibracion_v241.json"):
+        doc = json.loads((carpeta / "zona" / archivo).read_text())
+        assert len(doc["filas"]) == 2 * len(config.ALL_SERIES)
+        assert {fila["combo"] for fila in doc["filas"]} == {
+            "x1_sigmoide",
+            "x5_sigmoide",
+        }

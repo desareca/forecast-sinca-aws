@@ -2,10 +2,11 @@
 
 Nucleo puro (numpy y pandas, sin `torch`): ajusta y aplica V0 y V2+V4+V1
 por (ventana, serie) con `calibracion.py`, y lee las filas de bloques de
-`hp_predicciones.parquet`.
+`hp_predicciones.parquet`, y escribe las alternas y los JSON de coeficientes.
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -134,3 +135,211 @@ def leer_bloques(
         mask_gec=gec.zone_mask(ventana.index[pos]),
         umbrales=np.asarray(ventana.umbrales, dtype=float)[: len(series)],
     )
+
+
+# --- Aplicacion y salidas (design 4) -----------------------------------------
+COLUMNAS_SALIDA: tuple[str, ...] = (
+    "ventana",
+    "tramo",
+    "timestamp",
+    "y_true",
+    "y_pred",
+)
+ARCHIVOS_ALTERNAS: dict[tuple[str, bool], str] = {
+    ("v0", False): "predictions_v0.parquet",
+    ("v241", False): "predictions_v241.parquet",
+    ("v0", True): "predictions_x5_v0.parquet",
+    ("v241", True): "predictions_x5_v241.parquet",
+}
+
+
+@dataclass
+class ContextoVentana:
+    """Contexto de la ventana para aplicar V2+V4+V1 sobre las predicciones."""
+
+    index: pd.DatetimeIndex
+    x_t: np.ndarray
+    mask_gec: np.ndarray
+    umbrales: np.ndarray
+
+
+def contexto_ventana(ventana) -> ContextoVentana:
+    return ContextoVentana(
+        index=pd.DatetimeIndex(ventana.index),
+        x_t=calibracion.media_movil_24h(ventana.raw),
+        mask_gec=gec.zone_mask(ventana.index),
+        umbrales=np.asarray(ventana.umbrales, dtype=float),
+    )
+
+
+def archivo_alterna(variante: str, x5: bool = False) -> str:
+    if (variante, bool(x5)) not in ARCHIVOS_ALTERNAS:
+        raise ValueError(f"alterna desconocida: {variante!r} x5={x5}")
+    return ARCHIVOS_ALTERNAS[(variante, bool(x5))]
+
+
+def _fila_por_ventana(filas: list[dict], serie: str) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for fila in filas:
+        if str(fila.get("serie")) != str(serie):
+            continue
+        clave = str(fila.get("ventana"))
+        if clave in out:
+            raise ValueError(f"{serie}: coeficientes repetidos en ventana {clave}")
+        out[clave] = fila
+    return out
+
+
+def calcular_alterna(
+    base: pd.DataFrame,
+    serie: str,
+    variante: str,
+    filas: list[dict],
+    contextos: dict[str, ContextoVentana],
+) -> pd.DataFrame:
+    """Alterna sobre las filas de `base` con las mismas claves y `y_true`."""
+    if variante not in ("v0", "v241"):
+        raise ValueError(f"variante desconocida: {variante!r}")
+    coefs = _fila_por_ventana(filas, serie)
+    if serie not in SERIES:
+        raise ValueError(f"serie desconocida: {serie!r}")
+    s_idx = list(SERIES).index(serie)
+
+    out = base[list(COLUMNAS_SALIDA)].copy()
+    yhat = base["y_pred"].to_numpy(dtype=float)
+    y_pred = np.empty(len(base), dtype=float)
+    ventanas = base["ventana"].astype(str).to_numpy()
+    stamps = base["timestamp"].to_numpy()
+    for nombre in pd.unique(ventanas):
+        sel = ventanas == nombre
+        coef = coefs.get(str(nombre))
+        if coef is None:
+            raise ValueError(f"{serie}: faltan coeficientes de {variante} en {nombre}")
+        if variante == "v0":
+            y_pred[sel] = aplicar_v0(yhat[sel], coef["a"], coef["b"])
+        else:
+            ctx = contextos[str(nombre)]
+            idx = pd.DatetimeIndex(stamps[sel])
+            if idx.tz is None and ctx.index.tz is not None:
+                idx = idx.tz_localize(ctx.index.tz)
+            pos = ctx.index.get_indexer(idx)
+            if (pos < 0).any():
+                raise ValueError(f"{serie}: timestamps fuera de la ventana {nombre}")
+            y_pred[sel] = aplicar_v241(
+                yhat[sel],
+                ctx.x_t[pos, s_idx],
+                ctx.umbrales[s_idx],
+                ctx.mask_gec[pos],
+                coef["a"],
+                coef["b"],
+                coef["c"],
+            )
+    out["y_pred"] = y_pred
+    return out
+
+
+def _guardar_alternas(
+    carpeta: Path,
+    variante: str,
+    filas: list[dict],
+    contextos: dict[str, ContextoVentana],
+    x5: bool,
+) -> list[Path]:
+    nombre_base = "predictions_x5.parquet" if x5 else "predictions.parquet"
+    escritos: list[Path] = []
+    for serie in SERIES:
+        base_path = carpeta / serie / nombre_base
+        if not base_path.is_file():
+            raise ValueError(f"falta {base_path}")
+        base = pd.read_parquet(base_path)
+        out = calcular_alterna(base, serie, variante, filas, contextos)
+        destino = base_path.with_name(archivo_alterna(variante, x5))
+        out.to_parquet(destino, index=False)
+        escritos.append(destino)
+    return escritos
+
+
+def fila_parametros(
+    ventana,
+    serie: str,
+    a: float,
+    b: float,
+    n: int,
+    *,
+    c: float | None = None,
+    combo: str | None = None,
+) -> dict:
+    fila: dict = {"ventana": str(ventana)}
+    if combo is not None:
+        fila["combo"] = str(combo)
+    fila["serie"] = str(serie)
+    fila["a"] = float(a)
+    fila["b"] = float(b)
+    if c is not None:
+        fila["c"] = float(c)
+    fila["n"] = int(n)
+    return fila
+
+
+def doc_calibracion(
+    modo: str,
+    filas: list[dict],
+    *,
+    ajuste: str | None = None,
+    alpha: float = ALPHA,
+) -> dict:
+    doc: dict = {"modo": str(modo), "alpha": float(alpha)}
+    if ajuste is not None:
+        doc["ajuste"] = str(ajuste)
+    doc["filas"] = filas
+    return doc
+
+
+def escribir_json(path: str | Path, doc: dict) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def guardar_campana(
+    carpeta: str | Path,
+    filas_v0: list[dict],
+    filas_v241: list[dict],
+    contextos: dict[str, ContextoVentana],
+    *,
+    filas_x5_v0: list[dict] | None = None,
+    filas_x5_v241: list[dict] | None = None,
+    ajuste: str | None = None,
+    alpha: float = ALPHA,
+) -> dict[str, list[Path]]:
+    """Escribe las alternas y los JSON de coeficientes de una campana."""
+    carpeta = Path(carpeta)
+    escritos: dict[str, list[Path]] = {}
+    escritos["v0"] = _guardar_alternas(carpeta, "v0", filas_v0, contextos, False)
+    escritos["v241"] = _guardar_alternas(carpeta, "v241", filas_v241, contextos, False)
+    if filas_x5_v0 is not None:
+        escritos["x5v0"] = _guardar_alternas(
+            carpeta, "v0", filas_x5_v0, contextos, True
+        )
+    if filas_x5_v241 is not None:
+        escritos["x5v241"] = _guardar_alternas(
+            carpeta, "v241", filas_x5_v241, contextos, True
+        )
+
+    zona = carpeta / "zona"
+    filas_v0_json = [*filas_v0, *(filas_x5_v0 or [])]
+    filas_v241_json = [*filas_v241, *(filas_x5_v241 or [])]
+    escritos["json_v0"] = [
+        escribir_json(
+            zona / "calibracion_v0.json",
+            doc_calibracion("v0", filas_v0_json, ajuste=ajuste, alpha=alpha),
+        )
+    ]
+    escritos["json_v241"] = [
+        escribir_json(
+            zona / "calibracion_v241.json",
+            doc_calibracion("v241", filas_v241_json, ajuste=ajuste, alpha=alpha),
+        )
+    ]
+    return escritos
