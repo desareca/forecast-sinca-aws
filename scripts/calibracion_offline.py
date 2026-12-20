@@ -19,7 +19,14 @@ import numpy as np
 import pandas as pd
 
 from sinca.ingest.store import Store
-from sinca.train import calibracion_offline as co, descartes, partition, zona_frame
+from sinca.train import (
+    calibracion,
+    calibracion_offline as co,
+    descartes,
+    gec,
+    partition,
+    zona_frame,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data" / "training"
@@ -226,6 +233,72 @@ def verificar_reconstruccion(
     return max_dif
 
 
+def calibrar_dmd(
+    carpeta: str | Path,
+    frame: zona_frame.ZonaFrame,
+    ventanas: tuple[str, ...] | list[str] | None = None,
+) -> dict[str, list[Path]]:
+    """Ajusta con el train y escribe las alternas de una campana DMD/DMDc."""
+    if ventanas is None:
+        ventanas = VENTANAS
+    carpeta = Path(carpeta)
+    verificar_reconstruccion(carpeta, frame, ventanas)
+    info = _info_dmd(carpeta, ventanas)
+    contextos: dict[str, co.ContextoVentana] = {}
+    filas_v0: list[dict] = []
+    filas_v241: list[dict] = []
+    with np.load(info["operadores"]) as datos:
+        for nombre in ventanas:
+            guardada = (
+                info["meteo_test"] if nombre == partition.TEST_WINDOW else None
+            )
+            ventana = zona_frame.ventana_data(
+                frame,
+                nombre,
+                meteo=guardada,
+                transformacion=info["transformacion"],
+            )
+            contextos[nombre] = co.contexto_ventana(ventana)
+            K, U, B = co.leer_operadores(datos, nombre)
+            ini, fin = ventana.tramos["train"]
+            pred = co.predecir_rango(
+                ventana,
+                K,
+                U,
+                info["h"],
+                ini,
+                fin,
+                modelo=info["modelo"],
+                B=B,
+                m=info["m"],
+            )
+            target = np.asarray(ventana.target[ini : fin + 1], dtype=float)
+            x_t = calibracion.media_movil_24h(ventana.raw)[ini : fin + 1]
+            mask_gec = gec.zone_mask(ventana.index[ini : fin + 1])
+            for s, slug in enumerate(co.SERIES):
+                a, b, n = co.ajustar_v0(
+                    target[:, s], pred[:, s], ventana.umbrales[s]
+                )
+                a2, b2, c2, n2 = co.ajustar_v241(
+                    target[:, s],
+                    pred[:, s],
+                    x_t[:, s],
+                    ventana.umbrales[s],
+                    mask_gec,
+                )
+                filas_v0.append(
+                    co.fila_parametros(ventana.nombre, slug, a, b, n)
+                )
+                filas_v241.append(
+                    co.fila_parametros(
+                        ventana.nombre, slug, a2, b2, n2, c=c2
+                    )
+                )
+    return co.guardar_campana(
+        carpeta, filas_v0, filas_v241, contextos, ajuste="dmdc"
+    )
+
+
 # --- Etapa hp (design 3 y 4) -------------------------------------------------
 def _ajustar_bloques(
     hp_path: Path,
@@ -306,6 +379,12 @@ def calibrar_hp(
 
 
 # --- Orquestacion -------------------------------------------------------------
+def _entradas_campana(carpeta: Path) -> tuple[str, ...]:
+    doc = _json(carpeta / "campaign.json", {}) or {}
+    params = doc.get("params") or {}
+    return tuple(str(item) for item in (params.get("entradas") or ()))
+
+
 def calibrar_campanas(
     data_dir: str | Path,
     nombres: tuple[str, ...] | list[str],
@@ -313,11 +392,21 @@ def calibrar_campanas(
 ) -> dict[str, dict[str, list[Path]]]:
     data_dir = Path(data_dir)
     store = Store(str(data_dir.parent))
-    frame = zona_frame.load(store)
+    frames: dict[tuple[str, ...], zona_frame.ZonaFrame] = {}
     salidas: dict[str, dict[str, list[Path]]] = {}
     for nombre in nombres:
         carpeta = encontrar_campana(data_dir, nombre)
-        salidas[nombre] = calibrar_hp(carpeta, frame, ventanas)
+        doc = _json(carpeta / "campaign.json", {}) or {}
+        modelo = str(doc.get("modelo"))
+        if modelo in co.MODELOS_DMD:
+            entradas = _entradas_campana(carpeta)
+            if entradas not in frames:
+                frames[entradas] = zona_frame.load(store, entradas=entradas)
+            salidas[nombre] = calibrar_dmd(carpeta, frames[entradas], ventanas)
+            continue
+        if () not in frames:
+            frames[()] = zona_frame.load(store)
+        salidas[nombre] = calibrar_hp(carpeta, frames[()], ventanas)
     return salidas
 
 
@@ -337,20 +426,20 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.campana is not None:
-        if args.campana not in CAMPANAS_HP:
+        if args.campana not in CAMPANAS:
             print(
                 f"ERROR: campana desconocida: {args.campana!r} "
-                f"(se esperan {', '.join(CAMPANAS_HP)})",
+                f"(se esperan {', '.join(CAMPANAS)})",
                 file=sys.stderr,
             )
             return 1
         nombres = (args.campana,)
     else:
-        nombres = CAMPANAS_HP
+        nombres = CAMPANAS
 
     try:
         salidas = calibrar_campanas(args.data, nombres)
-    except FaltaDato as exc:
+    except (FaltaDato, VerificacionFallida) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

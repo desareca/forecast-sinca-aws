@@ -357,6 +357,185 @@ def test_verificacion_falla_si_no_reproduce(entorno_dmd, tmp_path):
         )
 
 
+# --- 3.3 Etapa dmd del script -------------------------------------------------
+def _contextos_dmd(frame, nombre_campana, transformacion):
+    contextos = {}
+    for nombre in VENTANAS:
+        ventana = zona_frame.ventana_data(
+            frame, nombre, transformacion=transformacion
+        )
+        contextos[nombre] = co.contexto_ventana(ventana)
+    return contextos
+
+
+def _esperada_v241(base, slug, coefs, contextos):
+    s = list(config.ALL_SERIES).index(slug)
+    salida = np.empty(len(base), dtype=float)
+    for nombre in VENTANAS:
+        sel = base["ventana"].astype(str).to_numpy() == nombre
+        ctx = contextos[nombre]
+        idx = pd.DatetimeIndex(base.loc[sel, "timestamp"])
+        if idx.tz is None and ctx.index.tz is not None:
+            idx = idx.tz_localize(ctx.index.tz)
+        pos = ctx.index.get_indexer(idx)
+        c = coefs[(nombre, slug)]
+        salida[sel] = co.aplicar_v241(
+            base.loc[sel, "y_pred"].to_numpy(dtype=float),
+            ctx.x_t[pos, s],
+            ctx.umbrales[s],
+            ctx.mask_gec[pos],
+            c["a"],
+            c["b"],
+            c["c"],
+        )
+    return salida
+
+
+@pytest.mark.parametrize(
+    "nombre,entradas,transformacion",
+    [
+        ("dmd-sin-pesos", (), "ninguna"),
+        ("dmd-meteo-cal", ("meteo", "calendario"), "ninguna"),
+        ("dmda-meteo-log", ("meteo",), "log1p"),
+    ],
+)
+def test_etapa_dmd_salidas_y_reproducible(
+    entorno_dmd, nombre, entradas, transformacion
+):
+    _, _, frames, carpetas = entorno_dmd
+    modulo = _script()
+    carpeta = carpetas[nombre]
+    frame = frames[entradas]
+
+    salidas = modulo.calibrar_dmd(carpeta, frame, VENTANAS)
+    assert set(salidas) == {"v0", "v241", "json_v0", "json_v241"}
+    docs = {}
+    for archivo in ("calibracion_v0.json", "calibracion_v241.json"):
+        docs[archivo] = json.loads(
+            (carpeta / "zona" / archivo).read_text(encoding="utf-8")
+        )
+        doc = docs[archivo]
+        assert doc["ajuste"] == "dmdc"
+        assert doc["alpha"] == pytest.approx(co.ALPHA)
+        assert len(doc["filas"]) == len(VENTANAS) * len(config.ALL_SERIES)
+        assert all("combo" not in fila for fila in doc["filas"])
+        assert {str(fila["ventana"]) for fila in doc["filas"]} == set(VENTANAS)
+        assert {str(fila["serie"]) for fila in doc["filas"]} == set(
+            config.ALL_SERIES
+        )
+    assert all("c" not in fila for fila in docs["calibracion_v0.json"]["filas"])
+    for fila in docs["calibracion_v241.json"]["filas"]:
+        assert fila["a"] <= 0.0
+        assert fila["b"] >= 1.0
+        assert fila["c"] >= 0.0
+
+    coefs_v0 = {
+        (str(f["ventana"]), str(f["serie"])): f
+        for f in docs["calibracion_v0.json"]["filas"]
+    }
+    coefs_v241 = {
+        (str(f["ventana"]), str(f["serie"])): f
+        for f in docs["calibracion_v241.json"]["filas"]
+    }
+    contextos = _contextos_dmd(frame, nombre, transformacion)
+    for slug in config.ALL_SERIES:
+        base = pd.read_parquet(carpeta / slug / "predictions.parquet")
+        v0 = pd.read_parquet(carpeta / slug / "predictions_v0.parquet")
+        v241 = pd.read_parquet(carpeta / slug / "predictions_v241.parquet")
+        assert list(v0.columns) == list(co.COLUMNAS_SALIDA)
+        assert list(v241.columns) == list(co.COLUMNAS_SALIDA)
+        for alterna in (v0, v241):
+            pd.testing.assert_frame_equal(
+                alterna[list(co.COLUMNAS_SALIDA)],
+                base[list(co.COLUMNAS_SALIDA)].assign(
+                    y_pred=alterna["y_pred"].to_numpy()
+                ),
+            )
+            assert (alterna["y_pred"] >= 0.0).all()
+            assert not alterna["y_pred"].isna().any()
+        assert not (carpeta / slug / "predictions_x5_v0.parquet").exists()
+        esperado_v0 = []
+        for _, fila in base.iterrows():
+            c = coefs_v0[(str(fila["ventana"]), slug)]
+            esperado_v0.append(max(0.0, c["a"] + c["b"] * fila["y_pred"]))
+        assert v0["y_pred"].to_numpy() == pytest.approx(esperado_v0)
+        esperado_v241 = _esperada_v241(base, slug, coefs_v241, contextos)
+        assert v241["y_pred"].to_numpy() == pytest.approx(esperado_v241)
+
+    archivos = sorted(
+        p
+        for p in carpeta.rglob("*")
+        if p.is_file()
+        and p.name
+        in (
+            "predictions_v0.parquet",
+            "predictions_v241.parquet",
+            "calibracion_v0.json",
+            "calibracion_v241.json",
+        )
+    )
+    assert len(archivos) == 6 * 2 + 2
+    antes = {p.relative_to(carpeta): p.read_bytes() for p in archivos}
+    modulo.calibrar_dmd(carpeta, frame, VENTANAS)
+    despues = {p.relative_to(carpeta): p.read_bytes() for p in archivos}
+    assert antes == despues
+
+
+def test_etapa_dmd_falla_no_escribe(entorno_dmd, tmp_path):
+    _, _, frames, carpetas = entorno_dmd
+    modulo = _script()
+    alterada = tmp_path / "alterada"
+    shutil.copytree(carpetas["dmd-meteo-cal"], alterada)
+    for serie in config.ALL_SERIES:
+        for archivo in (
+            "predictions_v0.parquet",
+            "predictions_v241.parquet",
+        ):
+            ruta = alterada / serie / archivo
+            if ruta.exists():
+                ruta.unlink()
+    for archivo in ("calibracion_v0.json", "calibracion_v241.json"):
+        ruta = alterada / "zona" / archivo
+        if ruta.exists():
+            ruta.unlink()
+    slug = config.ALL_SERIES[0]
+    path = alterada / slug / "predictions.parquet"
+    base = pd.read_parquet(path)
+    base.loc[0, "y_pred"] = float(base.loc[0, "y_pred"]) + 0.01
+    base.to_parquet(path, index=False)
+
+    with pytest.raises(modulo.VerificacionFallida):
+        modulo.calibrar_dmd(
+            alterada, frames[("meteo", "calendario")], VENTANAS
+        )
+    assert not (alterada / slug / "predictions_v0.parquet").exists()
+    assert not (alterada / "zona" / "calibracion_v0.json").exists()
+
+
+def test_main_con_campana_dmd(entorno_dmd, monkeypatch):
+    _, data_dir, frames, carpetas = entorno_dmd
+    modulo = _script()
+    monkeypatch.setattr(modulo, "VENTANAS", VENTANAS)
+    monkeypatch.setattr(
+        modulo.zona_frame,
+        "load",
+        lambda store, entradas=(), **kw: frames[tuple(entradas)],
+    )
+    carpeta = carpetas["dmd-sin-pesos"]
+    for archivo in ("predictions_v0.parquet", "zona/calibracion_v0.json"):
+        ruta = carpeta / archivo
+        if ruta.exists():
+            ruta.unlink()
+    assert (
+        modulo.main(["--data", str(data_dir), "--campana", "dmd-sin-pesos"])
+        == 0
+    )
+    assert (
+        carpeta / config.ALL_SERIES[0] / "predictions_v0.parquet"
+    ).is_file()
+    assert (carpeta / "zona" / "calibracion_v0.json").is_file()
+
+
 def test_leer_operadores_y_modelo_desconocido() -> None:
     datos = {
         "2023-04_K": np.eye(2),
