@@ -55,13 +55,13 @@ Fin del tramo: **pase** al Tramo 5.
 
 Fin del tramo: **pase** al Tramo 6.
 
-- [ ] 5.1 `fit_ae` con `cortes` y gancho `en_corte(epoca, red)` (design 2): copia los pesos tras esas épocas; sin `cortes`, igual que antes. Test de regresión (pesos e historial idénticos con la misma semilla) y test de que el corte guarda la red de esa época.
-- [ ] 5.2 Flujo `fija` (design 2): 37 ventanas × 3 semillas, `fit_ae` de `epocas` fijas con pares sin bloques, A y B por ridge `config_fija.ridge` en cada corte y en el final con el encoder de ese corte; sin búsqueda, sin `control_test`, sin parada; `predictions.parquet` por serie del corte final (ensamble). Test de integración sintético de `zona.run` con `busqueda = "fija"`, 2 semillas, 4 épocas y corte 2, con y sin calendario (`B`).
-- [ ] 5.3 `hp_predicciones.parquet` de AE (design 5): `valid`, `test` y `bloques`, variante `aprendida`, `combo` nulo, por semilla y ensamble en cada corte. Test de "Semillas y ensamble" y de que el ensamble del corte final es `predictions.parquet`.
-- [ ] 5.4 `bloques.json` de AE y `hp_curvas.json` con el `historial` de las 37 ventanas × semillas (design 6). Test: 37 ventanas con historial de `epocas` épocas.
-- [ ] 5.5 Correr `make test`.
+- [x] 5.1 `fit_ae` con `cortes` y gancho `en_corte(epoca, red)` (design 2): copia los pesos tras esas épocas; sin `cortes`, igual que antes. Test de regresión (pesos e historial idénticos con la misma semilla) y test de que el corte guarda la red de esa época.
+- [x] 5.2 Flujo `fija` (design 2): 37 ventanas × 3 semillas, `fit_ae` de `epocas` fijas con pares sin bloques, A y B por ridge `config_fija.ridge` en cada corte y en el final con el encoder de ese corte; sin búsqueda, sin `control_test`, sin parada; `predictions.parquet` por serie del corte final (ensamble). Test de integración sintético de `zona.run` con `busqueda = "fija"`, 2 semillas, 4 épocas y corte 2, con y sin calendario (`B`).
+- [x] 5.3 `hp_predicciones.parquet` de AE (design 5): `valid`, `test` y `bloques`, variante `aprendida`, `combo` nulo, por semilla y ensamble en cada corte. Test de "Semillas y ensamble" y de que el ensamble del corte final es `predictions.parquet`.
+- [x] 5.4 `bloques.json` de AE y `hp_curvas.json` con el `historial` de las 37 ventanas × semillas (design 6). Test: 37 ventanas con historial de `epocas` épocas.
+- [x] 5.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 5 hecho (5.1–5.5): AE `fija` con cortes, A/B por ridge en cada corte, `hp_predicciones`, `bloques.json` y `hp_curvas.json`; tests de 37 ventanas y calendario. `make test` 1789 passed (`docker compose run --rm dev pytest -q`). Commits 31bfd08 (5.1, incluye el flujo fija) y 263e1a0 (tests 5.2–5.4). Sigue Tramo 6 (AE: operadores, redes, linealidad, corte, reconstrucción y verificación).
 
 ## Tramo 6 — AE: salidas de diagnóstico
 
@@ -77,7 +77,7 @@ Fin del tramo: **pase** al Tramo 7.
 
 ## Tramo 7 — Campañas y smoke local
 
-Fin del tramo: **pase** al Tramo 8 si el smoke pasa. **Parada (caso 2)** en las condiciones de la cabecera.
+Fin del tramo: **parada** al terminar el Tramo. **Parada (caso 2)** en las condiciones de la cabecera.
 
 - [ ] 7.1 `campaigns/rl-ae-mlp.json`, `rl-ae-mlp-cal.json`, `rl-ae-conv.json`, `rl-khp-modal.json` y `rl-khp-ridge.json` (design 10) con `max_runtime_s` provisorio 21600. Test que las valida con `campaign.py` (sin `w_lin_base`).
 - [ ] 7.2 Test de que el import (`import_run`, sobre una carpeta local sintética) acepta la salida de cada flujo `fija` (metricas, `predictions.parquet` y `predictions_x5.parquet` por serie, y archivos `hp_*` sin tocarlos). Si exige algo propio de las campañas anteriores, ajustar lo mínimo y anotar.
