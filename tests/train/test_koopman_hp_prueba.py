@@ -187,6 +187,41 @@ def test_cota_horas_hp_epocas_y_cortes():
     ) == pytest.approx(esperado)
 
 
+def test_cota_horas_hp_ventanas_y_w_lin_base():
+    """Relanzamiento (design 10): ventanas = 37 y 4 mediciones de w_lin_base."""
+    from sinca.train import koopman_hp
+
+    tiempos = {"pre": 2.0, "ent": 3.0, "corte": 10.0, "v": 5.0}
+    base = (13 * 2.0 + 78 * (60 * 3.0 + 4 * 10.0) + 13 * 5.0) / 3600
+    assert koopman_hp.cota_horas_hp(tiempos, "busqueda") == pytest.approx(base)
+    esperado = (
+        37 * 3 * 2.0
+        + 37 * 2 * 3 * (30 * 3.0 + 3 * 10.0)
+        + 37 * 3 * 5.0
+        + 4 * 3.0
+    ) / 3600
+    assert koopman_hp.cota_horas_hp(
+        tiempos,
+        "busqueda",
+        n_combos=2,
+        n_semillas=3,
+        epocas=30,
+        n_cortes=3,
+        n_ventanas=37,
+        n_w_lin_base=4,
+    ) == pytest.approx(esperado)
+    assert koopman_hp.cota_horas_hp(
+        tiempos,
+        "fija",
+        n_combos=2,
+        n_semillas=3,
+        epocas=30,
+        n_cortes=3,
+        n_ventanas=37,
+        n_w_lin_base=4,
+    ) == pytest.approx(esperado)
+
+
 # --- Flujo sintetico (design 12) ------------------------------------------------
 def _ventana_hp(nombre: str, tramos: dict, n: int = 200) -> object:
     """Ventana sintetica `[MP 6 ; meteo 5]` con los tramos pedidos."""

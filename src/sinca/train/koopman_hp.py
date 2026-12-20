@@ -3633,14 +3633,19 @@ def cota_horas_hp(
     epocas: int | None = None,
     n_cortes: int | None = None,
     calibracion: bool = False,
+    n_ventanas: int = 13,
+    n_w_lin_base: int = 0,
 ) -> float:
     """Cota en horas de una fase (D60, D61, D64, design 10), `E = 60` por defecto.
 
     `tiempos` trae segundos de un precalentado completo (`pre`), por epoca de
     entrenamiento (`ent`), por corte (`corte`), de la SVD de `V_r` (`v`) y, con
     calibracion, de la prediccion de bloques por corte (`bloques`, design 5).
-    Busqueda: `13 n_sem pre + n_combos 13 n_sem (epocas ent + n_cortes corte)
-    + 13 n_sem v` (con los defaults da `13 pre + 78 (60 ent + 4 corte) + 13 v`).
+    Busqueda: `n_ventanas n_sem pre + n_combos n_ventanas n_sem (epocas ent +
+    n_cortes corte) + n_ventanas n_sem v` (con los defaults da `13 pre +
+    78 (60 ent + 4 corte) + 13 v`); cada medicion de `w_lin_base`
+    (`n_w_lin_base`) suma una pasada por epoca (`ent`). `fija` usa la misma
+    formula con las ventanas que se le pasen (`37` en las campanas, design 10).
     Reajuste: `111 (pre + epocas ent + corte) + 9 corte + 37 v`. Con
     `calibracion = true` el tiempo de cada corte suma `bloques` (prediccion de
     bloques y variante extra).
@@ -3654,13 +3659,14 @@ def cota_horas_hp(
     n_epocas = EPOCAS_PRUEBA_HP if epocas is None else int(epocas)
     k_cortes = 4 if n_cortes is None else int(n_cortes)
     epocas_f = float(n_epocas)
-    if fase == "busqueda":
-        ventanas = 13.0 * float(n_semillas)
-        corridas = 13.0 * float(n_combos) * float(n_semillas)
+    if fase in ("busqueda", "fija"):
+        ventanas = float(n_ventanas) * float(n_semillas)
+        corridas = float(n_ventanas) * float(n_combos) * float(n_semillas)
         segundos = (
             ventanas * pre
             + corridas * (epocas_f * ent + float(k_cortes) * corte)
             + ventanas * v
+            + float(n_w_lin_base) * ent
         )
     elif fase == "reajuste":
         segundos = (
