@@ -2892,6 +2892,7 @@ def test_serializar_red_con_aumentado_guarda_v_y_p(monkeypatch):
 
 # --- Calibracion Grupo 1 en koopman_hp (design 2, 5 y 9) ------------------------
 CAL_FINAL = {"modo": "final", "alpha": 0.02, "control": False}
+CAL_APARTAR = {"modo": "apartar"}
 
 
 def _ventana_bloques(semanas: int = 42):
@@ -2950,6 +2951,69 @@ def test_precalentado_ajustar_hp_usan_pares_sin_bloques(monkeypatch):
     assert len(capturados) == 1
     base = np.asarray(capturados[0].pos, dtype=int) - 1
     assert bloques.entrenamiento[base].all()
+
+
+def test_pares_sin_bloques_apartar_sin_fuga():
+    """Relanzamiento (design 1): `apartar` usa solo los pares fuera de bloques."""
+    from sinca.train import calibracion, koopman_hp
+
+    v = _ventana_bloques()
+    pares = koopman_hp._pares_sin_bloques(v, 6, 2, CAL_APARTAR)
+    completos = dmdc.train_pairs(v, 6, m=2)
+    assert 0 < len(pares) < len(completos)
+    bloques = calibracion.bloques(v, 6)
+    base = np.asarray(pares.pos, dtype=int) - 1
+    assert bloques.entrenamiento[base].all()
+    for b_ini, b_fin in bloques.rangos:
+        cruza = (base + 24 >= b_ini) & (base - 6 + 1 <= b_fin)
+        assert not cruza.any()
+
+
+def test_sin_apartar_koopman_hp_usa_todos_los_pares():
+    """Sin `calibracion` los pares del train no cambian (design 1 y 11)."""
+    from sinca.train import koopman_hp
+
+    v = _ventana_bloques()
+    completos = dmdc.train_pairs(v, 6, m=2)
+    pares = koopman_hp._pares_sin_bloques(v, 6, 2, None)
+    assert len(pares) == len(completos)
+    assert np.array_equal(pares.pos, completos.pos)
+    assert np.allclose(pares.x0, completos.x0)
+    assert np.allclose(pares.x1, completos.x1)
+
+
+def test_koopman_hp_apartar_sin_fuga_y_sin_calibrar(monkeypatch):
+    """`apartar` aparta los bloques y deja la prediccion cruda de la red."""
+    pytest.importorskip("torch")
+    from sinca.train import aedmd, koopman_hp
+
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    koopman_hp.limpiar_cache_pre()
+    v = _ventana_bloques()
+    config = {"h": 6, "m": 2, "d": 4, "capas": [8, 8], "calibracion": CAL_APARTAR}
+    pre = koopman_hp._precalentado(v, config, 0)
+    bloques = koopman_hp._bloques_hp(v, 6)
+    base = np.asarray(pre["pares"].pos, dtype=int) - 1
+    assert bloques.entrenamiento[base].all()
+    assert len(pre["pares"]) < len(dmdc.train_pairs(v, 6, m=2))
+
+    ajuste = koopman_hp.ajustar_hp(
+        v,
+        config,
+        {"w_lin_factor": 1, "param_r": "sigmoide"},
+        seed=0,
+        cortes=(1,),
+        con_redes=True,
+    )
+    corte = ajuste["cortes"][1]
+    assert corte["calibracion"] is None
+    assert "sin_calibrar" not in corte["predicciones"]
+    A, B = koopman_hp._matriz_y_b(corte["dinamica"], v)
+    ini, fin = v.tramos["valid"]
+    cruda = aedmd.predict_range_ae(v, corte["red"], A, B, 6, 2, ini, fin)
+    assert np.allclose(
+        corte["predicciones"]["aprendida"]["valid"], cruda, equal_nan=True
+    )
 
 
 def test_koopman_hp_sin_calibracion_defaults_identicos(monkeypatch):
