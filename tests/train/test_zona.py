@@ -1062,6 +1062,244 @@ def test_hp_predicciones_ae_fija_semillas_y_ensamble(validated):
         assert np.allclose(unido["y_pred"], unido[slug], equal_nan=True)
 
 
+def _ventana_sintetica(validated, nombre: str, entradas=("meteo", "calendario")):
+    """Ventana del `validated/` sintetico con las mismas entradas del run."""
+    frame = zona_frame.load(Store(str(validated / "data")), entradas=entradas)
+    return zona_frame.ventana_data(frame, nombre)
+
+
+def test_ae_fija_operadores_claves(ae_fija_out):
+    """Relanzamiento (design 6): `operadores.npz` con A, B, media y desv."""
+    out, _registro = ae_fija_out
+    zona_dir = out / "training" / CAMPANA / config.ZONA
+    with np.load(zona_dir / "operadores.npz") as operadores:
+        claves = set(operadores.files)
+        for ventana in ("2023-01", "2023-02", "test"):
+            for semilla in (0, 1):
+                prefijo = f"{ventana}_s{semilla}"
+                for sufijo in ("A", "B", "media", "desv", "cmedia", "cdesv"):
+                    assert f"{prefijo}_{sufijo}" in claves, (prefijo, sufijo)
+        assert operadores["2023-01_s0_A"].shape == (8, 8)
+
+
+def test_ae_fija_operadores_sin_calendario(ae_fija_meteo_out):
+    """Sin calendario no hay `B`, `cmedia` ni `cdesv` (design 6)."""
+    out, _registro = ae_fija_meteo_out
+    zona_dir = out / "training" / CAMPANA / config.ZONA
+    with np.load(zona_dir / "operadores.npz") as operadores:
+        claves = set(operadores.files)
+    for sufijo in ("B", "cmedia", "cdesv"):
+        assert f"2023-01_s0_{sufijo}" not in claves
+    for sufijo in ("A", "media", "desv"):
+        assert f"2023-01_s0_{sufijo}" in claves
+
+
+def test_ae_fija_red_guardada_reproduce_prediccion(ae_fija_out, validated):
+    """Spec 'Red guardada': la red final recargada predice igual (1e-5)."""
+    pytest.importorskip("torch")
+    out, _registro = ae_fija_out
+    zona_dir = out / "training" / CAMPANA / config.ZONA
+    zonas = list((zona_dir / "redes").glob("*.pt"))
+    assert len(zonas) == 3 * 2
+    archivo = zona_dir / "redes" / aedmd.nombre_red_ae("2023-01", 0, 4)
+    assert archivo.is_file()
+    datos = aedmd.cargar_red_ae(archivo.read_bytes())
+    meta = datos["meta"]
+    for campo in (
+        "encoder",
+        "h",
+        "m",
+        "d",
+        "ridge",
+        "entradas",
+        "A",
+        "B",
+        "media",
+        "desv",
+    ):
+        assert campo in meta, campo
+    ventana = _ventana_sintetica(validated, "2023-01")
+    ini, fin = ventana.tramos["valid"]
+    pred = aedmd.predict_range_ae(
+        ventana,
+        datos["red"],
+        np.asarray(meta["A"], dtype=float),
+        np.asarray(meta["B"], dtype=float),
+        int(meta["h"]),
+        int(meta["m"]),
+        ini,
+        fin,
+    )
+    filas = pd.read_parquet(zona_dir / "hp_predicciones.parquet")
+    fila = filas[
+        (filas["ventana"] == "2023-01")
+        & (filas["tramo"] == "valid")
+        & (filas["semilla"] == 0)
+        & (filas["corte"] == 4)
+        & (filas["variante"] == "aprendida")
+    ].sort_values("timestamp")
+    assert len(fila) == len(pred)
+    for i, slug in enumerate(config.ALL_SERIES):
+        assert np.allclose(
+            pred[:, i], fila[slug].to_numpy(dtype=float), atol=1e-5, equal_nan=True
+        )
+
+
+def test_ae_fija_hp_linealidad(ae_fija_out):
+    """Relanzamiento (design 6): formato de Koopman, latente del AE."""
+    out, _registro = ae_fija_out
+    zona_dir = out / "training" / CAMPANA / config.ZONA
+    linealidad = pd.read_parquet(zona_dir / "hp_linealidad.parquet")
+    assert {
+        "ventana",
+        "tramo",
+        "semilla",
+        "combo",
+        "corte",
+        "zona",
+        "variante",
+        "k",
+        "num_lin",
+        "den_lin",
+        "quieto",
+        "n",
+    } <= set(linealidad.columns)
+    assert linealidad["combo"].isna().all()
+    assert set(linealidad["variante"]) == {"aprendida"}
+    assert set(linealidad["ventana"]) == {"2023-01", "2023-02", "test"}
+    assert set(linealidad["tramo"]) == {"valid", "test"}
+    assert set(linealidad["semilla"]) == {0, 1}
+    assert set(linealidad["corte"]) == {2, 4}
+    assert set(linealidad["k"]) == set(range(1, 25))
+    assert np.isfinite(linealidad["num_lin"]).all()
+    assert np.isfinite(linealidad["den_lin"]).all()
+    assert np.isfinite(linealidad["quieto"]).all()
+
+
+def test_ae_fija_hp_corte_brecha_sin_bloques(ae_fija_out, validated):
+    """Spec 'Brecha sin bloques': `n_train` descuenta los bloques."""
+    out, _registro = ae_fija_out
+    zona_dir = out / "training" / CAMPANA / config.ZONA
+    hp_corte = pd.read_parquet(zona_dir / "hp_corte.parquet")
+    assert list(hp_corte.columns) == [
+        "ventana",
+        "tramo",
+        "semilla",
+        "combo",
+        "corte",
+        "rmse_train",
+        "rmse_eval",
+        "n_train",
+        "n_eval",
+        "recortes",
+        "rho_ridge",
+    ]
+    assert len(hp_corte) == 3 * 2 * 2
+    assert hp_corte["combo"].isna().all()
+    assert hp_corte["rho_ridge"].isna().all()
+    assert set(hp_corte["recortes"]) == {0}
+    assert set(hp_corte["ventana"]) == {"2023-01", "2023-02", "test"}
+    assert set(hp_corte["tramo"]) == {"valid", "test"}
+    assert set(hp_corte["corte"]) == {2, 4}
+    assert set(hp_corte["semilla"]) == {0, 1}
+    assert np.isfinite(hp_corte["rmse_train"]).all()
+    assert np.isfinite(hp_corte["rmse_eval"]).all()
+
+    from sinca.train import calibracion
+
+    ventana = _ventana_sintetica(validated, "2023-01")
+    bloques = calibracion.bloques(ventana, 6)
+    ini_t, fin_t = ventana.tramos["train"]
+    rel = np.arange(0, fin_t - ini_t + 1, aedmd.PASO_RMSE_TRAIN)
+    en_bloque = np.zeros(len(ventana.index), dtype=bool)
+    for b_ini, b_fin in bloques.rangos:
+        en_bloque[b_ini : b_fin + 1] = True
+    esperado = int(np.sum(~en_bloque[ini_t + rel]))
+    assert 0 < esperado < len(rel)
+    fila = hp_corte[
+        (hp_corte["ventana"] == "2023-01")
+        & (hp_corte["semilla"] == 0)
+        & (hp_corte["corte"] == 4)
+    ]
+    assert len(fila) == 1
+    assert int(fila["n_train"].iloc[0]) == esperado
+
+
+def test_ae_fija_hp_reconstruccion(ae_fija_out, validated):
+    """Relanzamiento (design 6): reconstruccion del instante t y ensamble."""
+    pytest.importorskip("torch")
+    out, _registro = ae_fija_out
+    zona_dir = out / "training" / CAMPANA / config.ZONA
+    rec = pd.read_parquet(zona_dir / "hp_reconstruccion.parquet")
+    assert list(rec.columns) == [
+        "variante",
+        "corte",
+        "combo",
+        "semilla",
+        "tramo",
+        "ventana",
+        "timestamp",
+        *config.ALL_SERIES,
+    ]
+    assert set(rec["variante"]) == {"aprendida"}
+    assert rec["combo"].isna().all()
+    assert set(rec["tramo"]) == {"valid", "test"}
+    assert set(rec["corte"]) == {2, 4}
+    assert set(rec["semilla"]) == {-1, 0, 1}
+    assert set(rec["ventana"]) == {"2023-01", "2023-02", "test"}
+    claves = ["ventana", "tramo", "corte", "timestamp"]
+    cols = list(config.ALL_SERIES)
+    base = rec[rec["semilla"] != -1]
+    ens = rec[rec["semilla"] == -1]
+    assert (base.groupby(claves)["semilla"].count() == 2).all()
+    media = base.groupby(claves, as_index=False)[cols].mean()
+    unido = ens.merge(media, on=claves, suffixes=("_ens", "_med"))
+    assert len(unido) == len(ens)
+    for col in cols:
+        assert np.allclose(unido[f"{col}_ens"], unido[f"{col}_med"], equal_nan=True)
+
+    archivo = zona_dir / "redes" / aedmd.nombre_red_ae("2023-01", 0, 4)
+    datos = aedmd.cargar_red_ae(archivo.read_bytes())
+    meta = datos["meta"]
+    ventana = _ventana_sintetica(validated, "2023-01")
+    ini, fin = ventana.tramos["valid"]
+    esperado, _rmse = aedmd._reconstruccion(
+        ventana, datos["red"], int(meta["h"]), int(meta["m"]), ini, fin
+    )
+    fila = rec[
+        (rec["ventana"] == "2023-01")
+        & (rec["tramo"] == "valid")
+        & (rec["semilla"] == 0)
+        & (rec["corte"] == 4)
+    ].sort_values("timestamp")
+    assert len(fila) == len(esperado)
+    for i, slug in enumerate(config.ALL_SERIES):
+        assert np.allclose(
+            esperado[:, i], fila[slug].to_numpy(dtype=float), equal_nan=True
+        )
+
+
+def test_ae_fija_verificacion(ae_fija_out):
+    """Design 9: `verificacion.json` sin faltantes ni vacios; 111/3*... redes."""
+    out, _registro = ae_fija_out
+    zona_dir = out / "training" / CAMPANA / config.ZONA
+    doc = json.loads((zona_dir / "verificacion.json").read_text(encoding="utf-8"))
+    assert doc == {"faltan": [], "vacios": []}
+    assert len(list((zona_dir / "redes").glob("*.pt"))) == 3 * 2
+    for nombre in (
+        "operadores.npz",
+        "hp_predicciones.parquet",
+        "hp_linealidad.parquet",
+        "hp_corte.parquet",
+        "hp_reconstruccion.parquet",
+        "hp_curvas.json",
+        "bloques.json",
+        "configs.json",
+        "params.json",
+    ):
+        assert (zona_dir / nombre).is_file(), nombre
+
+
 def test_zona_ae_fija_bloques_y_curvas(ae_fija_out):
     """Relanzamiento (design 1 y 6): `bloques.json` y `hp_curvas.json`."""
     out, _registro = ae_fija_out

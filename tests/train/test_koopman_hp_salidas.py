@@ -252,6 +252,81 @@ def test_fase_desconocida_falla():
         koopman_hp.verificar_salidas({}, "otra")
 
 
+def _fuente_ae() -> dict[str, bytes]:
+    """Salidas completas y no vacias del AE `fija` (design 9)."""
+    fuente = {
+        ruta: _contenido(ruta)
+        for ruta in koopman_hp._requeridos("fija", modelo="ae_dmd")
+    }
+    fuente.update(
+        {
+            f"zona/redes/{i:03d}.pt": b"red"
+            for i in range(koopman_hp.REDES_FIJA_AE)
+        }
+    )
+    return fuente
+
+
+def test_requeridos_fija_ae_trae_sus_salidas():
+    requeridos = koopman_hp._requeridos("fija", modelo="ae_dmd")
+    for slug in config.ALL_SERIES:
+        for nombre in ("predictions.parquet", "metrics.json"):
+            assert f"{slug}/{nombre}" in requeridos
+    for nombre in (
+        "zona/operadores.npz",
+        "zona/hp_predicciones.parquet",
+        "zona/hp_linealidad.parquet",
+        "zona/hp_corte.parquet",
+        "zona/hp_reconstruccion.parquet",
+        "zona/hp_curvas.json",
+        "zona/bloques.json",
+        "zona/configs.json",
+        "zona/params.json",
+    ):
+        assert nombre in requeridos
+    for slug in config.ALL_SERIES:
+        assert f"{slug}/predictions_x5.parquet" not in requeridos
+    assert "zona/hp_modos.parquet" not in requeridos
+    assert "zona/w_lin_base.json" not in requeridos
+
+
+def test_fija_ae_completa_con_111_redes():
+    fuente = _fuente_ae()
+    assert koopman_hp.REDES_FIJA_AE == 111
+    assert koopman_hp.verificar_salidas(
+        fuente, "fija", modelo="ae_dmd"
+    ) == {"faltan": [], "vacios": []}
+
+
+def test_fija_ae_salida_faltante_la_nombra():
+    """Spec 'Salida faltante' en AE: hp_reconstruccion, red y predictons."""
+    fuente = _fuente_ae()
+    del fuente["zona/hp_reconstruccion.parquet"]
+    del fuente["zona/redes/000.pt"]
+    slug = config.ALL_SERIES[0]
+    del fuente[f"{slug}/predictions.parquet"]
+
+    doc = koopman_hp.verificar_salidas(fuente, "fija", modelo="ae_dmd")
+
+    assert "zona/hp_reconstruccion.parquet" in doc["faltan"]
+    assert any(ruta.startswith("zona/redes/") for ruta in doc["faltan"])
+    assert f"{slug}/predictions.parquet" in doc["faltan"]
+    assert doc["vacios"] == []
+
+
+def test_fija_ae_parquet_vacio_es_vacio():
+    """Spec 'Salida vacia' en AE: un parquet obligatorio sin filas."""
+    fuente = _fuente_ae()
+    buffer = io.BytesIO()
+    pd.DataFrame({"valor": []}).to_parquet(buffer, index=False)
+    fuente["zona/hp_corte.parquet"] = buffer.getvalue()
+
+    doc = koopman_hp.verificar_salidas(fuente, "fija", modelo="ae_dmd")
+
+    assert doc["faltan"] == []
+    assert doc["vacios"] == ["zona/hp_corte.parquet"]
+
+
 def test_carpeta_y_store_con_prefijo(tmp_path):
     from sinca.ingest.store import Store
 

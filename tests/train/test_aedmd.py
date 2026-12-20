@@ -378,6 +378,70 @@ def test_reconstruccion_caso_conocido():
     assert rmse1 == pytest.approx(1.0, abs=1e-6)
 
 
+def test_reconstruccion_valid_vacio_sin_error():
+    """Relanzamiento (design 6): valid sin estados deja NaN y no falla."""
+    pytest.importorskip("torch")
+    v = _ventana()
+    ini, fin = v.tramos["valid"]
+    v.observado = v.observado.copy()
+    v.observado[ini : fin + 1] = False
+    rec, rmse = aedmd._reconstruccion(v, _modelo(), H_T, M_T, ini, fin)
+    assert rec.shape == (fin - ini + 1, 6)
+    assert np.isnan(rec).all()
+    assert np.isnan(rmse)
+
+
+def test_operadores_de_red_igual_al_ridge_en_red_sintetica():
+    """Relanzamiento (design 6): la A de la red sintetica es la del ridge."""
+    torch = pytest.importorskip("torch")
+    v = _ventana()
+    torch.manual_seed(0)
+    net = aedmd.build_net("mlp", H_T, M_T, D_T)
+    pares = dmdc.train_pairs(v, H_T, m=M_T)
+    A, B = aedmd._operadores_de_red(net, pares, 1e-3)
+    z0 = aedmd._codifica(net, pares.x0)
+    z1 = aedmd._codifica(net, pares.x1)
+    A_esp, B_esp = aedmd.ridge_latente(
+        z0, np.asarray(pares.c, dtype=float), z1, 1e-3
+    )
+    assert np.allclose(A, A_esp)
+    assert np.allclose(B, B_esp)
+
+
+def test_diagnosticos_hp_ae_a_mano():
+    """Relanzamiento (design 6): `num_lin`, `den_lin` y `quieto` a mano."""
+    torch = pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    v = _ventana()
+    torch.manual_seed(0)
+    modelo = aedmd.build_net("mlp", H_T, M_T, D_T)
+    A = np.zeros((D_T, D_T))
+    ini, fin = v.tramos["valid"]
+    lo = aedmd._lo(v, H_T, M_T, ini)
+    states = dmdc.states_in(v, H_T, lo, fin, M_T)
+    z = aedmd._codifica(modelo, states)
+    filas, _err = koopman_hp._diagnosticos_hp(
+        v, modelo, A, None, {"h": H_T, "m": M_T}, "valid", 0, None, 1,
+        "aprendida",
+    )
+    assert filas
+    n = fin - lo + 1
+    k = 1
+    num = den = quieto = 0.0
+    for i in range(n - k):
+        num += float(((0.0 - z[i + k]) ** 2).sum())
+        den += float((z[i + k] ** 2).sum())
+        quieto += float(((z[i] - z[i + k]) ** 2).sum())
+    filas_k = [f for f in filas if f["k"] == k]
+    assert sum(f["num_lin"] for f in filas_k) == pytest.approx(num)
+    assert sum(f["den_lin"] for f in filas_k) == pytest.approx(den)
+    assert sum(f["quieto"] for f in filas_k) == pytest.approx(quieto)
+    assert {f["ventana"] for f in filas} == {"sintetica"}
+    assert {f["combo"] for f in filas} == {None}
+    assert {f["variante"] for f in filas} == {"aprendida"}
+
+
 def test_ajustar_semillas_ensamble_y_lambda():
     v = _ventana()
     config = {"encoder": "mlp", "h": H_T, "m": M_T, "d": D_T, "ridge": 1e-3}
