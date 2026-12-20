@@ -1761,3 +1761,41 @@ Semilla 0, `variante = aprendida`, combo y corte de la elegida de `configs.json`
 - **Revisión (2026-12-18, sin bug):** la degradación de los controles de Koopman (`calep-khp-lc-ctl` 22,58 vs 19,20 de `khp-mlp-lc`; `calep-khp-rid-c-ctl` 21,41 vs 18,03 de `khp-rid-c`) viene del diseño: `L_cal` reemplaza a `L_pred` y pasa de 7 objetivos por paso (`k = 1 … 24`) a 1 objetivo (`target` a `t+24` vs media de los pasos). En AE β0 suma supervisión que no tenía; por eso mejora el control (16,19 vs 17,52).
 - **Conclusión:** el Grupo 2 tal como se diseñó no supera al Grupo 1 con V2+V4+V1. La diferencia calibrado − control no es distinguible de 0 en ningún modelo.
 - **Pendientes para otros changes (no se hacen aquí):** (1) adoptar V2+V4+V1 al final del entrenamiento en DMDc y Koopman; (2) AE β0 con término de predicción; (3) Koopman con `L_pred` + `L_cal`.
+
+---
+
+## 2026-12-20 - relanzamiento: configuración fija D66 de AE y Koopman HP
+
+- **Hipótesis:** relanzar AE y Koopman HP con una configuración fija comparable (D66): bloques de D65 apartados sin calibrar, 36 ventanas `valid` + `test`, 3 semillas, épocas fijas, sin búsqueda ni elección, y las salidas que piden el dashboard y la calibración offline.
+- **Qué se probó:** 6 series `zona`, `ml.m5.2xlarge` on-demand, 3 semillas, 37 ventanas (36 `valid` de 2023-01 a 2025-12 + `test` 2026-01-01 a 2026-11-22), `h = 144`, `calibracion = {modo: "apartar"}` (bloques de 2 semanas fuera del ajuste), imagen `sinca-train:5d2c78d715f2`, lote `rl-20261219-2354` (concurrencia 2) `COMPLETA`; las 5 importadas con `--con-redes` y `verificacion.json` sin faltantes ni vacíos.
+  - AE (`ae_dmd`): `busqueda = "fija"`, `beta = 0`, `seed = 0`, `epocas = 30`, `cortes = [20]`. `rl-ae-mlp-20261219-2359`: `entradas ["meteo"]`, `encoder "mlp"`, `m = 24`, `config_fija {d 64, ridge 1e-3}`. `rl-ae-mlp-cal-20261219-2358`: `entradas ["meteo", "calendario"]`, `encoder "mlp"`, `m = 48`, `{64, 1e-3}`. `rl-ae-conv-20261219-2356`: `entradas ["meteo"]`, `encoder "conv1d"`, `m = 24`, `{128, 1e-3}`.
+  - Koopman (`koopman_hp`): `fase = "fija"`, `aumentado = true`, `decoder = "mlp"`, `ponderar = false`, `entradas ["meteo", "calendario"]`, `l_lin = "centrada"`, `capas [128, 64]`, `d = 128`, `dropout = 0.1`, `weight_decay = 0.1`, `cortes = [10, 20, 30]`, `factores_w_lin = [1, 5]`, `params_r = ["sigmoide"]`, `semillas_busqueda = [0, 1, 2]`, `redes = "final"`, sin `w_lin_base` (lo mide el job). `rl-khp-modal-20261219-2354`: `dinamica "modal"`. `rl-khp-ridge-20261219-2355`: `dinamica "ridge_epoca"`.
+- **Cotas y tiempos reales** (`max_runtime_s = cota × 3`, suma de cotas 13,05 h; gasto esperado 6,00 USD, máximo 18,17 USD; suma real 32 820 s = 9,12 h):
+
+| campaña | cota (s) | `max_runtime_s` | `tiempo_s` = `facturable_s` | tiempo / cota |
+|---|---:|---:|---:|---:|
+| rl-khp-modal | 14 328 | 43 200 | 14 191 | 0,990 |
+| rl-khp-ridge | 17 316 | 52 200 | 12 809 | 0,740 |
+| rl-ae-conv | 5 832 | 18 000 | 2 786 | 0,478 |
+| rl-ae-mlp-cal | 4 536 | 13 800 | 1 560 | 0,344 |
+| rl-ae-mlp | 4 968 | 15 000 | 1 474 | 0,297 |
+
+- **Tamaño de las salidas:** AE `zona/` 610 / 638 / 677 MB (redes 557 / 584 / 612 MB, `hp_predicciones` 37,8 MB, `hp_reconstruccion` 11,5 MB, `predictions.parquet` 2,8 MB); Koopman `zona/` 531 / 531 MB (redes 380 MB, `hp_predicciones` 113,6 MB, `hp_reconstruccion` 30,5 MB, `predictions.parquet` y `predictions_x5.parquet` 2,8 MB cada uno).
+- **`w_lin_base` medido (ambas Koopman, semilla 0):** **2,0757**; por ventana 2023-07 1,8792 / 2024-01 1,6080 / 2024-10 2,2721 / 2025-04 2,5289.
+- **Bloques:** 20,24 % de pares de train perdidos (13,92–24,29 %, 37 ventanas), igual en las 5.
+- **Métricas (`metricas.parquet`, `_campana` `valid` / `test`; `rmse_pond` / F1 de `icap_zona`, solo como dato):**
+
+| campaña | `rmse_pond` valid | F1 valid | `rmse_pond` test | F1 test |
+|---|---:|---:|---:|---:|
+| rl-ae-mlp | 19,96 | 0,7401 | 29,13 | 0,6441 |
+| rl-ae-mlp-cal | 20,13 | 0,7288 | 26,25 | 0,6667 |
+| rl-ae-conv | 19,67 | 0,7368 | 27,87 | 0,6230 |
+| rl-khp-modal | 19,69 | 0,7401 | 23,30 | 0,6000 |
+| rl-khp-ridge | 19,20 | 0,7401 | 26,87 | 0,5185 |
+
+- **Hallazgos:**
+  - `HALLAZGO:` tiempos reales: `rl-khp-modal` 14 191 s (99,0 % de la cota), `rl-khp-ridge` 12 809 s (74,0 %), `rl-ae-conv` 2 786 s (47,8 %), `rl-ae-mlp-cal` 1 560 s (34,4 %), `rl-ae-mlp` 1 474 s (29,7 %); las 5 dentro de cota y `max_runtime_s`.
+  - `HALLAZGO:` `w_lin_base` 2,0757 (= mediana de 1,8792 / 1,6080 / 2,2721 / 2,5289) igual en las 2 Koopman.
+  - `HALLAZGO:` % de pares de train perdidos por bloques 20,24 % (13,92–24,29 %, 37 ventanas) igual en las 5; redes máx 612 MB (AE) / 380 MB (Koopman), `hp_predicciones` máx 113,6 MB.
+  - `HALLAZGO:` 111 redes por campaña AE y 222 por Koopman; `bloques.json` con las mismas fechas en las 5; `@x5` de las 2 Koopman carga con `compare.load_campaign`.
+- **Decisión / siguiente paso:** registro del relanzamiento (D66); las cifras de `metricas.parquet` van solo como dato. Cierre con orden del operador.
