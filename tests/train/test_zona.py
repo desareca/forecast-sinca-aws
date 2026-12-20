@@ -853,6 +853,308 @@ def test_zona_ae_log_escribe_la_alterna(validated, monkeypatch):
     log = _assert_log_files(base, ventanas)
     _assert_alterna(base, log)
 
+# --- `ae_dmd` flujo `fija` (relanzamiento, design 2, 5 y 6) -------------------
+AE_FIJA_CONFIG = {
+    "entradas": ["meteo", "calendario"],
+    "encoder": "mlp",
+    "beta": 0,
+    "h": 6,
+    "m": 2,
+    "busqueda": "fija",
+    "epocas": 4,
+    "cortes": [2],
+    "config_fija": {"d": 8, "ridge": 1e-3},
+    "semillas": 2,
+    "seed": 0,
+    "pasos_entrenamiento": 6,
+    "calibracion": {"modo": "apartar"},
+}
+
+
+def _ae_fija_monkeypatch(n_windows: int = 2) -> pytest.MonkeyPatch:
+    """Ventanas, test y pares reducidos para el flujo `fija` sintetico."""
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(partition, "N_WINDOWS", n_windows)
+    if n_windows > 2:
+        return monkeypatch
+    monkeypatch.setattr(partition, "TEST_INI", "2026-01-01 00:00")
+    monkeypatch.setattr(partition, "TEST_FIN", "2026-01-20 23:00")
+    monkeypatch.setattr(partition, "TEST_TRAIN_INI", "2025-11-01 00:00")
+    monkeypatch.setattr(partition, "REF_INI", "2026-01-05 00:00")
+    monkeypatch.setattr(partition, "REF_FIN", "2026-01-10 23:00")
+    monkeypatch.setattr(aedmd, "REEMPLAZO_BUSQUEDA", {})
+    original = dmdc.train_pairs
+
+    def pocos(ventana, h, m=None):
+        pares = original(ventana, h, m=m)
+        if len(pares) <= 300:
+            return pares
+        recorte = slice(0, 300)
+        return dmdc.Pares(
+            x0=pares.x0[recorte],
+            c=None if pares.c is None else pares.c[recorte],
+            x1=pares.x1[recorte],
+            w=pares.w[recorte],
+            pos=pares.pos[recorte],
+        )
+
+    monkeypatch.setattr(dmdc, "train_pairs", pocos)
+
+    def prohibido(*args, **kwargs):
+        raise AssertionError("busqueda no aplica con busqueda 'fija'")
+
+    monkeypatch.setattr(dmdc, "choose_elegida", prohibido)
+    monkeypatch.setattr(aedmd, "search_ae", prohibido)
+    return monkeypatch
+
+
+def _correr_ae_fija(validated, nombre: str, params: dict, n_windows: int = 2):
+    """Corre `zona.run` con `busqueda = 'fija'` y anota si hubo `B`."""
+    monkeypatch = _ae_fija_monkeypatch(n_windows=n_windows)
+    original_ops = aedmd._operadores_de_red
+    registro = {"b": []}
+
+    def registrar(net, pares, ridge):
+        A, B = original_ops(net, pares, ridge)
+        registro["b"].append(B is not None)
+        return A, B
+
+    monkeypatch.setattr(aedmd, "_operadores_de_red", registrar)
+    try:
+        campaign = _campaign(
+            validated, "ae_dmd", params, archivo=f"campaign-{nombre}.json"
+        )
+        out = validated / nombre
+        zona.run(
+            {
+                "campana": CAMPANA,
+                "modelo": "ae_dmd",
+                "params": dict(params),
+                "series": config.ZONA,
+                "image_tag": "test",
+            },
+            str(validated / "data"),
+            str(out),
+            campaign,
+        )
+        base = out / "training" / CAMPANA
+        (base / "campaign.json").write_text(
+            Path(campaign).read_text(encoding="utf-8"), encoding="utf-8"
+        )
+    finally:
+        monkeypatch.undo()
+    return out, registro
+
+
+@pytest.fixture(scope="module")
+def ae_fija_out(validated):
+    """`zona.run` sintetico con `busqueda = 'fija'`, 2 semillas, 4 epocas y corte 2."""
+    return _correr_ae_fija(validated, "out-ae-fija", AE_FIJA_CONFIG)
+
+
+@pytest.fixture(scope="module")
+def ae_fija_meteo_out(validated):
+    """Igual al anterior pero con `entradas = ['meteo']` (sin `B`)."""
+    params = {**AE_FIJA_CONFIG, "entradas": ["meteo"]}
+    return _correr_ae_fija(validated, "out-ae-fija-meteo", params)
+
+
+def test_zona_ae_fija(ae_fija_out):
+    """Relanzamiento (design 2): flujo `fija` sin busqueda ni eleccion."""
+    out, registro = ae_fija_out
+    base = out / "training" / CAMPANA
+    zona_dir = base / config.ZONA
+
+    configs = json.loads((zona_dir / "configs.json").read_text(encoding="utf-8"))
+    assert configs["sin_eleccion"] is True
+    assert "control_test" not in configs
+    assert configs["elegida"] == {"d": 8, "ridge": 1e-3, "corte": 4}
+    assert len(configs["configs"]) == 1
+    assert all(row["elegida"] is False for row in configs["configs"])
+    assert not (zona_dir / "calibracion.json").exists()
+
+    for slug in config.ALL_SERIES:
+        folder = base / slug
+        for nombre in (
+            runner.PREDICTIONS_FILE,
+            runner.METRICS_FILE,
+            runner.PARAMS_FILE,
+        ):
+            assert (folder / nombre).is_file(), (slug, nombre)
+        assert not (folder / "predictions_ridge.parquet").exists()
+        assert not (folder / "predictions_pre.parquet").exists()
+        serie = pd.read_parquet(folder / runner.PREDICTIONS_FILE)
+        assert set(serie["ventana"]) == {"2023-01", "2023-02", "test"}
+
+    pred = pd.read_parquet(zona_dir / "hp_predicciones.parquet")
+    assert list(pred.columns) == [
+        "variante",
+        "corte",
+        "combo",
+        "semilla",
+        "tramo",
+        "ventana",
+        "timestamp",
+        *config.ALL_SERIES,
+    ]
+    assert set(pred["variante"]) == {"aprendida"}
+    assert pred["combo"].isna().all()
+    assert set(pred["corte"]) == {2, 4}
+    assert set(pred["tramo"]) == {"valid", "test", "bloques"}
+    assert set(pred["ventana"]) == {"2023-01", "2023-02", "test"}
+    assert set(pred["semilla"]) == {-1, 0, 1}
+    assert registro["b"] and all(registro["b"])
+
+    params = json.loads(
+        (zona_dir / runner.PARAMS_FILE).read_text(encoding="utf-8")
+    )
+    ae = params["ae"]
+    assert ae["busqueda"] == "fija"
+    assert ae["epocas"] == 4
+    assert ae["cortes"] == [2]
+    assert ae["semillas"] == 2
+    assert ae["d"] == 8
+    assert ae["ridge"] == pytest.approx(1e-3)
+
+
+def test_zona_ae_fija_sin_calendario_no_tiene_b(ae_fija_meteo_out):
+    """Sin `calendario`, el ridge de los cortes no arma `B` (None)."""
+    out, registro = ae_fija_meteo_out
+    zona_dir = out / "training" / CAMPANA / config.ZONA
+    assert registro["b"]
+    assert not any(registro["b"])
+    pred = pd.read_parquet(zona_dir / "hp_predicciones.parquet")
+    assert set(pred["tramo"]) == {"valid", "test", "bloques"}
+    assert set(pred["corte"]) == {2, 4}
+
+
+def test_hp_predicciones_ae_fija_semillas_y_ensamble(validated):
+    """Spec 'Semillas y ensamble': 3 semillas y 2 cortes; ensamble = media."""
+    params = {**AE_FIJA_CONFIG, "semillas": 3}
+    out, _ = _correr_ae_fija(validated, "out-ae-fija-pred", params, n_windows=1)
+    base = out / "training" / CAMPANA
+    zona_dir = base / config.ZONA
+    pred = pd.read_parquet(zona_dir / "hp_predicciones.parquet")
+    assert set(pred["semilla"]) == {-1, 0, 1, 2}
+    assert set(pred["corte"]) == {2, 4}
+
+    claves = ["ventana", "tramo", "corte", "timestamp"]
+    cols = list(config.ALL_SERIES)
+    por_semilla = pred[pred["semilla"] != -1]
+    ensamble = pred[pred["semilla"] == -1]
+    assert (por_semilla.groupby(claves)["semilla"].count() == 3).all()
+    media = por_semilla.groupby(claves, as_index=False)[cols].mean()
+    unido = ensamble.merge(media, on=claves, suffixes=("_ens", "_med"))
+    assert len(unido) == len(ensamble)
+    for col in cols:
+        assert np.allclose(unido[f"{col}_ens"], unido[f"{col}_med"], equal_nan=True)
+
+    final = ensamble[
+        (ensamble["corte"] == 4) & (ensamble["tramo"].isin(["valid", "test"]))
+    ]
+    for slug in config.ALL_SERIES:
+        serie = pd.read_parquet(base / slug / runner.PREDICTIONS_FILE)
+        unido = serie[["ventana", "tramo", "timestamp", "y_pred"]].merge(
+            final[["ventana", "tramo", "timestamp", slug]],
+            on=["ventana", "tramo", "timestamp"],
+            how="left",
+        )
+        assert np.allclose(unido["y_pred"], unido[slug], equal_nan=True)
+
+
+def test_zona_ae_fija_bloques_y_curvas(ae_fija_out):
+    """Relanzamiento (design 1 y 6): `bloques.json` y `hp_curvas.json`."""
+    out, _registro = ae_fija_out
+    zona_dir = out / "training" / CAMPANA / config.ZONA
+    bloques = json.loads((zona_dir / "bloques.json").read_text(encoding="utf-8"))
+    assert bloques["h"] == 6
+    assert set(bloques["ventanas"]) == {"2023-01", "2023-02", "test"}
+    for registro in bloques["ventanas"].values():
+        assert {
+            "bloques",
+            "pares_train",
+            "pares_perdidos",
+            "pares_perdidos_pct",
+            "filas_calibracion",
+            "dias_episodio",
+        } <= set(registro)
+        assert set(registro["filas_calibracion"]) == set(config.ALL_SERIES)
+        assert set(registro["dias_episodio"]) == set(config.ALL_SERIES)
+
+    curvas = json.loads((zona_dir / "hp_curvas.json").read_text(encoding="utf-8"))
+    assert set(curvas) == {"curvas"}
+    assert len(curvas["curvas"]) == 3 * 2
+    assert {c["ventana"] for c in curvas["curvas"]} == {"2023-01", "2023-02", "test"}
+    assert {c["semilla"] for c in curvas["curvas"]} == {0, 1}
+    for c in curvas["curvas"]:
+        assert c["combo"] is None
+        assert len(c["historial"]) == 4
+        assert all({"rec", "pred"} <= set(fila) for fila in c["historial"])
+
+
+def test_ae_fija_37_ventanas_con_historial(validated):
+    """Design 6: `hp_curvas.json` trae la historia de las 37 ventanas x semilla."""
+    params = {
+        **AE_FIJA_CONFIG,
+        "h": 2,
+        "m": 1,
+        "epocas": 1,
+        "cortes": [],
+        "config_fija": {"d": 2, "ridge": 1e-3},
+        "semillas": 1,
+    }
+    monkeypatch = _ae_fija_monkeypatch(n_windows=36)
+    monkeypatch.setattr(partition, "TEST_INI", "2026-01-01 00:00")
+    monkeypatch.setattr(partition, "TEST_FIN", "2026-01-02 23:00")
+    monkeypatch.setattr(partition, "TEST_TRAIN_INI", "2025-12-01 00:00")
+    monkeypatch.setattr(partition, "REF_INI", "2026-01-02 00:00")
+    monkeypatch.setattr(partition, "REF_FIN", "2026-01-02 23:00")
+    original = dmdc.train_pairs
+
+    def poquisimos(ventana, h, m=None):
+        pares = original(ventana, h, m=m)
+        if len(pares) <= 20:
+            return pares
+        recorte = slice(0, 20)
+        return dmdc.Pares(
+            x0=pares.x0[recorte],
+            c=None if pares.c is None else pares.c[recorte],
+            x1=pares.x1[recorte],
+            w=pares.w[recorte],
+            pos=pares.pos[recorte],
+        )
+
+    monkeypatch.setattr(dmdc, "train_pairs", poquisimos)
+    try:
+        campaign = _campaign(
+            validated, "ae_dmd", params, archivo="campaign-ae-fija-37.json"
+        )
+        out = validated / "out-ae-fija-37"
+        zona.run(
+            {
+                "campana": CAMPANA,
+                "modelo": "ae_dmd",
+                "params": dict(params),
+                "series": config.ZONA,
+                "image_tag": "test",
+            },
+            str(validated / "data"),
+            str(out),
+            campaign,
+        )
+    finally:
+        monkeypatch.undo()
+    zona_dir = out / "training" / CAMPANA / config.ZONA
+    curvas = json.loads((zona_dir / "hp_curvas.json").read_text(encoding="utf-8"))
+    nombres = [*partition.windows(), partition.TEST_WINDOW]
+    assert len(nombres) == 37
+    assert len(curvas["curvas"]) == 37
+    assert {c["ventana"] for c in curvas["curvas"]} == set(nombres)
+    assert all(len(c["historial"]) == 1 for c in curvas["curvas"])
+    bloques = json.loads((zona_dir / "bloques.json").read_text(encoding="utf-8"))
+    assert set(bloques["ventanas"]) == set(nombres)
+
+
 # --- `koopman`: 3 variantes y archivos `koopman_*` (tramo 7) ------------------
 KOOP_CONFIGS = [{"d": 4}, {"d": 8}]
 KOOP_PARAMS = {
