@@ -20,7 +20,7 @@ Fin del tramo: **pase** al Tramo 3.
 
 - [x] 2.1 `scripts/calibracion_offline.py` (design 7), etapa `hp`: resuelve las 5 `rl-*` (carpeta más nueva no descartada), arma las ventanas con `zona_frame` y llama al núcleo del Tramo 1; `--campana <nombre>` opcional; escribe solo sus archivos. Test de integración sintético (una campaña AE y una Koopman mínimas, 2 ventanas): salidas esperadas, `@x5v0` y `@x5v241` solo en Koopman y dos corridas iguales.
 - [x] 2.2 Corrida real de las 5 (local, Docker): `docker compose run --rm dev python scripts/calibracion_offline.py --campana rl-ae-mlp` y las otras 4. Anotar en el traspaso tiempo y tamaño de lo escrito.
-- [ ] 2.3 Tests `real` nuevos (marca `real`; `tests/train/test_calibracion_offline_real.py`), solo lectura de las 5: cada alterna carga con `compare.load_campaign` (`@v0`, `@v241`; `@x5v0`, `@x5v241` en las 2 Koopman), con las mismas claves y `y_true` que su base; JSON con 37 ventanas × 6 series (× 2 combos en Koopman); `a ≤ 0` y `b ≥ 1` en V2+V4+V1; sin valores negativos ni NaN.
+- [x] 2.3 Tests `real` nuevos (marca `real`; `tests/train/test_calibracion_offline_real.py`), solo lectura de las 5: cada alterna carga con `compare.load_campaign` (`@v0`, `@v241`; `@x5v0`, `@x5v241` en las 2 Koopman), con las mismas claves y `y_true` que su base; JSON con 37 ventanas × 6 series (× 2 combos en Koopman); `a ≤ 0` y `b ≥ 1` en V2+V4+V1; sin valores negativos ni NaN.
 - [ ] 2.4 Correr `make test`.
 
 > Traspaso:
