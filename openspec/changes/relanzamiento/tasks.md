@@ -92,19 +92,19 @@ Fin del tramo: **parada** al terminar el Tramo. **Parada (caso 2)** en las condi
 Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que partió, informa la hora estimada de término y se detiene. **Parada (caso 2)** en las condiciones de la cabecera. El operador aprobó el lote en D66: no pide autorización aparte si el smoke pasó.
 
 - [x] 8.1 Cota por campaña con los tiempos de 7.3 y 7.4 (design 10), `max_runtime_s` = cota × 3 (múltiplo de 600, mínimo 3600); actualizar los 5 JSON y fijar los valores en el test de 7.1. Dejar en el traspaso las 5 cotas, su suma, el gasto esperado y el máximo (Σ `max_runtime_s` × 0,46 USD/h). Correr `make test`.
-- [ ] 8.2 Con el árbol limpio, construir la imagen y empujarla (anotar tag y digest):
+- [x] 8.2 Con el árbol limpio, construir la imagen y empujarla (anotar tag y digest):
   ```powershell
   python scripts/campaign.py build
   pwsh -File scripts/push_image.ps1 <sha>
   ```
-- [ ] 8.3 Lanzar el lote (anotar nombre y hora), de más a menos caro, concurrencia 2, sin `--forzar`:
+- [x] 8.3 Lanzar el lote (anotar nombre y hora), de más a menos caro, concurrencia 2, sin `--forzar`:
   ```powershell
   docker compose run --rm dev python scripts/campaign.py lote campaigns/rl-khp-modal.json campaigns/rl-khp-ridge.json campaigns/rl-ae-conv.json campaigns/rl-ae-mlp-cal.json campaigns/rl-ae-mlp.json --image-tag <sha> --concurrencia 2 --nombre rl
   docker compose run --rm dev python scripts/campaign.py lote-status <lote>
   ```
-- [ ] 8.4 Verificar `RUNNING` y los 2 primeros jobs creados (una sola consulta `lote-status` a los ~2 min). Informar el nombre del lote y la hora estimada de término (~5 h) y terminar.
+- [x] 8.4 Verificar `RUNNING` y los 2 primeros jobs creados (una sola consulta `lote-status` a los ~2 min). Informar el nombre del lote y la hora estimada de término (~5 h) y terminar.
 
-> Traspaso:
+> Traspaso: Tramo 8 hecho (8.1–8.4): cotas por campaña ae-mlp 1,38 h (max 15000 s), ae-mlp-cal 1,26 h (13800), ae-conv 1,62 h (18000), khp-modal 3,98 h (43200), khp-ridge 4,81 h (52200); suma 13,04 h; gasto esperado 13,04 × 0,46 ≈ USD 6,00; máximo Σ max_runtime_s = 142 200 s (39,5 h) × 0,46 ≈ USD 18,17. `make test` 1814 passed. Imagen `sinca-train:5d2c78d715f2` empujada, digest `sha256:5060a1581e3d2d73a6bbf5a088183117e5298180f7411f7eb661f3f8655e5daa`. Lote `rl-20261219-2354` lanzado 2026-12-20 00:01:07 (concurrencia 2): `RUNNING`, `rl-khp-modal` y `rl-khp-ridge` `InProgress`, las 3 AE `en_espera`; término estimado ~05:00. Parada (caso 5): el operador abre Tramo 9 cuando el lote termine.
 
 ## Tramo 9 — Import y verificación (el operador abre la sesión cuando el lote terminó)
 
