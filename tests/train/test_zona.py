@@ -1775,6 +1775,43 @@ def test_zona_koopman_hp_fija(khp_fija_out):
     assert params["koopman_hp"]["semillas_busqueda"] == [0, 1]
 
 
+def test_zona_koopman_hp_fija_hp_reconstruccion(khp_fija_out):
+    """Relanzamiento (design 7): `hp_reconstruccion` por combo, corte y ensamble."""
+    out, _conteo = khp_fija_out
+    zona_dir = out / "training" / CAMPANA / config.ZONA
+    rec = pd.read_parquet(zona_dir / "hp_reconstruccion.parquet")
+    assert list(rec.columns) == [
+        "variante",
+        "corte",
+        "combo",
+        "semilla",
+        "tramo",
+        "ventana",
+        "timestamp",
+        *config.ALL_SERIES,
+    ]
+    assert set(rec["variante"]) == {"aprendida"}
+    assert set(rec["tramo"]) == {"valid", "test"}
+    assert set(rec["corte"]) == {1, 2}
+    assert set(rec["combo"]) == {"x1_sigmoide", "x5_sigmoide"}
+    assert set(rec["semilla"]) == {-1, 0, 1}
+    assert set(zip(rec["ventana"], rec["tramo"])) == {
+        ("2023-01", "valid"),
+        ("2023-02", "valid"),
+        ("test", "test"),
+    }
+    claves = ["ventana", "tramo", "combo", "corte", "timestamp"]
+    cols = list(config.ALL_SERIES)
+    base = rec[rec["semilla"] != -1]
+    ens = rec[rec["semilla"] == -1]
+    assert (base.groupby(claves)["semilla"].count() == 2).all()
+    media = base.groupby(claves, as_index=False)[cols].mean()
+    unido = ens.merge(media, on=claves, suffixes=("_ens", "_med"))
+    assert len(unido) == len(ens)
+    for col in cols:
+        assert np.allclose(unido[f"{col}_ens"], unido[f"{col}_med"], equal_nan=True)
+
+
 def test_hp_predicciones_fija_semillas_y_ensamble(khp_validated):
     """Spec 'Semillas y ensamble': 3 semillas y 2 cortes; ensamble = media."""
     monkeypatch = _khp_monkeypatch()

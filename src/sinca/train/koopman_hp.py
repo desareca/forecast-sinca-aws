@@ -1785,6 +1785,13 @@ def evaluar_corte(
                 "rho_ridge": float(getattr(dinamica, "rho_ridge", float("nan"))),
             }
         )
+    reconstruccion = None
+    if es_fija:
+        eval_tramo = tramo if tramo in ventana.tramos else "train"
+        ini_r, fin_r = ventana.tramos[eval_tramo]
+        reconstruccion, _ = aedmd._reconstruccion(
+            ventana, red, h, m, ini_r, fin_r
+        )
     return {
         "predicciones": predicciones,
         "linealidad": filas_lin,
@@ -1794,6 +1801,7 @@ def evaluar_corte(
         "B_ridge": b_r,
         "lambda_max": float(dinamica.lambda_max()),
         "hp_corte": hp_corte,
+        "reconstruccion": reconstruccion,
         "calibracion": cal_doc,
         "bloques": bloques_out,
     }
@@ -2194,6 +2202,7 @@ def search_hp(
             redes_guardadas[nombre] = serializar_red(red, dinamica, None, meta)
 
     bloques_cand: dict[tuple[str, str, int], dict] = {}
+    recon_cand: dict[tuple[str, str, int], dict] = {}
 
     def acumular_bloques(ventana, nombre_combo: str, por_corte: dict) -> None:
         """Guarda las predicciones de bloques por semilla y ensamble (design 5)."""
@@ -2208,6 +2217,20 @@ def search_hp(
                     for s, d in zip(semillas, datos)
                 },
                 "ensamble": _ensamble([d["pred"] for d in datos]),
+            }
+
+    def acumular_reconstruccion(ventana, nombre_combo: str, por_corte: dict) -> None:
+        """Guarda la reconstruccion por semilla y ensamble (design 7)."""
+        for corte in cortes:
+            datos = [por_corte.get((int(corte), int(s))) for s in semillas]
+            if not datos or any(d is None for d in datos):
+                continue
+            recon_cand[(ventana.nombre, nombre_combo, int(corte))] = {
+                "por_semilla": {
+                    int(s): np.asarray(d, dtype=float)
+                    for s, d in zip(semillas, datos)
+                },
+                "ensamble": _ensamble(datos),
             }
 
     n_cortes = len(cortes)
@@ -2241,6 +2264,7 @@ def search_hp(
             nombre_combo = combo_id(combo)
             por_semilla: dict[tuple[int, int], dict] = {}
             bloques_combo: dict[tuple[int, int], dict] = {}
+            recon_combo: dict[tuple[int, int], np.ndarray] = {}
             for s in semillas:
                 guardar = (
                     quiere_redes
@@ -2267,6 +2291,8 @@ def search_hp(
                     hp_corte += evaluacion.get("hp_corte") or []
                     if sin_eleccion and evaluacion.get("bloques") is not None:
                         bloques_combo[(int(corte), int(s))] = evaluacion["bloques"]
+                    if sin_eleccion and evaluacion.get("reconstruccion") is not None:
+                        recon_combo[(int(corte), int(s))] = evaluacion["reconstruccion"]
                     _anotar_calibracion(
                         cal_doc,
                         ventana.nombre,
@@ -2299,6 +2325,7 @@ def search_hp(
                     guardar_redes(ventana, nombre_combo, s, ajuste)
             if sin_eleccion:
                 acumular_bloques(ventana, nombre_combo, bloques_combo)
+                acumular_reconstruccion(ventana, nombre_combo, recon_combo)
             for corte in cortes:
                 i = indice(ci, corte)
                 dato_sem = {
@@ -2358,6 +2385,7 @@ def search_hp(
         nombre_combo = combo_id(combo)
         por_semilla: dict[tuple[int, int], dict] = {}
         bloques_combo: dict[tuple[int, int], dict] = {}
+        recon_combo: dict[tuple[int, int], np.ndarray] = {}
         for s in semillas:
             guardar = (
                 quiere_redes
@@ -2384,6 +2412,8 @@ def search_hp(
                 hp_corte += evaluacion.get("hp_corte") or []
                 if sin_eleccion and evaluacion.get("bloques") is not None:
                     bloques_combo[(int(corte), int(s))] = evaluacion["bloques"]
+                if sin_eleccion and evaluacion.get("reconstruccion") is not None:
+                    recon_combo[(int(corte), int(s))] = evaluacion["reconstruccion"]
                 _anotar_calibracion(
                     cal_doc,
                     ventana_test.nombre,
@@ -2410,6 +2440,7 @@ def search_hp(
                 guardar_redes(ventana_test, nombre_combo, s, ajuste)
         if sin_eleccion:
             acumular_bloques(ventana_test, nombre_combo, bloques_combo)
+            acumular_reconstruccion(ventana_test, nombre_combo, recon_combo)
         for corte in cortes:
             i = indice(ci, corte)
             dato_sem = {s: por_semilla[(int(corte), s)] for s in semillas}
@@ -2529,6 +2560,7 @@ def search_hp(
         "redes_esperadas": redes_esperadas,
         "sin_eleccion": bool(sin_eleccion),
         "bloques_pred": bloques_cand if sin_eleccion else None,
+        "reconstruccion": recon_cand if sin_eleccion else None,
         "calibracion": cal_doc,
         "bloques_predicciones": (
             None if bloques_pred is None else _concat_bloques(bloques_pred)
@@ -3220,6 +3252,42 @@ def _filas_fija(resultado: dict, ventanas_pred, slugs):
                     _filas_hp_predicciones(
                         ventana, "bloques", -1, combo, int(corte), "aprendida",
                         bloq["ensamble"], slugs, stamps=stamps,
+                    )
+                )
+    return _concatenar(filas)
+
+
+def _filas_reconstruccion(resultado: dict, ventanas_pred, slugs):
+    """Filas de `hp_reconstruccion` del flujo `fija` (design 7).
+
+    Reconstruccion del instante `t` en µg/m³ en el tramo de evaluacion (`valid`
+    o `test`), por combo, corte, semilla y ensamble (`semilla` = -1), con una
+    sola variante (`aprendida`).
+    """
+    filas = []
+    recons = resultado.get("reconstruccion") or {}
+    for ventana in ventanas_pred:
+        tramo = "test" if "test" in ventana.tramos else "valid"
+        for (nombre, combo, corte), dato in recons.items():
+            if nombre != ventana.nombre:
+                continue
+            por_semilla = dato.get("por_semilla") or {}
+            for s in sorted(int(c) for c in por_semilla):
+                valores = por_semilla.get(s)
+                if valores is None:
+                    valores = por_semilla.get(str(s))
+                if valores is not None:
+                    filas.append(
+                        _filas_hp_predicciones(
+                            ventana, tramo, s, combo, int(corte), "aprendida",
+                            valores, slugs,
+                        )
+                    )
+            if dato.get("ensamble") is not None:
+                filas.append(
+                    _filas_hp_predicciones(
+                        ventana, tramo, -1, combo, int(corte), "aprendida",
+                        dato["ensamble"], slugs,
                     )
                 )
     return _concatenar(filas)
@@ -3988,6 +4056,10 @@ def model(frame, params: dict, escritor=None):
         raise ValueError(f"fase desconocida: {fase!r}")
 
     archivos = _archivos_hp(hp_predicciones, diagnostico)
+    if fase == "fija":
+        archivos["hp_reconstruccion"] = _filas_reconstruccion(
+            resultado, ventanas_pred, frame.slugs
+        )
     if resultado.get("calibracion") is not None:
         archivos["calibracion"] = resultado["calibracion"]
     if resultado.get("bloques_predicciones") is not None:

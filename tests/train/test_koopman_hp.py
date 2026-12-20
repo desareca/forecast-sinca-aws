@@ -3225,6 +3225,54 @@ def test_hp_corte_fija_ridge_cuenta_solo_filas_fuera_de_bloques(monkeypatch):
     assert fila["n_train"] == esperado
 
 
+def test_fija_reconstruccion_instante_t_denormalizado(monkeypatch):
+    """Relanzamiento (design 7): reconstruccion = `decode(encode(x))` en t."""
+    torch = pytest.importorskip("torch")
+    from sinca.train import aedmd, dmd, dmdc, koopman_hp
+
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    koopman_hp.limpiar_cache_pre()
+    koopman_hp.limpiar_cache_v()
+    v = _ventana()
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "capas": [8, 8],
+        "fase": "fija",
+        "dinamica": "modal",
+        "l_lin": "centrada",
+        "calibracion": CAL_APARTAR,
+    }
+    ajuste = koopman_hp.ajustar_hp(
+        v,
+        config,
+        {"w_lin_factor": 1, "param_r": "sigmoide"},
+        seed=0,
+        cortes=(1,),
+        con_redes=True,
+    )
+    corte = ajuste["cortes"][1]
+    red = corte["red"]
+    ini, fin = v.tramos["valid"]
+    lo = aedmd._lo(v, 6, 2, ini)
+    states = dmdc.states_in(v, 6, lo, fin, 2)
+    mask = dmd.state_mask(states, v.observado[lo : fin + 1])
+    x = torch.tensor(np.nan_to_num(states), dtype=torch.float32)
+    with torch.no_grad():
+        r_z = red.decode(red.encode(x))[:, :6].numpy().astype(float)
+    filas = (
+        r_z * np.asarray(v.desv, dtype=float)[:6]
+        + np.asarray(v.media, dtype=float)[:6]
+    )
+    esperado = np.full((fin - ini + 1, 6), np.nan)
+    esperado[lo - ini :] = np.where(mask[:, None], filas, np.nan)
+    rec = corte["reconstruccion"]
+    assert rec.shape == esperado.shape
+    assert np.allclose(rec, esperado, equal_nan=True)
+    assert np.isfinite(rec).any()
+
+
 def test_pares_sin_bloques_apartar_sin_fuga():
     """Relanzamiento (design 1): `apartar` usa solo los pares fuera de bloques."""
     from sinca.train import calibracion, koopman_hp
