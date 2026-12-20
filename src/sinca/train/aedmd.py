@@ -172,6 +172,8 @@ def fit_ae(
     lr_baja_en: int | None = None,
     lr: float = LR,
     cal: dict | None = None,
+    cortes=None,
+    en_corte=None,
 ):
     """Entrena el AE de una ventana. Devuelve `(net, A, B, historial)`.
 
@@ -183,6 +185,9 @@ def fit_ae(
 
     `lr` es el lr inicial (D49, modo fijo del test); `lr_baja_en` (defecto
     `None`) divide ese lr por 2 una sola vez desde la epoca `lr_baja_en + 1`.
+    `cortes` y `en_corte(epoca, red)`: tras cada epoca de `cortes` se llama al
+    gancho con una copia de la red en modo `eval` (relanzamiento, design 2);
+    sin `cortes` el entrenamiento queda igual.
     """
     import torch
 
@@ -264,6 +269,7 @@ def fit_ae(
 
     historial: list[dict] = []
     A = B = None
+    cortes_set = set(int(c) for c in cortes) if cortes is not None else set()
     for idx_epoca in range(int(epocas)):
         epoca = idx_epoca + 1
         if lr_baja_en is not None and idx_epoca == int(lr_baja_en):
@@ -372,6 +378,15 @@ def fit_ae(
             fila_hist["cal"] = suma_cal / lotes
             fila_hist.update(datos_cal)
         historial.append(fila_hist)
+        if en_corte is not None and epoca in cortes_set:
+            import copy
+
+            red_corte = copy.deepcopy(net)
+            for parametro in red_corte.parameters():
+                parametro.grad = None
+            red_corte.eval()
+            with torch.no_grad():
+                en_corte(int(epoca), red_corte)
 
     # Ridge final con el encoder final.
     A, B = _ridge_con(net, x0, x1, c_np, epsilon)
@@ -2271,6 +2286,374 @@ def control_test_gec(
     }
 
 
+def predict_filas_ae(ventana, modelo, A, B, h: int, m: int, pos) -> np.ndarray:
+    """Prediccion `(len(pos), 6)` en µg/m³ en posiciones absolutas.
+
+    Igual que `predict_range_ae` pero restringida a las filas pedidas (design 2,
+    `bloques`). NaN donde falta estado completo. Solo transformacion `ninguna`.
+    """
+    import torch
+
+    if ventana.transformacion == "log1p":
+        raise ValueError("predict_filas_ae: solo transformacion 'ninguna'")
+    pos = np.asarray(pos, dtype=int).reshape(-1)
+    out = np.full((len(pos), SERIES_MP), np.nan)
+    if not pos.size:
+        return out
+    n = len(ventana.index)
+    idx = np.flatnonzero((pos >= 0) & (pos < n))
+    if not idx.size:
+        return out
+    p = pos[idx]
+    lo = max(h - 1, (m - 1) if ventana.meteo is not None else 0)
+    ok_lo = p >= lo
+    idx = idx[ok_lo]
+    p = p[ok_lo]
+    if not p.size:
+        return out
+    z_vent = np.asarray(ventana.z, dtype=float)
+    states = np.hstack([z_vent[p - k] for k in range(h)])
+    if ventana.meteo is not None:
+        meteo = np.asarray(ventana.meteo, dtype=float)
+        states = np.hstack([states, *[meteo[p - k] for k in range(m)]])
+    mask = dmd.state_mask(states, ventana.observado[p])
+    x = torch.tensor(np.nan_to_num(states), dtype=torch.float32)
+    d = int(np.asarray(A).shape[0])
+    A_t = torch.tensor(np.asarray(A, dtype=float), dtype=torch.float32)
+    c_t = None
+    if B is not None:
+        c_np = np.asarray(ventana.c, dtype=float)
+        cseq = np.full((len(p), HORIZONTE, c_np.shape[1]), np.nan)
+        for k in range(HORIZONTE):
+            t_idx = p + k
+            ok = t_idx < len(c_np)
+            cseq[ok, k] = c_np[t_idx[ok]]
+        mask &= np.isfinite(cseq).all(axis=(1, 2))
+        c_t = torch.tensor(np.nan_to_num(cseq), dtype=torch.float32)
+        B_t = torch.tensor(np.asarray(B, dtype=float), dtype=torch.float32)
+    else:
+        B_t = None
+    with torch.no_grad():
+        z = modelo.encode(x)
+        zs = rollout_latente(z, A_t, B_t, c_t, HORIZONTE)
+        dec = modelo.decode(zs.reshape(-1, d)).reshape(len(x), HORIZONTE, -1)
+        pred_z = dec[:, :, :SERIES_MP].mean(dim=1).numpy().astype(float)
+    filas = pred_z * np.asarray(ventana.desv, dtype=float)[:SERIES_MP] + (
+        np.asarray(ventana.media, dtype=float)[:SERIES_MP]
+    )
+    out[idx] = np.where(mask[:, None], filas, np.nan)
+    return out
+
+
+def _operadores_de_red(net, pares, ridge: float):
+    """`A` y `B` por ridge de `ridge` con el encoder de `net` (design 2)."""
+    c = np.asarray(pares.c, dtype=float)
+    con_control = c.shape[1] > 0
+    ops = _operadores_ridge(
+        _codifica(net, pares.x0),
+        c if con_control else None,
+        _codifica(net, pares.x1),
+        (float(ridge),),
+    )
+    return ops[float(ridge)]
+
+
+def _cortes_fija(params: dict) -> list[int]:
+    """Cortes guardados del flujo `fija`: `cortes` y la epoca final."""
+    return sorted(set(int(c) for c in params.get("cortes", [])) | {int(params["epocas"])})
+
+
+def _repass_ae_fija(ventanas: list, config: dict, params: dict) -> dict:
+    """Flujo `fija` del AE (design 2): 37 ventanas x semillas, sin busqueda.
+
+    Con `calibracion = {modo: 'apartar'}` los pares que tocan bloques salen del
+    ajuste. En cada corte y en la epoca final, `A` y `B` se calculan por ridge
+    `config['ridge']` con el encoder de ese corte sobre los pares de train sin
+    bloques; las predicciones de `hp_predicciones` salen de cada corte y el
+    modelo (`arrays`) del corte final (ensamble).
+    """
+    from . import calibracion
+
+    h, m = int(config["h"]), int(config["m"])
+    beta = float(params["beta"])
+    epocas = int(params["epocas"])
+    cortes_cfg = [int(c) for c in params.get("cortes", [])]
+    cortes = _cortes_fija(params)
+    final = cortes[-1]
+    semillas = int(params["semillas"])
+    seed = int(params["seed"])
+    pasos = int(params["pasos_entrenamiento"])
+    ridge = float(config["ridge"])
+    cal = params.get("calibracion")
+    arrays: dict[tuple[str, str], np.ndarray] = {}
+    predicciones: dict[tuple[str, int], dict] = {}
+    bloques_pred: dict[tuple[str, int], dict] = {}
+    curvas: list[dict] = []
+
+    for ventana in ventanas:
+        tramo = "test" if "test" in ventana.tramos else "valid"
+        ini, fin = ventana.tramos[tramo]
+        pos_b = np.flatnonzero(calibracion.bloques(ventana, h).calibracion)
+        pares = _pares_sin_bloques(ventana, h, m, cal)
+        por_corte: dict[int, dict] = {
+            c: {"pred": {}, "bloq": {}} for c in cortes
+        }
+        if len(pares):
+            for k in range(semillas):
+                semilla = seed + k
+                redes_corte: dict[int, object] = {}
+
+                def guardar(epoca, red, _redes=redes_corte):
+                    _redes[int(epoca)] = red
+
+                net, A_final, B_final, historial = fit_ae(
+                    pares,
+                    ventana,
+                    config,
+                    beta,
+                    epocas,
+                    semilla,
+                    pasos,
+                    cortes=cortes_cfg,
+                    en_corte=guardar,
+                )
+                curvas.append(
+                    {
+                        "ventana": ventana.nombre,
+                        "semilla": semilla,
+                        "combo": None,
+                        "historial": historial,
+                    }
+                )
+                redes_corte[epocas] = net
+                for corte in cortes:
+                    red = redes_corte[corte]
+                    if corte == epocas:
+                        A, B = A_final, B_final
+                    else:
+                        A, B = _operadores_de_red(red, pares, ridge)
+                    por_corte[corte]["pred"][semilla] = predict_range_ae(
+                        ventana, red, A, B, h, m, ini, fin
+                    )
+                    if pos_b.size:
+                        por_corte[corte]["bloq"][semilla] = predict_filas_ae(
+                            ventana, red, A, B, h, m, pos_b
+                        )
+                    else:
+                        por_corte[corte]["bloq"][semilla] = np.zeros(
+                            (0, SERIES_MP), dtype=float
+                        )
+        else:
+            for k in range(semillas):
+                semilla = seed + k
+                curvas.append(
+                    {
+                        "ventana": ventana.nombre,
+                        "semilla": semilla,
+                        "combo": None,
+                        "historial": [],
+                    }
+                )
+                for corte in cortes:
+                    por_corte[corte]["pred"][semilla] = np.full(
+                        (fin - ini + 1, SERIES_MP), np.nan
+                    )
+                    por_corte[corte]["bloq"][semilla] = np.full(
+                        (len(pos_b), SERIES_MP), np.nan
+                    )
+        for corte in cortes:
+            dato = por_corte[corte]
+            preds = [dato["pred"][seed + k] for k in range(semillas)]
+            ensamble = np.mean(preds, axis=0) if preds else None
+            bloqs = [dato["bloq"][seed + k] for k in range(semillas)]
+            ensamble_b = (
+                np.mean(bloqs, axis=0)
+                if bloqs
+                else np.zeros((len(pos_b), SERIES_MP), dtype=float)
+            )
+            predicciones[(ventana.nombre, corte)] = {
+                "por_semilla": dato["pred"],
+                "ensamble": ensamble,
+            }
+            bloques_pred[(ventana.nombre, corte)] = {
+                "pos": pos_b,
+                "por_semilla": dato["bloq"],
+                "ensamble": ensamble_b,
+            }
+            if corte == final:
+                arrays[(ventana.nombre, tramo)] = ensamble
+    return {
+        "arrays": arrays,
+        "predicciones": predicciones,
+        "bloques_pred": bloques_pred,
+        "curvas": curvas,
+        "cortes": cortes,
+    }
+
+
+def _por_serie_ae(arrays: dict, ventanas: list, slugs) -> dict[str, dict]:
+    """Predicciones por serie y `(ventana, tramo)` desde los arreglos del modelo."""
+    out: dict[str, dict[tuple[str, str], pd.Series]] = {slug: {} for slug in slugs}
+    for ventana in ventanas:
+        for tramo, (ini, fin) in ventana.tramos.items():
+            if tramo == "ref":
+                continue
+            valores = arrays.get((ventana.nombre, tramo))
+            if valores is None:
+                continue
+            index = ventana.index[ini : fin + 1]
+            for i, slug in enumerate(slugs):
+                out[slug][(ventana.nombre, tramo)] = pd.Series(
+                    np.asarray(valores, dtype=float)[:, i], index=index, name="y_pred"
+                )
+    return out
+
+
+def _filas_ae_predicciones(
+    ventana,
+    tramo: str,
+    semilla,
+    combo,
+    corte,
+    variante: str,
+    valores,
+    slugs,
+    stamps=None,
+) -> pd.DataFrame:
+    """Filas por hora de `hp_predicciones` del AE (mismo formato que Koopman)."""
+    if stamps is None:
+        ini, fin = ventana.tramos[tramo]
+        stamps = ventana.index[ini : fin + 1]
+    doc = pd.DataFrame({"timestamp": stamps})
+    valores = np.asarray(valores, dtype=float).reshape(-1, SERIES_MP)
+    for i, slug in enumerate(slugs):
+        doc[slug] = valores[:, i]
+    for nombre, valor in (
+        ("ventana", ventana.nombre),
+        ("tramo", tramo),
+        ("semilla", semilla),
+        ("combo", combo),
+        ("corte", corte),
+        ("variante", variante),
+    ):
+        doc.insert(0, nombre, valor)
+    return doc
+
+
+def _filas_ae_fija(resultado: dict, ventanas: list, slugs) -> pd.DataFrame:
+    """Filas de `hp_predicciones` del AE `fija` (design 5).
+
+    Variante `aprendida`, `combo` nulo: tramos `valid`/`test` y `bloques`, por
+    corte, con una fila por semilla y otra del ensamble (`semilla` = -1).
+    """
+    filas = []
+    cortes = resultado["cortes"]
+    for ventana in ventanas:
+        tramo = "test" if "test" in ventana.tramos else "valid"
+        for corte in cortes:
+            dato = resultado["predicciones"][(ventana.nombre, corte)]
+            por_semilla = dato["por_semilla"]
+            for s in sorted(por_semilla):
+                filas.append(
+                    _filas_ae_predicciones(
+                        ventana, tramo, s, None, int(corte), "aprendida",
+                        por_semilla[s], slugs,
+                    )
+                )
+            if dato["ensamble"] is not None:
+                filas.append(
+                    _filas_ae_predicciones(
+                        ventana, tramo, -1, None, int(corte), "aprendida",
+                        dato["ensamble"], slugs,
+                    )
+                )
+            bloq = resultado["bloques_pred"][(ventana.nombre, corte)]
+            stamps = ventana.index[np.asarray(bloq["pos"], dtype=int)]
+            for s in sorted(bloq["por_semilla"]):
+                filas.append(
+                    _filas_ae_predicciones(
+                        ventana, "bloques", s, None, int(corte), "aprendida",
+                        bloq["por_semilla"][s], slugs, stamps=stamps,
+                    )
+                )
+            if bloq["ensamble"] is not None:
+                filas.append(
+                    _filas_ae_predicciones(
+                        ventana, "bloques", -1, None, int(corte), "aprendida",
+                        bloq["ensamble"], slugs, stamps=stamps,
+                    )
+                )
+    return pd.concat(filas, ignore_index=True) if filas else pd.DataFrame()
+
+
+def _doc_curvas_ae(resultado: dict) -> dict:
+    """Documento de `zona/hp_curvas.json` del AE `fija` (design 6)."""
+    return {"curvas": resultado["curvas"]}
+
+
+def _model_fija_ae(frame, params: dict) -> tuple[dict, dict]:
+    """Run `ae_dmd` con `busqueda = "fija"` (relanzamiento, design 2)."""
+    from . import calibracion
+    from .zona_frame import ventana_data
+
+    h, m = int(params["h"]), int(params["m"])
+    config = _config(params, params["config_fija"])
+    nombres = [*partition.windows(), partition.TEST_WINDOW]
+    ventanas = [ventana_data(frame, nombre) for nombre in nombres]
+    resultado = _repass_ae_fija(ventanas, config, params)
+    arrays = resultado["arrays"]
+    d = int(config["d"])
+    ridge = float(config["ridge"])
+    epocas = int(params["epocas"])
+    elegida = {"d": d, "ridge": ridge, "corte": epocas}
+    configs = [
+        {
+            "config": {"d": d, "ridge": ridge},
+            "d": d,
+            "ridge": ridge,
+            "corte": epocas,
+            "elegida": False,
+        }
+    ]
+    extra = {
+        "entradas": list(params["entradas"]),
+        "dim_estado": dmdc.state_dim(ventanas[0], h, m),
+        "meteo": list(frame.meteo_series),
+        "control": [] if frame.calendario is None else list(frame.calendario.columns),
+        "retardos_meteo": dmdc._meteo_delays(m),
+        "ae": {
+            "encoder": params["encoder"],
+            "beta": params["beta"],
+            "busqueda": "fija",
+            "epocas": epocas,
+            "cortes": list(params.get("cortes", [])),
+            "semillas": params["semillas"],
+            "pasos_entrenamiento": params["pasos_entrenamiento"],
+            "d": d,
+            "ridge": ridge,
+        },
+    }
+    if "meteo" in params["entradas"]:
+        extra["imputacion"] = {
+            "metodo": "vecina",
+            "causal": True,
+            "fit": "train de cada ventana",
+        }
+    archivos = {
+        "hp_predicciones": _filas_ae_fija(resultado, ventanas, frame.slugs),
+        "hp_curvas": _doc_curvas_ae(resultado),
+        "bloques": calibracion.doc_bloques(ventanas, h),
+    }
+    diagnostic = {
+        "configs": configs,
+        "elegida": elegida,
+        "extra": extra,
+        "archivos": archivos,
+        "sin_eleccion": True,
+    }
+    return _por_serie_ae(arrays, ventanas, frame.slugs), diagnostic
+
+
 def _entrenamiento(nombre: str, params: dict, historiales: list[list[dict]]) -> dict:
     """Curvas `rec` y `pred` por epoca de cada semilla del ajuste de test."""
     semillas = []
@@ -2525,6 +2908,8 @@ def _model_gec(frame, params: dict) -> tuple[dict, dict]:
 
 def model(frame, params: dict) -> tuple[dict, dict]:
     """Run multiserie `zona` de `ae_dmd`; con `busqueda` GEC usa su circuito."""
+    if params.get("busqueda") == "fija":
+        return _model_fija_ae(frame, params)
     if params.get("busqueda") == "gec":
         return _model_gec(frame, params)
     return _model_fijo(frame, params)

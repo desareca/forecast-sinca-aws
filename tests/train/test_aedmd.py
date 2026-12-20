@@ -249,6 +249,56 @@ def test_fit_ae_lr_es_parametro(monkeypatch):
     assert registros == pytest.approx([5e-4, 5e-4, 5e-4])
 
 
+def test_fit_ae_cortes_no_cambia_el_entrenamiento():
+    """Regresion (design 2): el gancho de corte no altera pesos ni historial."""
+    torch = pytest.importorskip("torch")
+    v = _ventana()
+    pares = _pares(v)
+    net_a, A_a, B_a, hist_a = aedmd.fit_ae(pares, v, CONFIG, 0.0, 3, 5, 6)
+    vistos = []
+
+    def anotar(epoca, red):
+        vistos.append((epoca, red))
+
+    net_b, A_b, B_b, hist_b = aedmd.fit_ae(
+        pares, v, CONFIG, 0.0, 3, 5, 6, cortes=[2], en_corte=anotar
+    )
+    assert [e for e, _ in vistos] == [2]
+    for nombre, valor in net_a.state_dict().items():
+        assert torch.allclose(net_b.state_dict()[nombre], valor, atol=1e-6)
+    assert np.allclose(A_a, A_b, atol=1e-6)
+    assert np.allclose(B_a, B_b, atol=1e-6)
+    assert [e["rec"] for e in hist_a] == pytest.approx(
+        [e["rec"] for e in hist_b], abs=1e-6
+    )
+    assert [e["pred"] for e in hist_a] == pytest.approx(
+        [e["pred"] for e in hist_b], abs=1e-6
+    )
+
+
+def test_fit_ae_corte_guarda_la_red_de_esa_epoca():
+    """El gancho recibe la red copiada tras la epoca pedida (no la final)."""
+    torch = pytest.importorskip("torch")
+    v = _ventana()
+    pares = _pares(v)
+    guardadas = {}
+
+    def guardar(epoca, red):
+        guardadas[int(epoca)] = red
+
+    net_final, _, _, _ = aedmd.fit_ae(
+        pares, v, CONFIG, 0.0, 3, 4, 6, cortes=[2], en_corte=guardar
+    )
+    net_2, _, _, _ = aedmd.fit_ae(pares, v, CONFIG, 0.0, 2, 4, 6)
+    assert set(guardadas) == {2}
+    for nombre, valor in net_2.state_dict().items():
+        assert torch.allclose(guardadas[2].state_dict()[nombre], valor, atol=1e-6)
+    assert any(
+        not torch.allclose(guardadas[2].state_dict()[nombre], valor)
+        for nombre, valor in net_final.state_dict().items()
+    )
+
+
 # --- Prediccion, reconstruccion y ensamble (4.1 y 4.2) ----------------------------
 import copy
 
