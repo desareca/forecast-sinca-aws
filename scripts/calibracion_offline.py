@@ -11,6 +11,7 @@ corte final de `hp_predicciones.parquet`.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -23,6 +24,7 @@ from sinca.train import (
     calibracion,
     calibracion_offline as co,
     descartes,
+    dmdc,
     gec,
     partition,
     zona_frame,
@@ -376,6 +378,102 @@ def calibrar_hp(
     return co.guardar_campana(
         carpeta, filas_v0, filas_v241, contextos, **kwargs
     )
+
+
+# --- Rho de linealidad (design 5) ---------------------------------------------
+_RHO_DMDC = None
+
+
+def _cargar_rho_dmdc():
+    """`scripts/rho_dmdc.py` cargado por ruta (como en sus tests)."""
+    global _RHO_DMDC
+    if _RHO_DMDC is None:
+        path = Path(__file__).resolve().parent / "rho_dmdc.py"
+        spec = importlib.util.spec_from_file_location(
+            "calibracion_offline_rho_dmdc", path
+        )
+        modulo = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(modulo)
+        _RHO_DMDC = modulo
+    return _RHO_DMDC
+
+
+def medir_rho_campana(
+    carpeta: str | Path,
+    frame: zona_frame.ZonaFrame,
+    ventanas: tuple[str, ...] | list[str] | None = None,
+) -> list[dict]:
+    """Filas de rho de una campana DMD/DMDc con `medir_tramo`."""
+    if ventanas is None:
+        ventanas = VENTANAS
+    carpeta = Path(carpeta)
+    info = _info_dmd(carpeta, ventanas)
+    rho_dmdc_mod = _cargar_rho_dmdc()
+    filas: list[dict] = []
+    with np.load(info["operadores"]) as datos:
+        for nombre in ventanas:
+            tramo = (
+                partition.TEST_WINDOW
+                if nombre == partition.TEST_WINDOW
+                else "valid"
+            )
+            guardada = (
+                info["meteo_test"] if nombre == partition.TEST_WINDOW else None
+            )
+            ventana = zona_frame.ventana_data(
+                frame,
+                nombre,
+                meteo=guardada,
+                transformacion=info["transformacion"],
+            )
+            K, U, B = co.leer_operadores(datos, nombre)
+            # `medir_tramo` pide entero; sin `m` en elegida, dmdc usa el default.
+            m = dmdc.METEO_DELAYS if info["m"] is None else info["m"]
+            filas.extend(
+                rho_dmdc_mod.medir_tramo(
+                    ventana,
+                    tramo,
+                    carpeta.name,
+                    info["h"],
+                    m,
+                    K,
+                    U,
+                    B,
+                )
+            )
+    return filas
+
+
+def generar_rho(
+    data_dir: str | Path,
+    out_dir: str | Path = OUT_DIR,
+    nombres: tuple[str, ...] | list[str] | None = None,
+    ventanas: tuple[str, ...] | list[str] | None = None,
+) -> Path:
+    """Escribe `rho-dmd-offline.parquet` de las DMD/DMDc incluidas."""
+    if nombres is None:
+        nombres = CAMPANAS_DMD
+    if ventanas is None:
+        ventanas = VENTANAS
+    data_dir = Path(data_dir)
+    out_dir = Path(out_dir)
+    rho_dmdc_mod = _cargar_rho_dmdc()
+    store = Store(str(data_dir.parent))
+    frames: dict[tuple[str, ...], zona_frame.ZonaFrame] = {}
+    filas: list[dict] = []
+    for nombre in nombres:
+        carpeta = encontrar_campana(data_dir, nombre)
+        entradas = _entradas_campana(carpeta)
+        if entradas not in frames:
+            frames[entradas] = zona_frame.load(store, entradas=entradas)
+        filas.extend(
+            medir_rho_campana(carpeta, frames[entradas], ventanas)
+        )
+    tabla = pd.DataFrame(filas, columns=list(rho_dmdc_mod.COLUMNAS_SUMAS))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / "rho-dmd-offline.parquet"
+    tabla.to_parquet(path, index=False)
+    return path
 
 
 # --- Orquestacion -------------------------------------------------------------
