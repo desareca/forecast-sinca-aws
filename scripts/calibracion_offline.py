@@ -15,6 +15,9 @@ import json
 import sys
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
+
 from sinca.ingest.store import Store
 from sinca.train import calibracion_offline as co, descartes, partition, zona_frame
 
@@ -42,10 +45,15 @@ MODELOS_HP = ("ae_dmd", "koopman_hp")
 COMBO_X1 = "x1_sigmoide"
 COMBO_X5 = "x5_sigmoide"
 VENTANAS: tuple[str, ...] = (*partition.windows(), partition.TEST_WINDOW)
+TOLERANCIA_RECONSTRUCCION = 1e-3
 
 
 class FaltaDato(RuntimeError):
     """Dato de entrada ausente: el script se detiene sin escribir salidas."""
+
+
+class VerificacionFallida(RuntimeError):
+    """La prediccion reconstruida no reproduce `predictions.parquet`."""
 
 
 def _json(path: Path, default=None):
@@ -99,6 +107,123 @@ def _validar_hp(carpeta: Path) -> tuple[str, int]:
     if not hp.is_file():
         raise FaltaDato(f"falta {hp}")
     return modelo, _leer_params(carpeta)["corte"]
+
+
+# --- Etapa dmd (design 1, 3 y 4) ----------------------------------------------
+def _info_dmd(carpeta: Path, ventanas: tuple[str, ...] | list[str]) -> dict:
+    """Modelo, entradas, `h`, `m` y operadores de una campana DMD/DMDc."""
+    doc = _json(carpeta / "campaign.json")
+    if not isinstance(doc, dict):
+        raise FaltaDato(f"falta {carpeta / 'campaign.json'}")
+    modelo = str(doc.get("modelo"))
+    if modelo not in co.MODELOS_DMD:
+        raise FaltaDato(f"{carpeta.name}: modelo {modelo!r} fuera de la etapa dmd")
+    params = doc.get("params") or {}
+    entradas = tuple(str(item) for item in (params.get("entradas") or ()))
+    transformacion = str(params.get("transformacion", "ninguna"))
+    zona_params = _json(carpeta / "zona" / "params.json")
+    if not isinstance(zona_params, dict):
+        raise FaltaDato(f"falta {carpeta / 'zona' / 'params.json'}")
+    elegida = zona_params.get("elegida")
+    if not isinstance(elegida, dict) or "h" not in elegida:
+        raise FaltaDato(f"{carpeta.name}: params.json sin elegida con h")
+    h = int(elegida["h"])
+    m = elegida.get("m")
+    m = None if m is None else int(m)
+    operadores = carpeta / "zona" / "operadores.npz"
+    if not operadores.is_file():
+        raise FaltaDato(f"falta {operadores}")
+    sufijos = ("K", "U") + (("B",) if "calendario" in entradas else ())
+    with np.load(operadores) as data:
+        claves = set(data.files)
+    faltan = [
+        f"{ventana}_{sufijo}"
+        for ventana in ventanas
+        for sufijo in sufijos
+        if f"{ventana}_{sufijo}" not in claves
+    ]
+    if faltan:
+        muestra = ", ".join(faltan[:4])
+        extra = "" if len(faltan) <= 4 else f" y {len(faltan) - 4} mas"
+        raise FaltaDato(f"operadores.npz incompleto: faltan {muestra}{extra}")
+    meteo_test = None
+    path_meteo = carpeta / "zona" / "meteo_test.parquet"
+    if "meteo" in entradas and path_meteo.is_file():
+        meteo_test = pd.read_parquet(path_meteo)
+    return {
+        "carpeta": carpeta,
+        "modelo": modelo,
+        "entradas": entradas,
+        "transformacion": transformacion,
+        "h": h,
+        "m": m,
+        "operadores": operadores,
+        "meteo_test": meteo_test,
+    }
+
+
+def verificar_reconstruccion(
+    carpeta: str | Path,
+    frame: zona_frame.ZonaFrame,
+    ventanas: tuple[str, ...] | list[str] | None = None,
+) -> float:
+    """Puerta: la prediccion reconstruida de valid y test iguala la guardada.
+
+    Devuelve la diferencia maxima (ug/m3) y levanta `VerificacionFallida` si
+    supera `TOLERANCIA_RECONSTRUCCION` o no se puede alinear.
+    """
+    if ventanas is None:
+        ventanas = VENTANAS
+    carpeta = Path(carpeta)
+    info = _info_dmd(carpeta, ventanas)
+    bases: dict[str, pd.DataFrame] = {}
+    for slug in co.SERIES:
+        path = carpeta / slug / "predictions.parquet"
+        if not path.is_file():
+            raise FaltaDato(f"falta {path}")
+        bases[slug] = pd.read_parquet(path)
+    max_dif = 0.0
+    with np.load(info["operadores"]) as datos:
+        for nombre in ventanas:
+            tramo = (
+                partition.TEST_WINDOW
+                if nombre == partition.TEST_WINDOW
+                else "valid"
+            )
+            guardada = (
+                info["meteo_test"] if nombre == partition.TEST_WINDOW else None
+            )
+            ventana = zona_frame.ventana_data(
+                frame,
+                nombre,
+                meteo=guardada,
+                transformacion=info["transformacion"],
+            )
+            K, U, B = co.leer_operadores(datos, nombre)
+            ini, fin = ventana.tramos[tramo]
+            pred = co.predecir_rango(
+                ventana,
+                K,
+                U,
+                info["h"],
+                ini,
+                fin,
+                modelo=info["modelo"],
+                B=B,
+                m=info["m"],
+            )
+            for s, slug in enumerate(co.SERIES):
+                dif = co.diferencia_maxima(
+                    bases[slug], ventana, pred, s, tramo
+                )
+                if not np.isfinite(dif) or dif > TOLERANCIA_RECONSTRUCCION:
+                    raise VerificacionFallida(
+                        f"{carpeta.name}: {nombre}/{tramo} {slug} "
+                        f"no reproduce predictions.parquet "
+                        f"(max |dif| = {dif:.6g} ug/m3)"
+                    )
+                max_dif = max(max_dif, dif)
+    return max_dif
 
 
 # --- Etapa hp (design 3 y 4) -------------------------------------------------

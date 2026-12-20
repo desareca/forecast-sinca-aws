@@ -180,6 +180,39 @@ def predecir_rango(
     raise ValueError(f"modelo DMD desconocido: {modelo!r}")
 
 
+def diferencia_maxima(
+    base: pd.DataFrame,
+    ventana,
+    pred: np.ndarray,
+    serie: int,
+    tramo: str,
+) -> float:
+    """Maximo `|pred - base.y_pred|` en las filas de `base` de ventana y tramo.
+
+    Devuelve `inf` si una fila de `base` no se puede alinear o la prediccion
+    reconstruida no es finita; 0 si `base` no tiene filas de esa celda.
+    """
+    filas = base
+    if "tramo" in filas.columns:
+        filas = filas[filas["tramo"].astype(str) == str(tramo)]
+    filas = filas[filas["ventana"].astype(str) == str(ventana.nombre)]
+    if len(filas) == 0:
+        return 0.0
+    ini, fin = ventana.tramos[tramo]
+    idx = pd.DatetimeIndex(ventana.index[ini : fin + 1])
+    stamps = pd.DatetimeIndex(filas["timestamp"])
+    if stamps.tz is None and idx.tz is not None:
+        stamps = stamps.tz_localize(idx.tz)
+    pos = idx.get_indexer(stamps)
+    if (pos < 0).any():
+        return float("inf")
+    valores = np.asarray(pred, dtype=float)[pos, int(serie)]
+    if not np.isfinite(valores).all():
+        return float("inf")
+    esperado = filas["y_pred"].to_numpy(dtype=float)
+    return float(np.max(np.abs(valores - esperado)))
+
+
 # --- Aplicacion y salidas (design 4) -----------------------------------------
 COLUMNAS_SALIDA: tuple[str, ...] = (
     "ventana",

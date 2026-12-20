@@ -2,17 +2,24 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import shutil
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from sinca.train import calibracion_offline as co, dmd, dmdc, zona_frame
+from sinca.ingest.store import Store, write_open_meteo, write_sinca
+from sinca.train import calibracion_offline as co, config, dmd, dmdc, zona_frame
 from sinca.train.zona_frame import Ventana
 
 TZ = "America/Santiago"
 ROOT = Path(__file__).resolve().parents[2]
+STATIONS = ("Padre Las Casas II", "Nielol", "Las Encinas")
+VENTANAS = ("2023-04", "2023-05")
+H = 4
+R = 4
 
 
 def _script():
@@ -136,6 +143,218 @@ def test_resolucion_lista_dmd() -> None:
         "dmda-meteo-log",
     ]
     assert "dmd-base-sin-pesos" not in modulo.CAMPANAS
+
+
+# --- Campanas sinteticas ------------------------------------------------------
+def _validar(data_root: Path) -> None:
+    index = pd.date_range("2021-04-01", "2023-05-31 23:00", freq="h", tz=TZ)
+    h = np.arange(len(index), dtype=float)
+    partes = []
+    for i, estacion in enumerate(STATIONS):
+        partes.append(
+            pd.DataFrame(
+                {
+                    "timestamp": index,
+                    "estacion": estacion,
+                    "pm25": (
+                        20.0
+                        + 8.0 * np.sin(2 * np.pi * h / 24.0 + i)
+                        + 25.0 * (np.sin(2 * np.pi * h / (24.0 * 7.0)) > 0.9)
+                    ),
+                    "pm10": 30.0 + 12.0 * np.sin(2 * np.pi * h / 24.0 + i),
+                    "temp": 10.0 + 6.0 * np.sin(2 * np.pi * h / 24.0 - 0.8),
+                    "rhum": 70.0 + 10.0 * np.sin(2 * np.pi * h / 24.0 + 1.1),
+                    "pres": 1005.0 + 3.0 * np.cos(2 * np.pi * h / 24.0),
+                    "wspd": 2.0 + np.sin(2 * np.pi * h / 24.0 + 0.3),
+                }
+            )
+        )
+    store = Store(str(data_root))
+    write_sinca(store, "validated", pd.concat(partes, ignore_index=True))
+    write_open_meteo(
+        store,
+        "validated",
+        pd.DataFrame(
+            {
+                "timestamp": index,
+                "boundary_layer_height": 300.0
+                + 200.0 * np.sin(2 * np.pi * h / 24.0),
+            }
+        ),
+    )
+
+
+def _operadores(
+    modelo: str, frame: zona_frame.ZonaFrame, m: int | None, seed: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    rng = np.random.default_rng(seed)
+    dim = H * 6
+    if modelo == "dmd_entradas" and frame.meteo is not None:
+        dim += (24 if m is None else int(m)) * frame.meteo.shape[1]
+    U = np.linalg.qr(rng.normal(size=(dim, R)))[0]
+    K = rng.normal(size=(R, R)) * 0.1
+    B = None
+    if modelo == "dmd_entradas" and frame.calendario is not None:
+        B = rng.normal(size=(R, frame.calendario.shape[1])) * 0.1
+    return K, U, B
+
+
+def _crear_campana(
+    data_dir: Path,
+    nombre: str,
+    modelo: str,
+    frame: zona_frame.ZonaFrame,
+    *,
+    entradas: tuple[str, ...] = (),
+    transformacion: str = "ninguna",
+    m: int | None = None,
+    descartada: bool = False,
+) -> Path:
+    sufijo = "20261221-0000" if descartada else "20261220-0000"
+    carpeta = data_dir / f"{nombre}-{sufijo}"
+    (carpeta / "zona").mkdir(parents=True)
+    params = {"entradas": list(entradas)} if entradas else {}
+    if transformacion != "ninguna":
+        params["transformacion"] = transformacion
+    doc = {"nombre": nombre, "modelo": modelo, "params": params}
+    (carpeta / "campaign.json").write_text(json.dumps(doc), encoding="utf-8")
+    (carpeta / "descartes.json").write_text(
+        json.dumps(
+            {
+                "campana": (
+                    {"motivo": "prueba", "fecha": "2026-12-21"}
+                    if descartada
+                    else None
+                ),
+                "runs": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    elegida = {"h": H}
+    if m is not None:
+        elegida["m"] = m
+    (carpeta / "zona" / "params.json").write_text(
+        json.dumps({"elegida": elegida}), encoding="utf-8"
+    )
+    ops: dict[str, np.ndarray] = {}
+    filas: dict[str, list[pd.DataFrame]] = {
+        slug: [] for slug in config.ALL_SERIES
+    }
+    for i, nombre_ventana in enumerate(VENTANAS):
+        ventana = zona_frame.ventana_data(
+            frame, nombre_ventana, transformacion=transformacion
+        )
+        K, U, B = _operadores(modelo, frame, m, seed=100 + i)
+        ops[f"{nombre_ventana}_K"] = K
+        ops[f"{nombre_ventana}_U"] = U
+        if B is not None:
+            ops[f"{nombre_ventana}_B"] = B
+        ini, fin = ventana.tramos["valid"]
+        pred = co.predecir_rango(
+            ventana, K, U, H, ini, fin, modelo=modelo, B=B, m=m
+        )
+        target = np.asarray(ventana.target[ini : fin + 1], dtype=float)
+        stamps = ventana.index[ini : fin + 1]
+        for s, slug in enumerate(config.ALL_SERIES):
+            ok = np.isfinite(target[:, s]) & np.isfinite(pred[:, s])
+            filas[slug].append(
+                pd.DataFrame(
+                    {
+                        "ventana": nombre_ventana,
+                        "tramo": "valid",
+                        "timestamp": stamps[ok],
+                        "y_true": target[ok, s],
+                        "y_pred": pred[ok, s],
+                    }
+                )
+            )
+    np.savez(carpeta / "zona" / "operadores.npz", **ops)
+    for slug in config.ALL_SERIES:
+        run = carpeta / slug
+        run.mkdir()
+        pd.concat(filas[slug], ignore_index=True).to_parquet(
+            run / "predictions.parquet", index=False
+        )
+    return carpeta
+
+
+@pytest.fixture(scope="module")
+def entorno_dmd(tmp_path_factory):
+    root = tmp_path_factory.mktemp("calibracion_dmd")
+    data_root = root / "data"
+    _validar(data_root)
+    data_dir = data_root / "training"
+    data_dir.mkdir(parents=True)
+    store = Store(str(data_root))
+    frames = {
+        (): zona_frame.load(store),
+        ("meteo", "calendario"): zona_frame.load(
+            store, entradas=("meteo", "calendario")
+        ),
+        ("meteo",): zona_frame.load(store, entradas=("meteo",)),
+    }
+    carpetas = {
+        "dmd-sin-pesos": _crear_campana(
+            data_dir,
+            "dmd-sin-pesos",
+            "dmd",
+            frames[()],
+        ),
+        "dmd-meteo-cal": _crear_campana(
+            data_dir,
+            "dmd-meteo-cal",
+            "dmd_entradas",
+            frames[("meteo", "calendario")],
+            entradas=("meteo", "calendario"),
+            m=2,
+        ),
+        "dmda-meteo-log": _crear_campana(
+            data_dir,
+            "dmda-meteo-log",
+            "dmd_entradas",
+            frames[("meteo",)],
+            entradas=("meteo",),
+            transformacion="log1p",
+            m=2,
+        ),
+    }
+    return root, data_dir, frames, carpetas
+
+
+# --- 3.2 Puerta de verificacion ----------------------------------------------
+@pytest.mark.parametrize(
+    "nombre,entradas",
+    [
+        ("dmd-sin-pesos", ()),
+        ("dmd-meteo-cal", ("meteo", "calendario")),
+        ("dmda-meteo-log", ("meteo",)),
+    ],
+)
+def test_verificacion_reconstruccion(entorno_dmd, nombre, entradas):
+    _, _, frames, carpetas = entorno_dmd
+    modulo = _script()
+    dif = modulo.verificar_reconstruccion(
+        carpetas[nombre], frames[entradas], VENTANAS
+    )
+    assert dif <= modulo.TOLERANCIA_RECONSTRUCCION
+
+
+def test_verificacion_falla_si_no_reproduce(entorno_dmd, tmp_path):
+    _, _, frames, carpetas = entorno_dmd
+    modulo = _script()
+    alterada = tmp_path / "alterada"
+    shutil.copytree(carpetas["dmd-meteo-cal"], alterada)
+    slug = config.ALL_SERIES[0]
+    path = alterada / slug / "predictions.parquet"
+    base = pd.read_parquet(path)
+    base.loc[0, "y_pred"] = float(base.loc[0, "y_pred"]) + 0.01
+    base.to_parquet(path, index=False)
+
+    with pytest.raises(modulo.VerificacionFallida):
+        modulo.verificar_reconstruccion(
+            alterada, frames[("meteo", "calendario")], VENTANAS
+        )
 
 
 def test_leer_operadores_y_modelo_desconocido() -> None:
