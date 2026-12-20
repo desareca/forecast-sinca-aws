@@ -14,10 +14,11 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
-from . import calibracion, config, gec
+from . import calibracion, config, dmd, dmdc, gec
 
 ALPHA = calibracion.ALPHA
 SERIES: tuple[str, ...] = config.ALL_SERIES
+MODELOS_DMD: tuple[str, ...] = ("dmd", "dmd_entradas")
 
 
 # --- Ajuste y aplicacion (design 2) ------------------------------------------
@@ -135,6 +136,48 @@ def leer_bloques(
         mask_gec=gec.zone_mask(ventana.index[pos]),
         umbrales=np.asarray(ventana.umbrales, dtype=float)[: len(series)],
     )
+
+
+# --- DMD/DMDc desde operadores (design 3) ------------------------------------
+def leer_operadores(
+    datos, ventana: str
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    """`(K, U, B)` de una ventana desde `operadores.npz`; `B` si existe."""
+    claves = set(datos.files) if hasattr(datos, "files") else set(datos)
+    faltan = [
+        f"{ventana}_{sufijo}"
+        for sufijo in ("K", "U")
+        if f"{ventana}_{sufijo}" not in claves
+    ]
+    if faltan:
+        raise ValueError(
+            f"operadores.npz incompleto: faltan {', '.join(faltan)}"
+        )
+    K = np.asarray(datos[f"{ventana}_K"], dtype=float)
+    U = np.asarray(datos[f"{ventana}_U"], dtype=float)
+    clave_b = f"{ventana}_B"
+    B = np.asarray(datos[clave_b], dtype=float) if clave_b in claves else None
+    return K, U, B
+
+
+def predecir_rango(
+    ventana,
+    K: np.ndarray,
+    U: np.ndarray,
+    h: int,
+    ini: int,
+    fin: int,
+    *,
+    modelo: str = "dmd",
+    B: np.ndarray | None = None,
+    m: int | None = None,
+) -> np.ndarray:
+    """Prediccion de `[ini, fin]` segun `modelo`: `dmd` o `dmd_entradas`."""
+    if modelo == "dmd":
+        return dmd.predict_range(ventana, K, U, h, ini, fin)
+    if modelo == "dmd_entradas":
+        return dmdc.predict_range(ventana, K, B, U, h, ini, fin, m=m)
+    raise ValueError(f"modelo DMD desconocido: {modelo!r}")
 
 
 # --- Aplicacion y salidas (design 4) -----------------------------------------

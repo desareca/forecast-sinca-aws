@@ -25,6 +25,19 @@ OUT_DIR = ROOT / "data" / "comparacion"
 CAMPANAS_AE = ("rl-ae-mlp", "rl-ae-mlp-cal", "rl-ae-conv")
 CAMPANAS_KOOPMAN = ("rl-khp-modal", "rl-khp-ridge")
 CAMPANAS_HP = (*CAMPANAS_AE, *CAMPANAS_KOOPMAN)
+CAMPANAS_DMD = (
+    "dmd-sin-pesos",
+    "dmd-con-pesos",
+    "dmd-cal-sin-pesos",
+    "dmd-cal-con-pesos",
+    "dmd-meteo-sin-pesos",
+    "dmd-meteo-con-pesos",
+    "dmd-meteo-cal-sin-pesos",
+    "dmda-meteo-sin-pesos",
+    "dmda-meteo-cal-sin-pesos",
+    "dmda-meteo-log",
+)
+CAMPANAS = (*CAMPANAS_HP, *CAMPANAS_DMD)
 MODELOS_HP = ("ae_dmd", "koopman_hp")
 COMBO_X1 = "x1_sigmoide"
 COMBO_X5 = "x5_sigmoide"
