@@ -1,0 +1,22 @@
+{
+  "nombre": "rl-ae-mlp-cal",
+  "modelo": "ae_dmd",
+  "params": {
+    "entradas": ["meteo", "calendario"],
+    "encoder": "mlp",
+    "beta": 0,
+    "h": 144,
+    "m": 48,
+    "semillas": 3,
+    "seed": 0,
+    "busqueda": "fija",
+    "epocas": 30,
+    "cortes": [20],
+    "config_fija": {"d": 64, "ridge": 1e-3},
+    "calibracion": {"modo": "apartar"}
+  },
+  "series": "zona",
+  "instancia": "ml.m5.2xlarge",
+  "spot": false,
+  "max_runtime_s": 21600
+}
