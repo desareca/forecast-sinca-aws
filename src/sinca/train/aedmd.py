@@ -2358,6 +2358,102 @@ def _operadores_de_red(net, pares, ridge: float):
     return ops[float(ridge)]
 
 
+PASO_RMSE_TRAIN = 6
+
+
+def nombre_red_ae(ventana: str, semilla: int, corte: int) -> str:
+    """Nombre del archivo de red del AE: `<ventana>_s<semilla>_c<corte>.pt`."""
+    return f"{ventana}_s{int(semilla)}_c{int(corte)}.pt"
+
+
+def serializar_red_ae(red, meta: dict) -> bytes:
+    """Bytes de `torch.save` con el `state_dict` de la red y su `meta` (design 6)."""
+    import io
+
+    import torch
+
+    doc = {
+        "net": {
+            nombre: valor.detach().cpu() for nombre, valor in red.state_dict().items()
+        },
+        "meta": dict(meta),
+    }
+    buffer = io.BytesIO()
+    torch.save(doc, buffer)
+    return buffer.getvalue()
+
+
+def cargar_red_ae(datos) -> dict:
+    """Red del AE armada desde los bytes de `serializar_red_ae` (design 6).
+
+    Devuelve `red` y `meta`; `datos` puede ser los bytes o un archivo abierto.
+    """
+    import io
+
+    import torch
+
+    fuente = io.BytesIO(datos) if isinstance(datos, (bytes, bytearray)) else datos
+    doc = torch.load(fuente, map_location="cpu", weights_only=False)
+    meta = dict(doc.get("meta") or {})
+    red = build_net(meta["encoder"], int(meta["h"]), int(meta["m"]), int(meta["d"]))
+    red.load_state_dict(doc["net"])
+    red.eval()
+    return {"red": red, "meta": meta}
+
+
+def _operadores_ventana_ae(ventana, semilla: int, A, B) -> dict[str, np.ndarray]:
+    """Operadores del corte final por ventana y semilla (design 6)."""
+    prefijo = f"{ventana.nombre}_s{int(semilla)}"
+    doc = {
+        f"{prefijo}_A": np.asarray(A, dtype=float),
+        f"{prefijo}_media": np.asarray(ventana.media, dtype=float),
+        f"{prefijo}_desv": np.asarray(ventana.desv, dtype=float),
+    }
+    if B is not None:
+        doc[f"{prefijo}_B"] = np.asarray(B, dtype=float)
+        doc[f"{prefijo}_cmedia"] = np.asarray(ventana.c_media, dtype=float)
+        doc[f"{prefijo}_cdesv"] = np.asarray(ventana.c_desv, dtype=float)
+    return doc
+
+
+def _fila_corte_ae(
+    ventana, tramo: str, semilla: int, corte: int, red, A, B, pred, cal, h: int, m: int
+) -> dict:
+    """Una fila de `hp_corte` del AE `fija` (design 6).
+
+    `rmse_train` usa una de cada 6 horas del train y solo filas fuera de los
+    bloques apartados; `recortes` = 0 y `rho_ridge` nulo (sin dinamica propia).
+    """
+    from . import calibracion, koopman_hp
+
+    ini_e, fin_e = ventana.tramos[tramo]
+    rmse_eval = koopman_hp._media_rmse(ventana, pred, tramo)
+    ini_t, fin_t = ventana.tramos["train"]
+    rel = np.arange(0, fin_t - ini_t + 1, PASO_RMSE_TRAIN)
+    if cal is not None and str(cal.get("modo", "final")) == "apartar":
+        bloques = calibracion.bloques(ventana, h)
+        en_bloque = np.zeros(len(ventana.index), dtype=bool)
+        for b_ini, b_fin in bloques.rangos:
+            en_bloque[b_ini : b_fin + 1] = True
+        rel = rel[~en_bloque[ini_t + rel]]
+    pred_train = predict_filas_ae(ventana, red, A, B, h, m, ini_t + rel)
+    target_train = np.asarray(ventana.target, dtype=float)[ini_t : fin_t + 1]
+    rmse_train = koopman_hp._rmse_medio(target_train[rel], pred_train)
+    return {
+        "ventana": ventana.nombre,
+        "tramo": tramo,
+        "semilla": int(semilla),
+        "combo": None,
+        "corte": int(corte),
+        "rmse_train": rmse_train,
+        "rmse_eval": rmse_eval,
+        "n_train": int(len(rel)),
+        "n_eval": int(fin_e - ini_e + 1),
+        "recortes": 0,
+        "rho_ridge": None,
+    }
+
+
 def _cortes_fija(params: dict) -> list[int]:
     """Cortes guardados del flujo `fija`: `cortes` y la epoca final."""
     return sorted(set(int(c) for c in params.get("cortes", [])) | {int(params["epocas"])})
@@ -2370,9 +2466,11 @@ def _repass_ae_fija(ventanas: list, config: dict, params: dict) -> dict:
     ajuste. En cada corte y en la epoca final, `A` y `B` se calculan por ridge
     `config['ridge']` con el encoder de ese corte sobre los pares de train sin
     bloques; las predicciones de `hp_predicciones` salen de cada corte y el
-    modelo (`arrays`) del corte final (ensamble).
+    modelo (`arrays`) del corte final (ensamble). Por corte guarda ademas
+    linealidad, `hp_corte` y reconstruccion; del corte final, los operadores y
+    las redes (design 6).
     """
-    from . import calibracion
+    from . import calibracion, koopman_hp
 
     h, m = int(config["h"]), int(config["m"])
     beta = float(params["beta"])
@@ -2388,15 +2486,21 @@ def _repass_ae_fija(ventanas: list, config: dict, params: dict) -> dict:
     arrays: dict[tuple[str, str], np.ndarray] = {}
     predicciones: dict[tuple[str, int], dict] = {}
     bloques_pred: dict[tuple[str, int], dict] = {}
+    reconstruccion: dict[tuple[str, int], dict] = {}
     curvas: list[dict] = []
+    linealidad: list[dict] = []
+    hp_corte: list[dict] = []
+    operadores: dict[str, np.ndarray] = {}
+    redes: dict[str, bytes] = {}
 
     for ventana in ventanas:
         tramo = "test" if "test" in ventana.tramos else "valid"
         ini, fin = ventana.tramos[tramo]
+        n_eval = max(fin - ini + 1, 0)
         pos_b = np.flatnonzero(calibracion.bloques(ventana, h).calibracion)
         pares = _pares_sin_bloques(ventana, h, m, cal)
         por_corte: dict[int, dict] = {
-            c: {"pred": {}, "bloq": {}} for c in cortes
+            c: {"pred": {}, "bloq": {}, "rec": {}} for c in cortes
         }
         if len(pares):
             for k in range(semillas):
@@ -2432,9 +2536,8 @@ def _repass_ae_fija(ventanas: list, config: dict, params: dict) -> dict:
                         A, B = A_final, B_final
                     else:
                         A, B = _operadores_de_red(red, pares, ridge)
-                    por_corte[corte]["pred"][semilla] = predict_range_ae(
-                        ventana, red, A, B, h, m, ini, fin
-                    )
+                    pred = predict_range_ae(ventana, red, A, B, h, m, ini, fin)
+                    por_corte[corte]["pred"][semilla] = pred
                     if pos_b.size:
                         por_corte[corte]["bloq"][semilla] = predict_filas_ae(
                             ventana, red, A, B, h, m, pos_b
@@ -2443,6 +2546,63 @@ def _repass_ae_fija(ventanas: list, config: dict, params: dict) -> dict:
                         por_corte[corte]["bloq"][semilla] = np.zeros(
                             (0, SERIES_MP), dtype=float
                         )
+                    rec, _rmse_rec = _reconstruccion(
+                        ventana, red, h, m, ini, fin
+                    )
+                    por_corte[corte]["rec"][semilla] = rec
+                    filas_lin, _filas_err = koopman_hp._diagnosticos_hp(
+                        ventana,
+                        red,
+                        A,
+                        B,
+                        config,
+                        tramo,
+                        semilla,
+                        None,
+                        int(corte),
+                        "aprendida",
+                    )
+                    linealidad += filas_lin
+                    hp_corte.append(
+                        _fila_corte_ae(
+                            ventana,
+                            tramo,
+                            semilla,
+                            corte,
+                            red,
+                            A,
+                            B,
+                            pred,
+                            cal,
+                            h,
+                            m,
+                        )
+                    )
+                    if corte == final:
+                        operadores.update(
+                            _operadores_ventana_ae(ventana, semilla, A, B)
+                        )
+                        meta = {
+                            "ventana": ventana.nombre,
+                            "semilla": int(semilla),
+                            "corte": int(final),
+                            "encoder": str(config["encoder"]),
+                            "h": h,
+                            "m": m,
+                            "d": int(config["d"]),
+                            "ridge": ridge,
+                            "entradas": list(params["entradas"]),
+                            "A": np.asarray(A, dtype=float).tolist(),
+                            "B": (
+                                None
+                                if B is None
+                                else np.asarray(B, dtype=float).tolist()
+                            ),
+                            "media": np.asarray(ventana.media, dtype=float).tolist(),
+                            "desv": np.asarray(ventana.desv, dtype=float).tolist(),
+                        }
+                        nombre = nombre_red_ae(ventana.nombre, semilla, final)
+                        redes[nombre] = serializar_red_ae(red, meta)
         else:
             for k in range(semillas):
                 semilla = seed + k
@@ -2456,10 +2616,13 @@ def _repass_ae_fija(ventanas: list, config: dict, params: dict) -> dict:
                 )
                 for corte in cortes:
                     por_corte[corte]["pred"][semilla] = np.full(
-                        (fin - ini + 1, SERIES_MP), np.nan
+                        (n_eval, SERIES_MP), np.nan
                     )
                     por_corte[corte]["bloq"][semilla] = np.full(
                         (len(pos_b), SERIES_MP), np.nan
+                    )
+                    por_corte[corte]["rec"][semilla] = np.full(
+                        (n_eval, SERIES_MP), np.nan
                     )
         for corte in cortes:
             dato = por_corte[corte]
@@ -2471,6 +2634,8 @@ def _repass_ae_fija(ventanas: list, config: dict, params: dict) -> dict:
                 if bloqs
                 else np.zeros((len(pos_b), SERIES_MP), dtype=float)
             )
+            recs = [dato["rec"][seed + k] for k in range(semillas)]
+            ensamble_r = np.mean(recs, axis=0) if recs else None
             predicciones[(ventana.nombre, corte)] = {
                 "por_semilla": dato["pred"],
                 "ensamble": ensamble,
@@ -2480,13 +2645,22 @@ def _repass_ae_fija(ventanas: list, config: dict, params: dict) -> dict:
                 "por_semilla": dato["bloq"],
                 "ensamble": ensamble_b,
             }
+            reconstruccion[(ventana.nombre, corte)] = {
+                "por_semilla": dato["rec"],
+                "ensamble": ensamble_r,
+            }
             if corte == final:
                 arrays[(ventana.nombre, tramo)] = ensamble
     return {
         "arrays": arrays,
         "predicciones": predicciones,
         "bloques_pred": bloques_pred,
+        "reconstruccion": reconstruccion,
         "curvas": curvas,
+        "linealidad": linealidad,
+        "hp_corte": hp_corte,
+        "operadores": operadores,
+        "redes": redes,
         "cortes": cortes,
     }
 
@@ -2586,6 +2760,36 @@ def _filas_ae_fija(resultado: dict, ventanas: list, slugs) -> pd.DataFrame:
     return pd.concat(filas, ignore_index=True) if filas else pd.DataFrame()
 
 
+def _filas_reconstruccion_ae(resultado: dict, ventanas: list, slugs) -> pd.DataFrame:
+    """Filas de `hp_reconstruccion.parquet` del AE `fija` (design 6).
+
+    Reconstruccion del instante `t` en µg/m³ en `valid`/`test`, `combo` nulo,
+    variante `aprendida`, por corte, semilla y ensamble (`semilla` = -1).
+    """
+    filas = []
+    recons = resultado["reconstruccion"]
+    for ventana in ventanas:
+        tramo = "test" if "test" in ventana.tramos else "valid"
+        for corte in resultado["cortes"]:
+            dato = recons[(ventana.nombre, corte)]
+            por_semilla = dato["por_semilla"]
+            for s in sorted(por_semilla):
+                filas.append(
+                    _filas_ae_predicciones(
+                        ventana, tramo, s, None, int(corte), "aprendida",
+                        por_semilla[s], slugs,
+                    )
+                )
+            if dato["ensamble"] is not None:
+                filas.append(
+                    _filas_ae_predicciones(
+                        ventana, tramo, -1, None, int(corte), "aprendida",
+                        dato["ensamble"], slugs,
+                    )
+                )
+    return pd.concat(filas, ignore_index=True) if filas else pd.DataFrame()
+
+
 def _doc_curvas_ae(resultado: dict) -> dict:
     """Documento de `zona/hp_curvas.json` del AE `fija` (design 6)."""
     return {"curvas": resultado["curvas"]}
@@ -2643,13 +2847,23 @@ def _model_fija_ae(frame, params: dict) -> tuple[dict, dict]:
         "hp_predicciones": _filas_ae_fija(resultado, ventanas, frame.slugs),
         "hp_curvas": _doc_curvas_ae(resultado),
         "bloques": calibracion.doc_bloques(ventanas, h),
+        "hp_linealidad": pd.DataFrame(resultado["linealidad"]),
+        "hp_corte": pd.DataFrame(resultado["hp_corte"]),
+        "hp_reconstruccion": _filas_reconstruccion_ae(
+            resultado, ventanas, frame.slugs
+        ),
     }
+    for nombre, datos in resultado["redes"].items():
+        archivos[f"redes/{nombre}"] = datos
     diagnostic = {
         "configs": configs,
         "elegida": elegida,
         "extra": extra,
         "archivos": archivos,
+        "operadores": resultado["operadores"],
         "sin_eleccion": True,
+        "verificar": "fija",
+        "redes_esperadas": len(resultado["redes"]),
     }
     return _por_serie_ae(arrays, ventanas, frame.slugs), diagnostic
 

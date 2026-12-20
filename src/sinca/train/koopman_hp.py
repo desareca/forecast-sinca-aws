@@ -2955,11 +2955,30 @@ SALIDAS_SERIE_FIJA: tuple[str, ...] = (
     "predictions_x5.parquet",
     "metrics.json",
 )
+# Salidas de `zona/` del flujo `fija` del AE (design 9).
+SALIDAS_ZONA_FIJA_AE: tuple[str, ...] = (
+    "zona/operadores.npz",
+    "zona/hp_predicciones.parquet",
+    "zona/hp_linealidad.parquet",
+    "zona/hp_corte.parquet",
+    "zona/hp_reconstruccion.parquet",
+    "zona/hp_curvas.json",
+    "zona/bloques.json",
+    "zona/configs.json",
+    "zona/params.json",
+)
+# Predicciones obligatorias de cada carpeta de serie en `fija` del AE (design 9).
+SALIDAS_SERIE_FIJA_AE: tuple[str, ...] = (
+    "predictions.parquet",
+    "metrics.json",
+)
 # Redes del reajuste: 37 ventanas x 3 semillas en el corte elegido y el test en
 # los otros 3 cortes (design 9).
 REDES_ESPERADAS = 120
 # Redes de `fija`: 37 ventanas x 3 semillas x 2 combos (design 7).
 REDES_FIJA = 222
+# Redes de `fija` del AE: 37 ventanas x 3 semillas (design 6).
+REDES_FIJA_AE = 111
 FASES_SALIDAS: tuple[str, ...] = ("busqueda", "reajuste", "fija")
 
 
@@ -3020,11 +3039,19 @@ def _requeridos(
     ridge_epoca: bool = False,
     calibracion: bool = False,
     w_lin_base: bool = False,
+    modelo: str = "koopman_hp",
 ) -> list[str]:
     """Salidas obligatorias de una fase, relativas a la campana (design 11)."""
     from .config import ALL_SERIES
 
     if fase == "fija":
+        if modelo == "ae_dmd":
+            requeridos = list(SALIDAS_ZONA_FIJA_AE)
+            for slug in ALL_SERIES:
+                requeridos += [
+                    f"{slug}/{nombre}" for nombre in SALIDAS_SERIE_FIJA_AE
+                ]
+            return requeridos
         requeridos = list(SALIDAS_ZONA_FIJA)
         if w_lin_base:
             requeridos.append("zona/w_lin_base.json")
@@ -3052,6 +3079,7 @@ def verificar_salidas(
     ridge_epoca: bool = False,
     calibracion: bool = False,
     w_lin_base: bool = False,
+    modelo: str = "koopman_hp",
 ) -> dict:
     """Salidas obligatorias de `fase` que faltan o estan vacias (design 11).
 
@@ -3063,9 +3091,11 @@ def verificar_salidas(
     salidas reducidas de la prueba). En la busqueda, `redes/` solo se exige si
     se pasa `redes_esperadas`. Con `fija` exige las salidas del flujo `fija`
     (`SALIDAS_ZONA_FIJA`, `SALIDAS_SERIE_FIJA`), `REDES_FIJA` redes y, con
-    `w_lin_base`, `zona/w_lin_base.json`. Con `dinamica = "ridge_epoca"` exige
-    ademas `zona/hp_corte.parquet`. Con `calibracion` exige
-    `zona/calibracion.json`. Devuelve `{faltan: [...], vacios: [...]}`.
+    `w_lin_base`, `zona/w_lin_base.json`; con `modelo = "ae_dmd"` usa las
+    salidas del AE (`SALIDAS_ZONA_FIJA_AE`, `SALIDAS_SERIE_FIJA_AE`) y
+    `REDES_FIJA_AE` redes. Con `dinamica = "ridge_epoca"` exige ademas
+    `zona/hp_corte.parquet`. Con `calibracion` exige `zona/calibracion.json`.
+    Devuelve `{faltan: [...], vacios: [...]}`.
     """
     if fase not in FASES_SALIDAS:
         raise ValueError(f"fase desconocida: {fase!r}")
@@ -3073,7 +3103,11 @@ def verificar_salidas(
         dinamica = "ridge_epoca"
     claves = set(_claves(fuente, prefijo))
     requeridos = _requeridos(
-        fase, dinamica, calibracion=calibracion, w_lin_base=w_lin_base
+        fase,
+        dinamica,
+        calibracion=calibracion,
+        w_lin_base=w_lin_base,
+        modelo=modelo,
     )
     faltan = [ruta for ruta in requeridos if ruta not in claves]
     vacios: list[str] = []
@@ -3098,7 +3132,7 @@ def verificar_salidas(
         if redes_esperadas is not None:
             esperadas = int(redes_esperadas)
         elif fase == "fija":
-            esperadas = REDES_FIJA
+            esperadas = REDES_FIJA_AE if modelo == "ae_dmd" else REDES_FIJA
         else:
             esperadas = REDES_ESPERADAS
         if len(redes) != esperadas:

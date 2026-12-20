@@ -160,8 +160,10 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
         out.write_parquet(
             f"{prefix}/{config.ZONA}/{TEMPORADA_FILE}", diagnostic["temporada"]
         )
+    operadores = diagnostic.get("operadores")
+    if operadores is not None:
         buffer = io.BytesIO()
-        np.savez(buffer, **diagnostic.get("operadores", {}))
+        np.savez(buffer, **operadores)
         out.put(f"{prefix}/{config.ZONA}/{OPERADORES_FILE}", buffer.getvalue())
     reconstruccion = diagnostic.get("reconstruccion")
     if reconstruccion is not None:
@@ -200,6 +202,7 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
             calibracion=bool(calibracion)
             and str(calibracion.get("modo", "final")) != "apartar",
             w_lin_base=bool(diagnostic.get("w_lin_base_medido", False)),
+            modelo=cfg["modelo"],
         )
         out.write_json(
             f"{prefix}/{config.ZONA}/{VERIFICACION_FILE}", verificacion
