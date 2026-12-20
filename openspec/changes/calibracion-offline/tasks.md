@@ -10,9 +10,9 @@ Fin del tramo: **pase** al Tramo 2.
 - [x] 1.2 `compare.ALTERNAS` suma `v0`, `x5v0` y `x5v241` (design 4; única edición a `compare.py`). Tests: `<campaña>@v0` y `@x5v241` cargan con `compare.load_campaign` en una campaña sintética con métricas al vuelo; regresión de `split_alterna` y `ALTERNAS` anteriores (`bc`, `ridge`, `pre`, `v241`, `x5`) y del mensaje de sufijo inválido.
 - [x] 1.3 Lectura de filas de bloques de `hp_predicciones.parquet` (`tramo = bloques`, `semilla = −1`, corte final, `variante = aprendida`, por `combo` o nulo) con filtro de pyarrow, alineadas con `target`, `x_t`, `mask_gec` y `umbrales` de la ventana; filas NaN descartadas (design 3). Test sintético con AE (`combo` nulo) y Koopman (`x1`/`x5`).
 - [x] 1.4 Escritura de alternas y JSON (design 4): por serie `predictions_<v>.parquet` con las claves y el `y_true` de la base; `zona/calibracion_v0.json` y `calibracion_v241.json` (`combo` solo en Koopman). Test: mismas claves que la base y JSON con una fila por ventana y serie; con `(0,1,0)` la alterna es igual a la base.
-- [ ] 1.5 Test de reimport (design 8): `import_run.fetch` con un almacén falso sobre una copia con archivos calibrados los deja intactos y sobrescribe solo lo del job. Correr `make test`.
+- [x] 1.5 Test de reimport (design 8): `import_run.fetch` con un almacén falso sobre una copia con archivos calibrados los deja intactos y sobrescribe solo lo del job. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 1 listo (núcleo V0/V2+V4+V1, lectura de bloques, alternas y JSON, `ALTERNAS` con v0/x5v0/x5v241, test de reimport); `make test` 1825 passed. Sigue Tramo 2 (script etapa `hp`). Sin desvíos.
 
 ## Tramo 2 — AE y Koopman: script y corrida
 

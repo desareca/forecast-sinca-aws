@@ -600,6 +600,29 @@ def test_redes_con_la_bandera(tmp_path):
     assert (dest / "zona" / "configs.json").is_file()
 
 
+def test_fetch_no_pisa_los_archivos_calibrados(tmp_path):
+    script = _load_script()
+    store = Store(str(tmp_path / "data"))
+    _write_zona(store)
+    dest = tmp_path / "local" / CAMPANA
+    script.fetch(store, CAMPANA, dest)
+
+    run = dest / ALL_SERIES[0]
+    calibrada = run / "predictions_v0.parquet"
+    calibrada.write_bytes(b"predictions_v0 calibrada")
+    json_calibrado = dest / "zona" / "calibracion_v0.json"
+    json_calibrado.write_text('{"modo": "v0"}', encoding="utf-8")
+    job_local = run / "predictions.parquet"
+    job_local.write_bytes(b"copia vieja")
+
+    script.fetch(store, CAMPANA, dest)
+
+    assert calibrada.read_bytes() == b"predictions_v0 calibrada"
+    assert json_calibrado.read_text(encoding="utf-8") == '{"modo": "v0"}'
+    key = f"training/{CAMPANA}/{ALL_SERIES[0]}/predictions.parquet"
+    assert job_local.read_bytes() == store.get(key)
+
+
 def test_import_con_redes_llega_al_destino(tmp_path):
     script = _load_script()
     store = Store(str(tmp_path / "data"))
