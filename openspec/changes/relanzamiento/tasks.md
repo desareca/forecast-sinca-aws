@@ -23,9 +23,9 @@ Fin del tramo: **pase** al Tramo 3.
 - [x] 2.3 Flujo `fija` (design 3): 36 valid + test sin el reemplazo 2023-01 → 2023-02, combos, semillas, cortes, precalentado compartido por (ventana, semilla), sin `choose_elegida`; archivos por serie con la convención de "elegida" y `"sin_eleccion": true` en `configs.json`; `predictions.parquet` por serie (×1; el `predictions_x5.parquet` es la 2.5). Test de integración sintético de `zona.run` con `fase = "fija"`, 2 combos, 2 semillas y cortes (1, 2): ventanas, semillas y cortes esperados; sin búsqueda.
 - [x] 2.4 `hp_predicciones` en `fija` (design 5): tramos `valid`, `test` y `bloques`, variante `aprendida`, por semilla y ensamble (−1), por corte; sin variantes calibradas. Test de "Semillas y ensamble" (el ensamble es la media).
 - [x] 2.5 Salida alterna `@x5` (design 3): por serie `predictions_x5.parquet` (combo ×5, aprendida, ensamble, corte final) además de `predictions.parquet` (×1); `x5` en `compare.ALTERNAS` (una línea, único cambio a `compare.py`). Tests: `<campaña>@x5` de una campaña sintética `fija` con `factores_w_lin` [1, 5] carga con `compare.load_campaign`, sus métricas se calculan al vuelo y `predictions.parquet` sigue siendo ×1; regresión de `compare` (sufijos anteriores y `split_alterna` sin cambio).
-- [ ] 2.6 Correr `make test`.
+- [x] 2.6 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 2 hecho (2.1–2.6); 2.1–2.2 ya tenían implementación y tests de commits previos. Koopman `fija`: 36 valid + test sin reemplazo, 2/3 combos y semillas, cortes, sin `choose_elegida`; `hp_predicciones` con `valid`/`test`/`bloques` (aprendida, semillas y ensamble); `predictions_x5.parquet` y `x5` en `compare.ALTERNAS`. `make test` 1761 passed. Sigue Tramo 3 (Koopman: época 0, hp_corte, reconstrucción, bloques.json).
 
 ## Tramo 3 — Koopman: curvas, corte, reconstrucción y bloques
 
