@@ -33,7 +33,7 @@ Fin del tramo: **pase** al Tramo 4. **Parada (caso 2)** en las condiciones de la
 - [x] 3.2 Puerta de verificación: la predicción reconstruida de `valid` y `test` reproduce `predictions.parquet` (≤ 1e-3 µg/m³); si no, la campaña queda sin calibrar y se reporta. Test con una campaña sintética que cumple y otra alterada que falla.
 - [x] 3.3 Etapa `dmd` del script: ajusta con el train y escribe las alternas `@v0` y `@v241` y los JSON (`ajuste = "dmdc"`, sin `combo`). Test de integración sintético.
 - [x] 3.4 Corrida real de las 10 (local), una por una (`--campana`). Control: `a`, `b` y `n` de V0 de `dmda-meteo-cal-sin-pesos` contra `cal-dmdc/zona/calibracion.json`, por ventana y serie, tolerancia 1e-6 (`n` exacto). Si una campaña no reproduce su predicción (3.2), parada (caso 2).
-- [ ] 3.5 Tests `real` de las DMD/DMDc que quedaron calibradas (mismo contrato que 2.3). Correr `make test`.
+- [x] 3.5 Tests `real` de las DMD/DMDc que quedaron calibradas (mismo contrato que 2.3). Correr `make test`.
 
 > Traspaso:
 

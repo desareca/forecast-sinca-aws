@@ -20,9 +20,22 @@ DATA = ROOT / "data" / "training"
 AE = ("rl-ae-mlp", "rl-ae-mlp-cal", "rl-ae-conv")
 KOOPMAN = ("rl-khp-modal", "rl-khp-ridge")
 TODAS = AE + KOOPMAN
+DMD = (
+    "dmd-sin-pesos",
+    "dmd-con-pesos",
+    "dmd-cal-sin-pesos",
+    "dmd-cal-con-pesos",
+    "dmd-meteo-sin-pesos",
+    "dmd-meteo-con-pesos",
+    "dmd-meteo-cal-sin-pesos",
+    "dmda-meteo-sin-pesos",
+    "dmda-meteo-cal-sin-pesos",
+    "dmda-meteo-log",
+)
 VENTANAS = set(partition.windows()) | {partition.TEST_WINDOW}
 COMBOS = {"x1_sigmoide", "x5_sigmoide"}
 CLAVES = list(compare.KEYS)
+CAL_DMDC = DATA / "cal-dmdc-20261217-2223"
 
 
 def _script():
@@ -46,6 +59,14 @@ def _disponibles() -> set[str]:
 
 
 HAY = all(nombre in _disponibles() for nombre in TODAS)
+HAY_DMD = all(nombre in _disponibles() for nombre in DMD)
+
+
+def _carpeta_calibrada(nombre: str) -> Path:
+    carpeta = _script().encontrar_campana(DATA, nombre)
+    if not (carpeta / "zona" / "calibracion_v0.json").is_file():
+        pytest.skip(f"{nombre} sin calibrar")
+    return carpeta
 
 
 @pytest.mark.real
@@ -127,3 +148,85 @@ def test_json_coeficientes(nombre):
                 assert fila["a"] <= 0.0
                 assert fila["b"] >= 1.0
                 assert np.isfinite(fila["c"]) and fila["c"] >= 0.0
+
+
+@pytest.mark.real
+@pytest.mark.skipif(not HAY_DMD, reason="sin las 10 DMD/DMDc en data/")
+@pytest.mark.parametrize("nombre", DMD)
+def test_alternas_dmd_cargan_con_compare(nombre):
+    carpeta = _carpeta_calibrada(nombre)
+    base = compare.load_campaign(DATA, carpeta.name)
+    esperado = base.predictions.sort_values(CLAVES).reset_index(drop=True)
+    for sufijo in ("v0", "v241"):
+        alterna = compare.load_campaign(
+            DATA,
+            carpeta.name,
+            alterna=sufijo,
+            nombre=f"{carpeta.name}@{sufijo}",
+        )
+        assert alterna.alterna
+        assert alterna.metricas is None
+        assert set(alterna.predictions["serie"]) == set(config.ALL_SERIES)
+        actual = alterna.predictions.sort_values(CLAVES).reset_index(drop=True)
+        assert len(actual) == len(esperado)
+        pd.testing.assert_frame_equal(actual[CLAVES], esperado[CLAVES])
+        pd.testing.assert_series_equal(actual["y_true"], esperado["y_true"])
+        y_pred = actual["y_pred"].to_numpy(dtype=float)
+        assert np.isfinite(y_pred).all()
+        assert (y_pred >= 0.0).all()
+    assert not (carpeta / config.ALL_SERIES[0] / "predictions_x5_v0.parquet").exists()
+
+
+@pytest.mark.real
+@pytest.mark.skipif(not HAY_DMD, reason="sin las 10 DMD/DMDc en data/")
+@pytest.mark.parametrize("nombre", DMD)
+def test_json_coeficientes_dmd(nombre):
+    carpeta = _carpeta_calibrada(nombre)
+    zona = carpeta / "zona"
+    esperadas = len(VENTANAS) * len(config.ALL_SERIES)
+    for archivo, modo in (
+        ("calibracion_v0.json", "v0"),
+        ("calibracion_v241.json", "v241"),
+    ):
+        doc = json.loads((zona / archivo).read_text(encoding="utf-8"))
+        assert doc["modo"] == modo
+        assert doc["ajuste"] == "dmdc"
+        assert doc["alpha"] == pytest.approx(calibracion.ALPHA)
+        filas = doc["filas"]
+        assert len(filas) == esperadas
+        assert {str(fila["ventana"]) for fila in filas} == VENTANAS
+        assert {str(fila["serie"]) for fila in filas} == set(config.ALL_SERIES)
+        assert all("combo" not in fila for fila in filas)
+        claves = [(str(f["ventana"]), str(f["serie"])) for f in filas]
+        assert len(set(claves)) == esperadas
+        for fila in filas:
+            assert np.isfinite(fila["a"])
+            assert np.isfinite(fila["b"])
+            assert isinstance(fila["n"], int) and fila["n"] >= 0
+            if modo == "v241":
+                assert fila["a"] <= 0.0
+                assert fila["b"] >= 1.0
+                assert np.isfinite(fila["c"]) and fila["c"] >= 0.0
+
+
+@pytest.mark.real
+@pytest.mark.skipif(
+    not HAY_DMD or not (CAL_DMDC / "zona" / "calibracion.json").is_file(),
+    reason="sin cal-dmdc o las DMD/DMDc en data/",
+)
+def test_control_v0_cal_dmdc():
+    carpeta = _carpeta_calibrada("dmda-meteo-cal-sin-pesos")
+    ref = json.loads(
+        (CAL_DMDC / "zona" / "calibracion.json").read_text(encoding="utf-8")
+    )["filas"]
+    doc = json.loads(
+        (carpeta / "zona" / "calibracion_v0.json").read_text(encoding="utf-8")
+    )
+    refmap = {(str(f["ventana"]), str(f["serie"])): f for f in ref}
+    got = {(str(f["ventana"]), str(f["serie"])): f for f in doc["filas"]}
+    assert set(got) == set(refmap)
+    for clave, esperado in refmap.items():
+        actual = got[clave]
+        assert int(actual["n"]) == int(esperado["n"])
+        assert float(actual["a"]) == pytest.approx(float(esperado["a"]), abs=1e-6)
+        assert float(actual["b"]) == pytest.approx(float(esperado["b"]), abs=1e-6)
