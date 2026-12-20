@@ -288,6 +288,34 @@ def test_bloques_registro_a_mano() -> None:
     assert registro["dias_episodio"][slugs[2]] == 0
 
 
+def test_bloques_fechas_a_mano() -> None:
+    ventana = _ventana_sintetica()
+    registro = calibracion.bloques(ventana, H).registro
+    fechas = [(r["inicio"], r["fin"]) for r in registro["bloques"]]
+    # Bloques en horas 1008-1343, 3360-3695 y 5712-6047 desde el inicio del
+    # train. Las fechas son horas absolutas en hora local: el cambio de hora
+    # corre la hora de inicio de los bloques 2 y 3 (p. ej. 2021-05-20 23:00).
+    esperados = [(1008, 1343), (3360, 3695), (5712, 6047)]
+    assert len(fechas) == 3
+    primer_ini, primer_fin = fechas[0]
+    assert pd.Timestamp(primer_ini) == pd.Timestamp("2021-02-12 00:00", tz=TZ)
+    assert pd.Timestamp(primer_fin) == pd.Timestamp("2021-02-25 23:00", tz=TZ)
+    for (ini, fin), (pos_ini, pos_fin) in zip(fechas, esperados):
+        assert pd.Timestamp(ini) == ventana.index[pos_ini]
+        assert pd.Timestamp(fin) == ventana.index[pos_fin]
+
+
+def test_doc_bloques_dos_construcciones_iguales() -> None:
+    ventana = _ventana_sintetica()
+    doc = calibracion.doc_bloques([ventana], H)
+    otro = calibracion.doc_bloques([_ventana_sintetica()], H)
+    assert doc == otro
+    assert doc["h"] == H
+    registro = doc["ventanas"]["sintetica"]
+    assert registro["bloques"] == calibracion.bloques(ventana, H).registro["bloques"]
+    assert registro["pares_perdidos"] == 3 * 503
+
+
 def test_calibracion_no_importa_torch() -> None:
     codigo = (
         "import sys, sinca.train.calibracion, sinca.train.config; "

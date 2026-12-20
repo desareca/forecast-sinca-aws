@@ -366,6 +366,10 @@ def bloques(ventana, h: int) -> Bloques:
         dias_episodio[nombre] = int(len(set(fechas[episodio].tolist())))
 
     registro = {
+        "bloques": [
+            {"inicio": local[b_ini].isoformat(), "fin": local[b_fin].isoformat()}
+            for b_ini, b_fin in rangos
+        ],
         "pares_train": total,
         "pares_perdidos": perdidos,
         "pares_perdidos_pct": float(pct),
@@ -378,3 +382,17 @@ def bloques(ventana, h: int) -> Bloques:
         calibracion=calibracion,
         registro=registro,
     )
+
+
+def doc_bloques(ventanas, h: int) -> dict:
+    """Documento de `zona/bloques.json` (design 1): `{h, ventanas: {nombre: registro}}`.
+
+    `ventanas` es una lista de `zona_frame.Ventana`; cada registro trae las
+    fechas de sus bloques (`bloques`) y el conteo de pares y filas.
+    """
+    return {
+        "h": int(h),
+        "ventanas": {
+            ventana.nombre: bloques(ventana, h).registro for ventana in ventanas
+        },
+    }
