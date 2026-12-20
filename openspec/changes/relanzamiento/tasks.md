@@ -111,7 +111,7 @@ Fin del tramo: **parada por lote lanzado (caso 5, sin pase)**: verifica que part
 Fin del tramo: **pase** al Tramo 10. **Parada (caso 2)** si una campaña quedó `FAILED` o se pasó de su `max_runtime_s`.
 
 - [x] 9.1 Verificar el lote (`lote-status`): por campaña `tiempo_s` y `facturable_s` frente a `max_runtime_s` y a la cota.
-- [ ] 9.2 Importar las 5 con redes y verificar `verificacion.json` sin faltantes ni vacíos:
+- [x] 9.2 Importar las 5 con redes y verificar `verificacion.json` sin faltantes ni vacíos:
   ```powershell
   docker compose run --rm dev python scripts/import_run.py <campaña> --con-redes
   ```
