@@ -612,3 +612,121 @@ def test_import_con_redes_llega_al_destino(tmp_path):
     )
 
     assert len(list((dest / "zona" / "redes").iterdir())) == 3
+
+
+# --- Relanzamiento: salida de los flujos `fija` (7.2) -------------------------
+def _write_fija(store: Store, campana: str, modelo: str) -> None:
+    """Carpeta S3 sintética de un flujo `fija` (AE o Koopman) con sus `hp_*`."""
+    params = {"busqueda": "fija"} if modelo == "ae_dmd" else {"fase": "fija"}
+    store.write_json(
+        f"training/{campana}/campaign.json",
+        {
+            "campana": campana,
+            "modelo": modelo,
+            "params": params,
+            "series": "zona",
+            "image_tag": "abc123def456",
+            "sha": "abc123def456",
+        },
+    )
+    store.write_json(
+        f"training/{campana}/resumen.json",
+        {
+            "campana": campana,
+            "estado": "COMPLETA",
+            "corridas": [{"run": "zona", "estado": "SUCCEEDED", "job": "j"}],
+        },
+    )
+    zona = f"training/{campana}/zona"
+    parquet_hp = {
+        "hp_predicciones": pd.DataFrame({"ventana": ["2023-01"], "semilla": [0]}),
+        "hp_linealidad": pd.DataFrame({"ventana": ["2023-01"], "k": [0]}),
+        "hp_corte": pd.DataFrame({"ventana": ["2023-01"], "corte": [2]}),
+        "hp_reconstruccion": pd.DataFrame({"ventana": ["2023-01"], "semilla": [0]}),
+    }
+    for nombre, tabla in parquet_hp.items():
+        store.write_parquet(f"{zona}/{nombre}.parquet", tabla)
+    store.put(f"{zona}/operadores.npz", b"npz")
+    for nombre, contenido in (
+        ("hp_curvas.json", {"curvas": []}),
+        ("bloques.json", {"h": 144, "ventanas": {}}),
+        ("configs.json", {"elegida": {}, "configs": [], "sin_eleccion": True}),
+        ("params.json", {"campana": campana, "params": params}),
+        ("verificacion.json", {"faltan": [], "vacios": []}),
+    ):
+        store.write_json(f"{zona}/{nombre}", contenido)
+    if modelo == "koopman_hp":
+        store.write_json(f"{zona}/w_lin_base.json", {"valor": 1.0})
+    store.put(f"{zona}/redes/2023-01_s0_c4.pt", b"red")
+    for index, serie in enumerate(ALL_SERIES):
+        pollutant = "pm25" if serie.startswith("pm25") else "pm10"
+        store.write_json(
+            f"training/{campana}/{serie}/params.json",
+            {
+                "campana": campana,
+                "serie": serie,
+                "estacion": "Nielol",
+                "pollutant": pollutant,
+                "modelo": modelo,
+                "params": params,
+                "image_tag": "abc123def456",
+                "sha": "abc123def456",
+            },
+        )
+        store.write_json(
+            f"training/{campana}/{serie}/metrics.json",
+            {"campana": campana, "serie": serie, "metricas": _metric_rows(index)},
+        )
+        pred = pd.DataFrame(
+            {
+                "ventana": ["test"],
+                "tramo": ["test"],
+                "timestamp": [pd.Timestamp("2026-02-10 23:00", tz=TZ)],
+                "y_true": [200.0],
+                "y_pred": [200.0],
+            }
+        )
+        store.write_parquet(f"training/{campana}/{serie}/predictions.parquet", pred)
+        if modelo == "koopman_hp":
+            store.write_parquet(
+                f"training/{campana}/{serie}/predictions_x5.parquet", pred
+            )
+
+
+@pytest.mark.parametrize("modelo", ["ae_dmd", "koopman_hp"])
+def test_import_acepta_salida_fija(tmp_path, modelo):
+    script = _load_script()
+    campana = f"rl-{modelo.replace('_', '')}-20261219-1200"
+    store = Store(str(tmp_path / "data"))
+    _write_fija(store, campana, modelo)
+    dest = tmp_path / "local" / campana
+    client = _client(tmp_path)
+
+    primero = script.import_campaign(campana, store=store, dest=dest, client=client)
+
+    assert primero["s3"] == "escrito"
+    assert primero["filas"] > 0
+    assert len(primero["runs_creados"]) == 7
+    assert (dest / script.METRICAS_FILE).is_file()
+    for nombre in (
+        "operadores.npz",
+        "hp_predicciones.parquet",
+        "hp_linealidad.parquet",
+        "hp_corte.parquet",
+        "hp_reconstruccion.parquet",
+        "hp_curvas.json",
+        "bloques.json",
+        "verificacion.json",
+    ):
+        assert (dest / "zona" / nombre).read_bytes() == store.get(
+            f"training/{campana}/zona/{nombre}"
+        ), nombre
+    if modelo == "koopman_hp":
+        assert (dest / "zona" / "w_lin_base.json").is_file()
+        for serie in ALL_SERIES:
+            assert (dest / serie / "predictions_x5.parquet").read_bytes() == store.get(
+                f"training/{campana}/{serie}/predictions_x5.parquet"
+            )
+    else:
+        assert not (dest / ALL_SERIES[0] / "predictions_x5.parquet").exists()
+    assert len(_runs(client, campana)) == 7

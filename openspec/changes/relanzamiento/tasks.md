@@ -80,7 +80,7 @@ Fin del tramo: **pase** al Tramo 7.
 Fin del tramo: **parada** al terminar el Tramo. **Parada (caso 2)** en las condiciones de la cabecera.
 
 - [x] 7.1 `campaigns/rl-ae-mlp.json`, `rl-ae-mlp-cal.json`, `rl-ae-conv.json`, `rl-khp-modal.json` y `rl-khp-ridge.json` (design 10) con `max_runtime_s` provisorio 21600. Test que las valida con `campaign.py` (sin `w_lin_base`).
-- [ ] 7.2 Test de que el import (`import_run`, sobre una carpeta local sintética) acepta la salida de cada flujo `fija` (metricas, `predictions.parquet` y `predictions_x5.parquet` por serie, y archivos `hp_*` sin tocarlos). Si exige algo propio de las campañas anteriores, ajustar lo mínimo y anotar.
+- [x] 7.2 Test de que el import (`import_run`, sobre una carpeta local sintética) acepta la salida de cada flujo `fija` (metricas, `predictions.parquet` y `predictions_x5.parquet` por serie, y archivos `hp_*` sin tocarlos). Si exige algo propio de las campañas anteriores, ajustar lo mínimo y anotar.
 - [ ] 7.3 Smoke local de AE (3 campañas; imagen `sinca-train:smoke`, `--cpus 8`, 2023-01, 2023-07 y test, 1 semilla, 4 épocas con corte 2; script desechable en `data/tmp`): `verificar_salidas` sin faltantes ni vacíos, sin inf/NaN, % de pares perdidos por bloques (esperado ~14–24 %; parada sobre 30 %), segundos por época, tamaño de las redes y de `hp_predicciones`.
 - [ ] 7.4 Smoke local de Koopman (2 campañas; mismas ventanas, 1 semilla, cortes 1, 2 y 3, `w_lin_base` con 2023-07 y 2024-01): lo mismo que 7.3 más época 0, |λ| < 1, `z[:, :64] = V_rᵀx`, `w_lin_base.json`, la época 0 de 2023-07 y 2024-01 (semilla 0) igual a `por_ventana` de `w_lin_base.json`, y `<campaña>@x5` cargable con `compare.load_campaign`.
 - [ ] 7.5 Correr `make test`. Dejar en el traspaso las cifras clave del smoke.
