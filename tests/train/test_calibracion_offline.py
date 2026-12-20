@@ -5,9 +5,36 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sinca.train import calibracion, calibracion_offline as co, gec
+from pathlib import Path
+
+from sinca.train import calibracion, calibracion_offline as co, config, gec
+from sinca.train.zona_frame import Ventana
 
 TZ = "America/Santiago"
+
+
+def _ventana(index=None, n: int = 24) -> Ventana:
+    if index is None:
+        index = pd.date_range("2023-04-01", periods=n, freq="h", tz=TZ)
+    n = len(index)
+    horas = np.arange(n, dtype=float)[:, None]
+    raw = 20.0 + horas + np.arange(6, dtype=float)[None, :]
+    target = 1.5 * raw + 3.0
+    media = raw.mean(axis=0)
+    desv = raw.std(axis=0, ddof=0)
+    z = (raw - media) / desv
+    return Ventana(
+        nombre="2023-04",
+        index=pd.DatetimeIndex(index),
+        z=z,
+        raw=raw,
+        observado=np.ones(raw.shape, dtype=bool),
+        target=target,
+        media=media,
+        desv=desv,
+        umbrales=np.array([50.0, 150.0, 50.0, 150.0, 50.0, 150.0]),
+        tramos={"train": (0, n - 1), "valid": (0, n - 1)},
+    )
 
 
 # --- 1.1 Ajuste y aplicacion --------------------------------------------------
@@ -101,3 +128,78 @@ def test_mismos_valores_que_calibracion_a_mano() -> None:
             co.aplicar_v241(yhat, x_t[:, s], umbral[s], mask, a2, b2, c2),
             esperado,
         )
+
+
+# --- 1.3 Lectura de bloques ----------------------------------------------------
+def _hp_frame(ventana: Ventana, combo=None, semilla=-1, corte=30, tramo="bloques",
+              variante="aprendida", sufijo=0.0):
+    stamps = ventana.index[[5, 7, 10]]
+    datos = {
+        "variante": [variante] * 3,
+        "corte": [corte] * 3,
+        "combo": [combo] * 3,
+        "semilla": [semilla] * 3,
+        "tramo": [tramo] * 3,
+        "ventana": [ventana.nombre] * 3,
+        "timestamp": stamps,
+    }
+    for s, slug in enumerate(config.ALL_SERIES):
+        valores = ventana.target[[5, 7, 10], s] * 0.5 + sufijo + s
+        datos[slug] = valores
+    # La fila central (ts[7]) es NaN en todas las series.
+    for slug in config.ALL_SERIES:
+        datos[slug][1] = np.nan
+    return pd.DataFrame(datos)
+
+
+def test_leer_bloques_ae_alinea_y_descarta_nan(tmp_path: Path) -> None:
+    ventana = _ventana()
+    ruta = tmp_path / "hp_predicciones.parquet"
+    base = _hp_frame(ventana)
+    ruido = pd.concat(
+        [
+            base,
+            _hp_frame(ventana, semilla=0),
+            _hp_frame(ventana, corte=20),
+            _hp_frame(ventana, tramo="valid"),
+            _hp_frame(ventana, variante="otra"),
+        ],
+        ignore_index=True,
+    )
+    ruido.to_parquet(ruta, index=False)
+
+    datos = co.leer_bloques(ruta, ventana, 30, combo=None)
+
+    assert list(datos.timestamps) == list(ventana.index[[5, 10]])
+    assert datos.y.shape == (2, 6)
+    assert datos.yhat.shape == (2, 6)
+    assert datos.y == pytest.approx(ventana.target[[5, 10]])
+    assert datos.yhat == pytest.approx(
+        base[list(config.ALL_SERIES)].to_numpy()[[0, 2]]
+    )
+    assert datos.x_t == pytest.approx(
+        calibracion.media_movil_24h(ventana.raw)[[5, 10]]
+    )
+    assert datos.mask_gec.tolist() == gec.zone_mask(ventana.index[[5, 10]]).tolist()
+    assert datos.umbrales.tolist() == ventana.umbrales.tolist()
+
+
+def test_leer_bloques_koopman_por_combo(tmp_path: Path) -> None:
+    ventana = _ventana()
+    ruta = tmp_path / "hp_predicciones.parquet"
+    x1 = _hp_frame(ventana, combo="x1_sigmoide", sufijo=0.0)
+    x5 = _hp_frame(ventana, combo="x5_sigmoide", sufijo=100.0)
+    pd.concat([x1, x5], ignore_index=True).to_parquet(ruta, index=False)
+
+    datos_x1 = co.leer_bloques(ruta, ventana, 30, combo="x1_sigmoide")
+    datos_x5 = co.leer_bloques(ruta, ventana, 30, combo="x5_sigmoide")
+
+    assert list(datos_x1.timestamps) == list(ventana.index[[5, 10]])
+    assert list(datos_x5.timestamps) == list(ventana.index[[5, 10]])
+    assert datos_x1.yhat == pytest.approx(
+        x1[list(config.ALL_SERIES)].to_numpy()[[0, 2]]
+    )
+    assert datos_x5.yhat == pytest.approx(
+        x5[list(config.ALL_SERIES)].to_numpy()[[0, 2]]
+    )
+    assert datos_x5.yhat - datos_x1.yhat == pytest.approx(100.0)
