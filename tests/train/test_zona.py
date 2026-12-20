@@ -1642,6 +1642,125 @@ def test_zona_koopman_hp_calibracion_epoca_y_control(khp_validated):
         )
 
 
+KHP_FIJA_CONFIG = {
+    "entradas": ["meteo", "calendario"],
+    "h": 6,
+    "m": 2,
+    "d": 16,
+    "decoder": "lineal",
+    "aumentado": False,
+    "w_lin_base": 1.0,
+    "seed": 0,
+    "fase": "fija",
+    "dinamica": "modal",
+    "cortes": [1, 2],
+    "factores_w_lin": [1, 5],
+    "params_r": ["sigmoide"],
+    "semillas_busqueda": [0, 1],
+    "redes": "final",
+    "calibracion": {"modo": "apartar"},
+}
+
+
+@pytest.fixture(scope="module")
+def khp_fija_out(khp_validated):
+    """`zona.run` sintetico con `fase = 'fija'`, 2 combos, 2 semillas y cortes (1, 2)."""
+    monkeypatch = _khp_monkeypatch()
+    monkeypatch.setattr(aedmd, "REEMPLAZO_BUSQUEDA", {"2023-01": "2023-02"})
+
+    def prohibido(*args, **kwargs):
+        raise AssertionError("choose_elegida no aplica con fase 'fija'")
+
+    monkeypatch.setattr(dmdc, "choose_elegida", prohibido)
+    conteo = {"pre": 0}
+    original = koopman_hp.calentar_hp
+
+    def contar(*args, **kwargs):
+        conteo["pre"] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(koopman_hp, "calentar_hp", contar)
+    try:
+        koopman_hp.limpiar_cache_pre()
+        koopman_hp.limpiar_cache_v()
+        campaign = _campaign(khp_validated, "koopman_hp", KHP_FIJA_CONFIG)
+        out = khp_validated / "out-khp-fija"
+        zona.run(
+            {
+                "campana": CAMPANA,
+                "modelo": "koopman_hp",
+                "params": dict(KHP_FIJA_CONFIG),
+                "series": config.ZONA,
+                "image_tag": "test",
+            },
+            str(khp_validated / "data"),
+            str(out),
+            campaign,
+        )
+        yield out, conteo
+    finally:
+        monkeypatch.undo()
+
+
+def test_zona_koopman_hp_fija(khp_fija_out):
+    out, conteo = khp_fija_out
+    base = out / "training" / CAMPANA
+    zona_dir = base / config.ZONA
+
+    configs = json.loads((zona_dir / "configs.json").read_text(encoding="utf-8"))
+    assert configs["sin_eleccion"] is True
+    assert configs["elegida"] == {
+        "w_lin_factor": 1,
+        "param_r": "sigmoide",
+        "corte": 2,
+    }
+    assert len(configs["configs"]) == 2 * 2
+    assert all(row["elegida"] is False for row in configs["configs"])
+    assert not (zona_dir / "calibracion.json").exists()
+
+    for slug in config.ALL_SERIES:
+        folder = base / slug
+        for nombre in (
+            runner.PREDICTIONS_FILE,
+            runner.METRICS_FILE,
+            runner.PARAMS_FILE,
+        ):
+            assert (folder / nombre).is_file(), (slug, nombre)
+        assert not (folder / "predictions_ridge.parquet").exists()
+        assert not (folder / "predictions_pre.parquet").exists()
+        serie = pd.read_parquet(folder / runner.PREDICTIONS_FILE)
+        assert set(serie["ventana"]) == {"2023-01", "2023-02", "test"}
+
+    pred = pd.read_parquet(zona_dir / "hp_predicciones.parquet")
+    assert set(pred["ventana"]) == {"2023-01", "2023-02", "test"}
+    assert set(pred["corte"].dropna()) == {1.0, 2.0}
+    assert set(pred["semilla"]) == {-1, 0, 1}
+    assert set(pred["combo"].dropna()) == {"x1_sigmoide", "x5_sigmoide"}
+
+    slug = config.ALL_SERIES[0]
+    serie = pd.read_parquet(base / slug / runner.PREDICTIONS_FILE)
+    ens = pred[
+        (pred["variante"] == "aprendida")
+        & (pred["semilla"] == -1)
+        & (pred["combo"] == "x1_sigmoide")
+        & (pred["corte"] == 2)
+    ]
+    unido = serie[["ventana", "tramo", "timestamp", "y_pred"]].merge(
+        ens[["ventana", "tramo", "timestamp", slug]],
+        on=["ventana", "tramo", "timestamp"],
+        how="left",
+    )
+    assert np.allclose(unido["y_pred"], unido[slug], equal_nan=True)
+
+    # Precalentado compartido por (ventana, semilla): 3 ventanas x 2 semillas.
+    assert conteo["pre"] == 3 * 2
+    params = json.loads(
+        (zona_dir / runner.PARAMS_FILE).read_text(encoding="utf-8")
+    )
+    assert params["koopman_hp"]["fase"] == "fija"
+    assert params["koopman_hp"]["semillas_busqueda"] == [0, 1]
+
+
 def test_zona_ae_dmd_gec_calibracion_final_guarda_bloques(validated):
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(aedmd, "CONFIGS_GEC", GEC_CONFIGS)

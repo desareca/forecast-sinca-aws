@@ -146,6 +146,8 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
     }
     out.write_json(f"{prefix}/{config.ZONA}/{runner.PARAMS_FILE}", zona_params)
     configs_doc = {"elegida": diagnostic["elegida"], "configs": diagnostic["configs"]}
+    if diagnostic.get("sin_eleccion"):
+        configs_doc["sin_eleccion"] = True
     if diagnostic.get("control_test") is not None:
         configs_doc["control_test"] = diagnostic["control_test"]
     out.write_json(f"{prefix}/{config.ZONA}/{CONFIGS_FILE}", configs_doc)

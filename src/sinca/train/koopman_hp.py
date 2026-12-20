@@ -1828,12 +1828,18 @@ def _ensamble(valores: list) -> np.ndarray | None:
 
 
 def _cal_doc(config: dict) -> dict | None:
-    """Documento base de `calibracion.json` o `None` sin `params.calibracion`."""
+    """Documento base de `calibracion.json` o `None` sin `params.calibracion`.
+
+    Con `modo = 'apartar'` no se calibra ni se escribe `calibracion.json`
+    (design 1).
+    """
     if config.get("calibracion") is None:
         return None
     from . import calibracion
 
     cal = config["calibracion"]
+    if str(cal.get("modo", "final")) == "apartar":
+        return None
     return {
         "modo": str(cal.get("modo", "final")),
         "alpha": float(cal.get("alpha", calibracion.ALPHA)),
@@ -1925,6 +1931,7 @@ def search_hp(
     tolerancia: float = 0.02,
     semillas=None,
     redes=None,
+    sin_eleccion: bool = False,
 ) -> dict:
     """Busqueda (design 4 y 7): combos x (12 ventanas + test), N semillas, 4 cortes.
 
@@ -2254,13 +2261,22 @@ def search_hp(
                 if resumen is not None:
                     fila_row.update(resumen)
             rows.append(fila_row)
-    elegido_i = dmdc.choose_elegida(rows, tolerancia)
-    rows[elegido_i]["elegida"] = True
-    elegida = {
-        "w_lin_factor": rows[elegido_i]["w_lin_factor"],
-        "param_r": rows[elegido_i]["param_r"],
-        "corte": rows[elegido_i]["corte"],
-    }
+    if sin_eleccion:
+        # Flujo `fija` (design 3): sin eleccion; la convencion de archivos es
+        # el primer combo y el ultimo corte.
+        elegida = {
+            "w_lin_factor": float(combos[0]["w_lin_factor"]),
+            "param_r": str(combos[0]["param_r"]),
+            "corte": int(cortes[-1]),
+        }
+    else:
+        elegido_i = dmdc.choose_elegida(rows, tolerancia)
+        rows[elegido_i]["elegida"] = True
+        elegida = {
+            "w_lin_factor": rows[elegido_i]["w_lin_factor"],
+            "param_r": rows[elegido_i]["param_r"],
+            "corte": rows[elegido_i]["corte"],
+        }
     predicciones_elegida: dict[str, dict] = {"aprendida": {}, "ridge": {}, "pre": {}}
     for ventana in list(ventanas) + [ventana_test]:
         dato = candidatos.get((ventana.nombre, combo_id(elegida), elegida["corte"]))
@@ -2289,6 +2305,7 @@ def search_hp(
         ),
         "redes": redes_guardadas if quiere_redes else None,
         "redes_esperadas": redes_esperadas,
+        "sin_eleccion": bool(sin_eleccion),
         "calibracion": cal_doc,
         "bloques_predicciones": (
             None if bloques_pred is None else _concat_bloques(bloques_pred)
@@ -3633,6 +3650,31 @@ def model(frame, params: dict, escritor=None):
         hp_predicciones = _filas_reajuste(
             resultado, test_ventana, elegida, frame.slugs
         )
+    elif fase == "fija":
+        # Flujo `fija` (design 3): 36 valid + test sin reemplazo, combos x
+        # semillas x cortes, sin eleccion; la convencion de archivos es el
+        # primer combo y el ultimo corte.
+        ventanas_pred = todas
+        resultado = search_hp(
+            todas[:-1],
+            test_ventana,
+            config,
+            combos=combos(factores, params_r),
+            cortes=config.get("cortes"),
+            seed=int(params.get("seed", 0)),
+            semillas=semillas_busqueda,
+            sin_eleccion=True,
+        )
+        elegida = resultado["elegida"]
+        arrays = {
+            variante: _arreglos_ventanas(
+                resultado["predicciones"][variante], ventanas_pred
+            )
+            for variante in ("aprendida", "ridge", "pre")
+        }
+        configs = resultado["rows"]
+        diagnostico = {**resultado, "redes": None}
+        hp_predicciones = _filas_busqueda(resultado, ventanas_pred, frame.slugs)
     else:
         raise ValueError(f"fase desconocida: {fase!r}")
 
@@ -3656,7 +3698,9 @@ def model(frame, params: dict, escritor=None):
             "factores": factores,
             "factores_w_lin": factores,
             "params_r": params_r,
-            "semillas_busqueda": semillas_busqueda if fase == "busqueda" else None,
+            "semillas_busqueda": (
+                semillas_busqueda if fase in ("busqueda", "fija") else None
+            ),
             "E0": E0_HP,
             "cortes": list(config.get("cortes", CORTES)),
             "K": list(K_PASOS),
@@ -3676,15 +3720,23 @@ def model(frame, params: dict, escritor=None):
             "causal": True,
             "fit": "train de cada ventana",
         }
-    return _por_serie(arrays["aprendida"], ventanas_pred, frame.slugs), {
-        "configs": configs,
-        "elegida": elegida,
-        "variantes": {
+    variantes = (
+        {}
+        if fase == "fija"
+        else {
             "ridge": _por_serie(arrays["ridge"], ventanas_pred, frame.slugs),
             "pre": _por_serie(arrays["pre"], ventanas_pred, frame.slugs),
-        },
+        }
+    )
+    diagnostic = {
+        "configs": configs,
+        "elegida": elegida,
+        "variantes": variantes,
         "archivos": archivos,
         "extra": extra,
-        "verificar": fase,
+        "verificar": None if fase == "fija" else fase,
         "dinamica": str(config.get("dinamica", "modal")),
     }
+    if fase == "fija":
+        diagnostic["sin_eleccion"] = True
+    return _por_serie(arrays["aprendida"], ventanas_pred, frame.slugs), diagnostic
