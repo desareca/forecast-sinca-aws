@@ -31,13 +31,13 @@ Fin del tramo: **pase** al Tramo 3.
 
 Fin del tramo: **pase** al Tramo 4.
 
-- [ ] 3.1 Época 0 en `fit_hp`, opcional y solo con `fija` (design 7): pasada sin paso del optimizador, en el mismo modo que `medir_w_lin_hp` (`eval`, sin dropout, sin gradiente, mismos lotes y semilla) y con la A de esa medición, con las 5 pérdidas (`rec`, `pred`, `lin`, `num_lin`, `den_lin`); `curva_pre` de 30 épocas en `hp_curvas.json`. Tests de "Época 0" (pesos iguales antes y después), de "Época 0 reproduce `w_lin_base`" (`rec`/`lin` = `medir_w_lin_hp` sobre el mismo precalentado, en `modal` y `ridge_epoca`) y de regresión (sin `fija`, `historial` igual).
-- [ ] 3.2 `hp_corte` en cualquier dinámica con `fija` (design 7), con `rmse_train` solo de filas fuera de bloques. Test con `modal` y con `ridge_epoca`; el de `n_train` descuenta los bloques.
-- [ ] 3.3 `hp_reconstruccion.parquet` en `fija` (design 7): salida del decoder en el instante `t` (µg/m³), valid y test, por combo, corte, semilla y ensamble. Test: coincide con `decode(encode(x))` desnormalizado de una red sintética.
-- [ ] 3.4 `bloques.json` en `fija` (design 1) y comprobar que `hp_modos` y `hp_linealidad` salen en cada corte guardado. Test sintético de las dos cosas.
-- [ ] 3.5 Correr `make test`.
+- [x] 3.1 Época 0 en `fit_hp`, opcional y solo con `fija` (design 7): pasada sin paso del optimizador, en el mismo modo que `medir_w_lin_hp` (`eval`, sin dropout, sin gradiente, mismos lotes y semilla) y con la A de esa medición, con las 5 pérdidas (`rec`, `pred`, `lin`, `num_lin`, `den_lin`); `curva_pre` de 30 épocas en `hp_curvas.json`. Tests de "Época 0" (pesos iguales antes y después), de "Época 0 reproduce `w_lin_base`" (`rec`/`lin` = `medir_w_lin_hp` sobre el mismo precalentado, en `modal` y `ridge_epoca`) y de regresión (sin `fija`, `historial` igual).
+- [x] 3.2 `hp_corte` en cualquier dinámica con `fija` (design 7), con `rmse_train` solo de filas fuera de bloques. Test con `modal` y con `ridge_epoca`; el de `n_train` descuenta los bloques.
+- [x] 3.3 `hp_reconstruccion.parquet` en `fija` (design 7): salida del decoder en el instante `t` (µg/m³), valid y test, por combo, corte, semilla y ensamble. Test: coincide con `decode(encode(x))` desnormalizado de una red sintética.
+- [x] 3.4 `bloques.json` en `fija` (design 1) y comprobar que `hp_modos` y `hp_linealidad` salen en cada corte guardado. Test sintético de las dos cosas.
+- [x] 3.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 3 hecho (3.1–3.5): Koopman `fija` con época 0 y `curva_pre` en `hp_curvas.json` (reproduce `w_lin_base` en `modal` y `ridge_epoca`, centrada y z2), `hp_corte` en modal y ridge_epoca excluyendo filas de bloques, `hp_reconstruccion.parquet` (valid/test, combo, corte, semilla y ensamble), `bloques.json` y `hp_modos`/`hp_linealidad` en cada corte. `make test` 1772 passed (`docker compose run --rm dev pytest -q`). Sigue Tramo 4 (`w_lin_base` medido, redes del corte final, `verificar_salidas` y `cota_horas_hp`).
 
 ## Tramo 4 — Koopman: `w_lin_base`, redes, verificación y cota
 
