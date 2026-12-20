@@ -3757,11 +3757,12 @@ def model(frame, params: dict, escritor=None):
         # semillas x cortes, sin eleccion; la convencion de archivos es el
         # primer combo y el ultimo corte.
         ventanas_pred = todas
+        combos_fija = combos(factores, params_r)
         resultado = search_hp(
             todas[:-1],
             test_ventana,
             config,
-            combos=combos(factores, params_r),
+            combos=combos_fija,
             cortes=config.get("cortes"),
             seed=int(params.get("seed", 0)),
             semillas=semillas_busqueda,
@@ -3777,6 +3778,27 @@ def model(frame, params: dict, escritor=None):
         configs = resultado["rows"]
         diagnostico = {**resultado, "redes": None}
         hp_predicciones = _filas_fija(resultado, ventanas_pred, frame.slugs)
+        variantes_fija: dict = {}
+        combo_x5 = next(
+            (c for c in combos_fija if float(c["w_lin_factor"]) == 5.0), None
+        )
+        if combo_x5 is not None:
+            id_x5 = combo_id(combo_x5)
+            corte_final = int(elegida["corte"])
+            arrays_x5: dict[tuple[str, str], np.ndarray] = {}
+            for ventana in ventanas_pred:
+                dato = resultado["candidatos"].get(
+                    (ventana.nombre, id_x5, corte_final)
+                )
+                if dato is None or dato.get("aprendida") is None:
+                    continue
+                tramo = "test" if "test" in ventana.tramos else "valid"
+                arrays_x5[(ventana.nombre, tramo)] = np.asarray(
+                    dato["aprendida"], dtype=float
+                )
+            variantes_fija = {
+                "x5": _por_serie(arrays_x5, ventanas_pred, frame.slugs)
+            }
     else:
         raise ValueError(f"fase desconocida: {fase!r}")
 
@@ -3823,7 +3845,7 @@ def model(frame, params: dict, escritor=None):
             "fit": "train de cada ventana",
         }
     variantes = (
-        {}
+        variantes_fija
         if fase == "fija"
         else {
             "ridge": _por_serie(arrays["ridge"], ventanas_pred, frame.slugs),

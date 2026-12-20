@@ -1697,6 +1697,10 @@ def khp_fija_out(khp_validated):
             str(out),
             campaign,
         )
+        base = out / "training" / CAMPANA
+        (base / "campaign.json").write_text(
+            Path(campaign).read_text(encoding="utf-8"), encoding="utf-8"
+        )
         yield out, conteo
     finally:
         monkeypatch.undo()
@@ -1728,6 +1732,7 @@ def test_zona_koopman_hp_fija(khp_fija_out):
             assert (folder / nombre).is_file(), (slug, nombre)
         assert not (folder / "predictions_ridge.parquet").exists()
         assert not (folder / "predictions_pre.parquet").exists()
+        assert (folder / "predictions_x5.parquet").is_file()
         serie = pd.read_parquet(folder / runner.PREDICTIONS_FILE)
         assert set(serie["ventana"]) == {"2023-01", "2023-02", "test"}
 
@@ -1790,9 +1795,9 @@ def test_hp_predicciones_fija_semillas_y_ensamble(khp_validated):
     finally:
         monkeypatch.undo()
 
-    pred = pd.read_parquet(
-        out / "training" / CAMPANA / config.ZONA / "hp_predicciones.parquet"
-    )
+    base = out / "training" / CAMPANA
+    assert not (base / config.ALL_SERIES[0] / "predictions_x5.parquet").exists()
+    pred = pd.read_parquet(base / config.ZONA / "hp_predicciones.parquet")
     assert set(pred["variante"]) == {"aprendida"}
     assert set(pred["combo"]) == {"x1_sigmoide"}
     assert set(pred["semilla"]) == {-1, 0, 1, 2}
@@ -1813,6 +1818,64 @@ def test_hp_predicciones_fija_semillas_y_ensamble(khp_validated):
     assert len(unido) == len(ens)
     for col in cols:
         assert np.allclose(unido[f"{col}_ens"], unido[f"{col}_med"], equal_nan=True)
+
+
+def test_zona_koopman_hp_fija_x5_compare(khp_fija_out):
+    """`<campaña>@x5` carga con `compare` y calcula sus metricas al vuelo."""
+    from sinca.train import aggregate, compare
+
+    out, _conteo = khp_fija_out
+    data_dir = out / "training"
+    base = data_dir / CAMPANA
+    slug = config.ALL_SERIES[0]
+    x5_file = base / slug / "predictions_x5.parquet"
+    assert x5_file.is_file()
+    for otro in config.ALL_SERIES:
+        assert (base / otro / "predictions_x5.parquet").is_file()
+
+    pred = pd.read_parquet(base / config.ZONA / "hp_predicciones.parquet")
+    ens5 = pred[
+        (pred["variante"] == "aprendida")
+        & (pred["semilla"] == -1)
+        & (pred["combo"] == "x5_sigmoide")
+        & (pred["corte"] == 2)
+    ]
+    serie = pd.read_parquet(x5_file)
+    unido = serie[["ventana", "tramo", "timestamp", "y_pred"]].merge(
+        ens5[["ventana", "tramo", "timestamp", slug]],
+        on=["ventana", "tramo", "timestamp"],
+        how="left",
+    )
+    assert np.allclose(unido["y_pred"], unido[slug], equal_nan=True)
+
+    alt = compare.load_campaign(
+        data_dir, CAMPANA, alterna="x5", nombre=f"{CAMPANA}@x5"
+    )
+    assert alt.alterna is True and alt.metricas is None
+    assert set(alt.predictions["serie"]) == set(config.ALL_SERIES)
+
+    runs = {}
+    for nombre in config.ALL_SERIES:
+        params_doc = json.loads(
+            (base / nombre / runner.PARAMS_FILE).read_text(encoding="utf-8")
+        )
+        metrics_doc = json.loads(
+            (base / nombre / runner.METRICS_FILE).read_text(encoding="utf-8")
+        )
+        runs[nombre] = aggregate.RunData(
+            metricas=metrics_doc,
+            pollutant=params_doc.get("pollutant"),
+            predictions=pd.read_parquet(base / nombre / runner.PREDICTIONS_FILE),
+        )
+    aggregate.build(CAMPANA, runs).tabla.to_parquet(
+        base / "metricas.parquet", index=False
+    )
+    comparison = compare.build(
+        [CAMPANA, f"{CAMPANA}@x5"], data_dir=data_dir, nombre="x5"
+    )
+    assert comparison.campanas == (CAMPANA, f"{CAMPANA}@x5")
+    assert (comparison.tabla["campana"] == f"{CAMPANA}@x5").any()
+    assert comparison.comunes > 0
 
 
 def test_zona_ae_dmd_gec_calibracion_final_guarda_bloques(validated):

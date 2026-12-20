@@ -716,3 +716,42 @@ def test_alterna_bc_descarta_por_nombre_base(tmp_path):
     assert "cmp-a@bc" not in comparison.campanas
     assert any("cmp-a@bc" in aviso and "descartada" in aviso for aviso in comparison.avisos)
     assert comparison.campanas == ("cmp-b", "cmp-c")
+
+
+def test_alterna_x5_lee_predictions_x5(tmp_path):
+    folder = _write_campaign(tmp_path, "cmp-a", _frames())
+    _write_alterna(folder, "x5", 2.0)
+    _write_campaign(tmp_path, "cmp-b", _frames())
+
+    comparison = compare.build(
+        ["cmp-a", "cmp-a@x5", "cmp-b"], data_dir=tmp_path, nombre="x5"
+    )
+    table = comparison.tabla
+
+    assert comparison.campanas == ("cmp-a", "cmp-a@x5", "cmp-b")
+    assert compare.split_alterna("cmp-a@x5") == ("cmp-a", "x5")
+    assert comparison.comunes == len(BASE_ROWS) * len(ALL_SERIES)
+    row = table[
+        (table["campana"] == "cmp-a@x5")
+        & (table["base"] == compare.TODAS)
+        & (table["serie"] == "pm25-plc2")
+        & (table["ventana"] == "2023-01")
+        & (table["tramo"] == "valid")
+        & (table["metrica"] == "rmse")
+    ].iloc[0]
+    assert float(row["valor"]) == pytest.approx(2 * np.sqrt(2))
+
+
+def test_alternas_anteriores_y_split_sin_cambio():
+    for sufijo, archivo in (
+        ("bc", "predictions_bc.parquet"),
+        ("ridge", "predictions_ridge.parquet"),
+        ("pre", "predictions_pre.parquet"),
+        ("v241", "predictions_v241.parquet"),
+        ("x5", "predictions_x5.parquet"),
+    ):
+        assert compare.ALTERNAS[sufijo] == archivo
+        assert compare.split_alterna(f"cmp-a@{sufijo}") == ("cmp-a", sufijo)
+    assert compare.split_alterna("cmp-a") == ("cmp-a", None)
+    with pytest.raises(compare.CompareError, match="zz"):
+        compare.split_alterna("cmp-a@zz")
