@@ -67,13 +67,13 @@ Fin del tramo: **pase** al Tramo 6.
 
 Fin del tramo: **pase** al Tramo 7.
 
-- [ ] 6.1 `operadores.npz` (design 6): A, y B con calendario, `media`, `desv`, `cmedia` y `cdesv`, por ventana y semilla, del corte final. Test: claves esperadas y A igual a la del ridge en una red sintética.
-- [ ] 6.2 Redes del corte final (encoder y decoder y meta), 111 por campaña (design 6). Test de "Red guardada": recargada reproduce la predicción del ensamble de esa semilla a 1e-5.
-- [ ] 6.3 `hp_linealidad.parquet` con `_diagnosticos_hp` de `koopman_hp` (import perezoso) sobre el latente del AE, valid y test, por corte. Test: columnas del formato de Koopman y `num_lin`, `den_lin`, `quieto` a mano en un caso sintético.
-- [ ] 6.4 `hp_corte.parquet` y `hp_reconstruccion.parquet` de AE (design 6), con `rmse_train` solo de filas fuera de bloques. Test de "Brecha sin bloques" y de la reconstrucción (valid de 2023-01 vacío sin error).
-- [ ] 6.5 `verificar_salidas` de AE con `fija` y `zona/verificacion.json` (design 9). Tests de faltante y vacío. Correr `make test`.
+- [x] 6.1 `operadores.npz` (design 6): A, y B con calendario, `media`, `desv`, `cmedia` y `cdesv`, por ventana y semilla, del corte final. Test: claves esperadas y A igual a la del ridge en una red sintética.
+- [x] 6.2 Redes del corte final (encoder y decoder y meta), 111 por campaña (design 6). Test de "Red guardada": recargada reproduce la predicción del ensamble de esa semilla a 1e-5.
+- [x] 6.3 `hp_linealidad.parquet` con `_diagnosticos_hp` de `koopman_hp` (import perezoso) sobre el latente del AE, valid y test, por corte. Test: columnas del formato de Koopman y `num_lin`, `den_lin`, `quieto` a mano en un caso sintético.
+- [x] 6.4 `hp_corte.parquet` y `hp_reconstruccion.parquet` de AE (design 6), con `rmse_train` solo de filas fuera de bloques. Test de "Brecha sin bloques" y de la reconstrucción (valid de 2023-01 vacío sin error).
+- [x] 6.5 `verificar_salidas` de AE con `fija` y `zona/verificacion.json` (design 9). Tests de faltante y vacío. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 6 hecho (6.1–6.5): AE `fija` escribe `operadores.npz`, redes finales (`<ventana>_s<k>_c<corte>.pt` con encoder/decoder y meta), `hp_linealidad`, `hp_corte` (rmse_train sin bloques), `hp_reconstruccion`, y `verificacion.json` (faltan/vacíos vacíos; `verificar_salidas` con `modelo="ae_dmd"` y 111 redes). `make test` 1803 passed (`docker compose run --rm dev pytest -q`). Commits 01c1462 (código, 6.1–6.5 juntos: un solo archivo aedmd) y f5e47c0 (tests). Sigue Tramo 7 (campañas y smoke local; termina en parada).
 
 ## Tramo 7 — Campañas y smoke local
 
