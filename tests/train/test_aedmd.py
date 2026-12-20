@@ -358,6 +358,24 @@ def test_prediccion_mismas_posiciones_que_dmdc():
     assert np.array_equal(np.isnan(p_ae), np.isnan(p_dmdc))
 
 
+@pytest.mark.parametrize("con_calendario", [True, False])
+def test_predict_filas_ae_contiguas_igual_a_predict_range_ae(con_calendario):
+    """Relanzamiento: `predict_filas_ae` sobre filas contiguas = `predict_range_ae`."""
+    pytest.importorskip("torch")
+    v = _ventana()
+    A, B = _operadores(v)
+    if not con_calendario:
+        v = copy.copy(v)
+        v.c = None
+        B = None
+    modelo = _modelo()
+    ini, fin = 20, 100
+    esperado = aedmd.predict_range_ae(v, modelo, A, B, H_T, M_T, ini, fin)
+    pos = np.arange(ini, fin + 1)
+    obtenido = aedmd.predict_filas_ae(v, modelo, A, B, H_T, M_T, pos)
+    assert np.allclose(obtenido, esperado, atol=1e-6, equal_nan=True)
+
+
 def test_reconstruccion_caso_conocido():
     class Identidad:
         def __init__(self, suma: float = 0.0):
