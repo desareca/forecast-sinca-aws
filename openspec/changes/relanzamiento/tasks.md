@@ -6,13 +6,13 @@ Tag al cierre: `relanzamiento`. En el host no hay `make`: usar `docker compose r
 
 Fin del tramo: **pase** al Tramo 2.
 
-- [ ] 1.1 `calibracion.bloques` suma las fechas de cada bloque al registro (`rangos` → `[{inicio, fin}]`) y `doc_bloques(ventanas, h)` arma el documento de `bloques.json` (design 1). Tests del spec "Bloques apartados sin calibrar": fechas y registro iguales a lo calculado a mano en una ventana sintética; las mismas fechas con `h` = 144 en dos construcciones.
-- [ ] 1.2 `config.py`: `calibracion = {modo: "apartar"}` (design 1): sin `alpha` ni `control`; solo con `fija`; rechazado en `dmd_entradas`, con `log1p` y con otro flujo. Tests de "Modo rechazado". `torch` no se importa.
-- [ ] 1.3 `config.py` AE: `busqueda = "fija"` con `config_fija`, `epocas`, `cortes` (creciente y `< epocas`), `entradas` meteo o meteo + calendario, `beta` 0 y `calibracion apartar` obligatorios; rechaza `paso_ventanas`, `epocas_min`, `epocas_max` y `log1p` (design 2). Tests de aceptación y de cada rechazo.
-- [ ] 1.4 `config.py` Koopman: `fase = "fija"` (design 3) con sus params, `redes = "final"`, `w_lin_base` opcional y `calibracion apartar` obligatorio; rechaza `elegida`, `semillas`, `paso_ventanas` y `redes_busqueda`. Se quita el rechazo de `ridge_epoca` + `aumentado` (design 4). Tests de aceptación y rechazos.
-- [ ] 1.5 Regresión (design 11): las campañas anteriores (`campaigns/*.json`) siguen validando igual. Correr `make test`.
+- [x] 1.1 `calibracion.bloques` suma las fechas de cada bloque al registro (`rangos` → `[{inicio, fin}]`) y `doc_bloques(ventanas, h)` arma el documento de `bloques.json` (design 1). Tests del spec "Bloques apartados sin calibrar": fechas y registro iguales a lo calculado a mano en una ventana sintética; las mismas fechas con `h` = 144 en dos construcciones.
+- [x] 1.2 `config.py`: `calibracion = {modo: "apartar"}` (design 1): sin `alpha` ni `control`; solo con `fija`; rechazado en `dmd_entradas`, con `log1p` y con otro flujo. Tests de "Modo rechazado". `torch` no se importa.
+- [x] 1.3 `config.py` AE: `busqueda = "fija"` con `config_fija`, `epocas`, `cortes` (creciente y `< epocas`), `entradas` meteo o meteo + calendario, `beta` 0 y `calibracion apartar` obligatorios; rechaza `paso_ventanas`, `epocas_min`, `epocas_max` y `log1p` (design 2). Tests de aceptación y de cada rechazo.
+- [x] 1.4 `config.py` Koopman: `fase = "fija"` (design 3) con sus params, `redes = "final"`, `w_lin_base` opcional y `calibracion apartar` obligatorio; rechaza `elegida`, `semillas`, `paso_ventanas` y `redes_busqueda`. Se quita el rechazo de `ridge_epoca` + `aumentado` (design 4). Tests de aceptación y rechazos.
+- [x] 1.5 Regresión (design 11): las campañas anteriores (`campaigns/*.json`) siguen validando igual. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 1 hecho (1.1–1.5). `make test` 1752 passed (`docker compose run --rm dev pytest -q`). Commits 37c31ed (1.1) y 3d00e52 (1.2–1.4 juntos: config.py se editó de una vez, no un commit por tarea). Sigue Tramo 2 (Koopman: pares sin bloques y ridge aumentado).
 
 ## Tramo 2 — Koopman: flujo `fija` y bloques
 
