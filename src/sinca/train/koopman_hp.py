@@ -1747,7 +1747,8 @@ def evaluar_corte(
             filas_lin += lin
             filas_err += err
     hp_corte: list[dict] = []
-    if getattr(dinamica, "tipo", None) == "ridge_epoca":
+    es_fija = str(config.get("fase", "")) == "fija"
+    if getattr(dinamica, "tipo", None) == "ridge_epoca" or es_fija:
         eval_tramo = tramo if tramo in ventana.tramos else "train"
         ini_e, fin_e = ventana.tramos[eval_tramo]
         pred_eval = predicciones["aprendida"].get(eval_tramo)
@@ -1758,6 +1759,12 @@ def evaluar_corte(
         )
         ini_t, fin_t = ventana.tramos["train"]
         rel_train = np.arange(0, fin_t - ini_t + 1, PASO_RMSE_TRAIN)
+        if cal is not None and str(cal.get("modo", "final")) == "apartar":
+            bloques_corte = _bloques_hp(ventana, h)
+            en_bloque = np.zeros(len(ventana.index), dtype=bool)
+            for b_ini, b_fin in bloques_corte.rangos:
+                en_bloque[b_ini : b_fin + 1] = True
+            rel_train = rel_train[~en_bloque[ini_t + rel_train]]
         pred_train = predecir_filas_hp(
             ventana, red, a_ap, b_ap, h, m, ini_t, fin_t, rel_train
         )
@@ -2512,7 +2519,10 @@ def search_hp(
         "modos": modos,
         "hp_corte": (
             hp_corte
-            if str(config.get("dinamica", "modal")) == "ridge_epoca"
+            if (
+                str(config.get("dinamica", "modal")) == "ridge_epoca"
+                or sin_eleccion
+            )
             else None
         ),
         "redes": redes_guardadas if quiere_redes else None,

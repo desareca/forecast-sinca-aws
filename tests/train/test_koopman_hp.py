@@ -3131,6 +3131,100 @@ def test_precalentado_ajustar_hp_usan_pares_sin_bloques(monkeypatch):
     assert bloques.entrenamiento[base].all()
 
 
+def test_hp_corte_fija_sin_bloques_en_train_modal(monkeypatch):
+    """Relanzamiento (design 7): `hp_corte` en `modal` con `fija` y sin bloques."""
+    pytest.importorskip("torch")
+    from sinca.train import calibracion, koopman_hp
+
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    koopman_hp.limpiar_cache_pre()
+    koopman_hp.limpiar_cache_v()
+    v = _ventana_bloques()
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "capas": [8, 8],
+        "fase": "fija",
+        "dinamica": "modal",
+        "l_lin": "centrada",
+        "calibracion": CAL_APARTAR,
+    }
+    ajuste = koopman_hp.ajustar_hp(
+        v, config, {"w_lin_factor": 1, "param_r": "sigmoide"}, seed=0, cortes=(1,)
+    )
+    filas = ajuste["cortes"][1]["hp_corte"]
+    assert len(filas) == 1
+    fila = filas[0]
+    for campo in (
+        "ventana",
+        "tramo",
+        "semilla",
+        "combo",
+        "corte",
+        "rmse_train",
+        "rmse_eval",
+        "n_train",
+        "n_eval",
+        "recortes",
+        "rho_ridge",
+    ):
+        assert campo in fila
+    assert fila["tramo"] == "valid"
+    assert fila["combo"] == "x1_sigmoide"
+    assert fila["corte"] == 1
+    assert np.isfinite(fila["rmse_train"]) and np.isfinite(fila["rmse_eval"])
+    assert fila["recortes"] == 0
+    bloques = calibracion.bloques(v, 6)
+    ini_t, fin_t = v.tramos["train"]
+    rel = np.arange(0, fin_t - ini_t + 1, koopman_hp.PASO_RMSE_TRAIN)
+    en_bloque = np.zeros(len(v.index), dtype=bool)
+    for b_ini, b_fin in bloques.rangos:
+        en_bloque[b_ini : b_fin + 1] = True
+    esperado = int(np.sum(~en_bloque[ini_t + rel]))
+    assert 0 < esperado < len(rel)
+    assert fila["n_train"] == esperado
+
+
+def test_hp_corte_fija_ridge_cuenta_solo_filas_fuera_de_bloques(monkeypatch):
+    """Relanzamiento (design 7): `hp_corte` en `ridge_epoca` con `fija`."""
+    pytest.importorskip("torch")
+    from sinca.train import calibracion, koopman_hp
+
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    koopman_hp.limpiar_cache_pre()
+    koopman_hp.limpiar_cache_v()
+    v = _ventana_bloques()
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "capas": [8, 8],
+        "fase": "fija",
+        "dinamica": "ridge_epoca",
+        "l_lin": "centrada",
+        "calibracion": CAL_APARTAR,
+    }
+    ajuste = koopman_hp.ajustar_hp(
+        v, config, {"w_lin_factor": 1, "param_r": "sigmoide"}, seed=0, cortes=(1,)
+    )
+    filas = ajuste["cortes"][1]["hp_corte"]
+    assert len(filas) == 1
+    fila = filas[0]
+    assert np.isfinite(fila["rmse_train"]) and np.isfinite(fila["rmse_eval"])
+    assert np.isfinite(fila["rho_ridge"])
+    bloques = calibracion.bloques(v, 6)
+    ini_t, fin_t = v.tramos["train"]
+    rel = np.arange(0, fin_t - ini_t + 1, koopman_hp.PASO_RMSE_TRAIN)
+    abs_pos = ini_t + rel
+    fuera = np.ones(len(rel), dtype=bool)
+    for b_ini, b_fin in bloques.rangos:
+        fuera &= ~((abs_pos >= b_ini) & (abs_pos <= b_fin))
+    esperado = int(np.sum(fuera))
+    assert 0 < esperado < len(rel)
+    assert fila["n_train"] == esperado
+
+
 def test_pares_sin_bloques_apartar_sin_fuga():
     """Relanzamiento (design 1): `apartar` usa solo los pares fuera de bloques."""
     from sinca.train import calibracion, koopman_hp
