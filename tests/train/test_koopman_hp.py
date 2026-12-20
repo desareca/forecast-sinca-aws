@@ -1178,6 +1178,111 @@ def test_fit_hp_regresion_sin_l_lin_vs_z2():
         assert float((valor - con["net"].state_dict()[nombre]).abs().max()) < 1e-6
 
 
+def test_fit_hp_epoca_cero_fija_pesos_iguales():
+    """Relanzamiento (design 7): epoca 0 sin paso del optimizador."""
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana()
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "capas": [8, 8],
+        "fase": "fija",
+        "l_lin": "centrada",
+    }
+    pares, red, dinamica, _pre = _ajuste_base(v, config, epocas_pre=1)
+    antes_red = {
+        nombre: valor.detach().clone() for nombre, valor in red.state_dict().items()
+    }
+    antes_din = [p.detach().clone() for p in dinamica.parametros()]
+    ajuste = koopman_hp.fit_hp(red, dinamica, pares, v, config, 0, 0, cortes=())
+    historial = ajuste["historial"]
+    assert len(historial) == 1
+    fila = historial[0]
+    assert fila["epoca"] == 0
+    assert {"rec", "pred", "lin", "num_lin", "den_lin"} <= set(fila)
+    for clave in ("rec", "pred", "lin", "num_lin", "den_lin"):
+        assert np.isfinite(fila[clave]), clave
+    for antes, valor in zip(antes_din, dinamica.parametros()):
+        if valor.numel():
+            assert float((valor.detach() - antes).abs().max()) == 0.0
+    for nombre, valor in red.state_dict().items():
+        assert float((valor.detach() - antes_red[nombre]).abs().max()) == 0.0
+
+
+@pytest.mark.parametrize("dinamica", ["modal", "ridge_epoca"])
+@pytest.mark.parametrize("l_lin", ["centrada", "z2"])
+def test_fit_hp_epoca_cero_reproduce_w_lin_base(dinamica, l_lin):
+    """Relanzamiento (design 7): `rec`/`lin` de la epoca 0 es `w_lin` medido."""
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana()
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 16,
+        "capas": [8, 8],
+        "fase": "fija",
+        "l_lin": l_lin,
+        "dinamica": dinamica,
+    }
+    pares, red, din, pre = _ajuste_base(v, config, epocas_pre=2)
+    if dinamica == "ridge_epoca":
+        din = koopman_hp.DinamicaRidge(
+            int(np.asarray(pre["A_r"]).shape[0]),
+            A_init=pre["A_r"],
+            B_init=pre["B_r"],
+        )
+    medido = koopman_hp.medir_w_lin_hp(
+        pre["red"], pre["A_r"], pre["B_r"], pares, v, config
+    )
+    assert np.isfinite(medido)
+    ajuste = koopman_hp.fit_hp(red, din, pares, v, config, 0, 0, cortes=())
+    fila = ajuste["historial"][0]
+    assert fila["epoca"] == 0
+    cociente = fila["rec"] / fila["lin"]
+    assert cociente == pytest.approx(medido, rel=1e-5)
+
+
+def test_fit_hp_sin_fija_historial_sin_epoca_cero():
+    """Regresion (design 11): sin `fija`, el historial no cambia."""
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    v = _ventana()
+    base = {"h": 6, "m": 2, "d": 8, "capas": [8, 8]}
+    pares_a, red_a, din_a, _pre = _ajuste_base(v, base)
+    pares_b, red_b, din_b, _pre = _ajuste_base(v, base)
+    sin = koopman_hp.fit_hp(
+        red_a, din_a, pares_a, v, base, 2, 0, w_lin=1.0, cortes=(2,)
+    )
+    con = koopman_hp.fit_hp(
+        red_b,
+        din_b,
+        pares_b,
+        v,
+        {**base, "fase": "busqueda"},
+        2,
+        0,
+        w_lin=1.0,
+        cortes=(2,),
+    )
+    assert len(sin["historial"]) == len(con["historial"]) == 2
+    assert sin["historial"][0]["epoca"] == 1
+    for fila_sin, fila_con in zip(sin["historial"], con["historial"]):
+        assert set(fila_sin) == set(fila_con)
+        for clave, valor in fila_sin.items():
+            assert valor == pytest.approx(fila_con[clave])
+    for nombre, valor in sin["net"].state_dict().items():
+        assert float((valor - con["net"].state_dict()[nombre]).abs().max()) < 1e-6
+
+
 def test_optimizador_hp_decay_solo_sobre_la_red():
     torch = pytest.importorskip("torch")
     from sinca.train import koopman_hp

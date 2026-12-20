@@ -830,6 +830,169 @@ def _tensores_fit(pares, ventana, config: dict) -> dict:
     return salida
 
 
+def _epoca_cero_hp(red, pares, ventana, config: dict, datos=None) -> dict:
+    """Epoca 0 de `fija` (design 7): pasada sin paso del optimizador.
+
+    En `eval`, sin gradiente, con la red recien precalentada y la `A`/`B` del
+    ridge del precalentado (tambien en `modal`), con los mismos lotes y semilla
+    que `medir_w_lin_hp`. `rec`/`lin` reproducen el `w_lin` medido sobre el
+    mismo precalentado. Devuelve las 5 perdidas (`rec`, `pred`, `lin`,
+    `num_lin`, `den_lin`).
+    """
+    import torch
+
+    h, m = int(config["h"]), int(config["m"])
+    n = len(pares)
+    if n == 0:
+        raise ValueError("sin pares para ajustar")
+    if datos is None:
+        datos = _tensores_fit(pares, ventana, config)
+    x0 = torch.tensor(datos["x0"], dtype=torch.float32)
+    xk_t = torch.tensor(np.nan_to_num(datos["xk"]), dtype=torch.float32)
+    mp_t = torch.tensor(np.nan_to_num(datos["mp"]), dtype=torch.float32)
+    con_calendario = bool(datos["con_calendario"])
+    cseq = torch.tensor(np.nan_to_num(datos["cseq"]), dtype=torch.float32)
+    ks_t = torch.tensor(datos["ks_t"], dtype=torch.long)
+    mascara = datos["mascara"]
+    pesos = datos["pesos"]
+    centrada = str(config.get("l_lin", "z2")) == "centrada"
+    red.eval()
+    with torch.no_grad():
+        x1 = torch.tensor(np.asarray(pares.x1, dtype=float), dtype=torch.float32)
+        z0_np = red.encode(x0).numpy().astype(float)
+        z1_np = red.encode(x1).numpy().astype(float)
+    c_np = np.asarray(pares.c, dtype=float) if con_calendario else None
+    a_r, b_r = aedmd.ridge_latente(z0_np, c_np, z1_np, koopman.RIDGE_KOOP)
+    A_t = torch.tensor(np.asarray(a_r, dtype=float), dtype=torch.float32)
+    B_t = (
+        None
+        if b_r is None
+        else torch.tensor(np.asarray(b_r, dtype=float), dtype=torch.float32)
+    )
+    usa_b = con_calendario and B_t is not None
+    torch.manual_seed(int(config.get("seed", 0)))
+    fila = {"epoca": 0}
+    with torch.no_grad():
+        z_all = red.encode(x0)
+        rec = red.decode(z_all).reshape(n, h, SERIES_MP)[:, 0, :]
+        l_rec = float(torch.mean((rec - x0[:, :SERIES_MP]) ** 2))
+        perm = torch.randperm(n)
+        sum_pred = 0.0
+        lotes = 0
+        for i in range(0, n, aedmd.BATCH):
+            idx = perm[i : i + aedmd.BATCH]
+            z0 = red.encode(x0[idx])
+            zs = aedmd.rollout_latente(
+                z0,
+                A_t,
+                B_t if usa_b else None,
+                cseq[idx] if usa_b else None,
+                aedmd.HORIZONTE,
+            )
+            zhat = zs[:, ks_t]
+            pred = red.decode(zhat.reshape(-1, zhat.shape[-1])).reshape(
+                len(idx), len(datos["ks_t"]), -1
+            )
+            l_pred = perdida_pred(
+                pred[:, :, :SERIES_MP],
+                mp_t[idx],
+                pesos[idx.numpy()],
+                mascara[idx.numpy()],
+                ponderar=bool(config.get("ponderar", True)),
+            )
+            sum_pred += float(l_pred)
+            lotes += 1
+        if lotes == 0:
+            raise ValueError("epoca 0: sin lotes")
+        fila["pred"] = sum_pred / lotes
+        if centrada:
+            sum_num = sum_den = sum_eps = sum_lin = 0.0
+            for i in range(0, n, aedmd.BATCH):
+                idx = perm[i : i + aedmd.BATCH]
+                z0 = red.encode(x0[idx])
+                zs = aedmd.rollout_latente(
+                    z0,
+                    A_t,
+                    B_t if usa_b else None,
+                    cseq[idx] if usa_b else None,
+                    aedmd.HORIZONTE,
+                )
+                zhat = zs[:, ks_t]
+                objetivo = red.encode(xk_t[idx].reshape(-1, xk_t.shape[-1])).reshape(
+                    len(idx), len(datos["ks_t"]), -1
+                )
+                z8 = torch.cat([z0[:, None], objetivo], dim=1)
+                num, den, eps, lin = perdida_lin_centrada(
+                    zhat, z8, mascara[idx.numpy()]
+                )
+                sum_num += float(num)
+                sum_den += float(den)
+                sum_eps += float(eps)
+                sum_lin += float(lin)
+            fila.update(
+                {
+                    "rec": l_rec,
+                    "lin": sum_lin / lotes,
+                    "num_lin": sum_num / lotes,
+                    "den_lin": sum_den / lotes,
+                    "eps_lin": sum_eps / lotes,
+                }
+            )
+        else:
+            # `z2`: `rec`/`lin` como `koopman.medir_w_lin` (global sobre K_PASOS).
+            t = np.asarray(pares.pos, dtype=int) - 1
+            fin_train = ventana.tramos["train"][1]
+            if B_t is not None:
+                c_np_all = np.asarray(ventana.c, dtype=float)
+                pos_c = t[:, None] + np.arange(aedmd.HORIZONTE)[None, :]
+                ok_c = pos_c < len(c_np_all)
+                cseq_med = np.full(
+                    (len(t), aedmd.HORIZONTE, c_np_all.shape[1]), np.nan
+                )
+                cseq_med[ok_c] = c_np_all[pos_c[ok_c]]
+                c_med = torch.tensor(np.nan_to_num(cseq_med), dtype=torch.float32)
+            else:
+                cseq_med = np.zeros((len(t), aedmd.HORIZONTE, 0))
+                c_med = None
+            zs = aedmd.rollout_latente(
+                z_all, A_t, B_t, c_med, aedmd.HORIZONTE
+            )
+            num_sum = den_sum = 0.0
+            count = 0
+            for k in K_PASOS:
+                destino = t + k
+                fila_ok = destino <= fin_train
+                if not fila_ok.any():
+                    continue
+                primero = int(destino.min())
+                estados = dmdc.states_in(ventana, h, primero, int(destino.max()), m)
+                xk = estados[destino - primero]
+                finito = np.isfinite(xk).all(axis=1) & fila_ok
+                if B_t is not None:
+                    finito &= np.isfinite(cseq_med[:, :k]).all(axis=(1, 2))
+                if not finito.any():
+                    continue
+                objetivo = red.encode(
+                    torch.tensor(np.nan_to_num(xk[finito]), dtype=torch.float32)
+                )
+                zhat = zs[finito, k - 1]
+                num_sum += float(((zhat - objetivo) ** 2).sum())
+                den_sum += float((objetivo**2).sum())
+                count += int(finito.sum())
+            count = max(count, 1)
+            num_lin = num_sum / count
+            den_lin = den_sum / count
+            fila.update(
+                {
+                    "rec": l_rec,
+                    "lin": float(num_lin / max(den_lin, 1e-12)),
+                    "num_lin": float(num_lin),
+                    "den_lin": float(den_lin),
+                }
+            )
+    return fila
+
+
 def fit_hp(
     net,
     dinamica,
@@ -916,6 +1079,16 @@ def fit_hp(
     evaluaciones: dict[int, dict] = {}
     centrada = str(config.get("l_lin", "z2")) == "centrada"
     ridge = isinstance(dinamica, DinamicaRidge)
+    if str(config.get("fase", "")) == "fija":
+        estado_rng = torch.get_rng_state()
+        try:
+            fila_cero = _epoca_cero_hp(net, pares, ventana, config, datos=datos)
+        finally:
+            torch.set_rng_state(estado_rng)
+        if ridge:
+            fila_cero["recortes"] = int(dinamica.recortes)
+            fila_cero["rho_ridge"] = float(dinamica.rho_ridge)
+        historial.append(fila_cero)
 
     for epoca in range(1, int(epocas) + 1):
         if ridge:
@@ -2809,6 +2982,8 @@ def _config_hp(params: dict, d: int | None = None) -> dict:
         "ponderar": bool(params.get("ponderar", True)),
         "l_lin": str(params.get("l_lin", "z2")),
         "dinamica": str(params.get("dinamica", "modal")),
+        "fase": params.get("fase"),
+        "seed": int(params.get("seed", 0)),
         "capas": list(params.get("capas", [512, 256])),
         "dropout": float(params.get("dropout", 0.0)),
         "weight_decay": float(params.get("weight_decay", 0.0)),
