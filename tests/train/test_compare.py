@@ -742,6 +742,40 @@ def test_alterna_x5_lee_predictions_x5(tmp_path):
     assert float(row["valor"]) == pytest.approx(2 * np.sqrt(2))
 
 
+def test_alterna_v0_y_x5v241_cargan_con_metricas_al_vuelo(tmp_path):
+    folder = _write_campaign(tmp_path, "cmp-a", _frames())
+    for sufijo in ("v0", "x5v0", "x5v241"):
+        _write_alterna(folder, sufijo, 2.0)
+    _write_campaign(tmp_path, "cmp-b", _frames())
+
+    assert compare.ALTERNAS["v0"] == "predictions_v0.parquet"
+    assert compare.ALTERNAS["x5v0"] == "predictions_x5_v0.parquet"
+    assert compare.ALTERNAS["x5v241"] == "predictions_x5_v241.parquet"
+    assert compare.split_alterna("cmp-a@v0") == ("cmp-a", "v0")
+    assert compare.split_alterna("cmp-a@x5v0") == ("cmp-a", "x5v0")
+    assert compare.split_alterna("cmp-a@x5v241") == ("cmp-a", "x5v241")
+
+    cargada = compare.load_campaign(tmp_path, "cmp-a", alterna="v0", nombre="cmp-a@v0")
+    assert cargada.alterna
+    assert cargada.metricas is None
+    assert len(cargada.predictions) > 0
+
+    comparison = compare.build(
+        ["cmp-a@v0", "cmp-a@x5v241", "cmp-b"], data_dir=tmp_path, nombre="offline"
+    )
+    table = comparison.tabla
+    filas = table[
+        (table["campana"] == "cmp-a@x5v241")
+        & (table["base"] == compare.TODAS)
+        & (table["serie"] == "pm25-plc2")
+        & (table["ventana"] == "2023-01")
+        & (table["tramo"] == "valid")
+        & (table["metrica"] == "rmse")
+    ]
+    assert len(filas) == 1
+    assert float(filas.iloc[0]["valor"]) == pytest.approx(2 * np.sqrt(2))
+
+
 def test_alternas_anteriores_y_split_sin_cambio():
     for sufijo, archivo in (
         ("bc", "predictions_bc.parquet"),

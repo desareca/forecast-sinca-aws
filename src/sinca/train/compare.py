@@ -81,6 +81,9 @@ ALTERNAS: dict[str, str] = {
     "pre": "predictions_pre.parquet",
     "v241": "predictions_v241.parquet",
     "x5": "predictions_x5.parquet",
+    "v0": "predictions_v0.parquet",
+    "x5v0": "predictions_x5_v0.parquet",
+    "x5v241": "predictions_x5_v241.parquet",
 }
 ALTERNA_SUFFIX = "bc"
 ALTERNA_FILE = ALTERNAS[ALTERNA_SUFFIX]
