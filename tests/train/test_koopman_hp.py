@@ -2808,6 +2808,79 @@ def test_serializar_red_con_dinamica_ridge_reproduce_prediccion(monkeypatch):
     )
 
 
+def test_ridge_epoca_con_aumentado_estabiliza_y_reproduce(monkeypatch):
+    """Relanzamiento (design 4): `ridge_epoca` + aumentado con `V_r` fijo."""
+    pytest.importorskip("torch")
+    import torch
+
+    from sinca.train import aedmd, koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    config = {
+        "h": 12,
+        "m": 2,
+        "d": koopman_hp.D_HP,
+        "decoder": "lineal",
+        "aumentado": True,
+        "w_lin_base": 1.0,
+        "dinamica": "ridge_epoca",
+    }
+    v = _ventana(n=260, train_fin=200)
+    ajuste = koopman_hp.ajustar_hp(
+        v,
+        config,
+        {"w_lin_factor": 1, "param_r": "sigmoide"},
+        seed=0,
+        cortes=(2,),
+        con_redes=True,
+    )
+    corte = ajuste["cortes"][2]
+    dinamica = corte["dinamica"]
+    assert isinstance(dinamica, koopman_hp.DinamicaRidge)
+    assert dinamica.con_aumentado
+    assert dinamica.A.shape == (koopman_hp.D_HP, koopman_hp.D_HP)
+    eigen = np.linalg.eigvals(dinamica.A.detach().numpy().astype(float))
+    assert float(np.abs(eigen).max()) < 1.0
+
+    red = corte["red"]
+    assert not any("V" in nombre for nombre, _ in red.named_parameters())
+    V = koopman_hp.v_proyeccion(dmdc.train_pairs(v, 12, m=2))
+    assert np.allclose(red.V.numpy(), V)
+    x = torch.tensor(
+        np.asarray(dmdc.train_pairs(v, 12, m=2).x0[:12], dtype=float),
+        dtype=torch.float32,
+    )
+    with torch.no_grad():
+        z = red.encode(x)
+        fijo = x @ red.V
+    assert z.shape[1] == koopman_hp.D_HP
+    assert torch.allclose(z[:, : koopman_hp.D_V], fijo, atol=1e-5)
+
+    meta = {
+        "ventana": v.nombre,
+        "semilla": 0,
+        "corte": 2,
+        "combo": "x1_sigmoide",
+        "aumentado": True,
+        "decoder": "lineal",
+        "d": koopman_hp.D_HP,
+        "h": 12,
+        "m": 2,
+    }
+    datos = koopman_hp.serializar_red(red, dinamica, None, meta)
+    cargada = koopman_hp.cargar_red(datos)
+    assert cargada["V"] is not None
+    assert isinstance(cargada["dinamica"], koopman_hp.DinamicaRidge)
+    A, B = koopman_hp._matriz_y_b(cargada["dinamica"], v)
+    ini, fin = v.tramos["valid"]
+    pred = aedmd.predict_range_ae(v, cargada["red"], A, B, 12, 2, ini, fin)
+    assert np.allclose(
+        pred, corte["predicciones"]["aprendida"]["valid"], atol=1e-5, equal_nan=True
+    )
+
+
 def test_cargar_red_antigua_sin_capas_ni_dropout_usa_defaults():
     torch = pytest.importorskip("torch")
     import io
