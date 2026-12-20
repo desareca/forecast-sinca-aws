@@ -1981,6 +1981,82 @@ def test_zona_koopman_hp_fija_x5_compare(khp_fija_out):
     assert comparison.comunes > 0
 
 
+W_LIN_BASE_WINDOWS = ("2023-07", "2024-01", "2024-10", "2025-04")
+
+
+def test_zona_koopman_hp_fija_mide_w_lin_base(khp_validated):
+    """Relanzamiento (design 8): `w_lin_base` medido y su archivo."""
+    monkeypatch = _khp_monkeypatch()
+    original_calentar = koopman_hp.calentar_hp
+    original_fit = koopman_hp.fit_hp
+    conteo = {"pre": 0}
+    w_lin = []
+
+    def ventanas():
+        return list(W_LIN_BASE_WINDOWS)
+
+    def calentar(*args, **kwargs):
+        conteo["pre"] += 1
+        return original_calentar(*args, **kwargs)
+
+    def fit(*args, **kwargs):
+        w_lin.append(float(kwargs.get("w_lin", 1.0)))
+        return original_fit(*args, **kwargs)
+
+    monkeypatch.setattr(partition, "windows", ventanas)
+    monkeypatch.setattr(koopman_hp, "calentar_hp", calentar)
+    monkeypatch.setattr(koopman_hp, "fit_hp", fit)
+    koopman_hp.limpiar_cache_pre()
+    koopman_hp.limpiar_cache_v()
+    params = {
+        **KHP_FIJA_CONFIG,
+        "entradas": ["meteo"],
+        "d": 8,
+        "capas": [16, 16],
+        "cortes": [1],
+        "semillas_busqueda": [0],
+    }
+    params.pop("w_lin_base")
+    try:
+        campaign = _campaign(khp_validated, "koopman_hp", params)
+        out = khp_validated / "out-khp-fija-wlin"
+        zona.run(
+            {
+                "campana": CAMPANA,
+                "modelo": "koopman_hp",
+                "params": params,
+                "series": config.ZONA,
+                "image_tag": "test",
+            },
+            str(khp_validated / "data"),
+            str(out),
+            campaign,
+        )
+    finally:
+        monkeypatch.undo()
+
+    base = out / "training" / CAMPANA
+    zona_dir = base / config.ZONA
+    doc = json.loads((zona_dir / "w_lin_base.json").read_text(encoding="utf-8"))
+    assert doc["mediana_de"] == list(W_LIN_BASE_WINDOWS)
+    assert set(doc["por_ventana"]) == set(W_LIN_BASE_WINDOWS)
+    assert doc["semilla"] == 0
+    assert doc["valor"] == pytest.approx(
+        float(np.median([doc["por_ventana"][n] for n in W_LIN_BASE_WINDOWS]))
+    )
+    assert doc["valor"] > 0
+    params_doc = json.loads(
+        (zona_dir / runner.PARAMS_FILE).read_text(encoding="utf-8")
+    )
+    assert params_doc["koopman_hp"]["w_lin_base"] == pytest.approx(doc["valor"])
+    # 4 precalentados de la medicion + el del test; los 4 quedan en cache.
+    assert conteo["pre"] == 5
+    assert len(w_lin) == 10
+    assert sorted(w_lin) == pytest.approx(
+        sorted([doc["valor"]] * 5 + [5.0 * doc["valor"]] * 5)
+    )
+
+
 def test_zona_ae_dmd_gec_calibracion_final_guarda_bloques(validated):
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(aedmd, "CONFIGS_GEC", GEC_CONFIGS)

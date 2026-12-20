@@ -40,6 +40,8 @@ K_PASOS: tuple[int, ...] = (1, 4, 8, 12, 16, 20, 24)
 PASO_RMSE_TRAIN = 6
 # Ventanas de la prueba corta (design 12): todas dentro de la busqueda de 12.
 VENTANAS_PRUEBA_HP: tuple[str, ...] = ("2023-07", "2024-01", "2024-10", "2025-04")
+# Ventanas de la medicion de `w_lin_base` (design 8).
+VENTANAS_W_LIN_BASE: tuple[str, ...] = ("2023-07", "2024-01", "2024-10", "2025-04")
 # Dimension del latente y de la parte fija V_r (design 2).
 D_HP = 128
 D_V = 64
@@ -722,6 +724,50 @@ def medir_w_lin_hp(red, A_r, B_r, pares, ventana, config: dict) -> float:
         return float("nan")
     l_lin = total / lotes
     return l_rec / l_lin if l_lin > 0 else float("nan")
+
+
+def medir_w_lin_base(ventanas: list, config: dict, seed: int) -> tuple[float, dict]:
+    """Mide `w_lin_base` (design 8): mediana de `L_rec⁰/L_lin⁰` en 4 ventanas.
+
+    Usa el precalentado (pares sin bloques) de cada ventana con la semilla
+    `seed`; esos precalentados quedan en el cache para reusarse al llegar a
+    esas ventanas con la semilla 0. Devuelve `(valor, documento)` para
+    `zona/w_lin_base.json`.
+    """
+    por_ventana: dict[str, float] = {}
+    for ventana in ventanas:
+        pre = _precalentado(ventana, config, seed)
+        por_ventana[ventana.nombre] = float(
+            medir_w_lin_hp(
+                pre["red"], pre["A_r"], pre["B_r"], pre["pares"], ventana, config
+            )
+        )
+    nombres = [ventana.nombre for ventana in ventanas]
+    valor = float(np.median([por_ventana[nombre] for nombre in nombres]))
+    doc = {
+        "valor": valor,
+        "mediana_de": nombres,
+        "por_ventana": por_ventana,
+        "semilla": int(seed),
+    }
+    return valor, doc
+
+
+def _w_lin_base_fija(params: dict, ventanas: list, config: dict):
+    """`w_lin_base` de la fase `fija` (design 8).
+
+    Con `params.w_lin_base` numerico no mide: devuelve `(None, None)`. Sin el,
+    mide la mediana en las 4 ventanas de `VENTANAS_W_LIN_BASE` con el
+    precalentado de semilla `seed` y devuelve `(valor, documento)`.
+    """
+    if "w_lin_base" in params:
+        return None, None
+    por_nombre = {ventana.nombre: ventana for ventana in ventanas}
+    faltan = [nombre for nombre in VENTANAS_W_LIN_BASE if nombre not in por_nombre]
+    if faltan:
+        raise ValueError(f"w_lin_base: faltan ventanas {faltan!r}")
+    seleccion = [por_nombre[nombre] for nombre in VENTANAS_W_LIN_BASE]
+    return medir_w_lin_base(seleccion, config, int(params.get("seed", 0)))
 
 
 # --- Entrenamiento con cortes (design 5) ---------------------------------------
@@ -3945,6 +3991,7 @@ def model(frame, params: dict, escritor=None):
     test_ventana = todas[-1]
     fase = str(params["fase"])
     inicio = time.perf_counter()
+    w_lin_base_doc = None
 
     factores = list(params.get("factores_w_lin", FACTORES_W_LIN))
     params_r = list(params.get("params_r", PARAMS_R))
@@ -4020,6 +4067,9 @@ def model(frame, params: dict, escritor=None):
         # Flujo `fija` (design 3): 36 valid + test sin reemplazo, combos x
         # semillas x cortes, sin eleccion; la convencion de archivos es el
         # primer combo y el ultimo corte.
+        valor_w_lin, w_lin_base_doc = _w_lin_base_fija(params, todas, config)
+        if valor_w_lin is not None:
+            config["w_lin_base"] = valor_w_lin
         ventanas_pred = todas
         combos_fija = combos(factores, params_r)
         resultado = search_hp(
@@ -4072,6 +4122,8 @@ def model(frame, params: dict, escritor=None):
             resultado, ventanas_pred, frame.slugs
         )
         archivos["bloques"] = _doc_bloques_hp(todas, h)
+    if w_lin_base_doc is not None:
+        archivos["w_lin_base"] = w_lin_base_doc
     if resultado.get("calibracion") is not None:
         archivos["calibracion"] = resultado["calibracion"]
     if resultado.get("bloques_predicciones") is not None:
@@ -4086,7 +4138,7 @@ def model(frame, params: dict, escritor=None):
             "fase": fase,
             "aumentado": bool(params.get("aumentado", False)),
             "decoder": str(params.get("decoder", "mlp")),
-            "w_lin_base": float(params.get("w_lin_base", 1.0)),
+            "w_lin_base": float(config.get("w_lin_base", 1.0)),
             "ponderar": bool(config["ponderar"]),
             "factores": factores,
             "factores_w_lin": factores,
@@ -4132,4 +4184,5 @@ def model(frame, params: dict, escritor=None):
     }
     if fase == "fija":
         diagnostic["sin_eleccion"] = True
+        diagnostic["w_lin_base_medido"] = w_lin_base_doc is not None
     return _por_serie(arrays["aprendida"], ventanas_pred, frame.slugs), diagnostic

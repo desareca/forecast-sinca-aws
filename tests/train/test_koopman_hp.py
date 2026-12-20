@@ -1050,6 +1050,92 @@ def test_medir_w_lin_hp_centrada_finito_y_positivo():
     assert w > 0
 
 
+def test_medir_w_lin_base_mediana_y_archivo(monkeypatch):
+    """Relanzamiento (design 8): mediana de 4 ventanas y documento."""
+    import dataclasses
+
+    from sinca.train import koopman_hp
+
+    nombres = ("2023-07", "2024-01", "2024-10", "2025-04")
+    ventanas = [
+        dataclasses.replace(_ventana(con_meteo=False), nombre=nombre)
+        for nombre in nombres
+    ]
+    valores = {"2023-07": 2.0, "2024-01": 10.0, "2024-10": 4.0, "2025-04": 6.0}
+    llamadas = []
+
+    def pre(ventana, config, seed):
+        llamadas.append((ventana.nombre, int(seed)))
+        return {"red": None, "A_r": None, "B_r": None, "pares": None}
+
+    def medir(red, a_r, b_r, pares, ventana, config):
+        return valores[ventana.nombre]
+
+    monkeypatch.setattr(koopman_hp, "_precalentado", pre)
+    monkeypatch.setattr(koopman_hp, "medir_w_lin_hp", medir)
+    valor, doc = koopman_hp.medir_w_lin_base(ventanas, {"h": 6, "m": 2}, 0)
+
+    assert valor == pytest.approx(5.0)
+    assert doc == {
+        "valor": pytest.approx(5.0),
+        "mediana_de": list(nombres),
+        "por_ventana": valores,
+        "semilla": 0,
+    }
+    assert llamadas == [(nombre, 0) for nombre in nombres]
+
+
+def test_w_lin_base_numerico_no_mide(monkeypatch):
+    from sinca.train import koopman_hp
+
+    def prohibido(*args, **kwargs):
+        raise AssertionError("con w_lin_base numerico no mide")
+
+    monkeypatch.setattr(koopman_hp, "medir_w_lin_base", prohibido)
+    valor, doc = koopman_hp._w_lin_base_fija(
+        {"w_lin_base": 2.5, "seed": 0}, [], {"h": 6, "m": 2}
+    )
+    assert valor is None and doc is None
+
+
+def test_w_lin_de_cada_combo_es_valor_por_factor(monkeypatch):
+    """Spec 'Mediana y archivo': el w_lin de cada combo es valor x factor."""
+    pytest.importorskip("torch")
+    from sinca.train import koopman_hp
+
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    koopman_hp.limpiar_cache_pre()
+    koopman_hp.limpiar_cache_v()
+    v = _ventana()
+    config = {
+        "h": 6,
+        "m": 2,
+        "d": 8,
+        "capas": [8, 8],
+        "fase": "fija",
+        "l_lin": "centrada",
+        "calibracion": {"modo": "apartar"},
+        "w_lin_base": 5.0,
+    }
+    capturados = []
+
+    def fit_falso(red, dinamica, pares, ventana, cfg, epocas, seed, **kwargs):
+        capturados.append(float(kwargs.get("w_lin", 1.0)))
+        return {"historial": [], "lambda_max": 0.9}
+
+    monkeypatch.setattr(koopman_hp, "fit_hp", fit_falso)
+    for factor in (1, 5):
+        ajuste = koopman_hp.ajustar_hp(
+            v,
+            config,
+            {"w_lin_factor": factor, "param_r": "sigmoide"},
+            seed=0,
+            cortes=(1,),
+        )
+        assert ajuste["w_lin"] == pytest.approx(5.0 * factor)
+    assert capturados == pytest.approx([5.0, 25.0])
+
+
 # --- Entrenamiento con cortes (design 5) ---------------------------------------
 def _ajuste_base(v, config: dict, param_r: str = "sigmoide", epocas_pre: int = 2):
     """Precalentado corto y dinamica modal lista para `fit_hp`."""
