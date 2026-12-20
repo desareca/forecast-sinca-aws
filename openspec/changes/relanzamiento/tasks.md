@@ -124,11 +124,11 @@ Fin del tramo: **pase** al Tramo 10. **Parada (caso 2)** si una campaña quedó 
 
 Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo con la orden del operador).
 
-- [ ] 10.1 Entrada en `EXPERIMENT-LOG.md`: campañas y params, cotas y tiempos reales, tamaño de las salidas, `w_lin_base` medido (valor y por ventana), % de pares perdidos por bloques y `rmse_pond` y F1 de `metricas.parquet` (valid y test) solo como dato, sin lectura ni recomendaciones. `HALLAZGO:` solo con cifras.
-- [ ] 10.2 `make test-real` (D45: el change toca el job).
-- [ ] 10.3 Verificar el criterio de cierre de `proposal.md` punto por punto y anotarlo en el traspaso. Correr `make test`.
+- [x] 10.1 Entrada en `EXPERIMENT-LOG.md`: campañas y params, cotas y tiempos reales, tamaño de las salidas, `w_lin_base` medido (valor y por ventana), % de pares perdidos por bloques y `rmse_pond` y F1 de `metricas.parquet` (valid y test) solo como dato, sin lectura ni recomendaciones. `HALLAZGO:` solo con cifras.
+- [x] 10.2 `make test-real` (D45: el change toca el job).
+- [x] 10.3 Verificar el criterio de cierre de `proposal.md` punto por punto y anotarlo en el traspaso. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 10 hecho (10.1–10.3). 10.1: entrada `2026-12-20 - relanzamiento` en `EXPERIMENT-LOG.md` (commit b3e2122; params, cotas, tiempos reales, tamaños, `w_lin_base` 2,0757 / por ventana, bloques 20,24 %, `rmse_pond` y F1 de `metricas.parquet` valid/test como dato, `HALLAZGO:` solo cifras). 10.2: `make test-real` 247 passed en 44m33s (`data/tmp/test_real_relanzamiento.log`; 1814 deselected; 79 warnings). Criterio de cierre verificado punto por punto: 1) regresión con defaults cubierta por los tests (1814 passed en `make test`); 2) smoke 5: `verificacion.json` `{"faltan": [], "vacios": []}`, sin inf/NaN (NaN solo filas sin estado completo, aceptado en Tramo 7), bloques 20,5 % ≤ 30 % (importadas 20,24 %, 13,92–24,29 %); 3) lote `rl-20261219-2354` `COMPLETA`, tiempos dentro de `max_runtime_s` y de cota: khp-modal 14 191 ≤ 43 200 (cota 14 328), khp-ridge 12 809 ≤ 52 200 (17 316), ae-conv 2 786 ≤ 18 000 (5 832), ae-mlp-cal 1 560 ≤ 13 800 (4 536), ae-mlp 1 474 ≤ 15 000 (4 968); 4) importadas con `--con-redes`: 111 redes AE ×3 y 222 ×2, `bloques.json` 37 ventanas y mismas fechas en las 5, `w_lin_base.json` 2,0757 y época 0 en `hp_curvas.json` con mediana `rec`/`lin` igual a `w_lin_base` (17 reales de `test_relanzamiento_real.py` verdes), `@x5` de las 2 Koopman carga con `compare.load_campaign` con métricas al vuelo; 5) `make test` 1814 passed (6m41s) y `make test-real` 247 passed en verde; `EXPERIMENT-LOG.md` con tiempos reales contra cota. Parada de cierre (caso 6): `/opsx-archive`, tag `relanzamiento` y push solo con orden del operador.
 
 ## Notas de implementación
 
