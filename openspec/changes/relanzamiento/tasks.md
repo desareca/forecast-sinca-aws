@@ -43,13 +43,13 @@ Fin del tramo: **pase** al Tramo 4.
 
 Fin del tramo: **pase** al Tramo 5.
 
-- [ ] 4.1 `w_lin_base` medido por el job (design 8): antes de la primera ventana, `L_rec⁰/L_lin⁰` con el precalentado (pares sin bloques) de 2023-07, 2024-01, 2024-10 y 2025-04, mediana como valor único, `zona/w_lin_base.json`; los precalentados quedan en el caché. Test de "Mediana y archivo" con valores sintéticos y de que con `params.w_lin_base` numérico no mide.
-- [ ] 4.2 Redes del corte final con `V_r` (`redes = "final"`, design 7): una por ventana, combo y semilla. Test: una red cargada reproduce el corte a 1e-5 y `V_r` está en el archivo.
-- [ ] 4.3 `verificar_salidas` con `fija` y `zona/verificacion.json` (design 9): 222 redes, `predictions_x5.parquet` por serie, `w_lin_base.json` si se midió y las tablas `hp_*`. Tests de "Salida faltante" y "Salida vacía".
-- [ ] 4.4 `cota_horas_hp` con número de ventanas y las 4 mediciones de `w_lin_base` (design 10). Test: sin los argumentos nuevos da lo mismo que antes.
-- [ ] 4.5 Correr `make test`.
+- [x] 4.1 `w_lin_base` medido por el job (design 8): antes de la primera ventana, `L_rec⁰/L_lin⁰` con el precalentado (pares sin bloques) de 2023-07, 2024-01, 2024-10 y 2025-04, mediana como valor único, `zona/w_lin_base.json`; los precalentados quedan en el caché. Test de "Mediana y archivo" con valores sintéticos y de que con `params.w_lin_base` numérico no mide.
+- [x] 4.2 Redes del corte final con `V_r` (`redes = "final"`, design 7): una por ventana, combo y semilla. Test: una red cargada reproduce el corte a 1e-5 y `V_r` está en el archivo.
+- [x] 4.3 `verificar_salidas` con `fija` y `zona/verificacion.json` (design 9): 222 redes, `predictions_x5.parquet` por serie, `w_lin_base.json` si se midió y las tablas `hp_*`. Tests de "Salida faltante" y "Salida vacía".
+- [x] 4.4 `cota_horas_hp` con número de ventanas y las 4 mediciones de `w_lin_base` (design 10). Test: sin los argumentos nuevos da lo mismo que antes.
+- [x] 4.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 4 hecho (4.1–4.5): `w_lin_base` medido en fija (mediana de 4 ventanas, `w_lin_base.json`, precalentados en caché), redes finales con `V_r` (222), `verificar_salidas` de fija con `verificacion.json` y `cota_horas_hp` con `n_ventanas` y `n_w_lin_base` (cada medición suma un `ent`). `make test` 1782 passed (`docker compose run --rm dev pytest -q`). Sigue Tramo 5 (AE: flujo `fija` y predicciones).
 
 ## Tramo 5 — AE: flujo `fija` y predicciones
 
