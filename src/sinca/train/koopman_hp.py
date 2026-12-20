@@ -2195,14 +2195,24 @@ def search_hp(
     cortes = _cortes(cortes)
     semillas = [int(seed)] if semillas is None else [int(s) for s in semillas]
     quiere_redes = redes is not None
+    redes_final = isinstance(redes, str)
+    if redes_final and redes != "final":
+        raise ValueError(f"redes: valor desconocido {redes!r}")
+    cortes_redes = (cortes[-1],) if redes_final else cortes
     ventanas_redes: set[str] = set()
     semillas_redes: set[int] = set()
+    conocidas = {v.nombre for v in list(ventanas) + [ventana_test]}
     if quiere_redes:
-        ventanas_redes = {str(v) for v in (redes.get("ventanas") or [])}
-        semillas_redes = {int(s) for s in (redes.get("semillas") or [])}
-        conocidas = {v.nombre for v in list(ventanas) + [ventana_test]}
-        for nombre in sorted(ventanas_redes - conocidas):
-            raise ValueError(f"redes_busqueda: ventana desconocida: {nombre!r}")
+        if redes_final:
+            # Flujo `fija` (design 7): todas las ventanas y semillas, solo el
+            # corte final. Una red por ventana, combo y semilla.
+            ventanas_redes = set(conocidas)
+            semillas_redes = set(semillas)
+        else:
+            ventanas_redes = {str(v) for v in (redes.get("ventanas") or [])}
+            semillas_redes = {int(s) for s in (redes.get("semillas") or [])}
+            for nombre in sorted(ventanas_redes - conocidas):
+                raise ValueError(f"redes_busqueda: ventana desconocida: {nombre!r}")
     redes_guardadas: dict[str, bytes] = {}
     cal_doc = _cal_doc(config)
     cal_epoca = cal_doc is not None and cal_doc["modo"] == "epoca"
@@ -2217,7 +2227,7 @@ def search_hp(
 
     def guardar_redes(ventana, nombre_combo: str, semilla: int, ajuste: dict) -> None:
         """Serializa en el acto las redes de los cortes y las quita del ajuste."""
-        for corte in cortes:
+        for corte in cortes_redes:
             evaluacion = ajuste["cortes"][int(corte)]
             red = evaluacion.pop("red", None)
             dinamica = evaluacion.pop("dinamica", None)
@@ -2294,7 +2304,10 @@ def search_hp(
     modos: list[dict] = []
     hp_corte: list[dict] = []
     redes_esperadas = (
-        len(ventanas_redes) * len(semillas_redes) * len(combos) * n_cortes
+        len(ventanas_redes)
+        * len(semillas_redes)
+        * len(combos)
+        * len(cortes_redes)
         if quiere_redes
         else None
     )
@@ -4080,6 +4093,7 @@ def model(frame, params: dict, escritor=None):
             cortes=config.get("cortes"),
             seed=int(params.get("seed", 0)),
             semillas=semillas_busqueda,
+            redes="final",
             sin_eleccion=True,
         )
         elegida = resultado["elegida"]
@@ -4090,7 +4104,8 @@ def model(frame, params: dict, escritor=None):
             for variante in ("aprendida", "ridge", "pre")
         }
         configs = resultado["rows"]
-        diagnostico = {**resultado, "redes": None}
+        diagnostico = dict(resultado)
+        diagnostico["redes_esperadas"] = resultado.get("redes_esperadas")
         hp_predicciones = _filas_fija(resultado, ventanas_pred, frame.slugs)
         variantes_fija: dict = {}
         combo_x5 = next(

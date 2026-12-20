@@ -2391,6 +2391,63 @@ def test_search_redes_busqueda_guarda_ocho_y_sin_pedirlas_ninguna(monkeypatch):
     assert sin["redes"] is None
 
 
+def test_search_redes_final_aumentado_guarda_solo_ultimo_corte(monkeypatch):
+    """Relanzamiento (design 7): `redes = 'final'` con `V_r` en el archivo."""
+    pytest.importorskip("torch")
+    import dataclasses
+
+    from sinca.train import aedmd, koopman_hp
+
+    koopman_hp.limpiar_cache_v()
+    koopman_hp.limpiar_cache_pre()
+    monkeypatch.setattr(koopman_hp, "E0_HP", 1)
+    config = {
+        "h": 12,
+        "m": 2,
+        "d": koopman_hp.D_HP,
+        "capas": [16, 16],
+        "decoder": "lineal",
+        "aumentado": True,
+        "w_lin_base": 1.0,
+        "fase": "fija",
+        "calibracion": {"modo": "apartar"},
+    }
+    ventana = dataclasses.replace(_ventana(n=260, train_fin=200), nombre="v00")
+    test = dataclasses.replace(
+        _ventana(n=260, train_fin=200),
+        nombre="test",
+        tramos={"train": (0, 200), "test": (201, 259)},
+    )
+    combos = koopman_hp.combos([1], ["sigmoide"])
+    resultado = koopman_hp.search_hp(
+        [ventana],
+        test,
+        config,
+        combos=combos,
+        cortes=(1, 2),
+        semillas=[0],
+        redes="final",
+        sin_eleccion=True,
+    )
+    esperadas = {
+        koopman_hp.nombre_red_busqueda(v, "x1_sigmoide", 0, 2)
+        for v in ("v00", "test")
+    }
+    assert set(resultado["redes"]) == esperadas
+    assert resultado["redes_esperadas"] == 2
+
+    nombre = koopman_hp.nombre_red_busqueda("test", "x1_sigmoide", 0, 2)
+    cargada = koopman_hp.cargar_red(resultado["redes"][nombre])
+    assert cargada["V"] is not None
+    assert cargada["V"].shape == (6 * 12 + 5 * 2, koopman_hp.D_V)
+    assert cargada["meta"]["corte"] == 2
+    A, B = koopman_hp._matriz_y_b(cargada["dinamica"], test)
+    ini, fin = test.tramos["test"]
+    pred = aedmd.predict_range_ae(test, cargada["red"], A, B, 12, 2, ini, fin)
+    esperado = resultado["candidatos"][("test", "x1_sigmoide", 2)]["aprendida"]
+    assert np.allclose(pred, esperado, atol=1e-5, equal_nan=True)
+
+
 def test_search_ridge_epoca_hp_corte_16_filas(monkeypatch):
     pytest.importorskip("torch")
     import dataclasses
