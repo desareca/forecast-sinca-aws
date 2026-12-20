@@ -21,12 +21,23 @@ def _contenido(ruta: str) -> bytes:
     return json.dumps({"ok": True}).encode()
 
 
-def _fuente(fase: str = "busqueda") -> dict[str, bytes]:
+def _fuente(
+    fase: str = "busqueda", w_lin_base: bool = False, redes: int | None = None
+) -> dict[str, bytes]:
     """Salidas de `fase` completas y no vacias."""
-    fuente = {ruta: _contenido(ruta) for ruta in koopman_hp._requeridos(fase)}
+    fuente = {
+        ruta: _contenido(ruta)
+        for ruta in koopman_hp._requeridos(fase, w_lin_base=w_lin_base)
+    }
     if fase == "reajuste":
+        n_redes = koopman_hp.REDES_ESPERADAS if redes is None else int(redes)
+    elif fase == "fija":
+        n_redes = koopman_hp.REDES_FIJA if redes is None else int(redes)
+    else:
+        n_redes = 0 if redes is None else int(redes)
+    if n_redes:
         fuente.update(
-            {f"zona/redes/{i:03d}.pt": b"red" for i in range(koopman_hp.REDES_ESPERADAS)}
+            {f"zona/redes/{i:03d}.pt": b"red" for i in range(n_redes)}
         )
     return fuente
 
@@ -164,6 +175,76 @@ def test_verificar_salidas_ridge_pide_hp_corte():
 
 def test_las_16_filas_de_hp_corte_son_lo_esperado():
     assert koopman_hp.PASO_RMSE_TRAIN == 6
+
+
+def test_requeridos_fija_trae_salidas_del_flujo():
+    requeridos = koopman_hp._requeridos("fija")
+    for slug in config.ALL_SERIES:
+        for nombre in ("predictions.parquet", "predictions_x5.parquet", "metrics.json"):
+            assert f"{slug}/{nombre}" in requeridos
+    for nombre in (
+        "zona/hp_curvas.json",
+        "zona/hp_linealidad.parquet",
+        "zona/hp_modos.parquet",
+        "zona/hp_predicciones.parquet",
+        "zona/hp_corte.parquet",
+        "zona/hp_reconstruccion.parquet",
+        "zona/bloques.json",
+        "zona/configs.json",
+        "zona/params.json",
+    ):
+        assert nombre in requeridos
+    assert "zona/calibracion.json" not in requeridos
+    assert "zona/w_lin_base.json" not in requeridos
+    assert "zona/w_lin_base.json" in koopman_hp._requeridos(
+        "fija", w_lin_base=True
+    )
+
+
+def test_fija_completa_con_y_sin_w_lin_base():
+    fuente = _fuente("fija", w_lin_base=True)
+    assert koopman_hp.REDES_FIJA == 222
+    assert koopman_hp.verificar_salidas(
+        fuente, "fija", w_lin_base=True
+    ) == {"faltan": [], "vacios": []}
+
+    del fuente["zona/w_lin_base.json"]
+    assert koopman_hp.verificar_salidas(fuente, "fija") == {
+        "faltan": [],
+        "vacios": [],
+    }
+    assert koopman_hp.verificar_salidas(
+        fuente, "fija", w_lin_base=True
+    ) == {"faltan": ["zona/w_lin_base.json"], "vacios": []}
+
+
+def test_fija_salida_faltante_la_nombra():
+    """Spec 'Salida faltante': hp_reconstruccion, una red o predictions_x5."""
+    fuente = _fuente("fija")
+    del fuente["zona/hp_reconstruccion.parquet"]
+    del fuente["zona/redes/000.pt"]
+    slug = config.ALL_SERIES[0]
+    del fuente[f"{slug}/predictions_x5.parquet"]
+
+    doc = koopman_hp.verificar_salidas(fuente, "fija")
+
+    assert "zona/hp_reconstruccion.parquet" in doc["faltan"]
+    assert any(ruta.startswith("zona/redes/") for ruta in doc["faltan"])
+    assert f"{slug}/predictions_x5.parquet" in doc["faltan"]
+    assert doc["vacios"] == []
+
+
+def test_fija_parquet_vacio_es_vacio():
+    """Spec 'Salida vacia': un parquet obligatorio sin filas."""
+    fuente = _fuente("fija")
+    buffer = io.BytesIO()
+    pd.DataFrame({"valor": []}).to_parquet(buffer, index=False)
+    fuente["zona/hp_predicciones.parquet"] = buffer.getvalue()
+
+    doc = koopman_hp.verificar_salidas(fuente, "fija")
+
+    assert doc["faltan"] == []
+    assert doc["vacios"] == ["zona/hp_predicciones.parquet"]
 
 
 def test_fase_desconocida_falla():

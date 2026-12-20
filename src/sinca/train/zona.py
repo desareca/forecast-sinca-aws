@@ -190,13 +190,16 @@ def run(cfg: dict, data_target: str, out_target: str, location: str) -> dict:
     if fase_salidas:
         from . import koopman_hp
 
+        calibracion = cfg["params"].get("calibracion") or {}
         verificacion = koopman_hp.verificar_salidas(
             out,
             fase_salidas,
             prefijo=f"{prefix}/",
             redes_esperadas=diagnostic.get("redes_esperadas"),
             dinamica=diagnostic.get("dinamica", "modal"),
-            calibracion=bool(cfg["params"].get("calibracion")),
+            calibracion=bool(calibracion)
+            and str(calibracion.get("modo", "final")) != "apartar",
+            w_lin_base=bool(diagnostic.get("w_lin_base_medido", False)),
         )
         out.write_json(
             f"{prefix}/{config.ZONA}/{VERIFICACION_FILE}", verificacion

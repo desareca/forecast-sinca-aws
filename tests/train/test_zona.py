@@ -1728,6 +1728,12 @@ def test_zona_koopman_hp_fija(khp_fija_out):
     assert len(configs["configs"]) == 2 * 2
     assert all(row["elegida"] is False for row in configs["configs"])
     assert not (zona_dir / "calibracion.json").exists()
+    assert not (zona_dir / "w_lin_base.json").exists()
+    verificacion = json.loads(
+        (zona_dir / "verificacion.json").read_text(encoding="utf-8")
+    )
+    assert verificacion == {"faltan": [], "vacios": []}
+    assert len(list((zona_dir / "redes").glob("*.pt"))) == 3 * 2 * 2
 
     for slug in config.ALL_SERIES:
         folder = base / slug
@@ -2049,6 +2055,10 @@ def test_zona_koopman_hp_fija_mide_w_lin_base(khp_validated):
         (zona_dir / runner.PARAMS_FILE).read_text(encoding="utf-8")
     )
     assert params_doc["koopman_hp"]["w_lin_base"] == pytest.approx(doc["valor"])
+    verificacion = json.loads(
+        (zona_dir / "verificacion.json").read_text(encoding="utf-8")
+    )
+    assert verificacion == {"faltan": [], "vacios": []}
     # 4 precalentados de la medicion + el del test; los 4 quedan en cache.
     assert conteo["pre"] == 5
     assert len(w_lin) == 10
