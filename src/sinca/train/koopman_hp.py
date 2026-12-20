@@ -1552,6 +1552,17 @@ def evaluar_corte(
                 gec_all[ini_t : fin_t + 1],
             )
         predicciones["sin_calibrar"] = sin_calibrar
+    bloques_out = None
+    if cal is not None and str(cal.get("modo", "final")) == "apartar":
+        bloques_b = _bloques_hp(ventana, h)
+        pos_b = np.flatnonzero(bloques_b.calibracion)
+        if pos_b.size:
+            pred_b = predecir_filas_hp(
+                ventana, red, a_ap, b_ap, h, m, 0, len(ventana.index) - 1, pos_b
+            )
+        else:
+            pred_b = np.zeros((0, SERIES_MP), dtype=float)
+        bloques_out = {"pos": pos_b, "pred": pred_b}
     filas_lin: list[dict] = []
     filas_err: list[dict] = []
     for variante in ("aprendida", "ridge"):
@@ -1604,6 +1615,7 @@ def evaluar_corte(
         "lambda_max": float(dinamica.lambda_max()),
         "hp_corte": hp_corte,
         "calibracion": cal_doc,
+        "bloques": bloques_out,
     }
 
 
@@ -2001,6 +2013,23 @@ def search_hp(
             )
             redes_guardadas[nombre] = serializar_red(red, dinamica, None, meta)
 
+    bloques_cand: dict[tuple[str, str, int], dict] = {}
+
+    def acumular_bloques(ventana, nombre_combo: str, por_corte: dict) -> None:
+        """Guarda las predicciones de bloques por semilla y ensamble (design 5)."""
+        for corte in cortes:
+            datos = [por_corte.get((int(corte), int(s))) for s in semillas]
+            if not datos or any(d is None for d in datos):
+                continue
+            bloques_cand[(ventana.nombre, nombre_combo, int(corte))] = {
+                "pos": np.asarray(datos[0]["pos"], dtype=int),
+                "por_semilla": {
+                    int(s): np.asarray(d["pred"], dtype=float)
+                    for s, d in zip(semillas, datos)
+                },
+                "ensamble": _ensamble([d["pred"] for d in datos]),
+            }
+
     n_cortes = len(cortes)
     total = len(combos) * n_cortes
     valores: list[list[float]] = [[] for _ in range(total)]
@@ -2031,6 +2060,7 @@ def search_hp(
         for ci, combo in enumerate(combos):
             nombre_combo = combo_id(combo)
             por_semilla: dict[tuple[int, int], dict] = {}
+            bloques_combo: dict[tuple[int, int], dict] = {}
             for s in semillas:
                 guardar = (
                     quiere_redes
@@ -2055,6 +2085,8 @@ def search_hp(
                     error += evaluacion["error"]
                     modos += evaluacion["modos"]
                     hp_corte += evaluacion.get("hp_corte") or []
+                    if sin_eleccion and evaluacion.get("bloques") is not None:
+                        bloques_combo[(int(corte), int(s))] = evaluacion["bloques"]
                     _anotar_calibracion(
                         cal_doc,
                         ventana.nombre,
@@ -2085,6 +2117,8 @@ def search_hp(
                             pre[ventana.nombre] = valores_pre
                 if guardar:
                     guardar_redes(ventana, nombre_combo, s, ajuste)
+            if sin_eleccion:
+                acumular_bloques(ventana, nombre_combo, bloques_combo)
             for corte in cortes:
                 i = indice(ci, corte)
                 dato_sem = {
@@ -2143,6 +2177,7 @@ def search_hp(
     for ci, combo in enumerate(combos):
         nombre_combo = combo_id(combo)
         por_semilla: dict[tuple[int, int], dict] = {}
+        bloques_combo: dict[tuple[int, int], dict] = {}
         for s in semillas:
             guardar = (
                 quiere_redes
@@ -2167,6 +2202,8 @@ def search_hp(
                 error += evaluacion["error"]
                 modos += evaluacion["modos"]
                 hp_corte += evaluacion.get("hp_corte") or []
+                if sin_eleccion and evaluacion.get("bloques") is not None:
+                    bloques_combo[(int(corte), int(s))] = evaluacion["bloques"]
                 _anotar_calibracion(
                     cal_doc,
                     ventana_test.nombre,
@@ -2191,6 +2228,8 @@ def search_hp(
                         pre[ventana_test.nombre] = valores_pre
             if guardar:
                 guardar_redes(ventana_test, nombre_combo, s, ajuste)
+        if sin_eleccion:
+            acumular_bloques(ventana_test, nombre_combo, bloques_combo)
         for corte in cortes:
             i = indice(ci, corte)
             dato_sem = {s: por_semilla[(int(corte), s)] for s in semillas}
@@ -2306,6 +2345,7 @@ def search_hp(
         "redes": redes_guardadas if quiere_redes else None,
         "redes_esperadas": redes_esperadas,
         "sin_eleccion": bool(sin_eleccion),
+        "bloques_pred": bloques_cand if sin_eleccion else None,
         "calibracion": cal_doc,
         "bloques_predicciones": (
             None if bloques_pred is None else _concat_bloques(bloques_pred)
@@ -2820,12 +2860,15 @@ def _filas_hp_predicciones(
     variante: str,
     valores,
     slugs,
+    stamps=None,
 ):
     """Filas por hora de `hp_predicciones` con una columna por serie (design 10)."""
     import pandas as pd
 
-    ini, fin = ventana.tramos[tramo]
-    doc = pd.DataFrame({"timestamp": ventana.index[ini : fin + 1]})
+    if stamps is None:
+        ini, fin = ventana.tramos[tramo]
+        stamps = ventana.index[ini : fin + 1]
+    doc = pd.DataFrame({"timestamp": stamps})
     valores = np.asarray(valores, dtype=float)
     for i, slug in enumerate(slugs):
         doc[slug] = valores[:, i]
@@ -2933,6 +2976,65 @@ def _filas_reajuste(resultado: dict, ventana_test, elegida: dict, slugs):
                     _filas_hp_predicciones(
                         ventana_test, "test", None, combo, int(corte),
                         variante, valores, slugs,
+                    )
+                )
+    return _concatenar(filas)
+
+
+def _filas_fija(resultado: dict, ventanas_pred, slugs):
+    """Filas de `hp_predicciones` del flujo `fija` (design 5).
+
+    Variante `aprendida`, sin calibrar: tramos `valid` (o `test` en la ventana
+    test) y `bloques`, por combo y corte, con una fila por semilla y otra del
+    ensamble (`semilla` = -1).
+    """
+    filas = []
+    bloques = resultado.get("bloques_pred") or {}
+    for ventana in ventanas_pred:
+        tramo = "test" if "test" in ventana.tramos else "valid"
+        for (nombre, combo, corte), dato in resultado["candidatos"].items():
+            if nombre != ventana.nombre:
+                continue
+            por_semilla = dato.get("por_semilla") or {}
+            for s in sorted(int(c) for c in por_semilla):
+                valores = (por_semilla.get(s) or por_semilla.get(str(s)) or {}).get(
+                    "aprendida"
+                )
+                if valores is not None:
+                    filas.append(
+                        _filas_hp_predicciones(
+                            ventana, tramo, s, combo, int(corte), "aprendida",
+                            valores, slugs,
+                        )
+                    )
+            valores = dato.get("aprendida")
+            if valores is not None:
+                filas.append(
+                    _filas_hp_predicciones(
+                        ventana, tramo, -1, combo, int(corte), "aprendida",
+                        valores, slugs,
+                    )
+                )
+            bloq = bloques.get((ventana.nombre, combo, int(corte)))
+            if bloq is None:
+                continue
+            stamps = ventana.index[np.asarray(bloq["pos"], dtype=int)]
+            for s in sorted(int(c) for c in bloq["por_semilla"]):
+                valores_b = bloq["por_semilla"].get(s)
+                if valores_b is None:
+                    valores_b = bloq["por_semilla"].get(str(s))
+                if valores_b is not None:
+                    filas.append(
+                        _filas_hp_predicciones(
+                            ventana, "bloques", s, combo, int(corte),
+                            "aprendida", valores_b, slugs, stamps=stamps,
+                        )
+                    )
+            if bloq.get("ensamble") is not None:
+                filas.append(
+                    _filas_hp_predicciones(
+                        ventana, "bloques", -1, combo, int(corte), "aprendida",
+                        bloq["ensamble"], slugs, stamps=stamps,
                     )
                 )
     return _concatenar(filas)
@@ -3674,7 +3776,7 @@ def model(frame, params: dict, escritor=None):
         }
         configs = resultado["rows"]
         diagnostico = {**resultado, "redes": None}
-        hp_predicciones = _filas_busqueda(resultado, ventanas_pred, frame.slugs)
+        hp_predicciones = _filas_fija(resultado, ventanas_pred, frame.slugs)
     else:
         raise ValueError(f"fase desconocida: {fase!r}")
 

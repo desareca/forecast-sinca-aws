@@ -1732,6 +1732,8 @@ def test_zona_koopman_hp_fija(khp_fija_out):
         assert set(serie["ventana"]) == {"2023-01", "2023-02", "test"}
 
     pred = pd.read_parquet(zona_dir / "hp_predicciones.parquet")
+    assert set(pred["variante"]) == {"aprendida"}
+    assert set(pred["tramo"]) == {"valid", "test", "bloques"}
     assert set(pred["ventana"]) == {"2023-01", "2023-02", "test"}
     assert set(pred["corte"].dropna()) == {1.0, 2.0}
     assert set(pred["semilla"]) == {-1, 0, 1}
@@ -1759,6 +1761,58 @@ def test_zona_koopman_hp_fija(khp_fija_out):
     )
     assert params["koopman_hp"]["fase"] == "fija"
     assert params["koopman_hp"]["semillas_busqueda"] == [0, 1]
+
+
+def test_hp_predicciones_fija_semillas_y_ensamble(khp_validated):
+    """Spec 'Semillas y ensamble': 3 semillas y 2 cortes; ensamble = media."""
+    monkeypatch = _khp_monkeypatch()
+    try:
+        monkeypatch.setattr(partition, "N_WINDOWS", 1)
+        params = {
+            **KHP_FIJA_CONFIG,
+            "factores_w_lin": [1],
+            "semillas_busqueda": [0, 1, 2],
+        }
+        campaign = _campaign(khp_validated, "koopman_hp", params)
+        out = khp_validated / "out-khp-fija-pred"
+        zona.run(
+            {
+                "campana": CAMPANA,
+                "modelo": "koopman_hp",
+                "params": params,
+                "series": config.ZONA,
+                "image_tag": "test",
+            },
+            str(khp_validated / "data"),
+            str(out),
+            campaign,
+        )
+    finally:
+        monkeypatch.undo()
+
+    pred = pd.read_parquet(
+        out / "training" / CAMPANA / config.ZONA / "hp_predicciones.parquet"
+    )
+    assert set(pred["variante"]) == {"aprendida"}
+    assert set(pred["combo"]) == {"x1_sigmoide"}
+    assert set(pred["semilla"]) == {-1, 0, 1, 2}
+    assert set(pred["corte"]) == {1, 2}
+    assert set(zip(pred["ventana"], pred["tramo"])) == {
+        ("2023-01", "valid"),
+        ("2023-01", "bloques"),
+        ("test", "test"),
+        ("test", "bloques"),
+    }
+    claves = ["ventana", "tramo", "corte", "timestamp"]
+    cols = list(config.ALL_SERIES)
+    base = pred[pred["semilla"] != -1]
+    ens = pred[pred["semilla"] == -1]
+    assert (base.groupby(claves)["semilla"].count() == 3).all()
+    media = base.groupby(claves, as_index=False)[cols].mean()
+    unido = ens.merge(media, on=claves, suffixes=("_ens", "_med"))
+    assert len(unido) == len(ens)
+    for col in cols:
+        assert np.allclose(unido[f"{col}_ens"], unido[f"{col}_med"], equal_nan=True)
 
 
 def test_zona_ae_dmd_gec_calibracion_final_guarda_bloques(validated):
