@@ -35,7 +35,7 @@ Fin del tramo: **pase** al Tramo 4. **Parada (caso 2)** en las condiciones de la
 - [x] 3.4 Corrida real de las 10 (local), una por una (`--campana`). Control: `a`, `b` y `n` de V0 de `dmda-meteo-cal-sin-pesos` contra `cal-dmdc/zona/calibracion.json`, por ventana y serie, tolerancia 1e-6 (`n` exacto). Si una campaña no reproduce su predicción (3.2), parada (caso 2).
 - [x] 3.5 Tests `real` de las DMD/DMDc que quedaron calibradas (mismo contrato que 2.3). Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 3 listo: las 10 DMD/DMDc pasan la puerta de reconstrucción y quedan calibradas (`@v0`, `@v241`, JSON `ajuste = "dmdc"`); corrida real 94-211 s y 5,4-6,4 MB por campaña; control V0 de `dmda-meteo-cal-sin-pesos` contra `cal-dmdc` en 222 filas: `a`/`b` dif 0 y `n` exacto; tests `real` 31 passed y `make test` 1842 passed. Sigue Tramo 4 (ρ y tabla). Sin desvíos.
 
 ## Tramo 4 — ρ y tabla de comparación
 
