@@ -835,10 +835,18 @@ def test_koopman_hp_params_nuevos_invalidos(cambio, campo):
         config.validate_params("koopman_hp", {**HP, **cambio})
 
 
-def test_koopman_hp_ridge_epoca_rechaza_aumentado():
-    with pytest.raises(ConfigError, match="params.dinamica"):
+def test_koopman_hp_ridge_epoca_acepta_aumentado():
+    # Relanzamiento (design 4): se levanta el rechazo de D64.
+    params = config.validate_params(
+        "koopman_hp",
+        {**HP, "aumentado": True, "dinamica": "ridge_epoca", "d": 128},
+    )
+    assert params["dinamica"] == "ridge_epoca"
+    assert params["aumentado"] is True
+    with pytest.raises(ConfigError, match="params.d"):
         config.validate_params(
-            "koopman_hp", {**HP, "aumentado": True, "dinamica": "ridge_epoca"}
+            "koopman_hp",
+            {**HP, "aumentado": True, "dinamica": "ridge_epoca", "d": 64},
         )
 
 
@@ -1092,3 +1100,149 @@ def test_config_fija_invalida_nombra_el_campo():
             config.validate_params("ae_dmd", {**GEC, "config_fija": valor})
     with pytest.raises(ConfigError, match="params.config_fija"):
         config.validate_params("dmd_entradas", {"config_fija": {"d": 64, "ridge": 1e-3}})
+
+
+# --- Relanzamiento (design 1 a 3): `apartar`, AE `fija` y Koopman `fija` -------
+APARTAR = {"modo": "apartar"}
+AE_FIJA = {
+    "entradas": ["meteo"],
+    "encoder": "mlp",
+    "beta": 0,
+    "busqueda": "fija",
+    "epocas": 30,
+    "cortes": [20],
+    "config_fija": {"d": 64, "ridge": 1e-3},
+    "calibracion": APARTAR,
+}
+KHP_FIJA = {
+    "fase": "fija",
+    "aumentado": True,
+    "decoder": "mlp",
+    "redes": "final",
+    "dinamica": "modal",
+    "capas": [128, 64],
+    "d": 128,
+    "dropout": 0.1,
+    "weight_decay": 0.1,
+    "cortes": [10, 20, 30],
+    "factores_w_lin": [1, 5],
+    "params_r": ["sigmoide"],
+    "semillas_busqueda": [0, 1, 2],
+    "ponderar": False,
+    "l_lin": "centrada",
+    "calibracion": APARTAR,
+}
+
+
+def test_calibracion_apartar_acepta_solo_su_forma():
+    ae = config.validate_params("ae_dmd", AE_FIJA)
+    assert ae["calibracion"] == {"modo": "apartar"}
+    hp = config.validate_params("koopman_hp", KHP_FIJA)
+    assert hp["calibracion"] == {"modo": "apartar"}
+
+
+@pytest.mark.parametrize("extra", [{"alpha": 0.02}, {"control": False}])
+def test_calibracion_apartar_rechaza_alpha_y_control(extra):
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        config.validate_params("ae_dmd", {**AE_FIJA, "calibracion": {**APARTAR, **extra}})
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        config.validate_params("koopman_hp", {**KHP_FIJA, "calibracion": {**APARTAR, **extra}})
+
+
+def test_calibracion_apartar_rechazado_fuera_de_fija():
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        config.validate_params("dmd_entradas", {"calibracion": APARTAR})
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        config.validate_params("ae_dmd", {**AE_B05, "calibracion": APARTAR})
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        config.validate_params("ae_dmd", {**AE, "beta": 0, "calibracion": APARTAR})
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        config.validate_params("koopman_hp", {**HP, "calibracion": APARTAR})
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        config.validate_params("koopman_hp", {**HP_REAJUSTE, "calibracion": APARTAR})
+    with pytest.raises(ConfigError, match="params.calibracion"):
+        config.validate_params(
+            "ae_dmd",
+            {**AE, "beta": 0, "transformacion": "log1p", "calibracion": APARTAR},
+        )
+
+
+def test_ae_fija_acepta_defaults_y_calendario():
+    ae = config.validate_params("ae_dmd", AE_FIJA)
+    assert ae["busqueda"] == "fija"
+    assert ae["epocas"] == 30
+    assert ae["cortes"] == [20]
+    assert ae["config_fija"] == {"d": 64, "ridge": 1e-3}
+    cal = config.validate_params(
+        "ae_dmd", {**AE_FIJA, "entradas": ["meteo", "calendario"], "m": 48}
+    )
+    assert cal["entradas"] == ["meteo", "calendario"]
+    assert cal["m"] == 48
+
+
+@pytest.mark.parametrize("campo", ["paso_ventanas", "epocas_min", "epocas_max"])
+def test_ae_fija_rechaza_campos_de_busqueda(campo):
+    with pytest.raises(ConfigError, match=f"params.{campo}"):
+        config.validate_params("ae_dmd", {**AE_FIJA, campo: 3})
+
+
+@pytest.mark.parametrize(
+    "cambio,campo",
+    [
+        ({"cortes": [30]}, "params.cortes"),
+        ({"cortes": [20, 10]}, "params.cortes"),
+        ({"cortes": [0]}, "params.cortes"),
+        ({"cortes": []}, "params.cortes"),
+        ({"beta": 0.5}, "params.beta"),
+        ({"calibracion": FINAL}, "params.calibracion"),
+        ({"calibracion": None}, "params.calibracion"),
+        ({"epocas": None}, "params.epocas"),
+        ({"config_fija": None}, "params.config_fija"),
+    ],
+)
+def test_ae_fija_invalidos_nombran_el_campo(cambio, campo):
+    params = {k: v for k, v in {**AE_FIJA, **cambio}.items() if v is not None}
+    with pytest.raises(ConfigError, match=campo):
+        config.validate_params("ae_dmd", params)
+
+
+def test_ae_fija_rechaza_log1p():
+    with pytest.raises(ConfigError, match="params.busqueda"):
+        config.validate_params("ae_dmd", {**AE_FIJA, "transformacion": "log1p"})
+
+
+def test_koopman_fija_acepta_sin_w_lin_base():
+    params = config.validate_params("koopman_hp", KHP_FIJA)
+    assert params["fase"] == "fija"
+    assert params["redes"] == "final"
+    assert params["semillas_busqueda"] == [0, 1, 2]
+    assert params["cortes"] == [10, 20, 30]
+    assert "w_lin_base" not in params
+    assert "semillas" not in params
+    con = config.validate_params("koopman_hp", {**KHP_FIJA, "w_lin_base": 0.85})
+    assert con["w_lin_base"] == 0.85
+
+
+@pytest.mark.parametrize(
+    "cambio,campo",
+    [
+        ({"elegida": HP_REAJUSTE["elegida"]}, "params.elegida"),
+        ({"semillas": 3}, "params.semillas"),
+        ({"paso_ventanas": 3}, "params.paso_ventanas"),
+        ({"redes_busqueda": {"ventanas": ["w"], "semillas": [0]}}, "params.redes_busqueda"),
+        ({"redes": "todas"}, "params.redes"),
+        ({"redes": None}, "params.redes"),
+        ({"calibracion": None}, "params.calibracion"),
+        ({"calibracion": FINAL}, "params.calibracion"),
+        ({"calibracion": EPOCA}, "params.calibracion"),
+    ],
+)
+def test_koopman_fija_invalidos_nombran_el_campo(cambio, campo):
+    params = {k: v for k, v in {**KHP_FIJA, **cambio}.items() if v is not None}
+    with pytest.raises(ConfigError, match=campo):
+        config.validate_params("koopman_hp", params)
+
+
+def test_koopman_redes_solo_en_fija():
+    with pytest.raises(ConfigError, match="params.redes"):
+        config.validate_params("koopman_hp", {**HP, "redes": "final"})

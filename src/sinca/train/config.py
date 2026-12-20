@@ -88,8 +88,9 @@ TRANSFORMACIONES: tuple[str, ...] = ("ninguna", "log1p")
 
 # Calibracion local de la salida (D65, design 3): ausente = sin calibracion.
 # `modo` es `final` (una vez al final) o `epoca` (por epoca); `alpha` 0.02 por
-# defecto y `control` solo con `epoca`.
-CALIBRACION_MODOS: tuple[str, ...] = ("final", "epoca")
+# defecto y `control` solo con `epoca`. `apartar` (relanzamiento, design 1)
+# aparta los bloques del train sin calibrar: solo lo acepta el flujo `fija`.
+CALIBRACION_MODOS: tuple[str, ...] = ("final", "epoca", "apartar")
 CALIBRACION_ALPHA = 0.02
 
 # `ae_dmd` (D47): forma secuencial (beta 0) o conjunta (beta 1) con encoder
@@ -106,7 +107,7 @@ AE_DEFAULTS: dict = {
     "pasos_entrenamiento": 6,
 }
 AE_ENCODERS: tuple[str, ...] = ("mlp", "conv1d")
-AE_BUSQUEDAS: tuple[str, ...] = ("gec",)
+AE_BUSQUEDAS: tuple[str, ...] = ("gec", "fija")
 GEC_DEFAULTS: dict = {
     "epocas_min": 15,
     "epocas_max": 60,
@@ -158,7 +159,7 @@ KOOPMAN_HP_DEFAULTS: dict = {
     "weight_decay": 0.0,
     "cortes": [15, 30, 45, 60],
 }
-KOOPMAN_HP_FASES: tuple[str, ...] = ("busqueda", "reajuste")
+KOOPMAN_HP_FASES: tuple[str, ...] = ("busqueda", "reajuste", "fija")
 KOOPMAN_HP_DECODERS: tuple[str, ...] = ("mlp", "lineal")
 KOOPMAN_HP_LIN: tuple[str, ...] = ("z2", "centrada")
 KOOPMAN_HP_DINAMICAS: tuple[str, ...] = ("modal", "ridge_epoca")
@@ -240,9 +241,17 @@ def _calibracion(params: dict) -> dict | None:
     modo = valor.get("modo")
     if modo not in CALIBRACION_MODOS:
         raise ConfigError(
-            "campo 'params.calibracion.modo': debe ser 'final' o 'epoca' "
-            f"(vino {modo!r})"
+            "campo 'params.calibracion.modo': debe ser 'final', 'epoca' o "
+            f"'apartar' (vino {modo!r})"
         )
+    if modo == "apartar":
+        # Solo aparta los bloques (design 1): sin ajuste, sin alpha ni control.
+        if "alpha" in valor or "control" in valor:
+            raise ConfigError(
+                "campo 'params.calibracion': con modo 'apartar' no admite "
+                "'alpha' ni 'control'"
+            )
+        return {"modo": "apartar"}
     alpha = valor.get("alpha", CALIBRACION_ALPHA)
     if (
         isinstance(alpha, bool)
@@ -266,8 +275,37 @@ def _calibracion(params: dict) -> dict | None:
     return {"modo": modo, "alpha": float(alpha), "control": control}
 
 
+def _ae_cortes(params: dict, epocas: int) -> list[int]:
+    """`params.cortes` de `ae_dmd` `fija`: enteros crecientes en [1, epocas)."""
+    valor = params.get("cortes")
+    if not isinstance(valor, list) or not valor:
+        raise ConfigError(
+            "campo 'params.cortes': debe ser una lista no vacia de enteros "
+            f"crecientes entre 1 y epocas - 1 (vino {valor!r})"
+        )
+    salida: list[int] = []
+    for item in valor:
+        if (
+            isinstance(item, bool)
+            or not isinstance(item, int)
+            or item < 1
+            or item >= epocas
+        ):
+            raise ConfigError(
+                "campo 'params.cortes': cada corte debe ser un entero entre 1 y "
+                f"epocas - 1 (vino {item!r})"
+            )
+        salida.append(item)
+    if any(b <= a for a, b in zip(salida, salida[1:])):
+        raise ConfigError(
+            "campo 'params.cortes': debe ser creciente y sin repetidos "
+            f"(vino {valor!r})"
+        )
+    return salida
+
+
 def _config_fija(valor) -> dict:
-    """`params.config_fija` de `ae_dmd` GEC: `{'d': int, 'ridge': numero}`."""
+    """`params.config_fija` de `ae_dmd` (GEC y fija): `{'d': int, 'ridge': numero}`."""
     if not isinstance(valor, dict) or set(valor) != {"d", "ridge"}:
         raise ConfigError(
             "campo 'params.config_fija': debe ser {'d': int, 'ridge': numero} "
@@ -414,6 +452,10 @@ def _ae_params(params: dict) -> dict:
             f"campo 'params.beta': debe ser un numero entre 0 y 1 (vino {beta!r})"
         )
     validated["beta"] = float(beta)
+    if busqueda == "fija" and validated["beta"] != 0:
+        raise ConfigError(
+            f"campo 'params.beta': con busqueda 'fija' debe ser 0 (vino {beta!r})"
+        )
 
     if _transformacion(params) == "log1p":
         if validated["beta"] != 0:
@@ -438,13 +480,26 @@ def _ae_params(params: dict) -> dict:
                 "campo 'params.calibracion': no aplica con transformacion 'log1p'"
             )
         validated["calibracion"] = calibrated
+    if busqueda == "fija":
+        if calibrated is None or calibrated["modo"] != "apartar":
+            raise ConfigError(
+                "campo 'params.calibracion': con busqueda 'fija' debe ser "
+                "{modo: 'apartar'}"
+            )
+    elif calibrated is not None and calibrated["modo"] == "apartar":
+        raise ConfigError(
+            "campo 'params.calibracion.modo': 'apartar' solo aplica con "
+            "busqueda 'fija'"
+        )
 
     if "config_fija" in params:
-        if busqueda != "gec":
+        if busqueda not in ("gec", "fija"):
             raise ConfigError(
-                "campo 'params.config_fija': solo aplica con busqueda 'gec'"
+                "campo 'params.config_fija': solo aplica con busqueda 'gec' o 'fija'"
             )
         validated["config_fija"] = _config_fija(params["config_fija"])
+    elif busqueda == "fija":
+        raise ConfigError("campo 'params.config_fija': es obligatorio con busqueda 'fija'")
 
     validated["h"] = _int_param(params, "h", 1, AE_DEFAULTS["h"])
     m = _int_param(params, "m", 1, AE_DEFAULTS["m"])
@@ -492,6 +547,19 @@ def _ae_params(params: dict) -> dict:
         validated["tolerancia"] = _num_param(
             params, "tolerancia", 0.0, GEC_DEFAULTS["tolerancia"]
         )
+        return validated
+
+    if busqueda == "fija":
+        # Relanzamiento (design 2): epocas fijas y cortes informativos, sin paso
+        # de ventanas ni parada.
+        for name in ("paso_ventanas", "epocas_min", "epocas_max"):
+            if name in params:
+                raise ConfigError(
+                    f"campo 'params.{name}': no aplica con busqueda 'fija'"
+                )
+        validated["busqueda"] = "fija"
+        validated["epocas"] = _req_int(params, "epocas")
+        validated["cortes"] = _ae_cortes(params, validated["epocas"])
         return validated
 
     validated["epocas"] = _int_param(params, "epocas", 1, AE_DEFAULTS["epocas"])
@@ -979,7 +1047,7 @@ def _koopman_hp_params(params: dict) -> dict:
     fase = params["fase"]
     if fase not in KOOPMAN_HP_FASES:
         raise ConfigError(
-            f"campo 'params.fase': debe ser 'busqueda' o 'reajuste' (vino {fase!r})"
+            f"campo 'params.fase': debe ser 'busqueda', 'reajuste' o 'fija' (vino {fase!r})"
         )
     validated["fase"] = fase
 
@@ -989,7 +1057,16 @@ def _koopman_hp_params(params: dict) -> dict:
                 "campo 'params.calibracion.modo': 'epoca' solo aplica con fase "
                 f"'busqueda' (vino {calibracion['modo']!r} con fase {fase!r})"
             )
+        if calibracion["modo"] == "apartar" and fase != "fija":
+            raise ConfigError(
+                "campo 'params.calibracion.modo': 'apartar' solo aplica con fase "
+                f"'fija' (vino con fase {fase!r})"
+            )
         validated["calibracion"] = calibracion
+    if fase == "fija" and (calibracion is None or calibracion["modo"] != "apartar"):
+        raise ConfigError(
+            "campo 'params.calibracion': con fase 'fija' debe ser {modo: 'apartar'}"
+        )
 
     if "aumentado" not in params:
         raise ConfigError("campo 'params.aumentado': es obligatorio")
@@ -1009,19 +1086,34 @@ def _koopman_hp_params(params: dict) -> dict:
         )
     validated["decoder"] = decoder
 
-    if "w_lin_base" not in params:
-        raise ConfigError("campo 'params.w_lin_base': es obligatorio")
-    validated["w_lin_base"] = _num_param(
-        params, "w_lin_base", 1e-12, KOOPMAN_HP_DEFAULTS.get("w_lin_base", 1.0)
-    )
-
-    if fase == "busqueda":
-        validated["dinamica"] = _koopman_hp_dinamica(params)
-        if validated["dinamica"] == "ridge_epoca" and aumentado:
+    if fase == "fija":
+        # Relanzamiento (design 3): `w_lin_base` es opcional (lo mide el job) y
+        # `redes` es siempre `final`.
+        if "w_lin_base" in params:
+            validated["w_lin_base"] = _num_param(params, "w_lin_base", 1e-12, 1.0)
+        if params.get("redes") != "final":
             raise ConfigError(
-                "campo 'params.dinamica': 'ridge_epoca' no aplica con "
-                "aumentado = true"
+                "campo 'params.redes': debe ser 'final' con fase 'fija' "
+                f"(vino {params.get('redes')!r})"
             )
+        validated["redes"] = "final"
+        if "paso_ventanas" in params:
+            raise ConfigError(
+                "campo 'params.paso_ventanas': no aplica con fase 'fija'"
+            )
+    else:
+        if "redes" in params:
+            raise ConfigError(
+                f"campo 'params.redes': no aplica con fase {fase!r}"
+            )
+        if "w_lin_base" not in params:
+            raise ConfigError("campo 'params.w_lin_base': es obligatorio")
+        validated["w_lin_base"] = _num_param(
+            params, "w_lin_base", 1e-12, KOOPMAN_HP_DEFAULTS.get("w_lin_base", 1.0)
+        )
+
+    if fase in ("busqueda", "fija"):
+        validated["dinamica"] = _koopman_hp_dinamica(params)
         validated["capas"] = _koopman_hp_capas(params)
         validated["d"] = _int_param(params, "d", 1, KOOPMAN_HP_DEFAULTS["d"])
         if aumentado and validated["d"] <= 64:
@@ -1039,25 +1131,31 @@ def _koopman_hp_params(params: dict) -> dict:
                     f"campo 'params.{name}': no aplica con fase {fase!r}"
                 )
 
-    validated["semillas"] = _int_param(
-        params, "semillas", 1, KOOPMAN_HP_SEMILLAS[fase]
-    )
+    if fase == "fija":
+        if "semillas" in params:
+            raise ConfigError(
+                "campo 'params.semillas': no aplica con fase 'fija'"
+            )
+    else:
+        validated["semillas"] = _int_param(
+            params, "semillas", 1, KOOPMAN_HP_SEMILLAS[fase]
+        )
     semillas_busqueda = _koopman_hp_semillas_busqueda(
         params, fase, validated["seed"]
     )
     if semillas_busqueda is not None:
         validated["semillas_busqueda"] = semillas_busqueda
 
-    if fase == "reajuste" and "redes_busqueda" in params:
+    if fase in ("reajuste", "fija") and "redes_busqueda" in params:
         raise ConfigError(
-            "campo 'params.redes_busqueda': no aplica con fase 'reajuste'"
+            f"campo 'params.redes_busqueda': no aplica con fase {fase!r}"
         )
     redes_busqueda = _koopman_hp_redes_busqueda(params, semillas_busqueda)
     if redes_busqueda is not None:
         validated["redes_busqueda"] = redes_busqueda
 
     elegida = params.get("elegida")
-    if fase == "busqueda":
+    if fase in ("busqueda", "fija"):
         if elegida is not None:
             raise ConfigError(
                 "campo 'params.elegida': no aplica con fase 'busqueda'"
