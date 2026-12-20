@@ -3257,6 +3257,17 @@ def _filas_fija(resultado: dict, ventanas_pred, slugs):
     return _concatenar(filas)
 
 
+def _doc_bloques_hp(ventanas, h: int) -> dict:
+    """Documento de `zona/bloques.json` (design 1) con el cache de bloques."""
+    return {
+        "h": int(h),
+        "ventanas": {
+            ventana.nombre: _bloques_hp(ventana, h).registro
+            for ventana in ventanas
+        },
+    }
+
+
 def _filas_reconstruccion(resultado: dict, ventanas_pred, slugs):
     """Filas de `hp_reconstruccion` del flujo `fija` (design 7).
 
@@ -4060,6 +4071,7 @@ def model(frame, params: dict, escritor=None):
         archivos["hp_reconstruccion"] = _filas_reconstruccion(
             resultado, ventanas_pred, frame.slugs
         )
+        archivos["bloques"] = _doc_bloques_hp(todas, h)
     if resultado.get("calibracion") is not None:
         archivos["calibracion"] = resultado["calibracion"]
     if resultado.get("bloques_predicciones") is not None:

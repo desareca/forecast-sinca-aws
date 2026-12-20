@@ -1812,6 +1812,65 @@ def test_zona_koopman_hp_fija_hp_reconstruccion(khp_fija_out):
         assert np.allclose(unido[f"{col}_ens"], unido[f"{col}_med"], equal_nan=True)
 
 
+def test_zona_koopman_hp_fija_bloques_modos_y_linealidad(khp_fija_out):
+    """Relanzamiento (design 1 y 7): `bloques.json` y tablas en cada corte."""
+    out, _conteo = khp_fija_out
+    zona_dir = out / "training" / CAMPANA / config.ZONA
+    bloques = json.loads((zona_dir / "bloques.json").read_text(encoding="utf-8"))
+    assert bloques["h"] == 6
+    assert set(bloques["ventanas"]) == {"2023-01", "2023-02", "test"}
+    for registro in bloques["ventanas"].values():
+        assert {
+            "bloques",
+            "pares_train",
+            "pares_perdidos",
+            "pares_perdidos_pct",
+            "filas_calibracion",
+            "dias_episodio",
+        } <= set(registro)
+        assert set(registro["filas_calibracion"]) == set(config.ALL_SERIES)
+        assert set(registro["dias_episodio"]) == set(config.ALL_SERIES)
+        assert isinstance(registro["bloques"], list)
+
+    modos = pd.read_parquet(zona_dir / "hp_modos.parquet")
+    assert {
+        "ventana",
+        "semilla",
+        "combo",
+        "corte",
+        "momento",
+        "modo",
+        "r",
+        "theta",
+        "cond_P",
+    } <= set(modos.columns)
+    cortes = modos[modos["momento"] != "inicio"]
+    assert set(cortes["corte"]) == {1, 2}
+    assert set(cortes["ventana"]) == {"2023-01", "2023-02", "test"}
+    assert set(cortes["combo"]) == {"x1_sigmoide", "x5_sigmoide"}
+    assert set(cortes["semilla"]) == {0, 1}
+
+    linealidad = pd.read_parquet(zona_dir / "hp_linealidad.parquet")
+    assert {
+        "ventana",
+        "tramo",
+        "semilla",
+        "combo",
+        "corte",
+        "zona",
+        "variante",
+        "k",
+        "num_lin",
+        "den_lin",
+        "quieto",
+        "n",
+    } <= set(linealidad.columns)
+    assert set(linealidad["corte"]) == {1, 2}
+    assert set(linealidad["ventana"]) == {"2023-01", "2023-02", "test"}
+    assert set(linealidad["combo"]) == {"x1_sigmoide", "x5_sigmoide"}
+    assert set(linealidad["tramo"]) == {"valid", "test"}
+
+
 def test_hp_predicciones_fija_semillas_y_ensamble(khp_validated):
     """Spec 'Semillas y ensamble': 3 semillas y 2 cortes; ensamble = media."""
     monkeypatch = _khp_monkeypatch()
