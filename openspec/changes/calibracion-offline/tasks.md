@@ -1,6 +1,6 @@
 Tag al cierre: `calibracion-offline`. En el host no hay `make`: usar `docker compose run --rm dev pytest -q` como `make test` y `docker compose run --rm dev pytest -q -m real` como `make test-real`. Detalle en `design.md` (numeración de los puntos) y en D67 de `decisions.md`. Todo es local: sin S3, AWS, job ni dashboard. No tocar `calibracion.py` ni los ajustes (se reutilizan); de `compare.py` solo se tocan las 3 líneas de `ALTERNAS` (tarea 1.2). Un commit por tarea. Durante un tramo, correr solo los tests de lo que se tocó y `make test` completo al final.
 
-**Pase automático.** Cada tramo termina con `make test` en verde y su `> Traspaso:`, y pasa al siguiente con `siguiente_tramo` si se cumplen las condiciones de AGENTS. Las cifras de las corridas van en el `> Traspaso:` (una línea); a `## Notas de implementación` solo va un desvío o un `HALLAZGO:`. Paradas previstas: Tramo 5 (cierre, caso 6). **Parada (caso 2)** si la reconstrucción de una DMD/DMDc no reproduce su predicción guardada (≤ 1e-3 µg/m³), si el control V0 de `dmda-meteo-cal-sin-pesos` frente a `cal-dmdc` pasa de 1 %, si un `ρ` de control difiere de `rho-dmdc.parquet`, o si una campaña pasa de ~1 h. No hay tareas `[OPERADOR]`: todo corre en local.
+**Pase automático.** Cada tramo termina con `make test` en verde y su `> Traspaso:`, y pasa al siguiente con `siguiente_tramo` si se cumplen las condiciones de AGENTS. Las cifras de las corridas van en el `> Traspaso:` (una línea); a `## Notas de implementación` solo va un desvío o un `HALLAZGO:`. Paradas previstas: Tramo 5 (cierre, caso 6). **Parada (caso 2)** si la reconstrucción de una DMD/DMDc no reproduce su predicción guardada (≤ 1e-3 µg/m³), si `a`, `b` o `n` de V0 de `dmda-meteo-cal-sin-pesos` difieren de `cal-dmdc/zona/calibracion.json` (1e-6), si un `ρ` de control difiere de `rho-dmdc.parquet`, o si una campaña pasa de ~1 h. No hay tareas `[OPERADOR]`: todo corre en local.
 
 ## Tramo 1 — Núcleo puro y sufijos
 
@@ -29,10 +29,10 @@ Fin del tramo: **pase** al Tramo 3.
 
 Fin del tramo: **pase** al Tramo 4. **Parada (caso 2)** en las condiciones de la cabecera.
 
-- [ ] 3.1 Resolución de las 10 DMD/DMDc (design 1; descartadas fuera) y predicción del train por ventana con `dmdc.predict_range` desde `operadores.npz` (`transformacion`, `meteo_test`, `m` ausente; design 3). Test sintético: operadores conocidos dan una predicción igual a la de `dmdc.predict`.
+- [ ] 3.1 Resolución de las 10 DMD/DMDc (design 1; descartadas fuera) y predicción del train por ventana desde `operadores.npz`, según `campaign.json.modelo`: `dmd` → `dmd.predict_range(ventana, K, U, h, ini, fin)`; `dmd_entradas` → `dmdc.predict_range` (`transformacion`, `meteo_test`; design 3). Test sintético de cada ruta: operadores conocidos dan la predicción de `dmd.predict` / `dmdc.predict`.
 - [ ] 3.2 Puerta de verificación: la predicción reconstruida de `valid` y `test` reproduce `predictions.parquet` (≤ 1e-3 µg/m³); si no, la campaña queda sin calibrar y se reporta. Test con una campaña sintética que cumple y otra alterada que falla.
 - [ ] 3.3 Etapa `dmd` del script: ajusta con el train y escribe las alternas `@v0` y `@v241` y los JSON (`ajuste = "dmdc"`, sin `combo`). Test de integración sintético.
-- [ ] 3.4 Corrida real de las 10 (local), una por una (`--campana`). Control: `@v0` de `dmda-meteo-cal-sin-pesos` frente a `cal-dmdc` (`rmse_pond` de valid dentro de 1 %). Si `dmd-sin-pesos` o `dmd-con-pesos` no reproducen su predicción, anotar `HALLAZGO:` con la cifra y seguir con las demás.
+- [ ] 3.4 Corrida real de las 10 (local), una por una (`--campana`). Control: `a`, `b` y `n` de V0 de `dmda-meteo-cal-sin-pesos` contra `cal-dmdc/zona/calibracion.json`, por ventana y serie, tolerancia 1e-6 (`n` exacto). Si una campaña no reproduce su predicción (3.2), parada (caso 2).
 - [ ] 3.5 Tests `real` de las DMD/DMDc que quedaron calibradas (mismo contrato que 2.3). Correr `make test`.
 
 > Traspaso:
@@ -53,7 +53,7 @@ Fin del tramo: **pase** al Tramo 5.
 
 Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo con la orden del operador).
 
-- [ ] 5.1 Entrada `calibracion-offline` en `EXPERIMENT-LOG.md`: modelos, archivos escritos y tamaños, tiempos de corrida, resultados de los controles (reconstrucción, V0 contra `cal-dmdc`, ρ) y la tabla pegada como cifras, sin lectura ni recomendaciones. `HALLAZGO:` solo con cifras.
+- [ ] 5.1 Entrada `calibracion-offline` en `EXPERIMENT-LOG.md`: modelos, archivos escritos y tamaños, tiempos de corrida, resultados de los controles (reconstrucción, `a`/`b`/`n` de V0 contra `cal-dmdc`, ρ) y la tabla pegada como cifras, sin lectura ni recomendaciones. `HALLAZGO:` solo con cifras.
 - [ ] 5.2 Test `real` de reimport: `import_run.fetch` con un almacén falso sobre una copia temporal de una campaña real calibrada deja intactos los archivos calibrados (sin tocar S3 ni `data/training`). Correr `make test-real` completo.
 - [ ] 5.3 Verificar el criterio de cierre de `proposal.md` punto por punto y anotarlo en el traspaso. Correr `make test`.
 

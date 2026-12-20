@@ -30,7 +30,7 @@ Para AE y Koopman, el ajuste SHALL usar las filas `tramo = bloques` de `hp_predi
 - **THEN** se ajusta con las filas de bloques del corte 30 y el ensamble, y el JSON no trae `combo`
 
 ### Requirement: Ajuste de DMD y DMDc con el train
-Para cada DMD/DMDc incluida, el ajuste SHALL usar la predicción del tramo `train` de cada ventana, reconstruida desde `operadores.npz` con todo el train. Antes de calibrar, la predicción reconstruida de `valid` y `test` SHALL reproducir la de `predictions.parquet` con diferencia máxima de 1e-3 µg/m³; si no, la campaña SHALL quedar sin calibrar y reportada.
+Para cada DMD/DMDc incluida, el ajuste SHALL usar la predicción del tramo `train` de cada ventana, reconstruida desde `operadores.npz` con todo el train: `dmd.predict_range` si `campaign.json.modelo` es `dmd` y `dmdc.predict_range` si es `dmd_entradas`. Antes de calibrar, la predicción reconstruida de `valid` y `test` SHALL reproducir la de `predictions.parquet` con diferencia máxima de 1e-3 µg/m³; si no, la campaña SHALL quedar sin calibrar y reportada.
 
 #### Scenario: Reconstrucción
 - **GIVEN** `dmda-meteo-cal-sin-pesos`
@@ -39,8 +39,8 @@ Para cada DMD/DMDc incluida, el ajuste SHALL usar la predicción del tramo `trai
 
 #### Scenario: Control contra el job
 - **GIVEN** `dmda-meteo-cal-sin-pesos` y `cal-dmdc` (mismo modelo, calibrado por el job con V0)
-- **WHEN** se compara el `rmse_pond` de valid de `@v0` con el de `cal-dmdc`
-- **THEN** difieren en menos de 1 %
+- **WHEN** se comparan `a`, `b` y `n` de V0 por ventana y serie con `cal-dmdc/zona/calibracion.json`
+- **THEN** `a` y `b` difieren en menos de 1e-6 y `n` es igual
 
 ### Requirement: Salidas alternas cargables
 Por campaña y serie SHALL escribirse `predictions_v0.parquet` y `predictions_v241.parquet` (más `predictions_x5_v0.parquet` y `predictions_x5_v241.parquet` en las Koopman), con columnas `ventana, tramo, timestamp, y_true, y_pred`, las mismas claves y el mismo `y_true` que su base. `compare.ALTERNAS` SHALL sumar `v0`, `x5v0` y `x5v241`, de modo que `<campaña>@v0`, `@v241`, `@x5v0` y `@x5v241` carguen con `compare.load_campaign` y sus métricas se calculen al vuelo. En `zona/` SHALL escribirse `calibracion_v0.json` y `calibracion_v241.json` con `a`, `b` (y `c`) y `n` por ventana y serie (y `combo` en Koopman).

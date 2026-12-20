@@ -29,7 +29,7 @@
 
 1. Regresión: `compare` y `calibracion.py` sin cambios con los defaults; con `a=0, b=1, c=0` la alterna es igual a la base.
 2. Las 17 salidas escritas: por serie `predictions_v0` y `predictions_v241` (y `x5`), con las mismas filas que su base; `calibracion_v0.json` y `calibracion_v241.json`.
-3. DMD/DMDc: la predicción reconstruida reproduce la guardada (≤ 1e-3 µg/m³) en las 10; control V0 de `dmda-meteo-cal-sin-pesos` a 1 % de `cal-dmdc`.
+3. DMD/DMDc: la predicción reconstruida reproduce la guardada (≤ 1e-3 µg/m³) en las 10; `a`, `b` y `n` de V0 de `dmda-meteo-cal-sin-pesos` iguales a los de `cal-dmdc` (1e-6).
 4. `rho-dmd-offline.parquet` con las 10; las 2 de `rho-dmdc` coinciden.
 5. Tabla con 17 filas, sin texto de recomendación.
 6. Reimport sobre una copia: los archivos calibrados quedan intactos.
