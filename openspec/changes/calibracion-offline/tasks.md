@@ -55,8 +55,8 @@ Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo co
 
 - [x] 5.1 Entrada `calibracion-offline` en `EXPERIMENT-LOG.md`: modelos, archivos escritos y tamaños, tiempos de corrida, resultados de los controles (reconstrucción, `a`/`b`/`n` de V0 contra `cal-dmdc`, ρ) y la tabla pegada como cifras, sin lectura ni recomendaciones. `HALLAZGO:` solo con cifras.
 - [x] 5.2 Test `real` de reimport: `import_run.fetch` con un almacén falso sobre una copia temporal de una campaña real calibrada deja intactos los archivos calibrados (sin tocar S3 ni `data/training`). Correr `make test-real` completo.
-- [ ] 5.3 Verificar el criterio de cierre de `proposal.md` punto por punto y anotarlo en el traspaso. Correr `make test`.
+- [x] 5.3 Verificar el criterio de cierre de `proposal.md` punto por punto y anotarlo en el traspaso. Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 5 listo: 5.1 log con modelos, tamaños, tiempos, controles y tabla en cifras; 5.2 test `real` de reimport sobre copia de `dmda-meteo-cal-sin-pesos` (calibrados intactos); `make test-real` 280 passed, 0 failed, 47:25; `make test` 1847 passed, 7:31. Criterio de cierre: 1) regresión `compare` (solo 3 líneas de `ALTERNAS`) y `calibracion.py` intacto, identidad ok; 2) 17 modelos en 15 carpetas con alternas y JSON y mismas filas que la base; 3) 10/10 reconstrucción ≤1e-3 µg/m³, control V0 222 filas `a`/`b` dif 0 y `n` exacto; 4) ρ 10 campañas/5698 filas, control 1120 filas iguales; 5) tabla 17 filas sin recomendación; 6) reimport real no pisa calibrados; 7) `make test` y `make test-real` en verde. Parada de cierre: espera orden del operador para `/opsx-archive`, tag `calibracion-offline` y push.
 
 ## Notas de implementación
