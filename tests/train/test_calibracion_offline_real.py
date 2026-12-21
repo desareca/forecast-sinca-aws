@@ -36,6 +36,12 @@ VENTANAS = set(partition.windows()) | {partition.TEST_WINDOW}
 COMBOS = {"x1_sigmoide", "x5_sigmoide"}
 CLAVES = list(compare.KEYS)
 CAL_DMDC = DATA / "cal-dmdc-20261217-2223"
+RHO_OFFLINE = ROOT / "data" / "comparacion" / "rho-dmd-offline.parquet"
+RHO_DMDC = ROOT / "data" / "comparacion" / "rho-dmdc.parquet"
+CONTROL_RHO = (
+    "dmda-meteo-cal-sin-pesos-20261205-1959",
+    "dmda-meteo-sin-pesos-20261205-1958",
+)
 
 
 def _script():
@@ -230,3 +236,26 @@ def test_control_v0_cal_dmdc():
         assert int(actual["n"]) == int(esperado["n"])
         assert float(actual["a"]) == pytest.approx(float(esperado["a"]), abs=1e-6)
         assert float(actual["b"]) == pytest.approx(float(esperado["b"]), abs=1e-6)
+
+
+@pytest.mark.real
+@pytest.mark.skipif(
+    not (RHO_OFFLINE.is_file() and RHO_DMDC.is_file()),
+    reason="sin rho-dmd-offline.parquet o rho-dmdc.parquet en data/comparacion/",
+)
+def test_control_rho_dmdc():
+    offline = pd.read_parquet(RHO_OFFLINE)
+    ref = pd.read_parquet(RHO_DMDC)
+    claves = ["campana", "ventana", "tramo", "k", "zona", "version"]
+    got = (
+        offline[offline["campana"].isin(CONTROL_RHO)]
+        .sort_values(claves)
+        .reset_index(drop=True)
+    )
+    esperado = (
+        ref[ref["campana"].isin(CONTROL_RHO)]
+        .sort_values(claves)
+        .reset_index(drop=True)
+    )
+    assert not got.empty
+    pd.testing.assert_frame_equal(got, esperado)
