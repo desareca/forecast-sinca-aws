@@ -45,9 +45,9 @@ Fin del tramo: **pase** al Tramo 5.
 - [x] 4.2 Corrida real de ρ y control: las filas de `dmda-meteo-cal-sin-pesos` y `dmda-meteo-sin-pesos` igualan las de `rho-dmdc.parquet`. Test `real` del control.
 - [x] 4.3 Tabla (design 6): `calibracion-offline.parquet` y `.md` con `compare.build` sobre `[base, base@v0, base@v241]` por modelo y horas comunes de las tres versiones. Test sintético: 3 modelos, columnas, `sin` igual a `compare` de la base y sin texto de recomendación.
 - [x] 4.4 Corrida real de la tabla; verificar 17 filas (incluidos `rl-khp-modal@x5` y `rl-khp-ridge@x5`) y que las cifras del `md` salen del `parquet`. Si una DMD quedó sin calibrar (3.2), su fila lleva las cifras de `sin` y las otras vacías.
-- [ ] 4.5 Correr `make test`.
+- [x] 4.5 Correr `make test`.
 
-> Traspaso:
+> Traspaso: Tramo 4 listo: `rho-dmd-offline.parquet` 10 campañas/5698 filas, corrida 403 s, control 1120 filas igual a `rho-dmdc`; tabla `calibracion-offline.*` 17 filas (47 s, incluye `rl-khp-modal@x5` y `rl-khp-ridge@x5`), md sale del parquet. `make test` 1847 passed. Sigue Tramo 5 (registro y cierre). Sin desvíos.
 
 ## Tramo 5 — Registro y cierre
 
