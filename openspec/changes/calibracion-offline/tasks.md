@@ -44,7 +44,7 @@ Fin del tramo: **pase** al Tramo 5.
 - [x] 4.1 ρ (design 5): `rho-dmd-offline.parquet` de las DMD/DMDc incluidas, con `medir_tramo` de `scripts/rho_dmdc.py` y las columnas de `rho-dmdc.parquet`. Test sintético de columnas y de la carga por ruta.
 - [x] 4.2 Corrida real de ρ y control: las filas de `dmda-meteo-cal-sin-pesos` y `dmda-meteo-sin-pesos` igualan las de `rho-dmdc.parquet`. Test `real` del control.
 - [x] 4.3 Tabla (design 6): `calibracion-offline.parquet` y `.md` con `compare.build` sobre `[base, base@v0, base@v241]` por modelo y horas comunes de las tres versiones. Test sintético: 3 modelos, columnas, `sin` igual a `compare` de la base y sin texto de recomendación.
-- [ ] 4.4 Corrida real de la tabla; verificar 17 filas (incluidos `rl-khp-modal@x5` y `rl-khp-ridge@x5`) y que las cifras del `md` salen del `parquet`. Si una DMD quedó sin calibrar (3.2), su fila lleva las cifras de `sin` y las otras vacías.
+- [x] 4.4 Corrida real de la tabla; verificar 17 filas (incluidos `rl-khp-modal@x5` y `rl-khp-ridge@x5`) y que las cifras del `md` salen del `parquet`. Si una DMD quedó sin calibrar (3.2), su fila lleva las cifras de `sin` y las otras vacías.
 - [ ] 4.5 Correr `make test`.
 
 > Traspaso:
