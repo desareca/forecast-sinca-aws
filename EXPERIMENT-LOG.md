@@ -1799,3 +1799,64 @@ Semilla 0, `variante = aprendida`, combo y corte de la elegida de `configs.json`
   - `HALLAZGO:` % de pares de train perdidos por bloques 20,24 % (13,92–24,29 %, 37 ventanas) igual en las 5; redes máx 612 MB (AE) / 380 MB (Koopman), `hp_predicciones` máx 113,6 MB.
   - `HALLAZGO:` 111 redes por campaña AE y 222 por Koopman; `bloques.json` con las mismas fechas en las 5; `@x5` de las 2 Koopman carga con `compare.load_campaign`.
 - **Decisión / siguiente paso:** registro del relanzamiento (D66); las cifras de `metricas.parquet` van solo como dato. Cierre con orden del operador.
+
+---
+
+## 2026-12-20 - calibracion-offline: calibración offline D65 (D67)
+
+- **Hipótesis:** calibrar sin reentrenar con V0 y V2+V4+V1 las 5 campañas `rl-*` (con `@x5` en las 2 Koopman) y las 10 DMD/DMDc, con `calibracion.py`, `max(0, ·)`, alpha 0,02 y solo el ensamble y el corte final; escribir alternas, coeficientes, ρ y una tabla de cifras.
+- **Qué se probó:** script local `scripts/calibracion_offline.py` (Docker, sin S3), núcleo en `src/sinca/train/calibracion_offline.py`; `compare.ALTERNAS` suma `v0`, `x5v0` y `x5v241`. 17 modelos: 3 AE (`rl-ae-mlp`, `rl-ae-mlp-cal`, `rl-ae-conv`), 2 Koopman ×1/×5 (`rl-khp-modal`, `rl-khp-ridge`) y 10 DMD/DMDc (`dmd-sin-pesos`, `dmd-con-pesos`, `dmd-cal-sin-pesos`, `dmd-cal-con-pesos`, `dmd-meteo-sin-pesos`, `dmd-meteo-con-pesos`, `dmd-meteo-cal-sin-pesos`, `dmda-meteo-sin-pesos`, `dmda-meteo-cal-sin-pesos`, `dmda-meteo-log`).
+- **Archivos escritos y tamaños:** por campaña, `predictions_v0.parquet` y `predictions_v241.parquet` por serie (más `predictions_x5_v0.parquet` y `predictions_x5_v241.parquet` en Koopman) y `zona/calibracion_v0.json` y `zona/calibracion_v241.json`.
+
+| campaña | archivos | tamaño |
+|---|---:|---:|
+| rl-ae-mlp | 14 | 5,47 MB |
+| rl-ae-mlp-cal | 14 | 5,46 MB |
+| rl-ae-conv | 14 | 5,47 MB |
+| rl-khp-modal | 26 | 10,97 MB |
+| rl-khp-ridge | 26 | 10,97 MB |
+| dmd-sin-pesos | 14 | 6,25 MB |
+| dmd-con-pesos | 14 | 6,06 MB |
+| dmd-cal-sin-pesos | 14 | 5,97 MB |
+| dmd-cal-con-pesos | 14 | 5,62 MB |
+| dmd-meteo-sin-pesos | 14 | 5,89 MB |
+| dmd-meteo-con-pesos | 14 | 5,54 MB |
+| dmd-meteo-cal-sin-pesos | 14 | 6,42 MB |
+| dmda-meteo-sin-pesos | 14 | 5,40 MB |
+| dmda-meteo-cal-sin-pesos | 14 | 5,38 MB |
+| dmda-meteo-log | 14 | 5,47 MB |
+
+  - `data/comparacion/rho-dmd-offline.parquet`: 101 808 bytes, 5 698 filas (10 campañas).
+  - `data/comparacion/calibracion-offline.parquet`: 12 163 bytes; `calibracion-offline.md`: 2 815 bytes (17 filas).
+- **Tiempos de corrida:** `rl-ae-*` 47–97 s; `rl-khp-*` 107–112 s; DMD/DMDc 94–211 s por campaña; ρ 403 s; tabla 47 s.
+- **Controles:**
+  - Reconstrucción DMD/DMDc (`valid` y `test` desde `operadores.npz`): 10/10 con máx. |dif| ≤ 1e-3 µg/m³.
+  - V0 de `dmda-meteo-cal-sin-pesos` contra `cal-dmdc/zona/calibracion.json`: 222 filas (37 ventanas × 6 series); `a` y `b` dif 0 y `n` exacto.
+  - ρ: filas de `dmda-meteo-cal-sin-pesos` y `dmda-meteo-sin-pesos` (1 120 filas) iguales a `rho-dmdc.parquet`.
+  - Identidad: con `a = 0`, `b = 1`, `c = 0` la alterna iguala a la base.
+- **Tabla `data/comparacion/calibracion-offline.md` (cifras):**
+
+| modelo | familia | sin_rmse_pond_valid | sin_f1_valid | sin_rmse_pond_test | sin_f1_test | v0_rmse_pond_valid | v0_f1_valid | v0_rmse_pond_test | v0_f1_test | v241_rmse_pond_valid | v241_f1_valid | v241_rmse_pond_test | v241_f1_test | horas_valid | horas_test |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| rl-ae-mlp | ae | 19.96 | 0.7401 | 29.13 | 0.6441 | 19.94 | 0.7228 | 23.33 | 0.7089 | 19.21 | 0.7279 | 23.87 | 0.7089 | 17548 | 6437 |
+| rl-ae-mlp-cal | ae | 20.13 | 0.7288 | 26.25 | 0.6667 | 20.36 | 0.6842 | 23.30 | 0.7000 | 19.57 | 0.7042 | 24.66 | 0.6753 | 17524 | 6437 |
+| rl-ae-conv | ae | 19.67 | 0.7368 | 27.87 | 0.6230 | 19.34 | 0.7581 | 23.04 | 0.6667 | 18.91 | 0.7591 | 23.57 | 0.6316 | 17548 | 6437 |
+| rl-khp-modal | koopman | 19.69 | 0.7401 | 23.30 | 0.6000 | 19.96 | 0.6944 | 23.10 | 0.6000 | 18.89 | 0.7287 | 22.54 | 0.6250 | 17548 | 6437 |
+| rl-khp-modal@x5 | koopman | 19.84 | 0.7217 | 25.59 | 0.5263 | 19.71 | 0.6977 | 23.05 | 0.6364 | 18.77 | 0.7253 | 22.69 | 0.6349 | 17548 | 6437 |
+| rl-khp-ridge | koopman | 19.20 | 0.7401 | 26.87 | 0.5185 | 19.28 | 0.7305 | 23.96 | 0.6567 | 18.34 | 0.7333 | 23.77 | 0.6769 | 17548 | 6437 |
+| rl-khp-ridge@x5 | koopman | 19.38 | 0.7478 | 26.66 | 0.5556 | 19.35 | 0.7123 | 23.66 | 0.6377 | 18.45 | 0.7246 | 23.51 | 0.6769 | 17548 | 6437 |
+| dmd-sin-pesos | dmd | 18.60 | 0.7143 | 25.63 | 0.6486 | 18.01 | 0.7290 | 23.67 | 0.7000 | 17.68 | 0.7368 | 23.45 | 0.7000 | 20715 | 6921 |
+| dmd-con-pesos | dmd | 21.53 | 0.6873 | 25.58 | 0.6154 | 19.26 | 0.6740 | 25.02 | 0.6301 | 21.09 | 0.6875 | 25.72 | 0.6316 | 20715 | 6921 |
+| dmd-cal-sin-pesos | dmdc | 18.58 | 0.7321 | 25.37 | 0.6933 | 17.94 | 0.7304 | 23.04 | 0.6500 | 17.78 | 0.7310 | 22.95 | 0.6500 | 19588 | 6759 |
+| dmd-cal-con-pesos | dmdc | 24.04 | 0.6810 | 25.16 | 0.6747 | 19.14 | 0.6849 | 24.68 | 0.6757 | 22.16 | 0.6797 | 25.37 | 0.6849 | 19588 | 6759 |
+| dmd-meteo-sin-pesos | dmdc | 18.45 | 0.7568 | 24.66 | 0.7123 | 17.67 | 0.7410 | 22.08 | 0.7160 | 17.33 | 0.7459 | 21.75 | 0.6988 | 19561 | 6759 |
+| dmd-meteo-con-pesos | dmdc | 24.55 | 0.6928 | 24.76 | 0.6105 | 19.74 | 0.6797 | 24.23 | 0.6582 | 21.37 | 0.6829 | 24.45 | 0.6582 | 19561 | 6759 |
+| dmd-meteo-cal-sin-pesos | dmdc | 17.90 | 0.7584 | 24.04 | 0.6329 | 17.18 | 0.7359 | 21.87 | 0.6353 | 16.85 | 0.7359 | 21.77 | 0.6353 | 21802 | 7089 |
+| dmda-meteo-sin-pesos | dmdc | 18.39 | 0.7934 | 24.54 | 0.6857 | 17.68 | 0.7742 | 21.91 | 0.6835 | 17.39 | 0.7730 | 21.68 | 0.6914 | 17548 | 6437 |
+| dmda-meteo-cal-sin-pesos | dmdc | 18.31 | 0.7837 | 24.50 | 0.6761 | 17.56 | 0.7596 | 21.73 | 0.7073 | 17.24 | 0.7649 | 21.65 | 0.6914 | 17524 | 6437 |
+| dmda-meteo-log | dmdc | 19.62 | 0.7071 | 31.95 | 0.4583 | 16.86 | 0.7500 | 23.99 | 0.7671 | 16.22 | 0.7586 | 23.77 | 0.7568 | 17548 | 6437 |
+
+- **Hallazgos:**
+  - `HALLAZGO:` 17 modelos calibrados: 3 AE × 14 archivos (5,46–5,47 MB), 2 Koopman × 26 archivos (10,97 MB) y 10 DMD/DMDc × 14 archivos (5,38–6,42 MB); `rho-dmd-offline.parquet` 5 698 filas y tabla 17 filas.
+  - `HALLAZGO:` controles: reconstrucción DMD/DMDc 10/10 (≤ 1e-3 µg/m³); V0 de `dmda-meteo-cal-sin-pesos` contra `cal-dmdc` 222 filas (`a`/`b` dif 0, `n` exacto); ρ de las 2 campañas de control 1 120 filas iguales a `rho-dmdc.parquet`.
+- **Decisión / siguiente paso:** registro de `calibracion-offline` (D67). Cierre con orden del operador.

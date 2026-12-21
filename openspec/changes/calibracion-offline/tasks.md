@@ -53,7 +53,7 @@ Fin del tramo: **pase** al Tramo 5.
 
 Fin del tramo: **parada de cierre** (caso 6: `/opsx-archive`, tag y push solo con la orden del operador).
 
-- [ ] 5.1 Entrada `calibracion-offline` en `EXPERIMENT-LOG.md`: modelos, archivos escritos y tamaños, tiempos de corrida, resultados de los controles (reconstrucción, `a`/`b`/`n` de V0 contra `cal-dmdc`, ρ) y la tabla pegada como cifras, sin lectura ni recomendaciones. `HALLAZGO:` solo con cifras.
+- [x] 5.1 Entrada `calibracion-offline` en `EXPERIMENT-LOG.md`: modelos, archivos escritos y tamaños, tiempos de corrida, resultados de los controles (reconstrucción, `a`/`b`/`n` de V0 contra `cal-dmdc`, ρ) y la tabla pegada como cifras, sin lectura ni recomendaciones. `HALLAZGO:` solo con cifras.
 - [ ] 5.2 Test `real` de reimport: `import_run.fetch` con un almacén falso sobre una copia temporal de una campaña real calibrada deja intactos los archivos calibrados (sin tocar S3 ni `data/training`). Correr `make test-real` completo.
 - [ ] 5.3 Verificar el criterio de cierre de `proposal.md` punto por punto y anotarlo en el traspaso. Correr `make test`.
 
