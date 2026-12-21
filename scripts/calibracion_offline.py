@@ -21,8 +21,10 @@ import pandas as pd
 
 from sinca.ingest.store import Store
 from sinca.train import (
+    aggregate,
     calibracion,
     calibracion_offline as co,
+    compare,
     descartes,
     dmdc,
     gec,
@@ -476,6 +478,289 @@ def generar_rho(
     return path
 
 
+# --- Tabla de comparacion (design 6) ------------------------------------------
+VERSIONES_TABLA: tuple[str, ...] = ("sin", "v0", "v241")
+METRICAS_TABLA: tuple[str, ...] = (
+    "rmse_pond_valid",
+    "f1_valid",
+    "rmse_pond_test",
+    "f1_test",
+)
+COLUMNAS_TABLA: tuple[str, ...] = (
+    "modelo",
+    "familia",
+    *(
+        f"{version}_{metrica}"
+        for version in VERSIONES_TABLA
+        for metrica in METRICAS_TABLA
+    ),
+    "horas_valid",
+    "horas_test",
+)
+FAMILIAS_MODELO = {
+    "ae_dmd": "ae",
+    "koopman_hp": "koopman",
+    "dmd": "dmd",
+    "dmd_entradas": "dmdc",
+}
+
+
+def _modelos_tabla(
+    data_dir: str | Path, nombres: tuple[str, ...] | list[str]
+) -> list[dict]:
+    modelos: list[dict] = []
+    for nombre in nombres:
+        carpeta = encontrar_campana(data_dir, nombre)
+        doc = _json(carpeta / "campaign.json", {}) or {}
+        modelo_cfg = str(doc.get("modelo"))
+        familia = FAMILIAS_MODELO.get(modelo_cfg)
+        if familia is None:
+            raise FaltaDato(
+                f"{carpeta.name}: modelo {modelo_cfg!r} fuera de la tabla"
+            )
+        modelos.append(
+            {
+                "nombre": str(nombre),
+                "carpeta": carpeta,
+                "familia": familia,
+                "x5": False,
+            }
+        )
+        if familia == "koopman":
+            modelos.append(
+                {
+                    "nombre": f"{nombre}@x5",
+                    "carpeta": carpeta,
+                    "familia": familia,
+                    "x5": True,
+                }
+            )
+    return modelos
+
+
+def _ids_version(carpeta: Path, x5: bool) -> dict[str, str]:
+    if x5:
+        return {
+            "sin": f"{carpeta.name}@x5",
+            "v0": f"{carpeta.name}@x5v0",
+            "v241": f"{carpeta.name}@x5v241",
+        }
+    return {
+        "sin": carpeta.name,
+        "v0": f"{carpeta.name}@v0",
+        "v241": f"{carpeta.name}@v241",
+    }
+
+
+def _alternas_completas(carpeta: Path, x5: bool) -> bool:
+    archivos = (
+        co.archivo_alterna("v0", x5),
+        co.archivo_alterna("v241", x5),
+    )
+    return all(
+        (carpeta / slug / archivo).is_file()
+        for slug in co.SERIES
+        for archivo in archivos
+    )
+
+
+def _valor_comun(
+    tabla: pd.DataFrame,
+    campana: str,
+    serie: str,
+    ventana: str,
+    tramo: str,
+    metrica: str,
+) -> float:
+    sel = (
+        (tabla["campana"].astype(str) == str(campana))
+        & (tabla["base"] == compare.COMUNES)
+        & (tabla["serie"].astype(str) == str(serie))
+        & (tabla["ventana"].astype(str) == str(ventana))
+        & (tabla["tramo"].astype(str) == str(tramo))
+        & (tabla["metrica"].astype(str) == str(metrica))
+    )
+    if not bool(sel.any()):
+        return float("nan")
+    return float(tabla.loc[sel, "valor"].iloc[0])
+
+
+def _metricas_version(tabla: pd.DataFrame, campana: str) -> dict[str, float]:
+    return {
+        "rmse_pond_valid": _valor_comun(
+            tabla,
+            campana,
+            aggregate.CAMPANA_SERIES,
+            aggregate.MEDIA,
+            "valid",
+            "rmse_pond",
+        ),
+        "f1_valid": _valor_comun(
+            tabla,
+            campana,
+            aggregate.ICAP_SERIES,
+            aggregate.TOTAL,
+            "valid",
+            "f1",
+        ),
+        "rmse_pond_test": _valor_comun(
+            tabla,
+            campana,
+            aggregate.CAMPANA_SERIES,
+            aggregate.MEDIA,
+            "test",
+            "rmse_pond",
+        ),
+        "f1_test": _valor_comun(
+            tabla,
+            campana,
+            aggregate.ICAP_SERIES,
+            aggregate.TEST_WINDOW,
+            "test",
+            "f1",
+        ),
+    }
+
+
+def _horas_de_predicciones(predictions: pd.DataFrame) -> tuple[int, int]:
+    stamps = pd.DatetimeIndex(predictions["timestamp"])
+    tramos = predictions["tramo"].astype(str)
+    return (
+        int(stamps[tramos == "valid"].nunique()),
+        int(stamps[tramos == "test"].nunique()),
+    )
+
+
+def _horas_comunes(data_dir: str | Path, ids: list[str]) -> tuple[int, int]:
+    campanas = []
+    for name in ids:
+        base, alterna = compare.split_alterna(name)
+        doc, _ = compare.load_descartes(data_dir, base)
+        campanas.append(
+            compare.load_campaign(
+                data_dir,
+                base,
+                doc,
+                False,
+                alterna=alterna,
+                nombre=name,
+            )
+        )
+    keys = compare.common_keys(campanas).to_frame(index=False)
+    stamps = pd.DatetimeIndex(keys["timestamp"])
+    tramos = keys["tramo"].astype(str)
+    return (
+        int(stamps[tramos == "valid"].nunique()),
+        int(stamps[tramos == "test"].nunique()),
+    )
+
+
+def _fila_sin_alternas(
+    data_dir: str | Path, ids: dict[str, str]
+) -> tuple[pd.DataFrame, int, int]:
+    name = ids["sin"]
+    base, alterna = compare.split_alterna(name)
+    doc, _ = compare.load_descartes(data_dir, base)
+    campana = compare.load_campaign(
+        data_dir, base, doc, False, alterna=alterna, nombre=name
+    )
+    rows = compare.campaign_rows(
+        name, compare.COMUNES, campana.predictions, campana.pollutants
+    )
+    tabla = pd.DataFrame(rows, columns=list(compare.COLUMNS))
+    horas_valid, horas_test = _horas_de_predicciones(campana.predictions)
+    return tabla, horas_valid, horas_test
+
+
+def calcular_tabla(
+    data_dir: str | Path,
+    nombres: tuple[str, ...] | list[str] | None = None,
+) -> pd.DataFrame:
+    """Una fila por modelo con `sin`, `v0` y `v241` en horas comunes."""
+    if nombres is None:
+        nombres = CAMPANAS
+    data_dir = Path(data_dir)
+    filas: list[dict] = []
+    for modelo in _modelos_tabla(data_dir, nombres):
+        carpeta = modelo["carpeta"]
+        ids = _ids_version(carpeta, modelo["x5"])
+        fila: dict = {
+            "modelo": modelo["nombre"],
+            "familia": modelo["familia"],
+        }
+        if _alternas_completas(carpeta, modelo["x5"]):
+            comparacion = compare.build(
+                [ids["sin"], ids["v0"], ids["v241"]],
+                data_dir,
+                modelo["nombre"],
+            )
+            tabla = comparacion.tabla
+            horas_valid, horas_test = _horas_comunes(
+                data_dir, [ids["sin"], ids["v0"], ids["v241"]]
+            )
+            for version in VERSIONES_TABLA:
+                valores = _metricas_version(tabla, ids[version])
+                for metrica in METRICAS_TABLA:
+                    fila[f"{version}_{metrica}"] = valores[metrica]
+        else:
+            tabla, horas_valid, horas_test = _fila_sin_alternas(data_dir, ids)
+            valores = _metricas_version(tabla, ids["sin"])
+            for metrica in METRICAS_TABLA:
+                fila[f"sin_{metrica}"] = valores[metrica]
+            for version in ("v0", "v241"):
+                for metrica in METRICAS_TABLA:
+                    fila[f"{version}_{metrica}"] = float("nan")
+        fila["horas_valid"] = int(horas_valid)
+        fila["horas_test"] = int(horas_test)
+        filas.append(fila)
+    return pd.DataFrame(filas, columns=list(COLUMNAS_TABLA))
+
+
+def _fmt_tabla(columna: str, valor) -> str:
+    if columna in ("modelo", "familia"):
+        return str(valor)
+    if columna.startswith("horas_"):
+        return str(int(valor))
+    if valor is None or pd.isna(valor):
+        return "-"
+    digitos = 4 if "_f1_" in columna else 2
+    return f"{float(valor):.{digitos}f}"
+
+
+def render_tabla(tabla: pd.DataFrame) -> str:
+    """Markdown con la misma tabla, sin texto interpretativo."""
+    cabecera = list(tabla.columns)
+    lineas = [
+        "# calibracion-offline",
+        "",
+        "| " + " | ".join(cabecera) + " |",
+        "|" + "---|" * len(cabecera),
+    ]
+    for fila in tabla.itertuples(index=False, name=None):
+        celdas = [
+            _fmt_tabla(col, valor).replace("|", "\\|")
+            for col, valor in zip(cabecera, fila)
+        ]
+        lineas.append("| " + " | ".join(celdas) + " |")
+    return "\n".join(lineas) + "\n"
+
+
+def escribir_tabla(
+    data_dir: str | Path,
+    out_dir: str | Path = OUT_DIR,
+    nombres: tuple[str, ...] | list[str] | None = None,
+) -> dict[str, Path]:
+    """Escribe `calibracion-offline.parquet` y `.md`."""
+    tabla = calcular_tabla(data_dir, nombres)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    parquet_path = out_dir / "calibracion-offline.parquet"
+    md_path = out_dir / "calibracion-offline.md"
+    tabla.to_parquet(parquet_path, index=False)
+    md_path.write_text(render_tabla(tabla), encoding="utf-8")
+    return {"parquet": parquet_path, "md": md_path}
+
+
 # --- Orquestacion -------------------------------------------------------------
 def _entradas_campana(carpeta: Path) -> tuple[str, ...]:
     doc = _json(carpeta / "campaign.json", {}) or {}
@@ -537,13 +822,19 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         salidas = calibrar_campanas(args.data, nombres)
-    except (FaltaDato, VerificacionFallida) as exc:
+        extras: dict[str, Path] = {}
+        if args.campana is None:
+            extras["rho"] = generar_rho(args.data, args.out)
+            extras.update(escribir_tabla(args.data, args.out))
+    except (FaltaDato, VerificacionFallida, compare.CompareError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
     for nombre, escritos in salidas.items():
         archivos = [p for lista in escritos.values() for p in lista]
         print(f"{nombre}: {len(archivos)} archivos")
+    for extra in extras.values():
+        print(f"escrito: {extra}")
     return 0
 
 
