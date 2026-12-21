@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from sinca.ingest.store import Store
 from sinca.train import calibracion, compare, config, partition
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -236,6 +237,74 @@ def test_control_v0_cal_dmdc():
         assert int(actual["n"]) == int(esperado["n"])
         assert float(actual["a"]) == pytest.approx(float(esperado["a"]), abs=1e-6)
         assert float(actual["b"]) == pytest.approx(float(esperado["b"]), abs=1e-6)
+
+
+CALIBRADOS = (
+    "predictions_v0.parquet",
+    "predictions_v241.parquet",
+    "predictions_x5_v0.parquet",
+    "predictions_x5_v241.parquet",
+    "calibracion_v0.json",
+    "calibracion_v241.json",
+)
+IMPORT_RUN = ROOT / "scripts" / "import_run.py"
+
+
+def _import_run():
+    spec = importlib.util.spec_from_file_location(
+        "calibracion_offline_import_run", IMPORT_RUN
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.real
+@pytest.mark.skipif(not HAY_DMD, reason="sin las 10 DMD/DMDc en data/")
+def test_reimport_no_pisa_calibrados(tmp_path):
+    """`import_run.fetch` sobre una copia real: lo calibrado queda intacto."""
+    campana = _carpeta_calibrada("dmda-meteo-cal-sin-pesos")
+    fetch = _import_run().fetch
+    dest = tmp_path / "local" / campana.name
+    store = Store(str(tmp_path / "store"))
+    real_calibrados: dict[Path, bytes] = {}
+    for path in sorted(campana.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(campana)
+        posix = rel.as_posix()
+        if posix.startswith("_sagemaker/") or posix.endswith("model.tar.gz"):
+            continue
+        if path.stat().st_size > 10_000_000:
+            continue
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        contenido = path.read_bytes()
+        target.write_bytes(contenido)
+        if path.name in CALIBRADOS:
+            real_calibrados[path] = contenido
+        else:
+            store.put(f"training/{campana.name}/{posix}", contenido)
+
+    calibrados = {
+        p.relative_to(dest): p.read_bytes()
+        for p in dest.rglob("*")
+        if p.is_file() and p.name in CALIBRADOS
+    }
+    assert calibrados
+    slug = config.ALL_SERIES[0]
+    job_local = dest / slug / "predictions.parquet"
+    job_local.write_bytes(b"copia vieja")
+
+    fetch(store, campana.name, dest)
+
+    for rel, contenido in calibrados.items():
+        assert (dest / rel).read_bytes() == contenido, rel
+    assert job_local.read_bytes() == store.get(
+        f"training/{campana.name}/{slug}/predictions.parquet"
+    )
+    for path, contenido in real_calibrados.items():
+        assert path.read_bytes() == contenido, path
 
 
 @pytest.mark.real
