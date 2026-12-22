@@ -1,0 +1,32 @@
+{
+  "visibles": [
+    "rl-ae-mlp",
+    "rl-ae-mlp-cal",
+    "rl-ae-conv",
+    "rl-khp-modal",
+    "rl-khp-modal@x5",
+    "rl-khp-ridge",
+    "rl-khp-ridge@x5",
+    "dmd-sin-pesos",
+    "dmd-con-pesos",
+    "dmd-cal-sin-pesos",
+    "dmd-cal-con-pesos",
+    "dmd-meteo-sin-pesos",
+    "dmd-meteo-con-pesos",
+    "dmd-meteo-cal-sin-pesos",
+    "dmda-meteo-sin-pesos",
+    "dmda-meteo-cal-sin-pesos",
+    "dmda-meteo-log",
+    "lightgbm-a",
+    "lightgbm-b",
+    "persistencia"
+  ],
+  "sin_selector": [
+    "dmd-con-pesos",
+    "dmd-cal-con-pesos",
+    "dmd-meteo-con-pesos",
+    "lightgbm-a",
+    "lightgbm-b",
+    "persistencia"
+  ]
+}

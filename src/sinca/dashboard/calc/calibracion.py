@@ -27,6 +27,7 @@ from ...train import (
     partition,
 )
 from . import campaigns as calc_campaigns
+from . import visibles
 
 NOTA_AE_V241 = "AE · V2+V4+V1 ajustado sobre el promedio de semillas (no por semilla)"
 
@@ -218,27 +219,6 @@ def nota_rol(modelo_id: str, clave: str) -> str | None:
     return None
 
 
-def _campanas_por_nombre(directory: str | Path) -> dict[str, Path]:
-    """Última carpeta por `campaign.json.nombre` (las descartadas quedan fuera)."""
-    root = Path(directory) / calc_campaigns.TRAINING_DIR
-    if not root.is_dir():
-        return {}
-    salida: dict[str, Path] = {}
-    for folder in sorted(path for path in root.iterdir() if path.is_dir()):
-        doc = calc_campaigns.campaign_doc(folder)
-        nombre = str(doc.get("nombre") or "").strip()
-        if not nombre:
-            continue
-        try:
-            desc = descartes.load(folder)
-        except (OSError, ValueError):
-            desc = descartes.empty()
-        if descartes.campana_descartada(desc):
-            continue
-        salida[nombre] = folder
-    return salida
-
-
 def _tiene_artefacto(folder: Path, sufijo: str | None) -> bool:
     """El archivo de predicciones del rol está en todos sus runs vigentes."""
     filename = (
@@ -281,7 +261,7 @@ def _resolver_definicion(
 
 def resolver_roles(directory: str | Path) -> dict[str, dict[str, str | None]]:
     """Campaña (nombre de carpeta, con sufijo si aplica) de cada rol por modelo."""
-    por_nombre = _campanas_por_nombre(directory)
+    por_nombre = visibles.campanas_por_nombre(directory)
     return {
         defn.id: _resolver_definicion(por_nombre, defn) for defn in MODELOS
     }

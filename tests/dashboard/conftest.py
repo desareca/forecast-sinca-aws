@@ -43,6 +43,13 @@ TEST_DAYS = ("2026-02-10", "2026-08-10")
 OFFSETS = {"persistencia": 3.0, "lightgbm_a": -1.0, "lightgbm_b": 0.5}
 
 
+def _nombre_base(nombre: str) -> str:
+    """Nombre de campaña sin el sufijo `-AAAAMMDD-HHMM`."""
+    import re
+
+    return re.sub(r"-\d{8}-\d{4}$", "", str(nombre))
+
+
 def _index() -> pd.DatetimeIndex:
     return pd.date_range(pd.Timestamp(START, tz=TZ), pd.Timestamp(END, tz=TZ), freq="h")
 
@@ -193,6 +200,7 @@ def _write_training_campaign(
         json.dumps(
             {
                 "campana": nombre,
+                "nombre": _nombre_base(nombre),
                 "modelo": modelo,
                 "params": {},
                 "series": "todas",
@@ -487,6 +495,7 @@ def _write_entradas_campaign(
         json.dumps(
             {
                 "campana": nombre,
+                "nombre": _nombre_base(nombre),
                 "modelo": "dmd_entradas",
                 "params": {"entradas": list(entradas), "pesos": False},
                 "series": config.ZONA,
@@ -619,6 +628,7 @@ def _write_zona_campaign(root: Path, nombre: str) -> Path:
         json.dumps(
             {
                 "campana": nombre,
+                "nombre": _nombre_base(nombre),
                 "modelo": "dmd",
                 "params": {"pesos": False, "seed": 0, "n_boot": 0, "boot_seed": 0},
                 "series": config.ZONA,
@@ -856,6 +866,7 @@ def _write_ae_campaign(
         json.dumps(
             {
                 "campana": nombre,
+                "nombre": _nombre_base(nombre),
                 "modelo": "ae_dmd",
                 "params": params,
                 "series": config.ZONA,
@@ -900,6 +911,7 @@ def _write_ae_campaign(
     )
     if busqueda == "gec":
         (zona / "curvas.json").write_text(json.dumps(_ae_curvas()), encoding="utf-8")
+    (zona / "hp_curvas.json").write_text("{}", encoding="utf-8")
     _reconstruccion().to_parquet(zona / "reconstruccion.parquet", index=False)
 
     runs: dict[str, aggregate.RunData] = {}
@@ -1018,6 +1030,32 @@ def _write_training(root: Path) -> dict:
     )
     _write_dmd_log(root, DMD_LOG)
 
+    (root / "dashboard-modelos.json").write_text(
+        json.dumps(
+            {
+                "visibles": [
+                    _nombre_base(PERSISTENCIA),
+                    _nombre_base(LGBM_A),
+                    _nombre_base(LGBM_B),
+                    _nombre_base(DMD),
+                    _nombre_base(DMD_BASE96),
+                    _nombre_base(DMD_CAL),
+                    _nombre_base(DMD_METEO_CAL),
+                    _nombre_base(DMD_LOG),
+                    _nombre_base(AE_LOG),
+                    _nombre_base(AE_FIJA),
+                    _nombre_base(AE_GEC),
+                ],
+                "sin_selector": [
+                    _nombre_base(PERSISTENCIA),
+                    _nombre_base(LGBM_A),
+                    _nombre_base(LGBM_B),
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
     return {
         "baseline": [PERSISTENCIA, LGBM_A, LGBM_B],
         "descartada": DESCARTADA,
@@ -1097,5 +1135,9 @@ ZONA = "dmd-20260101-0000"
 def zona_campaign(tmp_path, monkeypatch) -> str:
     """Campaña `zona` aislada: su `SINCA_DATA_DIR` solo trae `training/`."""
     _write_zona_campaign(tmp_path, ZONA)
+    (tmp_path / "dashboard-modelos.json").write_text(
+        json.dumps({"visibles": [_nombre_base(ZONA)], "sin_selector": []}),
+        encoding="utf-8",
+    )
     monkeypatch.setenv("SINCA_DATA_DIR", str(tmp_path))
     return ZONA

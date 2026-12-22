@@ -2,11 +2,11 @@
 
 Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los jobs. Cada tramo termina con `make test` en verde y un commit por tarea.
 
-- [ ] [OPERADOR] Revisar tramos, paradas y criterio de cierre (ver `proposal.md`).
+- [x] [OPERADOR] Revisar tramos, paradas y criterio de cierre (ver `proposal.md`).
 
 ## Tramo 1 — Lista de visibles, cobertura y precálculo
 
-- [ ] 1.1 `config/dashboard-modelos.json` (20 `visibles` y 6 `sin_selector`) y `calc/visibles.py`: carga, resolución nombre → carpeta más nueva no descartada, `Modelo` (con `familia`), tabla selector → sufijo (`""`, `v0`, `v241`, `x5`, `x5v0`, `x5v241`), etiqueta y avisos de nombres sin carpeta. Tests sintéticos.
+- [x] 1.1 `config/dashboard-modelos.json` (20 `visibles` y 6 `sin_selector`) y `calc/visibles.py`: carga, resolución nombre → carpeta más nueva no descartada, `Modelo` (con `familia`), tabla selector → sufijo (`""`, `v0`, `v241`, `x5`, `x5v0`, `x5v241`), etiqueta y avisos de nombres sin carpeta. Tests sintéticos.
 - [ ] 1.2 `calc/cobertura.py`: reglas por página sobre `Modelo` (design 4); quitar P5, `MOTIVO_CONTROL` y `MOTIVO_ALTERNA*`; la regla DMD que usa `scripts/precalc_dmd.py` no cambia. Tests.
 - [ ] 1.3 Verificar el precálculo de las 10 DMD/DMDc: cada `data/precalc/<campaña>/` trae los `ARTEFACTOS` de `calc/precalc.py` (SHAP y empuje pueden faltar en log1p o sin calendario). Si falta algo, `make precalc-dmd`. Anotar el resultado en Notas.
 - [ ] 1.4 Test `real`: los 20 se resuelven a carpeta y traen los archivos de cada versión (`predictions*.parquet` según el sufijo; `zona/calibracion_v0.json` y `calibracion_v241.json` en los 14).
