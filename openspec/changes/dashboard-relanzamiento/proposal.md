@@ -8,7 +8,7 @@ D66 y D67 dejaron 20 modelos comparables y calibrados offline, pero el dashboard
 - **Selector:** cada modelo aparece una vez, sin calibrar, con selector sin calibrar / V0 / V2+V4+V1 en 14 de ellos. `@x5` es entrada propia. Salen P5, `Calibrados` y `@bc`.
 - **Calibración:** se rehace sobre las 3 versiones (más cifras, Δ con IC, controles por modelo); sin G2 ni veredicto D65.
 - **Dinámica y AE:** Dinámica suma `rl-ae-*` y ρ de DMD offline; AE lee los `hp_*`.
-- **Arreglos:** `connectgaps`, etiquetas de grupo, observado visible, altura de tablas, corte final, `quieto/den_lin`, Reconstrucción con el grupo completo.
+- **Arreglos:** `connectgaps`, grupos por familia y calibración en la etiqueta del modelo, observado visible, altura de tablas, corte final, `quieto/den_lin`, Reconstrucción con el grupo completo.
 - **Precálculo:** se verifica lo de los 20; no se rehace lo existente.
 
 ## Capabilities

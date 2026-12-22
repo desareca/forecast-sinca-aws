@@ -112,9 +112,9 @@ La sección AE SHALL ofrecer los `rl-ae-*` y los `rl-khp-*` (con `@x5` como entr
 - **THEN** aparecen 7 (3 `rl-ae-*` y 4 `rl-khp-*`)
 
 #### Scenario: Reconstrucción con todo el grupo
-- **GIVEN** el grupo `2026-12-19`
+- **GIVEN** el grupo `Koopman`
 - **WHEN** se abre Reconstrucción
-- **THEN** están elegidos todos sus modelos
+- **THEN** están elegidas sus 4 entradas
 
 ### Requirement: Reconstrucción desde hp_reconstruccion
 

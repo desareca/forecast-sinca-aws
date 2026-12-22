@@ -6,7 +6,7 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 
 ## Tramo 1 — Lista de visibles, cobertura y precálculo
 
-- [ ] 1.1 `config/dashboard-modelos.json` (20 `visibles` y 6 `sin_selector`) y `calc/visibles.py`: carga, resolución nombre → carpeta más nueva no descartada, `Modelo`, tabla selector → sufijo (`""`, `v0`, `v241`, `x5`, `x5v0`, `x5v241`), etiqueta y avisos de nombres sin carpeta. Tests sintéticos.
+- [ ] 1.1 `config/dashboard-modelos.json` (20 `visibles` y 6 `sin_selector`) y `calc/visibles.py`: carga, resolución nombre → carpeta más nueva no descartada, `Modelo` (con `familia`), tabla selector → sufijo (`""`, `v0`, `v241`, `x5`, `x5v0`, `x5v241`), etiqueta y avisos de nombres sin carpeta. Tests sintéticos.
 - [ ] 1.2 `calc/cobertura.py`: reglas por página sobre `Modelo` (design 4); quitar P5, `MOTIVO_CONTROL` y `MOTIVO_ALTERNA*`; la regla DMD que usa `scripts/precalc_dmd.py` no cambia. Tests.
 - [ ] 1.3 Verificar el precálculo de las 10 DMD/DMDc: cada `data/precalc/<campaña>/` trae los `ARTEFACTOS` de `calc/precalc.py` (SHAP y empuje pueden faltar en log1p o sin calendario). Si falta algo, `make precalc-dmd`. Anotar el resultado en Notas.
 - [ ] 1.4 Test `real`: los 20 se resuelven a carpeta y traen los archivos de cada versión (`predictions*.parquet` según el sufijo; `zona/calibracion_v0.json` y `calibracion_v241.json` en los 14).
@@ -17,7 +17,7 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 ## Tramo 2 — Selector y Modelos
 
 - [ ] 2.1 `filters.models_sidebar`: grupo, multiselect de los visibles, selector de calibración bajo cada modelo elegido con selector, radio `Horas` (defecto `Comunes`), memoria entre páginas; devuelve `Seleccion` con `<carpeta>[@sufijo]`. Quitar `Calibrados`, `CALIBRADOS`, `filtrar_calibrados` y las notas Koopman búsqueda / AE `v241`.
-- [ ] 2.2 Etiquetas de tablas y gráficos y etiqueta de grupo con fecha y calibración (`etiquetas_tabla`, `etiqueta_grupo`). Sin `@bc` en listados ni etiquetas.
+- [ ] 2.2 Grupos = familias (AE, Koopman, DMD, DMDc, Referencias), sin fecha (`etiqueta_grupo`); la calibración elegida va en la etiqueta de cada modelo en tablas y gráficos (`etiquetas_tabla`, p. ej. `rl-khp-modal · V2+V4+V1`). Sin `@bc` en listados ni etiquetas.
 - [ ] 2.3 `models.cache_key` y los `load_*` de Modelos aceptan los 6 sufijos; Ventanas con `connectgaps` y sin reindexar a 36 ventanas.
 - [ ] 2.4 Tests sintéticos de Modelos (Resumen, Ventanas, Test, Época, Episodios, Diagnóstico) con `@x5`, `@v0` y `@x5v241`.
 - [ ] 2.5 `make test` en verde y commit.
@@ -86,7 +86,10 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 ## Cierre
 
 - [ ] C.1 Registrar en `EXPERIMENT-LOG.md` la lista de visibles, lo que queda oculto y cómo editarla (`config/dashboard-modelos.json`).
-- [ ] C.2 `make test-real` (si corta por tiempo, no relanzar: ver AGENTS) y smoke `real` de los 20 en Modelos, Calibración, Dinámica (17) y AE (7); anotar las cifras vistas y comprobar los 7 arreglos de la revisión.
+- [ ] C.2 `make test-real` en segundo plano desde el inicio (`background`, sin timeout), con la salida a `data/tmp/test_real_dashboard_relanzamiento.log`; resumen del resultado en el traspaso (no relanzar si corta: ver AGENTS). Smoke `real` de los 20 en Modelos, Calibración, Dinámica (17) y AE (7); anotar las cifras vistas y comprobar los 7 arreglos de la revisión.
+
+> Traspaso:
+
 - [ ] C.3 [OPERADOR] Revisar en pantalla (`make dashboard`) y el criterio de cierre; ordenar `/opsx-archive` y el push.
 - [ ] C.4 Con la orden: `/opsx-archive dashboard-relanzamiento`, tag `dashboard-relanzamiento` y push.
 

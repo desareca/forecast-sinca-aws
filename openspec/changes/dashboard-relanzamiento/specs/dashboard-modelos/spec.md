@@ -21,17 +21,22 @@ Cada sección (Modelos, Dinámica, Diagnóstico → DMD, AE) SHALL tener una reg
 
 ### Requirement: Descriptivo de campañas y grupos
 
-Cada opción de los selectores de Modelos, Dinámica y AE SHALL mostrar el nombre del modelo sin el sufijo `-AAAAMMDD-HHMM`, `@x5` si corresponde, y un descriptivo (modelo, entradas y variante) leído de `campaign.json` y `zona/params.json`; el valor interno SHALL seguir siendo la campaña con su sufijo de alterna. En Modelos y Calibración la etiqueta SHALL llevar la calibración elegida (`sin calibrar`, `V0` o `V2+V4+V1`). Cada grupo SHALL mostrar la fecha de la campaña y los modelos que contiene con su calibración elegida. NO SHALL haber un mapa manual de fechas. Un campo ausente o desconocido SHALL omitir esa parte, sin error.
+Cada opción de los selectores de Modelos, Dinámica y AE SHALL mostrar el nombre del modelo sin el sufijo `-AAAAMMDD-HHMM`, `@x5` si corresponde, y un descriptivo (modelo, entradas y variante) leído de `campaign.json` y `zona/params.json`; el valor interno SHALL seguir siendo la campaña con su sufijo de alterna. Los grupos SHALL ser las familias (`AE`, `Koopman`, `DMD`, `DMDc`, `Referencias`, según `campaign.json.modelo`), sin fecha ni calibración. La calibración elegida (`sin calibrar`, `V0` o `V2+V4+V1`) SHALL ir en la etiqueta de cada modelo con selector, en las tablas y los gráficos de Modelos y Calibración (`<nombre>[@x5] · <calibración>`); los modelos sin selector llevan solo el nombre. NO SHALL haber un mapa manual de fechas. Un campo ausente o desconocido SHALL omitir esa parte, sin error.
 
 #### Scenario: Modelo con calibración
 - **GIVEN** `rl-ae-mlp` con el selector en V0
 - **WHEN** se arma su etiqueta
 - **THEN** muestra `rl-ae-mlp · V0` junto al descriptivo
 
-#### Scenario: Grupo con fecha y calibración
-- **GIVEN** el grupo `2026-12-19` con `rl-khp-ridge` en V2+V4+V1
+#### Scenario: Etiqueta en tablas y gráficos
+- **GIVEN** `rl-khp-modal` en V2+V4+V1
+- **WHEN** aparece en una tabla o en la leyenda de un gráfico
+- **THEN** se llama `rl-khp-modal · V2+V4+V1`
+
+#### Scenario: Grupos por familia
+- **GIVEN** los 20 modelos visibles
 - **WHEN** se arma el selector de grupos
-- **THEN** la opción muestra `2026-12-19`, el modelo y `V2+V4+V1`
+- **THEN** hay cinco grupos sin fecha: `AE` (3), `Koopman` (4), `DMD` (2), `DMDc` (8) y `Referencias` (3)
 
 #### Scenario: Sin campaign.json
 - **GIVEN** una carpeta sin `campaign.json`

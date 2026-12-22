@@ -17,11 +17,11 @@ Elecciones del operador (2026-12-22): lista de visibles versionada; entrada prop
 
 ## Decisions
 
-**1. Lista de visibles.** `config/dashboard-modelos.json`: `{"visibles": [...], "sin_selector": [...]}`, nombres por `campaign.json.nombre` (`rl-khp-modal@x5` para `@x5`). Un módulo puro `calc/visibles.py` lo carga y resuelve cada nombre a la carpeta más nueva no descartada (misma regla que `_campanas_por_nombre` de `calc/calibracion.py`, que se mueve ahí). Entrega `Modelo(id, nombre, carpeta, x5, con_selector)`. Los 14 con selector son los visibles que no están en `sin_selector`. Alternativas descartadas: lista de ocultas (hay que nombrar ~60 y lo nuevo aparece solo) y archivo en `data/` (no se versiona).
+**1. Lista de visibles.** `config/dashboard-modelos.json`: `{"visibles": [...], "sin_selector": [...]}`, nombres por `campaign.json.nombre` (`rl-khp-modal@x5` para `@x5`). Un módulo puro `calc/visibles.py` lo carga y resuelve cada nombre a la carpeta más nueva no descartada (misma regla que `_campanas_por_nombre` de `calc/calibracion.py`, que se mueve ahí). Entrega `Modelo(id, nombre, carpeta, x5, con_selector, familia)`, con `familia` según `campaign.json.modelo`: `ae_dmd` → AE, `koopman_hp` → Koopman, `dmd` → DMD, `dmd_entradas` → DMDc, otro → Referencias (en el archivo inicial: AE 3, Koopman 4, DMD 2, DMDc 8, Referencias 3). Los 14 con selector son los visibles que no están en `sin_selector`. Alternativas descartadas: lista de ocultas (hay que nombrar ~60 y lo nuevo aparece solo) y archivo en `data/` (no se versiona).
 
 **2. Selector → campaña con sufijo.** El selector de calibración se traduce a `<carpeta>[@sufijo]` con la tabla: sin calibrar `""` / `x5`; V0 `v0` / `x5v0`; V2+V4+V1 `v241` / `x5v241`. Las páginas de Modelos siguen recibiendo `Seleccion(campanas, base)` con esos nombres; `compare.ALTERNAS` y `models.py` ya los leen. Solo se reemplazan `models_sidebar`, etiquetas y cobertura. `campaigns.listar` y `listar_dmd` quedan (los usa `scripts/precalc_dmd.py`).
 
-**3. Memoria.** Las claves de sesión (grupo, modelos, calibración por modelo) sobreviven al cambio de página, como `MEMORIA_*` hoy; el grupo y las etiquetas llevan la fecha y la calibración elegida. Se borran `Calibrados`, `CALIBRADOS`, `filtrar_calibrados`, las notas Koopman búsqueda / AE `v241` y las reglas P5 (`MOTIVO_CONTROL`, `MOTIVO_ALTERNA*`).
+**3. Memoria.** Las claves de sesión (grupo, modelos, calibración por modelo) sobreviven al cambio de página, como `MEMORIA_*` hoy. Los grupos son las familias (AE, Koopman, DMD, DMDc, Referencias), sin fecha: con una carpeta por nombre no hay grupos repetidos. La calibración elegida va en la etiqueta de cada modelo (`rl-khp-modal · V2+V4+V1`), en tablas y gráficos. Se borran `Calibrados`, `CALIBRADOS`, `filtrar_calibrados`, las notas Koopman búsqueda / AE `v241` y las reglas P5 (`MOTIVO_CONTROL`, `MOTIVO_ALTERNA*`).
 
 **4. Cobertura por página.** `cobertura.motivo` pasa a recibir un `Modelo`: Modelos, todos; Resumen/Energía/Familias de Dinámica, `modos.parquet` (solo DMD/DMDc); Espectro y Estabilidad, `modos.parquet`, `hp_modos.parquet` u `operadores.npz` de AE; Linealidad, `hp_linealidad.parquet` o `rho-dmd-offline.parquet`; AE, `hp_curvas.json`. Dinámica no lleva selector de calibración (la dinámica no depende de ella). En Dinámica y AE `@x5` es el combo `x5_sigmoide` de la misma campaña, sin selector de combo.
 
@@ -35,7 +35,7 @@ Elecciones del operador (2026-12-22): lista de visibles versionada; entrada prop
 
 **9. Pruebas.** Cada página con datos sintéticos (`make test`); un test `real` por sección que carga los 20 (Modelos, Calibración, Dinámica, AE). Sin cambios en `decisions.md` durante el change; el arquitecto agrega D68 al cierre (lista de visibles, selector, qué sale del dashboard).
 
-**Supuesto a confirmar en la revisión:** "etiquetas de grupo con fecha y calibración" = el grupo muestra `<fecha> · <modelos con su calibración elegida>`. Si el operador quería otra cosa, se ajusta en la iteración del Tramo 2.
+**Supuesto de etiquetas (operador, 2026-12-22):** el grupo es la familia y no lleva fecha ni calibración; la calibración elegida va en la etiqueta de cada modelo, en tablas y gráficos (`<nombre>[@x5] · <calibración>`; sin selector, solo el nombre).
 
 ## Risks / Trade-offs
 
