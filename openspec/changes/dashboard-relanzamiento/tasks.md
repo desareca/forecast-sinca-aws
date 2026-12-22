@@ -10,9 +10,9 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 - [x] 1.2 `calc/cobertura.py`: reglas por página sobre `Modelo` (design 4); quitar P5, `MOTIVO_CONTROL` y `MOTIVO_ALTERNA*`; la regla DMD que usa `scripts/precalc_dmd.py` no cambia. Tests.
 - [x] 1.3 Verificar el precálculo de las 10 DMD/DMDc: cada `data/precalc/<campaña>/` trae los `ARTEFACTOS` de `calc/precalc.py` (SHAP y empuje pueden faltar en log1p o sin calendario). Si falta algo, `make precalc-dmd`. Anotar el resultado en Notas.
 - [x] 1.4 Test `real`: los 20 se resuelven a carpeta y traen los archivos de cada versión (`predictions*.parquet` según el sufijo; `zona/calibracion_v0.json` y `calibracion_v241.json` en los 14).
-- [ ] 1.5 `make test` en verde y commit.
+- [x] 1.5 `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 1 listo: `config/dashboard-modelos.json` (20 visibles, 14 con selector), `calc/visibles.py`, cobertura por página sobre `Modelo` y test `real` de los 20; precálculo de las 10 DMD/DMDc verificado sin correr `precalc-dmd`. `make test` 1853 passed. Sigue Tramo 2 (selector y Modelos).
 
 ## Tramo 2 — Selector y Modelos
 
