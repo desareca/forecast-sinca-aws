@@ -1,0 +1,94 @@
+# Tareas — dashboard-relanzamiento
+
+Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los jobs. Cada tramo termina con `make test` en verde y un commit por tarea.
+
+- [ ] [OPERADOR] Revisar tramos, paradas y criterio de cierre (ver `proposal.md`).
+
+## Tramo 1 — Lista de visibles, cobertura y precálculo
+
+- [ ] 1.1 `config/dashboard-modelos.json` (20 `visibles` y 6 `sin_selector`) y `calc/visibles.py`: carga, resolución nombre → carpeta más nueva no descartada, `Modelo`, tabla selector → sufijo (`""`, `v0`, `v241`, `x5`, `x5v0`, `x5v241`), etiqueta y avisos de nombres sin carpeta. Tests sintéticos.
+- [ ] 1.2 `calc/cobertura.py`: reglas por página sobre `Modelo` (design 4); quitar P5, `MOTIVO_CONTROL` y `MOTIVO_ALTERNA*`; la regla DMD que usa `scripts/precalc_dmd.py` no cambia. Tests.
+- [ ] 1.3 Verificar el precálculo de las 10 DMD/DMDc: cada `data/precalc/<campaña>/` trae los `ARTEFACTOS` de `calc/precalc.py` (SHAP y empuje pueden faltar en log1p o sin calendario). Si falta algo, `make precalc-dmd`. Anotar el resultado en Notas.
+- [ ] 1.4 Test `real`: los 20 se resuelven a carpeta y traen los archivos de cada versión (`predictions*.parquet` según el sufijo; `zona/calibracion_v0.json` y `calibracion_v241.json` en los 14).
+- [ ] 1.5 `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 2 — Selector y Modelos
+
+- [ ] 2.1 `filters.models_sidebar`: grupo, multiselect de los visibles, selector de calibración bajo cada modelo elegido con selector, radio `Horas` (defecto `Comunes`), memoria entre páginas; devuelve `Seleccion` con `<carpeta>[@sufijo]`. Quitar `Calibrados`, `CALIBRADOS`, `filtrar_calibrados` y las notas Koopman búsqueda / AE `v241`.
+- [ ] 2.2 Etiquetas de tablas y gráficos y etiqueta de grupo con fecha y calibración (`etiquetas_tabla`, `etiqueta_grupo`). Sin `@bc` en listados ni etiquetas.
+- [ ] 2.3 `models.cache_key` y los `load_*` de Modelos aceptan los 6 sufijos; Ventanas con `connectgaps` y sin reindexar a 36 ventanas.
+- [ ] 2.4 Tests sintéticos de Modelos (Resumen, Ventanas, Test, Época, Episodios, Diagnóstico) con `@x5`, `@v0` y `@x5v241`.
+- [ ] 2.5 `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 3 — Calibración: Resumen
+
+- [ ] 3.0 [OPERADOR] Revisar Modelos en pantalla (`make dashboard`): los 20, el selector y las etiquetas. Si hay ajustes, se anotan antes de seguir; el operador puede decir "sigue".
+- [ ] 3.1 `calc/calibracion.py` por (modelo, versión): 14 modelos, 3 versiones, cifras de `compare` en horas comunes de las tres (`rmse_pond`, F1, `fn`, `fp`, `rmse`, `sesgo`, `sesgo_picos`, `recall`, `precision`; valid y test) y Δ con IC (`bootstrap_diferencia`, semilla 0, 1000 réplicas). Retirar roles, G2 y veredicto D65.
+- [ ] 3.2 `filters.calibracion_sidebar`: multiselect de los 14 con memoria propia.
+- [ ] 3.3 Página `calibracion/resumen.py` con la tabla por versión y los Δ con IC.
+- [ ] 3.4 Tests sintéticos (versiones, horas comunes, Δ = 0 con IC que incluye 0, métricas) y un test `real` de `rmse_pond` y F1 contra `calibracion-offline.parquet` (±0,01).
+- [ ] 3.5 `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 4 — Calibración: Coeficientes, Bloques y Series
+
+- [ ] 4.1 `calc/coeficientes.py` y página: `a`, `b`, `c` desde `zona/calibracion_v0.json` y `calibracion_v241.json`; un bloque por modelo con ventana, serie y semilla/combo propios (claves por modelo); `@x5` fija `x5_sigmoide`. Sin G2 ni épocas.
+- [ ] 4.2 `calibracion/bloques.py`: desde `zona/bloques.json`; DMD/DMDc con `no aplica: calibra con todo el train`; altura de tabla según filas.
+- [ ] 4.3 `calc/series_calibracion.py` y `calibracion/series.py`: observado, sin calibrar, V0 y V2+V4+V1 por modelo, con controles propios; observado claro sobre el fondo oscuro (hoy `#111827`).
+- [ ] 4.4 Tests sintéticos (combo por entrada, controles por modelo, DMD sin bloques, cuatro trazas, color del observado) y retiro de los tests de roles.
+- [ ] 4.5 `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 5 — Dinámica: cobertura, AE en Espectro y Estabilidad
+
+- [ ] 5.1 `filters.dmd_sidebar` sobre los visibles (sin selector de calibración; `@x5` como combo); Espectro y Estabilidad abren en el corte final y su momento.
+- [ ] 5.2 `calc/ae_modos.py`: autovalores de la `A` de `operadores.npz` por ventana y semilla en el formato de `hp_modos`, vía `hp_modos.preparar`; rama AE del selector (semilla, sin familia, corte ni momento).
+- [ ] 5.3 Espectro y Estabilidad aceptan AE con aviso de que no hay peso por serie ni bootstrap; cobertura por página y motivos de Resumen, Energía y Familias (solo DMD/DMDc).
+- [ ] 5.4 Resumen de Dinámica con altura según el número de filas.
+- [ ] 5.5 Tests sintéticos (A diagonal 0,9 y 0,5; corte final; `@x5`; cobertura) y `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 6 — Dinámica: Linealidad
+
+- [ ] 6.1 `calc/linealidad.py`: referencia `Σ quieto / Σ den_lin` en lugar de `den_lin` crudo.
+- [ ] 6.2 ρ de las 10 DMD/DMDc desde `data/comparacion/rho-dmd-offline.parquet` (`√(Σ num / Σ quieto)` por `version`, tramo, zona y `k`), sin referencia `den_lin`.
+- [ ] 6.3 Página Linealidad con los 17 modelos (DMD/DMDc, `rl-khp-*` con `@x5`, `rl-ae-*`): selector propio y brecha de `hp_corte` donde exista.
+- [ ] 6.4 Tests sintéticos (referencia 0,5 con `quieto` 2 y `den_lin` 4; ρ de DMD; `@x5`) y test `real` de carga de los 17.
+- [ ] 6.5 `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 7 — AE: lectores, selector y Reconstrucción
+
+- [ ] 7.1 `calc/ae.py`: lectores de `hp_reconstruccion.parquet` (corte final y ensamble por defecto; combo en `@x5`), `hp_curvas.json` y `configs.json`; eliminar los del formato viejo con sus tests.
+- [ ] 7.2 Selector de AE: 7 entradas (3 `rl-ae-*` y 4 `rl-khp-*`), cobertura `sin hp_curvas`, memoria de grupo y campañas.
+- [ ] 7.3 Página Reconstrucción sobre `hp_reconstruccion` (valid y test, error mensual); abre con todas las campañas del grupo.
+- [ ] 7.4 Tests sintéticos (corte y ensamble por defecto, combo `@x5`, grupo completo) y `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 8 — AE: Entrenamiento y Configs
+
+- [ ] 8.1 `ae/entrenamiento.py` desde `hp_curvas.json`: pérdidas por época, época 0 y `curva_pre` de Koopman; `pred` vacío con β 0.
+- [ ] 8.2 `ae/configs.py` desde `configs.json` (`elegida`, `configs`, `sin_eleccion`), sin campos de la búsqueda GEC.
+- [ ] 8.3 Tests sintéticos (31 entradas con época 0 y `curva_pre`; 30 sin época 0; configs de una fila) y test `real` de carga de los 7.
+- [ ] 8.4 `make test` en verde y commit.
+
+> Traspaso:
+
+## Cierre
+
+- [ ] C.1 Registrar en `EXPERIMENT-LOG.md` la lista de visibles, lo que queda oculto y cómo editarla (`config/dashboard-modelos.json`).
+- [ ] C.2 `make test-real` (si corta por tiempo, no relanzar: ver AGENTS) y smoke `real` de los 20 en Modelos, Calibración, Dinámica (17) y AE (7); anotar las cifras vistas y comprobar los 7 arreglos de la revisión.
+- [ ] C.3 [OPERADOR] Revisar en pantalla (`make dashboard`) y el criterio de cierre; ordenar `/opsx-archive` y el push.
+- [ ] C.4 Con la orden: `/opsx-archive dashboard-relanzamiento`, tag `dashboard-relanzamiento` y push.
+
+## Notas de implementación
+
