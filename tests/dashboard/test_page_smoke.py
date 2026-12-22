@@ -93,7 +93,7 @@ HAY_TODAS = all(
 )
 # Diagnóstico → DMD excluye las log1p (sin SHAP comparable).
 CON_SHAP = tuple(
-    item.nombre for item in cobertura.seccion(cobertura.DIAGNOSTICO, DATA)[0]
+    item.carpeta.name for item in cobertura.seccion(cobertura.DIAGNOSTICO, DATA)[0]
 )
 
 

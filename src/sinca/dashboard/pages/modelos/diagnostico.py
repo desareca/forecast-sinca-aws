@@ -111,7 +111,7 @@ def _campana_dmd() -> str | None:
     incluidas, fuera = calc_cobertura.seccion(
         calc_cobertura.DIAGNOSTICO, data_dir()
     )
-    nombres = [item.nombre for item in incluidas]
+    nombres = list(dict.fromkeys(item.carpeta.name for item in incluidas))
     with st.sidebar:
         if not nombres:
             st.info(SIN_DMD)

@@ -207,8 +207,11 @@ def fuera_sidebar(fuera) -> None:
     if not fuera:
         return
     with st.sidebar.expander(f"Fuera de esta sección ({len(fuera)})"):
-        for campana, motivo in fuera:
-            st.caption(f"{calc_campaigns.nombre_corto(campana.nombre)} — {motivo}")
+        for item, motivo in fuera:
+            nombre = item.id if hasattr(item, "id") else calc_campaigns.nombre_corto(
+                item.nombre
+            )
+            st.caption(f"{nombre} — {motivo}")
 
 
 AVISO_LOG_DMD = (
@@ -553,7 +556,7 @@ def dmd_sidebar(
     página no usa.
     """
     incluidas, fuera = calc_cobertura.seccion(seccion, data_dir())
-    aptas = [item.nombre for item in incluidas]
+    aptas = list(dict.fromkeys(item.carpeta.name for item in incluidas))
     with st.sidebar:
         st.subheader("Dinámica")
         if not aptas:
@@ -676,7 +679,7 @@ def linealidad_sidebar() -> LinealidadSeleccion | None:
     incluidas, fuera = calc_cobertura.seccion(
         calc_cobertura.LINEALIDAD, data_dir()
     )
-    aptas = [item.nombre for item in incluidas]
+    aptas = list(dict.fromkeys(item.carpeta.name for item in incluidas))
     with st.sidebar:
         st.subheader("Dinámica")
         if not aptas:
@@ -771,7 +774,7 @@ def ae_sidebar(multiple: bool = False) -> AeSeleccion | None:
     Las campañas que no son AE quedan en "Fuera de esta sección" con su motivo.
     """
     incluidas, fuera = calc_cobertura.seccion(calc_cobertura.AE, data_dir())
-    nombres = [item.nombre for item in incluidas]
+    nombres = list(dict.fromkeys(item.carpeta.name for item in incluidas))
     with st.sidebar:
         st.subheader("AE")
         if not nombres:

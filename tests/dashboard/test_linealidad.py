@@ -10,7 +10,7 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-from sinca.dashboard.calc import cobertura, linealidad
+from sinca.dashboard.calc import cobertura, linealidad, visibles
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
 
@@ -176,10 +176,12 @@ def _campana_lin(
     (folder / "descartes.json").write_text(
         json.dumps({"campana": None, "runs": {}}), encoding="utf-8"
     )
+    base = nombre.rsplit("-", 2)[0]
     (folder / "campaign.json").write_text(
         json.dumps(
             {
                 "campana": nombre,
+                "nombre": base,
                 "modelo": "koopman_hp",
                 "params": {"fase": "reajuste", "decoder": "lineal"},
                 "series": "zona",
@@ -187,6 +189,15 @@ def _campana_lin(
         ),
         encoding="utf-8",
     )
+    path = root / "dashboard-modelos.json"
+    doc = (
+        json.loads(path.read_text(encoding="utf-8"))
+        if path.is_file()
+        else {"visibles": [], "sin_selector": []}
+    )
+    if base not in doc["visibles"]:
+        doc["visibles"].append(base)
+    path.write_text(json.dumps(doc), encoding="utf-8")
     filas: list[dict] = []
     for ventana, tramo in (("2023-01", "valid"), ("2023-02", "valid"), ("test", "test")):
         for semilla in (0, 1):
@@ -240,11 +251,21 @@ def test_cobertura_linealidad_pide_hp_linealidad(tmp_path):
     sin = _campana_lin(tmp_path, "khp-sin-20260101-0001", con_corte=False)
     (sin / "zona" / "hp_linealidad.parquet").unlink()
 
-    assert cobertura.motivo(cobertura.LINEALIDAD, con) is None
-    assert cobertura.motivo(cobertura.LINEALIDAD, sin) == (
+    def modelo(folder):
+        return visibles.Modelo(
+            id=folder.name,
+            nombre=folder.name,
+            carpeta=folder,
+            x5=False,
+            con_selector=False,
+            familia=visibles.familia(folder),
+        )
+
+    assert cobertura.motivo(cobertura.LINEALIDAD, modelo(con)) is None
+    assert cobertura.motivo(cobertura.LINEALIDAD, modelo(sin)) == (
         "sin hp_linealidad: modelo koopman_hp"
     )
-    assert cobertura.motivo(cobertura.DMD, con) == (
+    assert cobertura.motivo(cobertura.DMD, modelo(con)) == (
         "sin modos DMD: modelo koopman_hp"
     )
 

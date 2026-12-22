@@ -31,7 +31,7 @@ def render() -> None:
         filters.aviso_log_dmd(seleccion.campana)
 
     incluidas, _ = calc_cobertura.seccion(calc_cobertura.DMD, data_dir())
-    aptas = [item.nombre for item in incluidas]
+    aptas = list(dict.fromkeys(item.carpeta.name for item in incluidas))
     if not aptas:
         st.info(
             "Sin campañas DMD en `data/training/`: falta `zona/modos.parquet`."

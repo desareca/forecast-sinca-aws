@@ -207,6 +207,8 @@ def test_familia_multiple_se_ofrece(monkeypatch, datos_sinteticos, tmp_path):
     frame = pd.read_parquet(path)
     frame.loc[frame.index % 2 == 0, "familia"] = "ae-dmd"
     frame.to_parquet(path, index=False)
+    origen_modelos = Path(datos_sinteticos["root"]) / "dashboard-modelos.json"
+    (tmp_path / "dashboard-modelos.json").write_bytes(origen_modelos.read_bytes())
     monkeypatch.setenv("SINCA_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("DASH_PAGE", "dmd_resumen")
 

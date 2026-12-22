@@ -56,7 +56,7 @@ def test_selector_ae_lista_las_ae_y_las_demas_con_motivo(monkeypatch, datos_sint
     assert all("no es AE" not in opcion for opcion in opciones)
     assert any(item.label.startswith("Fuera de esta sección") for item in at.expander)
     assert any(
-        cobertura.MOTIVO_NO_AE in item.value for item in at.caption
+        cobertura.MOTIVO_SIN_HP_CURVAS in item.value for item in at.caption
     )
 
 

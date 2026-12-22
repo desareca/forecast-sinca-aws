@@ -28,10 +28,10 @@ DATA = RAIZ / "data"
 # Campañas de la sección DMD (sin las log1p, que no llevan SHAP) con su
 # `shap.npz` ya escrito por `scripts/precalc_dmd.py`.
 CAMPANAS = tuple(
-    item.nombre
+    item.carpeta.name
     for item in cobertura.seccion(cobertura.DMD, DATA)[0]
-    if not campaigns.es_log(DATA / campaigns.TRAINING_DIR / item.nombre)
-    and (DATA / precalc.PRECALC_DIR / item.nombre / precalc.SHAP_FILE).is_file()
+    if not campaigns.es_log(item.carpeta)
+    and (DATA / precalc.PRECALC_DIR / item.carpeta.name / precalc.SHAP_FILE).is_file()
 )
 
 # Referencias de la equivalencia: una 009 y una ampliada con calendario.

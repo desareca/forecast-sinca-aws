@@ -68,7 +68,7 @@ def campanas(directory: str | Path, nombres=None) -> list[str]:
     if nombres:
         return [str(nombre) for nombre in nombres]
     incluidas, _ = cobertura.seccion(cobertura.DMD, Path(directory))
-    return [item.nombre for item in incluidas]
+    return list(dict.fromkeys(item.carpeta.name for item in incluidas))
 
 
 def plan(directory: str | Path, campana: str) -> tuple[campaigns.ZonaInfo, tuple[str, ...]]:

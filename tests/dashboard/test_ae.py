@@ -20,10 +20,10 @@ def test_listar_ae_incluye_las_ae_y_excluye_con_motivo(datos_sinteticos):
     training = datos_sinteticos["training"]
     incluidas, excluidas = ae.listar_ae(data_dir())
 
-    nombres = {item.nombre for item in incluidas}
+    nombres = {item.carpeta.name for item in incluidas}
     assert {training["ae_fija"], training["ae_gec"], training["ae_log"]} <= nombres
-    motivos = {item.nombre: motivo for item, motivo in excluidas}
-    assert motivos[training["dmd"]] == cobertura.MOTIVO_NO_AE
+    motivos = {item.carpeta.name: motivo for item, motivo in excluidas}
+    assert motivos[training["dmd"]] == cobertura.MOTIVO_SIN_HP_CURVAS
 
 
 def test_lectores_tolerantes(datos_sinteticos):

@@ -1,15 +1,19 @@
-"""Cobertura de cada sección del dashboard (design 2).
+"""Cobertura de cada sección del dashboard (design 4).
 
-Cada sección tiene una regla que dice si una campaña le corresponde (`None`) o
-el motivo de exclusión en una línea. La partición es completa: toda campaña no
-descartada y no `FALLIDA` (lo que ya filtra `campaigns.listar`) cae en las
-incluidas o en las excluidas.
+Cada sección tiene una regla sobre un `Modelo` visible que dice si le
+corresponde (`None`) o el motivo de exclusión en una línea. Los modelos ocultos
+y las campañas descartadas no se listan.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
 
+import pandas as pd
+
 from . import campaigns as calc_campaigns
+from . import visibles
+from .visibles import Modelo
 
 MODELOS = "modelos"
 DMD = "dmd"
@@ -32,112 +36,106 @@ MOTIVO_SIN_MODOS = "sin modos DMD: modelo {modelo}"
 MOTIVO_SIN_MODOS_HP = "sin modos Koopman HP: modelo {modelo}"
 MOTIVO_SIN_HP_LINEALIDAD = "sin hp_linealidad: modelo {modelo}"
 MOTIVO_SIN_OPERADORES = "sin operadores"
-MOTIVO_NO_AE = "no es AE"
-MOTIVO_ALTERNA = "variante @bc: entra solo en Modelos"
-MOTIVO_CONTROL = "control de calibración"
-MOTIVO_ALTERNA_CALIBRADA = "alternativa @bc de calibrada: va en Calibración"
+MOTIVO_SIN_HP_CURVAS = "sin hp_curvas"
+
+HP_CURVAS_FILE = "hp_curvas.json"
+RHO_DMD_FILE = "rho-dmd-offline.parquet"
+COMPARACION_DIR = "comparacion"
 
 
-def motivo(
-    seccion: str,
-    folder: str | Path,
-    alterna: bool | None = None,
-    sufijo: str | None = None,
-) -> str | None:
-    """Motivo de exclusión de `folder` en `seccion`, o `None` si le toca."""
+@lru_cache(maxsize=8)
+def _campanas_rho(path: str, mtime_ns: int) -> frozenset[str]:
+    """Campañas presentes en `rho-dmd-offline.parquet`."""
+    try:
+        frame = pd.read_parquet(path, columns=["campana"])
+    except (OSError, ValueError, KeyError):
+        return frozenset()
+    return frozenset(str(value) for value in pd.unique(frame["campana"]))
+
+
+def _tiene_rho_dmd(folder: Path) -> bool:
+    """La campaña está en `comparacion/rho-dmd-offline.parquet`."""
+    data = folder.parent.parent
+    path = data / COMPARACION_DIR / RHO_DMD_FILE
+    if not path.is_file():
+        return False
+    try:
+        mtime = path.stat().st_mtime_ns
+    except OSError:
+        return False
+    return folder.name in _campanas_rho(str(path), int(mtime))
+
+
+def motivo(seccion: str, modelo: Modelo) -> str | None:
+    """Motivo de exclusión de `modelo` en `seccion`, o `None` si le toca."""
     if seccion not in SECCIONES:
         raise ValueError(f"sección desconocida: {seccion!r}")
-    folder = Path(folder)
-    if sufijo is None and alterna:
-        sufijo = calc_campaigns.sufijo_alterna(folder.name) or "bc"
-    if alterna is None:
-        sufijo = sufijo or calc_campaigns.sufijo_alterna(folder.name)
-        alterna = sufijo is not None
+    folder = Path(modelo.carpeta)
     zona = folder / calc_campaigns.ZONA_DIR
-    modelo = calc_campaigns.modelo(folder) or "desconocido"
+    nombre_modelo = calc_campaigns.modelo(folder) or "desconocido"
 
     if seccion == MODELOS:
-        if calc_campaigns.es_control(folder):
-            return MOTIVO_CONTROL
-        if sufijo == "bc" and calc_campaigns.es_de_calibracion(folder):
-            return MOTIVO_ALTERNA_CALIBRADA
         return None
-    if alterna:
-        return MOTIVO_ALTERNA
     if seccion == DMD:
         if (zona / calc_campaigns.MODOS_FILE).is_file():
             return None
-        return MOTIVO_SIN_MODOS.format(modelo=modelo)
+        return MOTIVO_SIN_MODOS.format(modelo=nombre_modelo)
     if seccion == DINAMICA:
         if (
             (zona / calc_campaigns.MODOS_FILE).is_file()
             or (zona / calc_campaigns.HP_MODOS_FILE).is_file()
         ):
             return None
-        if modelo == "koopman_hp":
-            return MOTIVO_SIN_MODOS_HP.format(modelo=modelo)
-        return MOTIVO_SIN_MODOS.format(modelo=modelo)
+        if (
+            modelo.familia == "AE"
+            and (zona / calc_campaigns.OPERADORES_FILE).is_file()
+        ):
+            return None
+        if nombre_modelo == "koopman_hp":
+            return MOTIVO_SIN_MODOS_HP.format(modelo=nombre_modelo)
+        return MOTIVO_SIN_MODOS.format(modelo=nombre_modelo)
     if seccion == LINEALIDAD:
         if (zona / calc_campaigns.HP_LINEALIDAD_FILE).is_file():
             return None
-        return MOTIVO_SIN_HP_LINEALIDAD.format(modelo=modelo)
+        if modelo.familia in ("DMD", "DMDc") and _tiene_rho_dmd(folder):
+            return None
+        return MOTIVO_SIN_HP_LINEALIDAD.format(modelo=nombre_modelo)
     if seccion == DIAGNOSTICO:
+        if modelo.familia not in ("DMD", "DMDc"):
+            return MOTIVO_SIN_OPERADORES
         if not (zona / calc_campaigns.OPERADORES_FILE).is_file():
             return MOTIVO_SIN_OPERADORES
         if calc_campaigns.es_log(folder):
             return MOTIVO_LOG
         return None
-    # AE
-    if modelo == "ae_dmd" and (zona / "reconstruccion.parquet").is_file():
+    if (zona / HP_CURVAS_FILE).is_file():
         return None
-    return MOTIVO_NO_AE
+    return MOTIVO_SIN_HP_CURVAS
 
 
 def cobertura(
-    seccion: str, folders
-) -> tuple[tuple[Path, ...], tuple[tuple[Path, str], ...]]:
-    """Reparte `folders` en incluidas y excluidas (con motivo), sin repetidas."""
-    incluidas: list[Path] = []
-    excluidas: list[tuple[Path, str]] = []
-    vistas: set[Path] = set()
-    for folder in folders:
-        path = Path(folder)
-        clave = path.resolve() if path.exists() else path
-        if clave in vistas:
+    seccion: str, modelos
+) -> tuple[tuple[Modelo, ...], tuple[tuple[Modelo, str], ...]]:
+    """Reparte `modelos` en incluidos y excluidos (con motivo), sin repetidos."""
+    incluidas: list[Modelo] = []
+    excluidas: list[tuple[Modelo, str]] = []
+    vistas: set[str] = set()
+    for modelo in modelos:
+        if modelo.id in vistas:
             continue
-        vistas.add(clave)
-        razon = motivo(seccion, path)
+        vistas.add(modelo.id)
+        razon = motivo(seccion, modelo)
         if razon is None:
-            incluidas.append(path)
+            incluidas.append(modelo)
         else:
-            excluidas.append((path, razon))
+            excluidas.append((modelo, razon))
     return tuple(incluidas), tuple(excluidas)
 
 
-def seccion(nombre: str, directory: str | Path):
-    """Campañas incluidas y excluidas de una sección, como `Campana`."""
-    from .campaigns import (
-        TRAINING_DIR,
-        base_campana,
-        es_alterna,
-        listar,
-        sufijo_alterna,
-    )
-
-    inventario = listar(directory)
-    root = Path(directory) / TRAINING_DIR
-    incluidas = []
-    fuera = []
-    for item in inventario.campanas:
-        folder = root / base_campana(item.nombre)
-        razon = motivo(
-            nombre,
-            folder,
-            es_alterna(item.nombre),
-            sufijo_alterna(item.nombre),
-        )
-        if razon is None:
-            incluidas.append(item)
-        else:
-            fuera.append((item, razon))
-    return tuple(incluidas), tuple(fuera)
+def seccion(
+    nombre: str, directory: str | Path
+) -> tuple[tuple[Modelo, ...], tuple[tuple[Modelo, str], ...]]:
+    """Modelos visibles incluidos y excluidos de una sección, con motivo."""
+    if nombre not in SECCIONES:
+        raise ValueError(f"sección desconocida: {nombre!r}")
+    return cobertura(nombre, visibles.cargar(directory).modelos)

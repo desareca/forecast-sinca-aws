@@ -12,7 +12,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from sinca.dashboard import filters
-from sinca.dashboard.calc import cobertura, hp_modos, modes
+from sinca.dashboard.calc import cobertura, hp_modos, modes, visibles
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
 
@@ -178,11 +178,16 @@ def _campana_hp(tmp_path: Path) -> Path:
         json.dumps(
             {
                 "campana": nombre,
+                "nombre": "khp-sint",
                 "modelo": "koopman_hp",
                 "params": {"fase": "reajuste", "decoder": "lineal"},
                 "series": "zona",
             }
         ),
+        encoding="utf-8",
+    )
+    (tmp_path / "dashboard-modelos.json").write_text(
+        json.dumps({"visibles": ["khp-sint"], "sin_selector": ["khp-sint"]}),
         encoding="utf-8",
     )
     filas: list[dict] = []
@@ -234,6 +239,7 @@ def test_cobertura_dinamica_acepta_hp_y_dmd_distingue_por_pagina(tmp_path):
         json.dumps(
             {
                 "campana": sin_hp.name,
+                "nombre": "khp-vacio",
                 "modelo": "koopman_hp",
                 "params": {"fase": "reajuste"},
                 "series": "zona",
@@ -259,15 +265,29 @@ def test_cobertura_dinamica_acepta_hp_y_dmd_distingue_por_pagina(tmp_path):
     (dmd / "zona").mkdir()
     pd.DataFrame({"ventana": []}).to_parquet(dmd / "zona" / "modos.parquet")
 
-    assert cobertura.motivo(cobertura.DINAMICA, hp) is None
-    assert cobertura.motivo(cobertura.DMD, hp) == (
+    def modelo(folder, nombre):
+        return visibles.Modelo(
+            id=nombre,
+            nombre=nombre,
+            carpeta=folder,
+            x5=False,
+            con_selector=False,
+            familia=visibles.familia(folder),
+        )
+
+    hp_modelo = modelo(hp, "khp-sint")
+    sin_hp_modelo = modelo(sin_hp, "khp-vacio")
+    dmd_modelo = modelo(dmd, "dmd-sint")
+
+    assert cobertura.motivo(cobertura.DINAMICA, hp_modelo) is None
+    assert cobertura.motivo(cobertura.DMD, hp_modelo) == (
         "sin modos DMD: modelo koopman_hp"
     )
-    assert cobertura.motivo(cobertura.DINAMICA, sin_hp) == (
+    assert cobertura.motivo(cobertura.DINAMICA, sin_hp_modelo) == (
         "sin modos Koopman HP: modelo koopman_hp"
     )
-    assert cobertura.motivo(cobertura.DINAMICA, dmd) is None
-    assert cobertura.motivo(cobertura.DMD, dmd) is None
+    assert cobertura.motivo(cobertura.DINAMICA, dmd_modelo) is None
+    assert cobertura.motivo(cobertura.DMD, dmd_modelo) is None
 
 
 @pytest.fixture(autouse=True)
