@@ -15,7 +15,6 @@ import streamlit as st
 from ..ingest.config import STATIONS, TARGET_VARS, TIMEZONE
 from ..train import partition
 from . import models
-from .calc import calibracion as calc_calibracion
 from .calc import campaigns as calc_campaigns
 from .calc import cobertura as calc_cobertura
 from .calc import hp_modos
@@ -419,25 +418,24 @@ def modelos_calibracion_previos(state=None, disponibles=()) -> list[str]:
 
 
 def calibracion_sidebar() -> CalibracionSeleccion | None:
-    """Selector de Calibración: multiselect de modelos con su memoria propia."""
+    """Selector de Calibración: multiselect de los visibles con selector."""
     directory = data_dir()
-    disponibles = calc_calibracion.modelos_disponibles(directory)
-    etiquetas = {defn.id: defn.nombre for defn in calc_calibracion.MODELOS}
+    catalogo = calc_visibles.cargar(directory)
+    disponibles = [
+        modelo.id for modelo in catalogo.modelos if modelo.con_selector
+    ]
     with st.sidebar:
         st.subheader("Calibración")
+        for aviso in catalogo.avisos:
+            st.caption(aviso)
         if not disponibles:
             st.info(
-                "Sin campañas de calibración en `data/training/`: "
-                "faltan las campañas `cal-*` o `calep-*`."
+                "Sin modelos con selector en `config/dashboard-modelos.json`: "
+                "revisa el archivo de visibles."
             )
             return None
         previos = modelos_calibracion_previos(st.session_state, disponibles)
-        modelos = st.multiselect(
-            "Modelos",
-            disponibles,
-            default=previos,
-            format_func=lambda modelo: etiquetas.get(modelo, modelo),
-        )
+        modelos = st.multiselect("Modelos", disponibles, default=previos)
         st.session_state[MEMORIA_MODELOS_CAL] = list(modelos)
     if not modelos:
         st.info("Elige al menos un modelo en la barra lateral.")

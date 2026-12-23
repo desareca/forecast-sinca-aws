@@ -107,9 +107,32 @@ def _campana(
     return folder
 
 
+def _visible_legado(root: Path, nombre: str, modelo: str) -> None:
+    folder = root / "training" / f"{nombre}-20260101-0000"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "nombre": nombre,
+                "campana": folder.name,
+                "modelo": modelo,
+                "params": {},
+                "series": "todas",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
 @pytest.fixture(scope="session")
 def raiz_bloques_series(tmp_path_factory) -> Path:
     root = tmp_path_factory.mktemp("bloques_series")
+    _visible_legado(root, "dmdc", "dmd_entradas")
+    _visible_legado(root, "ae_b0", "ae_dmd")
+    (root / "dashboard-modelos.json").write_text(
+        json.dumps({"visibles": ["dmdc", "ae_b0"], "sin_selector": []}),
+        encoding="utf-8",
+    )
     _campana(root, "cal-dmdc-20260101-0001", "cal-dmdc")
     _campana(
         root,
