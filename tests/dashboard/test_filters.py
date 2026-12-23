@@ -67,47 +67,27 @@ def test_memorizar_guarda_grupo_y_campanas(monkeypatch):
     assert VISIBLES == ["a-20261207-0001", "b-20261207-0002"]
 
 
-def test_calibrados_previos_por_defecto_y_memoria():
-    assert filters.calibrados_previos(_estado()) == "Sí"
-    assert filters.calibrados_previos(_estado(**{filters.MEMORIA_CALIBRADOS: "Solo"})) == "Solo"
-    assert filters.calibrados_previos(_estado(**{filters.MEMORIA_CALIBRADOS: "otra"})) == "Sí"
-
-
-def _nota_campaign(root, nombre: str, modelo: str, params: dict):
-    import json
-
-    folder = root / "training" / nombre
-    folder.mkdir(parents=True)
-    (folder / "campaign.json").write_text(
-        json.dumps({"campana": nombre, "modelo": modelo, "params": params}),
-        encoding="utf-8",
+def test_calibracion_previa_por_defecto_y_memoria():
+    assert filters.calibracion_previa(_estado(), "rl-ae-mlp") == "sin calibrar"
+    state = _estado(
+        **{filters.MEMORIA_CALIBRACION: {"rl-ae-mlp": "V0"}}
     )
-    return folder
-
-
-def test_notas_modelos_koopman_busqueda_y_ae_v241(tmp_path):
-    _nota_campaign(
-        tmp_path,
-        "khp-mlp-lc-20261215-2228",
-        "koopman_hp",
-        {"fase": "busqueda"},
+    assert filters.calibracion_previa(state, "rl-ae-mlp") == "V0"
+    state = _estado(
+        **{filters.MEMORIA_CALIBRACION: {"rl-ae-mlp": "otra"}}
     )
-    _nota_campaign(
-        tmp_path,
-        "cal-ae-b0-20261218-0238",
-        "ae_dmd",
-        {"calibracion": {"modo": "final"}},
-    )
+    assert filters.calibracion_previa(state, "rl-ae-mlp") == "sin calibrar"
 
-    assert filters.notas_modelos(
-        ["khp-mlp-lc-20261215-2228"], tmp_path
-    ) == [filters.NOTA_KOOPMAN_BUSQUEDA]
-    assert filters.notas_modelos(
-        ["cal-ae-b0-20261218-0238@v241"], tmp_path
-    ) == [filters.NOTA_AE_V241]
-    assert filters.notas_modelos(
-        ["cal-ae-b0-20261218-0238@bc"], tmp_path
-    ) == []
-    assert filters.notas_modelos(
-        ["persistencia-20261127-2352"], tmp_path
-    ) == []
+
+def test_memorizar_calibracion_conserva_las_demas(monkeypatch):
+    state = _estado(
+        **{filters.MEMORIA_CALIBRACION: {"rl-ae-mlp": "V0"}}
+    )
+    monkeypatch.setattr(filters.st, "session_state", state)
+
+    filters.memorizar_calibracion("rl-ae-conv", "V2+V4+V1")
+
+    assert state[filters.MEMORIA_CALIBRACION] == {
+        "rl-ae-mlp": "V0",
+        "rl-ae-conv": "V2+V4+V1",
+    }

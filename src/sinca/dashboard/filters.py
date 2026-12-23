@@ -21,6 +21,7 @@ from .calc import cobertura as calc_cobertura
 from .calc import hp_modos
 from .calc import linealidad as calc_linealidad
 from .calc import modes
+from .calc import visibles as calc_visibles
 from .data import data_dir, pull_info
 
 POLLUTANT_LABELS = {"pm25": "MP2.5", "pm10": "MP10"}
@@ -47,19 +48,12 @@ def meteo_label(serie: str) -> str:
 # Base de horas de la sección Modelos (design 3).
 HORAS = {"Comunes (horas comunes)": "comunes", "Todas las horas": "todas"}
 
-# Memoria de la selección de Modelos (iteración I4). Streamlit pierde el
-# estado de los widgets al cambiar de página: grupo y campañas se dibujan sin
-# `key` y su valor sale de estas dos claves, que sí sobreviven.
+# Memoria de la selección de Modelos. Streamlit pierde el estado de los widgets
+# al cambiar de página: grupo, modelos y calibración por modelo se dibujan con
+# su valor tomado de estas claves, que sí sobreviven.
 MEMORIA_GRUPO = "modelos_grupo_memoria"
 MEMORIA_CAMPANAS = "modelos_campanas_memoria"
-MEMORIA_CALIBRADOS = "modelos_calibrados_memoria"
-
-# Notas fijas de Modelos (design P5).
-NOTA_KOOPMAN_BUSQUEDA = (
-    "Koopman de búsqueda: valid de 12 ventanas, usado para elegir la "
-    "configuración; comparar sobre todo en test"
-)
-NOTA_AE_V241 = calc_calibracion.NOTA_AE_V241
+MEMORIA_CALIBRACION = "modelos_calibracion_memoria"
 
 # Memoria de la selección de modelos de Calibración (entre sus 4 páginas).
 MEMORIA_MODELOS_CAL = "calibracion_modelos_memoria"
@@ -184,14 +178,10 @@ def correlation_select(key: str = "correlacion") -> str:
 
 
 def _etiquetas_grupo(directory, nombres) -> dict[str, str]:
-    """Opción de cada grupo: su contenido, sin fecha ni cantidades (I6).
-
-    `Todos` va con su nombre; las fechas, con las familias que traen.
-    """
+    """Opción de cada grupo: su familia, sin fecha ni calibración."""
     return {
-        grupo: grupo if grupo == calc_campaigns.TODOS
-        else calc_campaigns.familias(directory, nombres, grupo) or grupo
-        for grupo in calc_campaigns.grupos(nombres)
+        grupo: calc_campaigns.etiqueta_grupo(directory, nombres, grupo)
+        for grupo in calc_campaigns.grupos(directory, nombres)
     }
 
 
@@ -200,6 +190,17 @@ def opcion_campana(directory, nombre: str) -> str:
     return calc_campaigns.opcion(
         nombre, calc_campaigns.carpeta(directory, nombre)
     )
+
+
+def opcion_modelo(directory, modelo, calibracion: str | None = None) -> str:
+    """Opción de un modelo visible: etiqueta y descriptivo."""
+    etiqueta = (
+        calc_visibles.etiqueta(modelo, calibracion)
+        if modelo.con_selector
+        else modelo.id
+    )
+    descripcion = calc_campaigns.descriptivo(modelo.carpeta)
+    return " — ".join(part for part in (etiqueta, descripcion) if part)
 
 
 def fuera_sidebar(fuera) -> None:
@@ -258,9 +259,13 @@ def _estado(state=None):
 
 
 def _default_grupo(grupo: str, visibles) -> list[str]:
-    """Campañas con las que abre un grupo: el baseline en `Todos`, el grupo entero si no."""
+    """Modelos con los que abre un grupo: el baseline en `Todos`, el grupo entero si no."""
     if grupo == calc_campaigns.TODOS:
-        return calc_campaigns.baseline_existentes(visibles)
+        baseline = [
+            calc_campaigns.nombre_corto(nombre)
+            for nombre in calc_campaigns.BASELINE
+        ]
+        return [nombre for nombre in baseline if nombre in visibles]
     return list(visibles)
 
 
@@ -287,110 +292,120 @@ def memorizar(grupo: str, campanas) -> None:
     state[MEMORIA_CAMPANAS] = list(campanas)
 
 
-def calibrados_previos(state=None) -> str:
-    """Opción del filtro `Calibrados` guardada entre páginas (`Sí` por defecto)."""
+def calibracion_previa(state, modelo_id: str) -> str:
+    """Calibración guardada de un modelo (`sin calibrar` por defecto)."""
     state = _estado(state)
-    valor = state.get(MEMORIA_CALIBRADOS)
-    return valor if valor in calc_campaigns.CALIBRADOS else calc_campaigns.CALIBRADOS_TODOS
-
-
-def _es_koopman_busqueda(directory, nombre: str) -> bool:
-    folder = calc_campaigns.carpeta(directory, nombre)
+    guardadas = state.get(MEMORIA_CALIBRACION) or {}
+    valor = guardadas.get(modelo_id)
     return (
-        calc_campaigns.modelo(folder) == "koopman_hp"
-        and calc_campaigns.fase(folder) == "busqueda"
+        valor
+        if valor in calc_visibles.CALIBRACIONES
+        else calc_visibles.SIN_CALIBRAR
     )
 
 
-def _es_ae_v241(directory, nombre: str) -> bool:
-    if calc_campaigns.sufijo_alterna(nombre) != "v241":
-        return False
-    folder = calc_campaigns.carpeta(directory, nombre)
-    doc = calc_campaigns.campaign_doc(folder)
-    if str(doc.get("nombre") or "") == "cal-ae-b0":
-        return True
-    base = calc_campaigns.base_campana(nombre)
-    return base == "cal-ae-b0" or base.startswith("cal-ae-b0-")
-
-
-def notas_modelos(campanas, directory=None) -> list[str]:
-    """Notas fijas de la selección de Modelos (Koopman búsqueda y AE ensamble)."""
-    directory = data_dir() if directory is None else directory
-    nombres = [str(nombre) for nombre in campanas]
-    notas: list[str] = []
-    if any(_es_koopman_busqueda(directory, nombre) for nombre in nombres):
-        notas.append(NOTA_KOOPMAN_BUSQUEDA)
-    if any(_es_ae_v241(directory, nombre) for nombre in nombres):
-        notas.append(NOTA_AE_V241)
-    return notas
-
-
-def mostrar_notas_modelos(campanas) -> None:
-    """Muestra las notas fijas de Modelos en la página."""
-    for nota in notas_modelos(campanas):
-        st.caption(nota)
+def memorizar_calibracion(modelo_id: str, calibracion: str) -> None:
+    """Guarda la calibración de un modelo para la página siguiente."""
+    state = _estado()
+    guardadas = dict(state.get(MEMORIA_CALIBRACION) or {})
+    guardadas[modelo_id] = calibracion
+    state[MEMORIA_CALIBRACION] = guardadas
 
 
 def models_sidebar() -> Seleccion | None:
-    """Selector global de Modelos: grupo, campañas y horas comunes o todas.
+    """Selector global de Modelos: familia, visibles, calibración y horas.
 
-    Sin campañas importadas devuelve `None`; sin ninguna seleccionada,
-    devuelve la `Seleccion` vacía para que la página se detenga. Grupo,
-    calibrados y campañas no llevan `key`: su valor se toma de la memoria de
-    la selección, que sobrevive al cambio de página (iteración I4).
+    Sin modelos visibles devuelve `None`; sin ninguno elegido, devuelve la
+    `Seleccion` vacía para que la página se detenga. Grupo, modelos y
+    calibración por modelo se leen de la memoria, que sobrevive al cambio de
+    página. Devuelve campañas `<carpeta>[@sufijo]`.
     """
-    inventario = calc_campaigns.listar(data_dir())
-    nombres = [item.nombre for item in inventario.campanas]
+    directory = data_dir()
+    catalogo = calc_visibles.cargar(directory)
+    modelos = list(catalogo.modelos)
+    por_id = {modelo.id: modelo for modelo in modelos}
     with st.sidebar:
         st.subheader("Modelos")
-        if not nombres:
+        for aviso in catalogo.avisos:
+            st.caption(aviso)
+        if not modelos:
             st.info(
-                "Sin campañas importadas en `data/training/`. "
-                "Corre `scripts/import_run.py <campaña>`."
+                "Sin modelos visibles en `data/training/`: revisa "
+                "`config/dashboard-modelos.json`."
             )
             return None
-        etiquetas = _etiquetas_grupo(data_dir(), nombres)
-        opciones = list(etiquetas)
+        # Sincroniza la calibración que dejaron los widgets en esta corrida.
+        guardadas = dict(st.session_state.get(MEMORIA_CALIBRACION) or {})
+        for modelo_id in por_id:
+            clave_widget = f"modelos_cal_{modelo_id}"
+            valor = st.session_state.get(clave_widget)
+            if valor in calc_visibles.CALIBRACIONES:
+                guardadas[modelo_id] = valor
+        st.session_state[MEMORIA_CALIBRACION] = guardadas
+        familias = [
+            calc_campaigns.TODOS,
+            *[
+                familia
+                for familia in calc_visibles.FAMILIAS_ORDEN
+                if any(modelo.familia == familia for modelo in modelos)
+            ],
+        ]
         anterior = st.session_state.get(MEMORIA_GRUPO)
-        indice = opciones.index(anterior) if anterior in opciones else 0
+        indice = familias.index(anterior) if anterior in familias else 0
         grupo = st.selectbox(
             "Grupo",
-            opciones,
+            familias,
             index=indice,
-            format_func=etiquetas.get,
-            help="Fecha de creación de la campaña; hoy coincide con el change.",
+            help="Familia del modelo.",
         )
-        visibles = calc_campaigns.en_grupo(nombres, grupo)
-        calibrados = st.selectbox(
-            "Calibrados",
-            list(calc_campaigns.CALIBRADOS),
-            index=list(calc_campaigns.CALIBRADOS).index(
-                calibrados_previos(st.session_state)
-            ),
-            help="Sí: todas; No: sin calibradas; Solo: solo calibradas.",
-        )
-        st.session_state[MEMORIA_CALIBRADOS] = calibrados
-        visibles = calc_campaigns.filtrar_calibrados(
-            data_dir(), visibles, calibrados
-        )
-        campanas = st.multiselect(
-            "Campañas",
+        visibles = [
+            modelo.id
+            for modelo in modelos
+            if grupo == calc_campaigns.TODOS or modelo.familia == grupo
+        ]
+        elegidos = st.multiselect(
+            "Modelos",
             visibles,
             default=campanas_previas(st.session_state, grupo, visibles),
-            format_func=lambda nombre: opcion_campana(data_dir(), nombre),
+            format_func=lambda modelo_id: opcion_modelo(
+                directory,
+                por_id[modelo_id],
+                calibracion_previa(st.session_state, modelo_id),
+            ),
         )
-        memorizar(grupo, campanas)
+        memorizar(grupo, elegidos)
+        calibraciones: dict[str, str] = {}
+        for modelo in (por_id[nombre] for nombre in elegidos if nombre in por_id):
+            if not modelo.con_selector:
+                continue
+            clave_widget = f"modelos_cal_{modelo.id}"
+            previa = calibracion_previa(st.session_state, modelo.id)
+            if st.session_state.get(clave_widget) not in calc_visibles.CALIBRACIONES:
+                st.session_state[clave_widget] = previa
+            calibracion = st.selectbox(
+                f"Calibración · {modelo.id}",
+                list(calc_visibles.CALIBRACIONES),
+                key=clave_widget,
+            )
+            memorizar_calibracion(modelo.id, calibracion)
+            calibraciones[modelo.id] = calibracion
         etiqueta = st.radio(
             "Horas",
             list(HORAS),
+            index=0,
             key="modelos_horas",
             help="Comunes compara solo las horas presentes en todas las campañas (D23).",
         )
-        for aviso in inventario.avisos:
-            st.caption(aviso)
-    seleccion = Seleccion(tuple(campanas), HORAS[etiqueta])
+    campanas = tuple(
+        calc_visibles.clave(
+            por_id[nombre], calibraciones.get(nombre, calc_visibles.SIN_CALIBRAR)
+        )
+        for nombre in elegidos
+        if nombre in por_id
+    )
+    seleccion = Seleccion(campanas, HORAS[etiqueta])
     if not seleccion.campanas:
-        st.info("Elige al menos una campaña en la barra lateral.")
+        st.info("Elige al menos un modelo en la barra lateral.")
     return seleccion
 
 
@@ -580,9 +595,9 @@ def dmd_sidebar(
             list(etiquetas),
             format_func=etiquetas.get,
             key="dmd_grupo",
-            help="Fecha de creación de la campaña; hoy coincide con el change.",
+            help="Familia del modelo.",
         )
-        visibles = calc_campaigns.en_grupo(aptas, grupo)
+        visibles = calc_campaigns.en_grupo(data_dir(), aptas, grupo)
         _opcionvalida("dmd_campana", visibles)
         campana = st.selectbox(
             "Campaña",
@@ -696,9 +711,9 @@ def linealidad_sidebar() -> LinealidadSeleccion | None:
             list(etiquetas),
             format_func=etiquetas.get,
             key="lin_grupo",
-            help="Fecha de creación de la campaña; hoy coincide con el change.",
+            help="Familia del modelo.",
         )
-        visibles = calc_campaigns.en_grupo(aptas, grupo)
+        visibles = calc_campaigns.en_grupo(data_dir(), aptas, grupo)
         _opcionvalida("lin_campana", visibles)
         if st.session_state.get("lin_campana") not in visibles:
             st.session_state["lin_campana"] = visibles[0]
@@ -792,11 +807,11 @@ def ae_sidebar(multiple: bool = False) -> AeSeleccion | None:
             opciones,
             index=indice,
             format_func=etiquetas.get,
-            help="Fecha de creación de la campaña; hoy coincide con el change.",
+            help="Familia del modelo.",
         )
         cambio = st.session_state.get(MEMORIA_GRUPO_AE) != grupo
         st.session_state[MEMORIA_GRUPO_AE] = grupo
-        visibles = calc_campaigns.en_grupo(nombres, grupo)
+        visibles = calc_campaigns.en_grupo(data_dir(), nombres, grupo)
         if multiple:
             if cambio or st.session_state.get("ae_campanas") is None:
                 previas = (

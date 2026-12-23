@@ -51,6 +51,7 @@ def figura(wide: pd.DataFrame, metrica: str) -> go.Figure:
             x=x,
             y=wide[campana].to_numpy(),
             mode="lines+markers",
+            connectgaps=True,
             name=str(campana),
             line=dict(color=_color(orden), width=2),
             marker=dict(color=_color(orden)),
@@ -88,8 +89,8 @@ def _grafico(wide: pd.DataFrame, metrica: str) -> None:
         return
     st.plotly_chart(figura(wide, metrica), use_container_width=True)
     st.caption(
-        "Una línea por modelo sobre las 36 ventanas valid. Franjas naranjas: "
-        "ventana GEC (1 de abril a 15 de septiembre)."
+        "Una línea por modelo sobre las ventanas valid disponibles. Franjas "
+        "naranjas: ventana GEC (1 de abril a 15 de septiembre)."
     )
 
 
@@ -115,7 +116,6 @@ def render() -> None:
     seleccion = filters.models_sidebar()
     if seleccion is None or not seleccion.campanas:
         return
-    filters.mostrar_notas_modelos(seleccion.campanas)
 
     cargada = models.load_table(seleccion.campanas, seleccion.base)
     if cargada.error:
