@@ -20,9 +20,9 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 - [x] 2.2 Grupos = familias (AE, Koopman, DMD, DMDc, Referencias), sin fecha (`etiqueta_grupo`); la calibración elegida va en la etiqueta de cada modelo en tablas y gráficos (`etiquetas_tabla`, p. ej. `rl-khp-modal · V2+V4+V1`). Sin `@bc` en listados ni etiquetas.
 - [x] 2.3 `models.cache_key` y los `load_*` de Modelos aceptan los 6 sufijos; Ventanas con `connectgaps` y sin reindexar a 36 ventanas.
 - [x] 2.4 Tests sintéticos de Modelos (Resumen, Ventanas, Test, Época, Episodios, Diagnóstico) con `@x5`, `@v0` y `@x5v241`.
-- [ ] 2.5 `make test` en verde y commit.
+- [x] 2.5 `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 2 listo: selector de visibles con familias y calibración por modelo (memoria entre páginas), etiquetas `modelo · calibración`, `@bc`/`@v241` fuera de listados, Ventanas con `connectgaps` y sin rehacer 36. Tests sintéticos de `@x5`/`@v0`/`@x5v241` en las 6 páginas de Modelos. `make test` 1875 passed. Sigue Tramo 3, que abre en 3.0 `[OPERADOR]`.
 
 ## Tramo 3 — Calibración: Resumen
 
