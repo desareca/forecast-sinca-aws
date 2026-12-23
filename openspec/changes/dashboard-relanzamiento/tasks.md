@@ -41,9 +41,9 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 - [x] 4.2 `calibracion/bloques.py`: desde `zona/bloques.json`; DMD/DMDc con `no aplica: calibra con todo el train`; altura de tabla según filas.
 - [x] 4.3 `calc/series_calibracion.py` y `calibracion/series.py`: observado, sin calibrar, V0 y V2+V4+V1 por modelo, con controles propios; observado claro sobre el fondo oscuro (hoy `#111827`).
 - [x] 4.4 Tests sintéticos (combo por entrada, controles por modelo, DMD sin bloques, cuatro trazas, color del observado) y retiro de los tests de roles.
-- [ ] 4.5 `make test` en verde y commit.
+- [x] 4.5 `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 4 listo: Coeficientes por modelo (V0/V2+V4+V1, controles propios, combo fijo por `@x5`/`x1_sigmoide`), Bloques desde `zona/bloques.json` con altura por filas, Series con observado claro, sin calibrar, V0 y V2+V4+V1 y controles por modelo; roles, G2 y tests viejos retirados. `make test` 1873 passed. Sigue Tramo 5 (Dinámica: AE en Espectro y Estabilidad).
 
 ## Tramo 5 — Dinámica: cobertura, AE en Espectro y Estabilidad
 
