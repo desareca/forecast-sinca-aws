@@ -3,8 +3,8 @@
 Puro y sin streamlit: recibe la tabla larga de `dashboard/models.py`
 (`campana, base, serie, ventana, tramo, metrica, valor, n`).
 
-- `serie_por_ventana`: valor de una serie (o del promedio) en las 36 ventanas
-  valid, una columna por campaña.
+- `serie_por_ventana`: valor de una serie (o del promedio) en las ventanas
+  valid presentes, una columna por campaña.
 - `gec_spans`: tramos consecutivos de ventanas dentro de la ventana GEC de
   `sinca.features.build` (1 abril - 15 septiembre).
 - `mayor_error`: las `top` ventanas con mayor error por campaña; en los sesgos
@@ -27,7 +27,7 @@ ERROR_COLUMNS: tuple[str, ...] = ("campana", "ventana", "valor")
 def serie_por_ventana(
     tabla: pd.DataFrame, metrica: str, serie: str = PROMEDIO
 ) -> pd.DataFrame:
-    """Valor de `serie` y `metrica` en las 36 ventanas valid, por campaña."""
+    """Valor de `serie` y `metrica` en las ventanas valid presentes, por campaña."""
     work = tabla[
         (tabla["serie"] == serie)
         & (tabla["metrica"] == metrica)
@@ -36,11 +36,12 @@ def serie_por_ventana(
     ]
     campanas = [str(name) for name in pd.unique(work["campana"])]
     if work.empty:
-        return pd.DataFrame(index=pd.Index(WINDOWS, name="ventana"))
+        return pd.DataFrame(index=pd.Index([], name="ventana"))
     wide = work.pivot_table(
         index="ventana", columns="campana", values="valor", aggfunc="first"
     )
-    return wide.reindex(WINDOWS)[campanas]
+    presentes = [ventana for ventana in WINDOWS if ventana in wide.index]
+    return wide.reindex(presentes)[campanas]
 
 
 def en_gec(ventana: str) -> bool:

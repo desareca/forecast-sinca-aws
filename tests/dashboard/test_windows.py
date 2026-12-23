@@ -28,7 +28,7 @@ def _long(filas) -> pd.DataFrame:
     return tabla.astype({"valor": float, "n": int})
 
 
-def test_serie_por_ventana_arma_las_36_ventanas():
+def test_serie_por_ventana_solo_las_ventanas_presentes():
     filas = [
         ("a", SERIE, "2023-01", "valid", "rmse", 5.0),
         ("a", SERIE, "2023-02", "valid", "rmse", 7.0),
@@ -39,12 +39,12 @@ def test_serie_por_ventana_arma_las_36_ventanas():
 
     wide = windows.serie_por_ventana(_long(filas), "rmse", SERIE)
 
-    assert list(wide.index) == list(windows.WINDOWS)
+    assert list(wide.index) == ["2023-01", "2023-02"]
     assert list(wide.columns) == ["a", "b"]
     assert wide.loc["2023-01", "a"] == pytest.approx(5.0)
     assert wide.loc["2023-02", "b"] == pytest.approx(9.0)
     assert pd.isna(wide.loc["2023-01", "b"])
-    assert len(wide) == 36
+    assert len(wide) == 2
 
 
 def test_promedio_por_ventana():

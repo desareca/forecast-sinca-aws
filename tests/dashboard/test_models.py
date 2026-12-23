@@ -217,6 +217,41 @@ def test_cache_key_suma_el_mtime_de_v241(tmp_path, monkeypatch):
     assert antes != despues
 
 
+# --- Seis sufijos de calibración ---------------------------------------------
+@pytest.mark.parametrize("sufijo", ("", "x5", "v0", "v241", "x5v0", "x5v241"))
+def test_seis_sufijos_en_cache_y_loads(datos_sinteticos, sufijo):
+    from pathlib import Path
+
+    folder = (
+        Path(datos_sinteticos["root"])
+        / "training"
+        / datos_sinteticos["training"]["sel_lgbm"]
+    )
+    nombre = f"{folder.name}@{sufijo}" if sufijo else folder.name
+    run = folder / config.ALL_SERIES[0]
+
+    key = models.cache_key([nombre])
+    if sufijo:
+        filename = compare.ALTERNAS[sufijo]
+        assert filename in key
+        path = run / filename
+        antes = models.cache_key([nombre])
+        estado = path.stat()
+        os.utime(path, ns=(estado.st_atime_ns, estado.st_mtime_ns + 1_000_000))
+        assert models.cache_key([nombre]) != antes
+
+    tabla = models.load_table([nombre], compare.TODAS)
+    predicciones = models.load_predictions([nombre], compare.COMUNES)
+    gec = models.load_gec([nombre])
+    diagnosticos = models.load_diagnostics([nombre])
+
+    assert tabla.error is None and set(tabla.tabla["campana"]) == {nombre}
+    assert predicciones.error is None and set(predicciones.por_campana) == {nombre}
+    assert gec.error is None and not gec.tabla.empty
+    assert set(diagnosticos) == {nombre}
+    assert set(diagnosticos[nombre]) == set(config.ALL_SERIES)
+
+
 # --- GEC / fuera de GEC (design 4) -------------------------------------------
 def test_load_gec_igual_a_gec_build(datos_sinteticos):
     from sinca.train import gec

@@ -30,3 +30,15 @@ def test_mas_modelos_que_colores_repite_la_paleta():
     colores = [trace.line.color for trace in fig.data]
 
     assert colores[len(ventanas.COLORES)] == ventanas.COLORES[0]
+
+
+def test_lineas_unen_ventanas_faltantes():
+    """Ventana faltante: la línea une el punto anterior con el siguiente."""
+    wide = _wide(1)
+    wide.iloc[1, 0] = float("nan")
+
+    fig = ventanas.figura(wide, "rmse")
+
+    assert all(trace.connectgaps is True for trace in fig.data)
+    assert len(fig.data[0].y) == len(wide)
+    assert pd.isna(fig.data[0].y[1])
