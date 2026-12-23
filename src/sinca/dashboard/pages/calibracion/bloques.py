@@ -1,4 +1,4 @@
-"""Página Bloques: train apartado por ventana y días con episodio (P6)."""
+"""Página Bloques: train apartado por ventana y días con episodio (design 5)."""
 from __future__ import annotations
 
 import numpy as np
@@ -7,10 +7,20 @@ import streamlit as st
 
 from ... import filters, models
 from ...calc import calibracion as calc_calibracion
+from ...data import data_dir
 from ....train import config
 
 TITLE = "Bloques"
 RANGO = "completo"
+
+# Alto de tabla por filas: encabezado y una línea por fila.
+ALTO_ENCABEZADO = 38
+ALTO_FILA = 35
+
+
+def altura_tabla(filas: int) -> int:
+    """Alto de una tabla según su número de filas, sin altura fija."""
+    return ALTO_ENCABEZADO + ALTO_FILA * max(1, int(filas))
 
 
 def tabla_porcentaje(bloques: calc_calibracion.BloquesModelo) -> pd.DataFrame:
@@ -58,8 +68,8 @@ def render() -> None:
     st.title(TITLE)
     st.caption(
         "Bloques apartados del train para calibrar: `pares_perdidos_pct` por "
-        "ventana y `dias_episodio` por serie en los bloques. Una campaña sin "
-        "`bloques` (DMDc) calibra con todo el train."
+        "ventana y `dias_episodio` por serie en los bloques. DMD y DMDc no "
+        "traen `bloques.json`: calibran con todo el train."
     )
 
     seleccion = filters.calibracion_sidebar()
@@ -67,17 +77,24 @@ def render() -> None:
         return
 
     for modelo_id in seleccion.modelos:
-        bloques = models.load_bloques_calibracion(modelo_id)
+        bloques = models.load_bloques_calibracion(modelo_id, data_dir())
         st.subheader(bloques.nombre)
         if bloques.campana is not None:
             st.caption(f"Campaña: {bloques.campana}")
         if not bloques.ventanas:
-            if bloques.campana is None:
-                st.caption("Sin campaña calibrada G1.")
-            else:
-                st.info(f"No aplica: {bloques.texto_sin_bloques}.")
+            st.info(f"No aplica: {bloques.texto_sin_bloques}.")
             continue
+        porcentaje = tabla_porcentaje(bloques)
+        dias = tabla_dias(bloques)
         st.markdown("**% de train perdido por ventana**")
-        st.dataframe(tabla_porcentaje(bloques), use_container_width=True)
+        st.dataframe(
+            porcentaje,
+            use_container_width=True,
+            height=altura_tabla(len(porcentaje)),
+        )
         st.markdown("**Días con episodio por serie**")
-        st.dataframe(tabla_dias(bloques), use_container_width=True)
+        st.dataframe(
+            dias,
+            use_container_width=True,
+            height=altura_tabla(len(dias)),
+        )

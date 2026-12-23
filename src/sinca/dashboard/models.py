@@ -545,48 +545,34 @@ def load_resumen_calibracion(
     )
 
 
-def _roles_legado(directory: str, modelo_id: str) -> dict[str, str | None] | None:
-    """Roles del modelo legado; `None` si el id no es de los de antes."""
-    try:
-        return calc_calibracion.resolver_roles(directory)[modelo_id]
-    except KeyError:
-        return None
+def _modelo(directory: str | Path, modelo_id: str) -> calc_visibles.Modelo | None:
+    """Modelo visible por id."""
+    catalogo = calc_visibles.cargar(directory)
+    return next((item for item in catalogo.modelos if item.id == modelo_id), None)
 
 
-def _roles_key(modelo_id: str, directory: str | Path | None = None) -> str:
-    """Clave de caché legada: roles y `mtime` de sus predicciones."""
+def _zona_key(
+    modelo_id: str, directory: str | Path | None, archivos: tuple[str, ...]
+) -> str:
+    """Clave de caché: `mtime` de los archivos de zona del modelo."""
     directory = str(data_dir() if directory is None else directory)
-    roles = _roles_legado(directory, modelo_id)
-    if roles is None:
+    modelo = _modelo(directory, modelo_id)
+    if modelo is None:
         return ""
-    parts: list[str] = []
-    for rol, nombre in roles.items():
-        parts.append(f"{rol}:{nombre}")
-        if nombre is None:
-            continue
-        sufijo = sufijo_alterna(nombre)
-        filename = (
-            compare.ALTERNAS[sufijo] if sufijo is not None else "predictions.parquet"
-        )
-        parts.extend(_archivo_key(nombre, filename))
+    zona = Path(modelo.carpeta) / ZONA_DIR
+    parts = [modelo.id]
+    for archivo in archivos:
+        parts.append(f"{archivo}:{_mtime(zona / archivo)}")
     return "|".join(parts)
 
 
 def coeficientes_key(modelo_id: str, directory: str | Path | None = None) -> str:
-    """Clave de caché: `mtime` de `calibracion*.json` de los roles del modelo."""
-    directory = str(data_dir() if directory is None else directory)
-    roles = _roles_legado(directory, modelo_id)
-    if roles is None:
-        return ""
-    parts: list[str] = []
-    for rol, nombre in roles.items():
-        parts.append(f"{rol}:{nombre}")
-        if nombre is None:
-            continue
-        folder = _folder(nombre) / ZONA_DIR
-        for archivo in ("calibracion.json", "calibracion_v241.json"):
-            parts.append(f"{base_campana(nombre)}/{archivo}:{_mtime(folder / archivo)}")
-    return "|".join(parts)
+    """Clave de caché: `mtime` de `calibracion_v0.json` y `calibracion_v241.json`."""
+    return _zona_key(
+        modelo_id,
+        directory,
+        ("calibracion_v0.json", "calibracion_v241.json"),
+    )
 
 
 @st.cache_data(show_spinner=False)
@@ -597,13 +583,12 @@ def _fuentes_coeficientes(directory: str, modelo_id: str, key: str):
 def load_coeficientes(
     modelo_id: str, directory: str | Path | None = None
 ) -> dict[str, calc_coeficientes.Fuente]:
-    """Fuentes de coeficientes (`V0`, `V2+V4+V1`, `G2`) de un modelo."""
+    """Fuentes de coeficientes (`V0`, `V2+V4+V1`) de un modelo."""
     directory = str(data_dir() if directory is None else directory)
-    if _roles_legado(directory, modelo_id) is None:
+    key = coeficientes_key(modelo_id, directory)
+    if not key:
         return {}
-    return _fuentes_coeficientes(
-        directory, modelo_id, coeficientes_key(modelo_id, directory)
-    )
+    return _fuentes_coeficientes(directory, modelo_id, key)
 
 
 @st.cache_data(show_spinner=False)
@@ -616,11 +601,10 @@ def load_bloques_calibracion(
 ) -> calc_calibracion.BloquesModelo:
     """Bloques apartados por ventana de un modelo de Calibración."""
     directory = str(data_dir() if directory is None else directory)
-    if _roles_legado(directory, modelo_id) is None:
+    key = _zona_key(modelo_id, directory, ("bloques.json",))
+    if not key:
         return calc_calibracion.BloquesModelo(modelo_id, modelo_id, None, ())
-    return _bloques_calibracion(
-        directory, modelo_id, coeficientes_key(modelo_id, directory)
-    )
+    return _bloques_calibracion(directory, modelo_id, key)
 
 
 @st.cache_data(show_spinner="Cargando series de calibración…")
@@ -631,16 +615,14 @@ def _series_calibracion(directory: str, modelo_id: str, key: str):
 def load_series_calibracion(
     modelo_id: str, directory: str | Path | None = None
 ) -> calc_series_calibracion.SerieModelo:
-    """Predicciones `@bc` y calibradas G1 de un modelo de Calibración."""
+    """Predicciones sin calibrar, V0 y V2+V4+V1 de un modelo de Calibración."""
     directory = str(data_dir() if directory is None else directory)
-    if _roles_legado(directory, modelo_id) is None:
+    key = calibracion_key(modelo_id, directory)
+    if not key:
         return calc_series_calibracion.SerieModelo(
             modelo_id,
             modelo_id,
-            None,
-            None,
+            {},
             pd.DataFrame(columns=list(calc_series_calibracion.COLUMNAS)),
         )
-    return _series_calibracion(
-        directory, modelo_id, _roles_key(modelo_id, directory)
-    )
+    return _series_calibracion(directory, modelo_id, key)

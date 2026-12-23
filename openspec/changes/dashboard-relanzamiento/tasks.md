@@ -37,9 +37,9 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 
 ## Tramo 4 — Calibración: Coeficientes, Bloques y Series
 
-- [ ] 4.1 `calc/coeficientes.py` y página: `a`, `b`, `c` desde `zona/calibracion_v0.json` y `calibracion_v241.json`; un bloque por modelo con ventana, serie y semilla/combo propios (claves por modelo); `@x5` fija `x5_sigmoide`. Sin G2 ni épocas.
-- [ ] 4.2 `calibracion/bloques.py`: desde `zona/bloques.json`; DMD/DMDc con `no aplica: calibra con todo el train`; altura de tabla según filas.
-- [ ] 4.3 `calc/series_calibracion.py` y `calibracion/series.py`: observado, sin calibrar, V0 y V2+V4+V1 por modelo, con controles propios; observado claro sobre el fondo oscuro (hoy `#111827`).
+- [x] 4.1 `calc/coeficientes.py` y página: `a`, `b`, `c` desde `zona/calibracion_v0.json` y `calibracion_v241.json`; un bloque por modelo con ventana, serie y semilla/combo propios (claves por modelo); `@x5` fija `x5_sigmoide`. Sin G2 ni épocas.
+- [x] 4.2 `calibracion/bloques.py`: desde `zona/bloques.json`; DMD/DMDc con `no aplica: calibra con todo el train`; altura de tabla según filas.
+- [x] 4.3 `calc/series_calibracion.py` y `calibracion/series.py`: observado, sin calibrar, V0 y V2+V4+V1 por modelo, con controles propios; observado claro sobre el fondo oscuro (hoy `#111827`).
 - [ ] 4.4 Tests sintéticos (combo por entrada, controles por modelo, DMD sin bloques, cuatro trazas, color del observado) y retiro de los tests de roles.
 - [ ] 4.5 `make test` en verde y commit.
 

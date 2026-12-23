@@ -1,4 +1,4 @@
-"""Página Series de Calibración: observado, `@bc` y calibrado (P6)."""
+"""Página Series de Calibración: observado, sin calibrar, V0 y V2+V4+V1."""
 from __future__ import annotations
 
 import pandas as pd
@@ -6,29 +6,35 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from ... import filters, models
-from ...calc import campaigns as calc_campaigns
 from ...calc import series_calibracion as calc_series
+from ...calc import visibles
+from ...data import data_dir
 
 TITLE = "Series"
 RANGO = "completo"
 
+# Observado claro para contrastar con el fondo oscuro del gráfico.
+COLOR_FONDO = "#111827"
 COLORES = {
-    "observado": "#111827",
-    "@bc (sin calibrar)": "#f59e0b",
-    "calibrado": "#2563eb",
+    "observado": "#f9fafb",
+    "sin calibrar": "#f59e0b",
+    "V0": "#2563eb",
+    "V2+V4+V1": "#16a34a",
 }
+TRAZAS = (
+    ("y_true", "observado"),
+    ("y_sin_calibrar", "sin calibrar"),
+    ("y_v0", "V0"),
+    ("y_v241", "V2+V4+V1"),
+)
 
 
 def figura(
     datos: pd.DataFrame, valor_umbral: float, franjas
 ) -> go.Figure:
-    """Observado, `@bc` y calibrado, con umbral y franjas GEC."""
+    """Observado, sin calibrar, V0 y V2+V4+V1, con umbral y franjas GEC."""
     fig = go.Figure()
-    for columna, nombre in (
-        ("y_true", "observado"),
-        ("y_bc", "@bc (sin calibrar)"),
-        ("y_calibrado", "calibrado"),
-    ):
+    for columna, nombre in TRAZAS:
         fig.add_scatter(
             x=datos["timestamp"],
             y=datos[columna],
@@ -62,20 +68,43 @@ def figura(
     return fig
 
 
-def _union(opciones) -> list[str]:
-    salida: list[str] = []
-    for lista in opciones:
-        for item in lista:
-            if item not in salida:
-                salida.append(item)
-    return salida
+def _opcion(clave: str, opciones: list, defecto=None):
+    """Valor de un widget con memoria propia por modelo."""
+    if st.session_state.get(clave) not in opciones:
+        st.session_state[clave] = opciones[0] if defecto is None else defecto
+    return st.session_state[clave]
+
+
+def controles_modelo(
+    modelo_id: str, datos: pd.DataFrame
+) -> tuple[str | None, str | None]:
+    """Controles propios del modelo: ventana y serie."""
+    ventanas = calc_series.opciones_ventana(datos)
+    series = calc_series.opciones_serie(datos)
+    columnas = st.columns(2)
+    with columnas[0]:
+        ventana = None
+        if ventanas:
+            defecto = (
+                "test" if "test" in ventanas else ventanas[-1]
+            )
+            clave = f"cal_series_{modelo_id}_ventana"
+            _opcion(clave, ventanas, defecto)
+            ventana = st.selectbox("Ventana", ventanas, key=clave)
+    with columnas[1]:
+        serie = None
+        if series:
+            clave = f"cal_series_{modelo_id}_serie"
+            _opcion(clave, series)
+            serie = st.selectbox("Serie", series, key=clave)
+    return ventana, serie
 
 
 def render() -> None:
     st.title(TITLE)
     st.caption(
-        "Observado contra `@bc` (sin calibrar) y la campaña calibrada G1, en "
-        "una ventana valid o el test. Línea punteada: umbral del contaminante. "
+        "Observado contra sin calibrar, V0 y V2+V4+V1 del modelo, en una "
+        "ventana valid o el test. Línea punteada: umbral del contaminante. "
         "Franjas naranjas: GEC."
     )
 
@@ -84,56 +113,43 @@ def render() -> None:
         return
 
     series_por_modelo = {
-        modelo_id: models.load_series_calibracion(modelo_id)
+        modelo_id: models.load_series_calibracion(modelo_id, data_dir())
         for modelo_id in seleccion.modelos
     }
-    no_vacios = [
-        item.datos for item in series_por_modelo.values() if not item.datos.empty
-    ]
-    if not no_vacios:
+    if not any(not item.datos.empty for item in series_por_modelo.values()):
         st.info("Sin predicciones de calibración en `data/training/`.")
         return
-    todos = pd.concat(no_vacios, ignore_index=True)
-    ventanas = calc_series.opciones_ventana(todos)
-    opciones_serie = calc_series.opciones_serie(todos)
-    ventana = filters.calibracion_ventana_select(ventanas)
-    serie = filters.calibracion_serie_select(opciones_serie)
-    if ventana is None or serie is None:
-        st.info("Sin ventanas o series para graficar.")
-        return
-    valor_umbral = calc_series.umbral(serie)
 
     for modelo_id in seleccion.modelos:
         modelo = series_por_modelo[modelo_id]
         st.subheader(modelo.nombre)
-        if modelo.campana_bc is None and modelo.campana_calibrada is None:
-            st.caption("Sin `@bc` ni campaña calibrada G1.")
+        if modelo.datos.empty:
+            st.caption("Sin predicciones de calibración.")
+            continue
+        ventana, serie = controles_modelo(modelo_id, modelo.datos)
+        if ventana is None or serie is None:
+            st.caption("Sin ventanas o series para graficar.")
             continue
         datos = calc_series.recortar(modelo.datos, ventana, serie)
         if datos.empty:
             st.caption("Sin horas para la ventana y serie elegidas.")
             continue
-        faltan = []
-        if modelo.campana_bc is None or datos["y_bc"].isna().all():
-            faltan.append("`@bc`")
-        if modelo.campana_calibrada is None or datos["y_calibrado"].isna().all():
-            faltan.append("calibrada G1")
+        faltan = [
+            visibles.CALIBRACIONES[indice]
+            for indice, columna in enumerate(
+                ("y_sin_calibrar", "y_v0", "y_v241")
+            )
+            if datos[columna].isna().all()
+        ]
         if faltan:
             st.caption(f"Sin filas de {' ni '.join(faltan)} en esta ventana.")
+        valor_umbral = calc_series.umbral(serie)
         franjas = calc_series.franjas_gec(datos["timestamp"])
         st.plotly_chart(
             figura(datos, valor_umbral, franjas),
             use_container_width=True,
             key=f"cal_series_{modelo_id}",
         )
-        roles = []
-        if modelo.campana_bc is not None:
-            roles.append(f"@bc: {calc_campaigns.nombre_corto(modelo.campana_bc)}")
-        if modelo.campana_calibrada is not None:
-            roles.append(
-                f"calibrada: {calc_campaigns.nombre_corto(modelo.campana_calibrada)}"
-            )
         st.caption(
-            f"{ventana} · {serie} · umbral {valor_umbral:g} · "
-            + " · ".join(roles)
+            f"{ventana} · {serie} · umbral {valor_umbral:g}"
         )

@@ -1,8 +1,8 @@
-"""Series observadas, `@bc` y calibradas de la sección Calibración (P6).
+"""Series observadas y calibradas de la sección Calibración (design 5).
 
-Puro y sin streamlit: combina las predicciones de la alternativa (`@bc`) y de
-la campaña calibrada G1 del modelo, por ventana y serie. Los timestamps que
-falten en una de las dos quedan como `NaN` (outer join).
+Puro y sin streamlit: combina las predicciones de las tres versiones del modelo
+(sin calibrar, V0 y V2+V4+V1), por ventana y serie. Los timestamps que falten
+en una versión quedan como `NaN` (outer join).
 """
 from __future__ import annotations
 
@@ -14,40 +14,46 @@ import pandas as pd
 
 from ...train import config, gec, metrics, partition
 from . import calibracion as calc_calibracion
+from . import visibles
 
 CLAVES: tuple[str, ...] = ("ventana", "tramo", "serie", "timestamp")
+COLUMNA_VERSION: dict[str, str] = {
+    visibles.SIN_CALIBRAR: "y_sin_calibrar",
+    visibles.V0: "y_v0",
+    visibles.V241: "y_v241",
+}
 COLUMNAS: tuple[str, ...] = (
     "ventana",
     "tramo",
     "serie",
     "timestamp",
     "y_true",
-    "y_bc",
-    "y_calibrado",
+    "y_sin_calibrar",
+    "y_v0",
+    "y_v241",
 )
 COLUMNAS_SERIE: tuple[str, ...] = (
     "timestamp",
     "y_true",
-    "y_bc",
-    "y_calibrado",
+    "y_sin_calibrar",
+    "y_v0",
+    "y_v241",
 )
 
 
 @dataclass(frozen=True)
 class SerieModelo:
-    """Series combinadas de un modelo y las campañas de sus dos roles."""
+    """Series combinadas de un modelo y sus tres versiones."""
 
     id: str
     nombre: str
-    campana_bc: str | None
-    campana_calibrada: str | None
+    campanas: dict[str, str | None]
     datos: pd.DataFrame
 
 
-def _prep(frame: pd.DataFrame | None, columna: str) -> pd.DataFrame:
-    salida = pd.DataFrame(columns=[*CLAVES, f"y_true_{columna}", columna])
+def _prep(frame: pd.DataFrame | None, columna: str) -> pd.DataFrame | None:
     if frame is None or frame.empty:
-        return salida
+        return None
     out = frame[list(CLAVES) + ["y_true", "y_pred"]].copy()
     out["ventana"] = out["ventana"].astype(str)
     out["tramo"] = out["tramo"].astype(str)
@@ -58,58 +64,58 @@ def _prep(frame: pd.DataFrame | None, columna: str) -> pd.DataFrame:
     )
 
 
-def combinar(
-    bc: pd.DataFrame | None, calibrada: pd.DataFrame | None
-) -> pd.DataFrame:
-    """Outer join de `@bc` y calibrada por `(ventana, tramo, serie, timestamp)`."""
-    izquierda = _prep(bc, "y_bc")
-    derecha = _prep(calibrada, "y_calibrado")
-    if izquierda.empty and derecha.empty:
+def combinar(por_version: dict[str, pd.DataFrame | None]) -> pd.DataFrame:
+    """Outer join de las versiones por `(ventana, tramo, serie, timestamp)`."""
+    partes: list[pd.DataFrame] = []
+    for version, columna in COLUMNA_VERSION.items():
+        preparado = _prep(por_version.get(version), columna)
+        if preparado is not None:
+            partes.append(preparado)
+    if not partes:
         return pd.DataFrame(columns=list(COLUMNAS))
-    if izquierda.empty:
-        out = derecha.rename(columns={"y_true_y_calibrado": "y_true"})
-        out["y_bc"] = np.nan
-        return out[list(COLUMNAS)].reset_index(drop=True)
-    if derecha.empty:
-        out = izquierda.rename(columns={"y_true_y_bc": "y_true"})
-        out["y_calibrado"] = np.nan
-        return out[list(COLUMNAS)].reset_index(drop=True)
-    unido = izquierda.merge(
-        derecha,
-        on=list(CLAVES),
-        how="outer",
-    )
-    unido["y_true"] = unido["y_true_y_bc"].combine_first(
-        unido["y_true_y_calibrado"]
-    )
-    unido = unido[list(COLUMNAS)]
-    return unido.sort_values(["ventana", "tramo", "serie", "timestamp"]).reset_index(
-        drop=True
+    unido = partes[0]
+    for derecha in partes[1:]:
+        unido = unido.merge(derecha, on=list(CLAVES), how="outer")
+    verdaderos = [f"y_true_{columna}" for columna in COLUMNA_VERSION.values()]
+    presentes = [col for col in verdaderos if col in unido.columns]
+    y_true = unido[presentes[0]]
+    for columna in presentes[1:]:
+        y_true = y_true.combine_first(unido[columna])
+    unido["y_true"] = y_true
+    for columna in COLUMNA_VERSION.values():
+        if columna not in unido.columns:
+            unido[columna] = np.nan
+    return (
+        unido[list(COLUMNAS)]
+        .sort_values(["ventana", "tramo", "serie", "timestamp"])
+        .reset_index(drop=True)
     )
 
 
 def cargar_modelo(directory: str | Path, modelo_id: str) -> SerieModelo:
-    """Predicciones de `@bc` y de la campaña calibrada G1 del modelo."""
-    defn = calc_calibracion.definicion(modelo_id)
-    roles = calc_calibracion.resolver_roles(directory)[defn.id]
-    rol_bc = roles.get("alternativa")
-    rol_cal = roles.get("g1_v0")
+    """Predicciones sin calibrar, V0 y V2+V4+V1 del modelo."""
+    modelo = visibles.buscar(directory, modelo_id)
+    if modelo is None:
+        raise KeyError(f"modelo de calibración desconocido: {modelo_id!r}")
+    campanas = calc_calibracion.claves_version(modelo)
 
     def _cargar(nombre: str | None) -> pd.DataFrame | None:
         if nombre is None:
             return None
         try:
             return calc_calibracion.cargar_predicciones(directory, nombre)
-        except Exception:  # rol ilegible: se muestra como faltante
+        except Exception:  # versión ilegible: se muestra como faltante
             return None
 
-    datos = combinar(_cargar(rol_bc), _cargar(rol_cal))
+    por_version = {
+        version: _cargar(campanas.get(version))
+        for version in visibles.CALIBRACIONES
+    }
     return SerieModelo(
-        id=defn.id,
-        nombre=defn.nombre,
-        campana_bc=rol_bc,
-        campana_calibrada=rol_cal,
-        datos=datos,
+        id=modelo.id,
+        nombre=modelo.id,
+        campanas={version: campanas.get(version) for version in visibles.CALIBRACIONES},
+        datos=combinar(por_version),
     )
 
 
@@ -147,7 +153,7 @@ def tramo_de(ventana: str) -> str:
 
 
 def recortar(datos: pd.DataFrame, ventana: str, serie: str) -> pd.DataFrame:
-    """Serie de una ventana (valid o test) con timestamp, observado, @bc y calibrada."""
+    """Serie de una ventana (valid o test): observado y las tres versiones."""
     if datos is None or datos.empty:
         return pd.DataFrame(columns=list(COLUMNAS_SERIE))
     mask = (

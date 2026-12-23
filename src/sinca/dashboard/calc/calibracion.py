@@ -7,8 +7,7 @@ comunes de las tres. Las cifras salen de `compare` (las mismas que
 calibrar lleva IC 95 % por bloques de semanas (`bootstrap_diferencia`,
 semilla 0, 1000 réplicas).
 
-Queda un bloque legado de resolución de roles (`resolver_roles`, `definicion`,
-`bloques_modelo`) que usan Coeficientes, Bloques y Series hasta su tramo.
+Bloques lee `zona/bloques.json` de cada modelo visible.
 """
 from __future__ import annotations
 
@@ -492,98 +491,7 @@ def resumen_modelo(directory: str | Path, modelo_id: str) -> ModeloResumen:
     )
 
 
-# --- Legado: roles de calibración (Coeficientes, Bloques y Series) -----------
-
-
-@dataclass(frozen=True)
-class DefinicionModelo:
-    """Modelo de la sección y sus roles (clave -> `campaign.json.nombre`)."""
-
-    id: str
-    nombre: str
-    roles: tuple[tuple[str, str], ...]
-
-
-MODELOS: tuple[DefinicionModelo, ...] = (
-    DefinicionModelo(
-        "dmdc",
-        "DMDc",
-        (
-            ("original", "dmda-meteo-cal-sin-pesos"),
-            ("alternativa", "cal-dmdc@bc"),
-            ("g1_v0", "cal-dmdc"),
-            ("g1_v241", "cal-dmdc@v241"),
-        ),
-    ),
-    DefinicionModelo(
-        "ae_b0",
-        "AE β0",
-        (
-            ("original", "aedmdg-mlp-b0"),
-            ("alternativa", "cal-ae-b0@bc"),
-            ("g1_v0", "cal-ae-b0"),
-            ("g1_v241", "cal-ae-b0@v241"),
-            ("g2_control", "calep-ae-b0-ctl"),
-            ("g2_calibrado", "calep-ae-b0"),
-        ),
-    ),
-    DefinicionModelo(
-        "khp_lc",
-        "khp-lc",
-        (
-            ("original", "khp-mlp-lc"),
-            ("alternativa", "cal-khp-lc@bc"),
-            ("g1_v0", "cal-khp-lc"),
-            ("g1_v241", "cal-khp-lc@v241"),
-            ("g2_control", "calep-khp-lc-ctl"),
-            ("g2_calibrado", "calep-khp-lc"),
-        ),
-    ),
-    DefinicionModelo(
-        "khp_rid_c",
-        "khp-rid-c",
-        (
-            ("original", "khp-rid-c"),
-            ("alternativa", "cal-khp-rid-c@bc"),
-            ("g1_v0", "cal-khp-rid-c"),
-            ("g1_v241", "cal-khp-rid-c@v241"),
-            ("g2_control", "calep-khp-rid-c-ctl"),
-            ("g2_calibrado", "calep-khp-rid-c"),
-        ),
-    ),
-)
-_MODELOS_POR_ID = {item.id: item for item in MODELOS}
-
-
-def definicion(modelo_id: str) -> DefinicionModelo:
-    """Definición del modelo; falla si no existe."""
-    try:
-        return _MODELOS_POR_ID[str(modelo_id)]
-    except KeyError as exc:
-        raise KeyError(f"modelo de calibración desconocido: {modelo_id!r}") from exc
-
-
-def _resolver_definicion(
-    por_nombre: dict[str, Path], defn: DefinicionModelo
-) -> dict[str, str | None]:
-    roles: dict[str, str | None] = {}
-    for clave, objetivo in defn.roles:
-        base, sep, sufijo = str(objetivo).partition("@")
-        sufijo = sufijo if sep else None
-        folder = por_nombre.get(base)
-        if folder is None or not _tiene_artefacto(folder, sufijo):
-            roles[clave] = None
-            continue
-        roles[clave] = folder.name + (f"@{sufijo}" if sufijo else "")
-    return roles
-
-
-def resolver_roles(directory: str | Path) -> dict[str, dict[str, str | None]]:
-    """Campaña (nombre de carpeta, con sufijo si aplica) de cada rol por modelo."""
-    por_nombre = visibles.campanas_por_nombre(directory)
-    return {
-        defn.id: _resolver_definicion(por_nombre, defn) for defn in MODELOS
-    }
+# --- Bloques apartados del train -------------------------------------------
 
 
 def _leer_json(path: Path) -> dict:
@@ -612,7 +520,7 @@ def _flotante(valor) -> float:
 
 @dataclass(frozen=True)
 class BloqueVentana:
-    """Bloques apartados del train de una ventana (`calibracion.json.bloques`)."""
+    """Bloques apartados del train de una ventana (`zona/bloques.json`)."""
 
     ventana: str
     pares_train: int
@@ -633,16 +541,16 @@ class BloquesModelo:
 
 
 def bloques_modelo(directory: str | Path, modelo_id: str) -> BloquesModelo:
-    """Bloques apartados por ventana de la campaña calibrada G1 del modelo."""
-    defn = definicion(modelo_id)
-    campana = resolver_roles(directory)[defn.id].get("g1_v0")
-    if campana is None:
-        return BloquesModelo(defn.id, defn.nombre, None, ())
-    folder = calc_campaigns.carpeta(directory, campana) / calc_campaigns.ZONA_DIR
-    doc = _leer_json(folder / "calibracion.json")
-    bloques = doc.get("bloques")
+    """Bloques apartados por ventana desde `zona/bloques.json` del modelo."""
+    modelo = visibles.buscar(directory, modelo_id)
+    if modelo is None:
+        raise KeyError(f"modelo de calibración desconocido: {modelo_id!r}")
+    campana = Path(modelo.carpeta).name
+    zona = Path(modelo.carpeta) / calc_campaigns.ZONA_DIR
+    doc = _leer_json(zona / "bloques.json")
+    bloques = doc.get("ventanas")
     if not isinstance(bloques, dict) or not bloques:
-        return BloquesModelo(defn.id, defn.nombre, campana, ())
+        return BloquesModelo(modelo.id, modelo.id, campana, ())
     orden = _orden_ventanas(bloques.keys())
     ventanas: list[BloqueVentana] = []
     for nombre in orden:
@@ -663,4 +571,4 @@ def bloques_modelo(directory: str | Path, modelo_id: str) -> BloquesModelo:
                 dias_episodio=dias_episodio,
             )
         )
-    return BloquesModelo(defn.id, defn.nombre, campana, tuple(ventanas))
+    return BloquesModelo(modelo.id, modelo.id, campana, tuple(ventanas))

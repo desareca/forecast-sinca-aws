@@ -460,46 +460,6 @@ def _opcionvalida(clave: str, opciones: list) -> None:
         st.session_state.pop(clave, None)
 
 
-def calibracion_ventana_select(opciones) -> str | None:
-    """Ventana de Calibración (defecto: test si está; si no, la última)."""
-    opciones = [str(item) for item in opciones]
-    if not opciones:
-        return None
-    defecto = (
-        partition.TEST_WINDOW
-        if partition.TEST_WINDOW in opciones
-        else opciones[-1]
-    )
-    if st.session_state.get("cal_ventana") not in opciones:
-        st.session_state["cal_ventana"] = defecto
-    with st.sidebar:
-        return st.selectbox("Ventana", opciones, key="cal_ventana")
-
-
-def calibracion_serie_select(opciones) -> str | None:
-    """Serie de Calibración (claves propias, separadas de Modelos/Dinámica)."""
-    opciones = [str(item) for item in opciones]
-    if not opciones:
-        return None
-    if st.session_state.get("cal_serie") not in opciones:
-        st.session_state["cal_serie"] = opciones[0]
-    with st.sidebar:
-        return st.selectbox("Serie", opciones, key="cal_serie")
-
-
-def calibracion_semilla_select(opciones) -> int | None:
-    """Semilla de Calibración; se ofrece solo si hay más de una."""
-    valores = [int(item) for item in opciones]
-    if not valores:
-        return None
-    if len(valores) == 1:
-        return valores[0]
-    if st.session_state.get("cal_semilla") not in valores:
-        st.session_state["cal_semilla"] = valores[0]
-    with st.sidebar:
-        return int(st.selectbox("Semilla", valores, key="cal_semilla"))
-
-
 def _dmd_sidebar_seleccion(
     campana: str,
     frame: pd.DataFrame,

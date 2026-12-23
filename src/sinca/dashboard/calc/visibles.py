@@ -158,6 +158,14 @@ def resolver_campana(
     return None
 
 
+def buscar(directory: str | Path, modelo_id: str) -> Modelo | None:
+    """Modelo visible por su id, o `None` si no está en la lista."""
+    for modelo in cargar(directory).modelos:
+        if modelo.id == modelo_id:
+            return modelo
+    return None
+
+
 def _leer_documento(path: Path) -> dict:
     try:
         doc = json.loads(Path(path).read_text(encoding="utf-8"))

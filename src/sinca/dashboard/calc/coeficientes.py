@@ -1,8 +1,8 @@
-"""Coeficientes de calibración `a`, `b` y `c` (design P6).
+"""Coeficientes de calibración `a`, `b` y `c` por modelo (design 5).
 
-Puro y sin streamlit: lee `zona/calibracion.json` (V0 y G2) y
-`zona/calibracion_v241.json` de los roles resueltos por
-`calc/calibracion.py`. G1 se muestra por ventana; G2, por época.
+Puro y sin streamlit: lee `zona/calibracion_v0.json` (V0) y
+`zona/calibracion_v241.json` (V2+V4+V1) de cada modelo visible. En Koopman, el
+combo queda fijo por entrada: `x5_sigmoide` con `@x5`, `x1_sigmoide` sin él.
 """
 from __future__ import annotations
 
@@ -13,37 +13,29 @@ from pathlib import Path
 import pandas as pd
 
 from ...train import config, partition
-from . import calibracion as calc_calibracion
 from . import campaigns as calc_campaigns
+from . import visibles
 
-FUENTES: tuple[str, ...] = ("v0", "v241", "g2")
+FUENTES: tuple[str, ...] = ("v0", "v241")
 ETIQUETAS_FUENTE: dict[str, str] = {
     "v0": "V0",
     "v241": "V2+V4+V1",
-    "g2": "G2 · por época",
 }
 ARCHIVOS: dict[str, str] = {
-    "v0": "calibracion.json",
+    "v0": "calibracion_v0.json",
     "v241": "calibracion_v241.json",
-    "g2": "calibracion.json",
-}
-ROLES_FUENTE: dict[str, str] = {
-    "v0": "g1_v0",
-    "v241": "g1_v241",
-    "g2": "g2_calibrado",
 }
 B_REFERENCIAS: tuple[float, ...] = (1.0, 2.0)
 COLUMNAS_BASE: tuple[str, ...] = ("ventana", "serie", "a", "b", "c", "n")
-COLUMNAS_OPCIONALES: tuple[str, ...] = ("semilla", "combo", "corte", "epoca")
+COLUMNAS_OPCIONALES: tuple[str, ...] = ("semilla", "combo", "corte")
 
 
 @dataclass(frozen=True)
 class Fuente:
-    """Filas de coeficientes de una calibración disponible."""
+    """Filas de coeficientes de una versión del modelo."""
 
     clave: str
     etiqueta: str
-    por_epoca: bool
     filas: pd.DataFrame
 
 
@@ -54,14 +46,16 @@ def _numero(valor) -> float:
         return float("nan")
 
 
-def normalizar_filas(doc: dict, fuente: str) -> pd.DataFrame:
+def combo_fijo(modelo: visibles.Modelo) -> str:
+    """Combo que usa la entrada visible (`@x5` o no)."""
+    return "x5_sigmoide" if modelo.x5 else "x1_sigmoide"
+
+
+def normalizar_filas(doc: dict) -> pd.DataFrame:
     """Transforma `doc["filas"]` en DataFrame con `a`, `b`, `c` y `n`."""
     filas = doc.get("filas") if isinstance(doc, dict) else None
     if not isinstance(filas, list) or not filas:
-        columnas = list(COLUMNAS_BASE)
-        if fuente == "g2":
-            columnas.append("epoca")
-        return pd.DataFrame(columns=columnas)
+        return pd.DataFrame(columns=list(COLUMNAS_BASE))
     frame = pd.DataFrame(filas)
     frame["ventana"] = frame["ventana"].astype(str)
     frame["serie"] = frame["serie"].astype(str)
@@ -81,8 +75,6 @@ def normalizar_filas(doc: dict, fuente: str) -> pd.DataFrame:
         frame["combo"] = frame["combo"].astype(str)
     if "corte" in frame.columns:
         frame["corte"] = pd.to_numeric(frame["corte"], errors="coerce").astype("Int64")
-    if "epoca" in frame.columns:
-        frame["epoca"] = pd.to_numeric(frame["epoca"], errors="coerce").astype("Int64")
     orden = [
         *COLUMNAS_BASE,
         *(col for col in COLUMNAS_OPCIONALES if col in frame.columns),
@@ -98,27 +90,35 @@ def _leer_json(path: Path) -> dict:
     return doc if isinstance(doc, dict) else {}
 
 
+def _filtrar_combo(frame: pd.DataFrame, modelo: visibles.Modelo) -> pd.DataFrame:
+    """Deja solo las filas del combo fijo del modelo, si el archivo los trae."""
+    if frame.empty or "combo" not in frame.columns:
+        return frame
+    fijo = combo_fijo(modelo)
+    mascara = frame["combo"].astype(str) == fijo
+    if not bool(mascara.any()):
+        return frame
+    return frame[mascara].reset_index(drop=True)
+
+
 def fuentes_modelo(directory: str | Path, modelo_id: str) -> dict[str, Fuente]:
     """Fuentes disponibles de un modelo, en el orden de `FUENTES`."""
-    roles = calc_calibracion.resolver_roles(directory)[calc_calibracion.definicion(modelo_id).id]
+    modelo = visibles.buscar(directory, modelo_id)
+    if modelo is None:
+        raise KeyError(f"modelo de calibración desconocido: {modelo_id!r}")
+    zona = Path(modelo.carpeta) / calc_campaigns.ZONA_DIR
     salida: dict[str, Fuente] = {}
     for clave in FUENTES:
-        campana = roles.get(ROLES_FUENTE[clave])
-        if campana is None:
-            continue
-        folder = calc_campaigns.carpeta(directory, campana) / calc_campaigns.ZONA_DIR
-        path = folder / ARCHIVOS[clave]
+        path = zona / ARCHIVOS[clave]
         if not path.is_file():
             continue
         doc = _leer_json(path)
         if not doc:
             continue
-        filas = normalizar_filas(doc, clave)
-        por_epoca = clave == "g2" or str(doc.get("modo") or "") == "epoca"
+        filas = _filtrar_combo(normalizar_filas(doc), modelo)
         salida[clave] = Fuente(
             clave=clave,
             etiqueta=ETIQUETAS_FUENTE.get(clave, clave),
-            por_epoca=bool(por_epoca),
             filas=filas,
         )
     return salida
@@ -179,7 +179,6 @@ def filtrar(
     semilla: object = None,
     combo: str | None = None,
     corte: int | None = None,
-    epoca: int | None = None,
 ) -> pd.DataFrame:
     """Copia filtrada por los selectores; `None` no filtra."""
     out = frame
@@ -195,8 +194,6 @@ def filtrar(
         out = out[out["combo"].astype(str) == str(combo)]
     if corte is not None and "corte" in out.columns:
         out = out[pd.to_numeric(out["corte"], errors="coerce") == int(corte)]
-    if epoca is not None and "epoca" in out.columns:
-        out = out[pd.to_numeric(out["epoca"], errors="coerce") == int(epoca)]
     return out.reset_index(drop=True)
 
 
@@ -204,13 +201,19 @@ def por_ventana(
     frame: pd.DataFrame,
     serie: str,
     *,
+    ventana: str | None = None,
     semilla: object = None,
     combo: str | None = None,
     corte: int | None = None,
 ) -> pd.DataFrame:
-    """`a`, `b`, `c` por ventana de una serie (G1)."""
+    """`a`, `b`, `c` por ventana de una serie."""
     filtrado = filtrar(
-        frame, serie=serie, semilla=semilla, combo=combo, corte=corte
+        frame,
+        ventana=ventana,
+        serie=serie,
+        semilla=semilla,
+        combo=combo,
+        corte=corte,
     )
     if filtrado is None or filtrado.empty:
         return pd.DataFrame(columns=["ventana", "a", "b", "c"])
@@ -222,34 +225,3 @@ def por_ventana(
     orden = {nombre: i for i, nombre in enumerate(_orden_ventanas(out["ventana"]))}
     out["_orden"] = out["ventana"].map(orden).fillna(len(orden)).astype(int)
     return out.sort_values("_orden").drop(columns="_orden").reset_index(drop=True)
-
-
-def por_epoca(
-    frame: pd.DataFrame,
-    ventana: str,
-    serie: str,
-    *,
-    semilla: object = None,
-    combo: str | None = None,
-    corte: int | None = None,
-) -> pd.DataFrame:
-    """`a`, `b`, `c` por época de una serie en una ventana (G2)."""
-    if frame is None or frame.empty or "epoca" not in frame.columns:
-        return pd.DataFrame(columns=["epoca", "a", "b", "c"])
-    filtrado = filtrar(
-        frame,
-        ventana=ventana,
-        serie=serie,
-        semilla=semilla,
-        combo=combo,
-        corte=corte,
-    )
-    if filtrado is None or filtrado.empty:
-        return pd.DataFrame(columns=["epoca", "a", "b", "c"])
-    out = (
-        filtrado.groupby("epoca", as_index=False)[["a", "b", "c"]]
-        .mean()
-        .reset_index(drop=True)
-    )
-    out["epoca"] = pd.to_numeric(out["epoca"], errors="coerce").astype(int)
-    return out.sort_values("epoca").reset_index(drop=True)
