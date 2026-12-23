@@ -1,16 +1,14 @@
-"""Tests sintéticos de Calibración: roles, métricas, IC y coeficientes (P6)."""
+"""Tests sintéticos de Calibración: versiones, IC y coeficientes (design 5)."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-from sinca.dashboard import filters
 from sinca.dashboard.calc import calibracion, coeficientes, visibles
 from sinca.dashboard.pages.calibracion import coeficientes as pagina_coef
 from sinca.dashboard.pages.calibracion import resumen as pagina_resumen
@@ -47,61 +45,10 @@ def _base(slug: str) -> pd.DataFrame:
     return frame
 
 
-def _campana(
-    root: Path,
-    carpeta: str,
-    nombre: str,
-    variantes: dict[str, float],
-    *,
-    modelo: str = "dmd_entradas",
-    params: dict | None = None,
-) -> Path:
-    folder = root / "training" / carpeta
-    folder.mkdir(parents=True)
-    (folder / "campaign.json").write_text(
-        json.dumps(
-            {
-                "nombre": nombre,
-                "campana": carpeta,
-                "modelo": modelo,
-                "params": params or {},
-                "series": "todas",
-            }
-        ),
-        encoding="utf-8",
-    )
-    for slug in SLUGS:
-        run = folder / slug
-        run.mkdir()
-        base = _base(slug)
-        for archivo, offset in variantes.items():
-            frame = base.assign(y_pred=base["y_true"] + float(offset))
-            frame.to_parquet(run / archivo, index=False)
-    return folder
-
-
 def _zona(folder: Path, archivo: str, doc: dict) -> None:
     zona = folder / "zona"
     zona.mkdir(exist_ok=True)
     (zona / archivo).write_text(json.dumps(doc), encoding="utf-8")
-
-
-def _visible_legado(root: Path, nombre: str, modelo: str) -> None:
-    """Campaña visible mínima para que el sidebar liste un modelo legado."""
-    folder = root / "training" / f"{nombre}-20260101-0000"
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "campaign.json").write_text(
-        json.dumps(
-            {
-                "nombre": nombre,
-                "campana": folder.name,
-                "modelo": modelo,
-                "params": {},
-                "series": "todas",
-            }
-        ),
-        encoding="utf-8",
-    )
 
 
 def _modelo_versiones(
@@ -137,41 +84,50 @@ def _modelo_versiones(
     return folder
 
 
-def _montar(root: Path) -> None:
-    _visible_legado(root, "dmdc", "dmd_entradas")
-    _visible_legado(root, "ae_b0", "ae_dmd")
-    (root / "dashboard-modelos.json").write_text(
-        json.dumps({"visibles": ["dmdc", "ae_b0"], "sin_selector": []}),
-        encoding="utf-8",
-    )
-    # DMDc: una carpeta vieja con mismo nombre comprueba que gana la más nueva.
-    _campana(
+@pytest.fixture(scope="session")
+def raiz_calibracion(tmp_path_factory) -> Path:
+    root = tmp_path_factory.mktemp("calibracion")
+    ae = _modelo_versiones(
         root,
-        "dmda-meteo-cal-sin-pesos-20260101-0000",
-        "dmda-meteo-cal-sin-pesos",
-        {"predictions.parquet": 4.0},
-    )
-    _campana(
-        root,
-        "cal-dmdc-20250101-0000",
-        "cal-dmdc",
-        {"predictions.parquet": 9.0},
-    )
-    dmdc = _campana(
-        root,
-        "cal-dmdc-20260101-0001",
-        "cal-dmdc",
+        "rl-ae-mlp-20260101-0001",
+        "rl-ae-mlp",
         {
-            "predictions.parquet": 1.0,
-            "predictions_bc.parquet": 2.0,
-            "predictions_v241.parquet": 1.0,
+            "predictions.parquet": 2.0,
+            "predictions_v0.parquet": 1.0,
+            "predictions_v241.parquet": 0.5,
         },
+        modelo="ae_dmd",
+    )
+    khp = _modelo_versiones(
+        root,
+        "rl-khp-ridge-20260101-0002",
+        "rl-khp-ridge",
+        {
+            "predictions.parquet": 2.0,
+            "predictions_v0.parquet": 1.0,
+            "predictions_v241.parquet": 0.5,
+            "predictions_x5.parquet": 2.5,
+            "predictions_x5_v0.parquet": 1.5,
+            "predictions_x5_v241.parquet": 1.0,
+        },
+        modelo="koopman_hp",
+    )
+    dmd = _modelo_versiones(
+        root,
+        "dmda-meteo-sin-pesos-20260101-0003",
+        "dmda-meteo-sin-pesos",
+        {
+            "predictions.parquet": 2.0,
+            "predictions_v0.parquet": 1.0,
+            "predictions_v241.parquet": 0.5,
+        },
+        modelo="dmd_entradas",
     )
     _zona(
-        dmdc,
-        "calibracion.json",
+        ae,
+        "calibracion_v0.json",
         {
-            "modo": "final",
+            "modo": "v0",
             "filas": [
                 {"ventana": "2023-01", "serie": "pm25-plc2", "a": -1.0, "b": 1.1, "n": 100},
                 {"ventana": "2023-02", "serie": "pm25-plc2", "a": -2.0, "b": 1.3, "n": 100},
@@ -180,139 +136,73 @@ def _montar(root: Path) -> None:
         },
     )
     _zona(
-        dmdc,
+        ae,
         "calibracion_v241.json",
         {
             "modo": "v241",
-            "ajuste": "dmdc",
             "filas": [
                 {"ventana": "2023-01", "serie": "pm25-plc2", "a": -1.5, "b": 1.2, "c": 0.2, "n": 100},
                 {"ventana": "2023-02", "serie": "pm25-plc2", "a": -2.5, "b": 1.4, "c": 0.4, "n": 100},
             ],
         },
     )
-
-    # AE β0: todos los roles, con G2 control y calibrado.
-    _campana(
-        root,
-        "aedmdg-mlp-b0-20260101-0000",
-        "aedmdg-mlp-b0",
-        {"predictions.parquet": 4.0},
-        modelo="ae_dmd",
-    )
-    ae = _campana(
-        root,
-        "cal-ae-b0-20260101-0001",
-        "cal-ae-b0",
-        {
-            "predictions.parquet": 2.0,
-            "predictions_bc.parquet": 3.0,
-            "predictions_v241.parquet": 1.0,
-        },
-        modelo="ae_dmd",
-    )
     _zona(
-        ae,
-        "calibracion.json",
+        khp,
+        "calibracion_v0.json",
         {
-            "modo": "final",
+            "modo": "v0",
             "filas": [
-                {"ventana": "2023-01", "semilla": 0, "serie": "pm25-plc2", "a": -0.3, "b": 1.1, "n": 100},
-                {"ventana": "2023-02", "semilla": 0, "serie": "pm25-plc2", "a": -0.4, "b": 1.2, "n": 100},
+                {"ventana": "2023-01", "combo": "x1_sigmoide", "serie": "pm25-plc2", "a": -0.1, "b": 1.0, "n": 100},
+                {"ventana": "2023-01", "combo": "x5_sigmoide", "serie": "pm25-plc2", "a": -0.5, "b": 1.2, "n": 100},
             ],
         },
     )
     _zona(
-        ae,
+        khp,
         "calibracion_v241.json",
         {
             "modo": "v241",
-            "ajuste": "ae_ensamble",
             "filas": [
-                {"ventana": "2023-01", "serie": "pm25-plc2", "a": -0.2, "b": 1.05, "c": 0.1, "n": 100},
+                {"ventana": "2023-01", "combo": "x1_sigmoide", "serie": "pm25-plc2", "a": -0.2, "b": 1.1, "c": 0.1, "n": 100},
+                {"ventana": "2023-01", "combo": "x5_sigmoide", "serie": "pm25-plc2", "a": -0.6, "b": 1.3, "c": 0.3, "n": 100},
             ],
         },
-    )
-    _campana(
-        root,
-        "calep-ae-b0-ctl-20260101-0002",
-        "calep-ae-b0-ctl",
-        {"predictions.parquet": 3.0},
-        modelo="ae_dmd",
-    )
-    calep = _campana(
-        root,
-        "calep-ae-b0-20260101-0003",
-        "calep-ae-b0",
-        {"predictions.parquet": 1.0},
-        modelo="ae_dmd",
     )
     _zona(
-        calep,
-        "calibracion.json",
+        dmd,
+        "calibracion_v0.json",
         {
-            "modo": "epoca",
+            "modo": "v0",
             "filas": [
-                {
-                    "ventana": "2023-01",
-                    "semilla": 0,
-                    "serie": "pm25-plc2",
-                    "a": 0.0,
-                    "b": 1.02,
-                    "c": 0.5,
-                    "n": 100,
-                    "epoca": 5,
-                },
-                {
-                    "ventana": "2023-01",
-                    "semilla": 1,
-                    "serie": "pm25-plc2",
-                    "a": 0.0,
-                    "b": 1.05,
-                    "c": 0.4,
-                    "n": 100,
-                    "epoca": 7,
-                },
-                {
-                    "ventana": "2023-02",
-                    "semilla": 0,
-                    "serie": "pm25-plc2",
-                    "a": -0.1,
-                    "b": 1.03,
-                    "c": 0.3,
-                    "n": 100,
-                    "epoca": 6,
-                },
+                {"ventana": "2023-01", "serie": "pm25-plc2", "a": -1.0, "b": 1.1, "n": 100},
             ],
         },
     )
-
-
-@pytest.fixture(scope="session")
-def raiz_calibracion(tmp_path_factory) -> Path:
-    root = tmp_path_factory.mktemp("calibracion")
-    _montar(root)
+    _zona(
+        dmd,
+        "calibracion_v241.json",
+        {
+            "modo": "v241",
+            "filas": [
+                {"ventana": "2023-01", "serie": "pm25-plc2", "a": -1.5, "b": 1.2, "c": 0.2, "n": 100},
+            ],
+        },
+    )
+    (root / "dashboard-modelos.json").write_text(
+        json.dumps(
+            {
+                "visibles": [
+                    "rl-ae-mlp",
+                    "rl-khp-ridge",
+                    "rl-khp-ridge@x5",
+                    "dmda-meteo-sin-pesos",
+                ],
+                "sin_selector": [],
+            }
+        ),
+        encoding="utf-8",
+    )
     return root
-
-
-def test_roles_por_nombre_y_carpeta_mas_nueva(raiz_calibracion):
-    roles = calibracion.resolver_roles(raiz_calibracion)
-
-    dmdc = roles["dmdc"]
-    assert dmdc == {
-        "original": "dmda-meteo-cal-sin-pesos-20260101-0000",
-        "alternativa": "cal-dmdc-20260101-0001@bc",
-        "g1_v0": "cal-dmdc-20260101-0001",
-        "g1_v241": "cal-dmdc-20260101-0001@v241",
-    }
-    assert "g2_control" not in dmdc and "g2_calibrado" not in dmdc
-    ae = roles["ae_b0"]
-    assert ae["g2_control"] == "calep-ae-b0-ctl-20260101-0002"
-    assert ae["g2_calibrado"] == "calep-ae-b0-20260101-0003"
-    assert set(calibracion.modelos_disponibles(raiz_calibracion)) == {
-        "dmdc",
-        "ae_b0",
-    }
 
 
 @pytest.fixture(scope="session")
@@ -399,11 +289,10 @@ def test_ic_diferencia_cero_dentro_del_intervalo(raiz_resumen):
 
 
 def test_coeficientes_v0_y_v241(raiz_calibracion):
-    fuentes = coeficientes.fuentes_modelo(raiz_calibracion, "dmdc")
+    fuentes = coeficientes.fuentes_modelo(raiz_calibracion, "rl-ae-mlp")
 
     assert list(fuentes) == ["v0", "v241"]
     v0 = fuentes["v0"]
-    assert v0.por_epoca is False
     por_ventana = coeficientes.por_ventana(v0.filas, "pm25-plc2")
     assert list(por_ventana["ventana"]) == ["2023-01", "2023-02"]
     assert list(por_ventana["a"]) == pytest.approx([-1.0, -2.0])
@@ -417,24 +306,22 @@ def test_coeficientes_v0_y_v241(raiz_calibracion):
     assert list(por_ventana["c"]) == pytest.approx([0.2, 0.4])
     assert list(coeficientes.por_ventana(v0.filas, "pm25-nie")["b"]) == pytest.approx([1.05])
 
-
-def test_coeficientes_g2_por_epoca(raiz_calibracion):
-    fuentes = coeficientes.fuentes_modelo(raiz_calibracion, "ae_b0")
-
-    assert "g2" in fuentes
-    g2 = fuentes["g2"]
-    assert g2.por_epoca is True
-    assert coeficientes.opciones_semilla(g2.filas) == [0, 1]
-    datos = coeficientes.por_epoca(g2.filas, "2023-01", "pm25-plc2")
-    assert list(datos["epoca"]) == [5, 7]
-    assert list(datos["c"]) == pytest.approx([0.5, 0.4])
-
-    filtrado = coeficientes.filtrar(g2.filas, ventana="2023-02", serie="pm25-plc2")
-    assert list(filtrado["epoca"]) == [6]
-    assert list(filtrado["c"]) == pytest.approx([0.3])
+    una = coeficientes.por_ventana(v241.filas, "pm25-plc2", ventana="2023-02")
+    assert list(una["ventana"]) == ["2023-02"]
+    assert float(una["b"].iloc[0]) == pytest.approx(1.4)
 
 
-def test_coeficientes_filtros_combo_corte_y_serie():
+def test_combo_por_entrada(raiz_calibracion):
+    x5 = coeficientes.fuentes_modelo(raiz_calibracion, "rl-khp-ridge@x5")
+    x1 = coeficientes.fuentes_modelo(raiz_calibracion, "rl-khp-ridge")
+
+    assert set(x5["v0"].filas["combo"]) == {"x5_sigmoide"}
+    assert set(x1["v0"].filas["combo"]) == {"x1_sigmoide"}
+    assert list(coeficientes.por_ventana(x5["v241"].filas, "pm25-plc2")["c"]) == pytest.approx([0.3])
+    assert list(coeficientes.por_ventana(x1["v241"].filas, "pm25-plc2")["c"]) == pytest.approx([0.1])
+
+
+def test_coeficientes_filtros_ventana_combo_y_serie():
     frame = pd.DataFrame(
         [
             {"ventana": "2023-01", "serie": "pm25-plc2", "semilla": 0, "combo": "x1_sigmoide", "corte": 15, "a": 0.0, "b": 1.0, "c": 0.0},
@@ -493,7 +380,7 @@ def test_pagina_resumen_con_datos_sinteticos(
     assert not any("Veredicto D65" in tabla.columns for tabla in tablas)
 
 
-def test_pagina_coeficientes_con_datos_sinteticos(
+def test_pagina_coeficientes_controles_por_modelo(
     pagina_limpia, raiz_calibracion, monkeypatch
 ):
     monkeypatch.setenv("SINCA_DATA_DIR", str(raiz_calibracion))
@@ -502,8 +389,18 @@ def test_pagina_coeficientes_con_datos_sinteticos(
     at.run()
 
     assert not at.exception
-    assert {item.value for item in at.subheader} >= {"DMDc", "AE β0"}
-
-    at.selectbox(key="coef_fuente").set_value("g2").run()
+    assert {item.value for item in at.subheader} >= {
+        "rl-ae-mlp",
+        "dmda-meteo-sin-pesos",
+    }
+    for modelo_id in ("rl-ae-mlp", "dmda-meteo-sin-pesos"):
+        assert at.selectbox(key=f"coef_{modelo_id}_serie").value
+        assert at.selectbox(key=f"coef_{modelo_id}_ventana").value in (
+            "2023-01",
+            "2023-02",
+        )
+    otro_antes = at.selectbox(key="coef_dmda-meteo-sin-pesos_serie").value
+    at.selectbox(key="coef_rl-ae-mlp_serie").set_value("pm25-nie").run()
     assert not at.exception
-    assert at.selectbox(key="coef_ventana").value in ("2023-01", "2023-02", "test")
+    assert at.selectbox(key="coef_dmda-meteo-sin-pesos_serie").value == otro_antes
+    assert at.selectbox(key="coef_rl-ae-mlp_serie").value == "pm25-nie"

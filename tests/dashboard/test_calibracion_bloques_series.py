@@ -1,4 +1,4 @@
-"""Tests sintéticos de Bloques y Series de Calibración (P6)."""
+"""Tests sintéticos de Bloques y Series de Calibración (design 5)."""
 from __future__ import annotations
 
 import json
@@ -71,9 +71,10 @@ def _campana(
     carpeta: str,
     nombre: str,
     *,
+    modelo: str = "dmd_entradas",
     bloques: dict | None = None,
-    quitar_bc: tuple[str, ...] = (),
-    quitar_cal: tuple[str, ...] = (),
+    quitar_v0: tuple[str, ...] = (),
+    quitar_v241: tuple[str, ...] = (),
 ) -> Path:
     folder = root / "training" / carpeta
     folder.mkdir(parents=True)
@@ -82,8 +83,8 @@ def _campana(
             {
                 "nombre": nombre,
                 "campana": carpeta,
-                "modelo": "dmd_entradas",
-                "params": {"calibracion": {"modo": "final"}},
+                "modelo": modelo,
+                "params": {"calibracion": {"modo": "apartar"}},
                 "series": "todas",
             }
         ),
@@ -92,71 +93,66 @@ def _campana(
     for slug in SLUGS:
         run = folder / slug
         run.mkdir()
-        _filas(slug, 1.0, quitar_cal).to_parquet(
-            run / "predictions.parquet", index=False
+        _filas(slug, 1.0).to_parquet(run / "predictions.parquet", index=False)
+        _filas(slug, 2.0, quitar_v0).to_parquet(
+            run / "predictions_v0.parquet", index=False
         )
-        _filas(slug, 2.0, quitar_bc).to_parquet(
-            run / "predictions_bc.parquet", index=False
+        _filas(slug, 3.0, quitar_v241).to_parquet(
+            run / "predictions_v241.parquet", index=False
         )
     zona = folder / "zona"
     zona.mkdir()
-    doc: dict = {"modo": "final", "filas": []}
     if bloques is not None:
-        doc["bloques"] = bloques
-    (zona / "calibracion.json").write_text(json.dumps(doc), encoding="utf-8")
+        (zona / "bloques.json").write_text(
+            json.dumps({"h": 144, "ventanas": bloques}), encoding="utf-8"
+        )
     return folder
-
-
-def _visible_legado(root: Path, nombre: str, modelo: str) -> None:
-    folder = root / "training" / f"{nombre}-20260101-0000"
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "campaign.json").write_text(
-        json.dumps(
-            {
-                "nombre": nombre,
-                "campana": folder.name,
-                "modelo": modelo,
-                "params": {},
-                "series": "todas",
-            }
-        ),
-        encoding="utf-8",
-    )
 
 
 @pytest.fixture(scope="session")
 def raiz_bloques_series(tmp_path_factory) -> Path:
     root = tmp_path_factory.mktemp("bloques_series")
-    _visible_legado(root, "dmdc", "dmd_entradas")
-    _visible_legado(root, "ae_b0", "ae_dmd")
-    (root / "dashboard-modelos.json").write_text(
-        json.dumps({"visibles": ["dmdc", "ae_b0"], "sin_selector": []}),
-        encoding="utf-8",
-    )
-    _campana(root, "cal-dmdc-20260101-0001", "cal-dmdc")
     _campana(
         root,
-        "cal-ae-b0-20260101-0002",
-        "cal-ae-b0",
+        "rl-ae-mlp-20260101-0001",
+        "rl-ae-mlp",
+        modelo="ae_dmd",
         bloques=BLOQUES_AE,
-        quitar_bc=("2023-04-01 01:00",),
-        quitar_cal=("2023-04-01 00:00",),
+        quitar_v0=("2023-04-01 00:00",),
+        quitar_v241=("2023-04-01 01:00",),
+    )
+    _campana(
+        root,
+        "dmda-meteo-sin-pesos-20260101-0002",
+        "dmda-meteo-sin-pesos",
+        modelo="dmd_entradas",
+    )
+    (root / "dashboard-modelos.json").write_text(
+        json.dumps(
+            {
+                "visibles": ["rl-ae-mlp", "dmda-meteo-sin-pesos"],
+                "sin_selector": [],
+            }
+        ),
+        encoding="utf-8",
     )
     return root
 
 
 def test_bloques_dmdc_sin_bloques(raiz_bloques_series):
-    bloques = calibracion.bloques_modelo(raiz_bloques_series, "dmdc")
+    bloques = calibracion.bloques_modelo(
+        raiz_bloques_series, "dmda-meteo-sin-pesos"
+    )
 
-    assert bloques.campana == "cal-dmdc-20260101-0001"
+    assert bloques.campana == "dmda-meteo-sin-pesos-20260101-0002"
     assert bloques.ventanas == ()
     assert bloques.texto_sin_bloques == "no aplica: calibra con todo el train"
 
 
 def test_bloques_ae_por_ventana_y_dias_por_serie(raiz_bloques_series):
-    bloques = calibracion.bloques_modelo(raiz_bloques_series, "ae_b0")
+    bloques = calibracion.bloques_modelo(raiz_bloques_series, "rl-ae-mlp")
 
-    assert bloques.campana == "cal-ae-b0-20260101-0002"
+    assert bloques.campana == "rl-ae-mlp-20260101-0001"
     assert [item.ventana for item in bloques.ventanas] == ["2023-01", "2023-02"]
     primera = bloques.ventanas[0]
     assert primera.pares_train == 200
@@ -172,19 +168,30 @@ def test_bloques_ae_por_ventana_y_dias_por_serie(raiz_bloques_series):
     assert dias.loc["2023-01", "pm25-plc2"] == 7
 
 
-def test_serie_combinada_y_filas_faltantes(raiz_bloques_series):
-    modelo = series_calibracion.cargar_modelo(raiz_bloques_series, "ae_b0")
+def test_altura_tabla_por_filas():
+    assert pagina_bloques.altura_tabla(3) < pagina_bloques.altura_tabla(37)
+    assert pagina_bloques.altura_tabla(37) - pagina_bloques.altura_tabla(3) == (
+        pagina_bloques.ALTO_FILA * 34
+    )
 
-    assert modelo.campana_bc == "cal-ae-b0-20260101-0002@bc"
-    assert modelo.campana_calibrada == "cal-ae-b0-20260101-0002"
+
+def test_serie_combinada_y_filas_faltantes(raiz_bloques_series):
+    modelo = series_calibracion.cargar_modelo(raiz_bloques_series, "rl-ae-mlp")
+
+    assert modelo.campanas == {
+        "sin calibrar": "rl-ae-mlp-20260101-0001",
+        "V0": "rl-ae-mlp-20260101-0001@v0",
+        "V2+V4+V1": "rl-ae-mlp-20260101-0001@v241",
+    }
     datos = series_calibracion.recortar(
         modelo.datos, "2023-01", "pm25-plc2"
     )
     assert len(datos) == 5
     assert list(datos.columns) == list(series_calibracion.COLUMNAS_SERIE)
     assert datos["y_true"].notna().all()
-    assert int(datos["y_bc"].isna().sum()) == 1
-    assert int(datos["y_calibrado"].isna().sum()) == 1
+    assert int(datos["y_sin_calibrar"].isna().sum()) == 0
+    assert int(datos["y_v0"].isna().sum()) == 1
+    assert int(datos["y_v241"].isna().sum()) == 1
     stamps = list(pd.to_datetime(datos["timestamp"]).dt.tz_convert(TZ).dt.strftime("%Y-%m-%d %H:%M"))
     assert "2023-04-01 01:00" in stamps
     assert "2023-04-01 00:00" in stamps
@@ -221,13 +228,27 @@ def test_umbral_y_gec(raiz_bloques_series):
     assert franjas[0][1] == stamps[3]
 
 
+def _luminancia(color: str) -> float:
+    canales = []
+    for indice in (1, 3, 5):
+        valor = int(color[indice : indice + 2], 16) / 255.0
+        canales.append(
+            valor / 12.92
+            if valor <= 0.03928
+            else ((valor + 0.055) / 1.055) ** 2.4
+        )
+    r, g, b = canales
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
 def test_figura_series_umbral_y_franjas():
     datos = pd.DataFrame(
         {
             "timestamp": pd.date_range("2023-04-01", periods=3, freq="h", tz=TZ),
             "y_true": [40.0, 60.0, 70.0],
-            "y_bc": [45.0, 65.0, 75.0],
-            "y_calibrado": [42.0, 62.0, 72.0],
+            "y_sin_calibrar": [45.0, 65.0, 75.0],
+            "y_v0": [42.0, 62.0, 72.0],
+            "y_v241": [41.0, 61.0, 71.0],
         }
     )
     franjas = [(datos["timestamp"].iloc[0], datos["timestamp"].iloc[2])]
@@ -236,14 +257,22 @@ def test_figura_series_umbral_y_franjas():
 
     assert [trace.name for trace in fig.data] == [
         "observado",
-        "@bc (sin calibrar)",
-        "calibrado",
+        "sin calibrar",
+        "V0",
+        "V2+V4+V1",
     ]
     assert any("Umbral 50" in anotacion.text for anotacion in fig.layout.annotations)
     franjas_dibujadas = [
         shape for shape in fig.layout.shapes if shape.fillcolor == "orange"
     ]
     assert len(franjas_dibujadas) == 1
+
+    observado = pagina_series.COLORES["observado"]
+    assert observado != "#111827"
+    contraste = (_luminancia(observado) + 0.05) / (
+        _luminancia(pagina_series.COLOR_FONDO) + 0.05
+    )
+    assert contraste > 4.5
 
 
 @pytest.fixture()
@@ -262,7 +291,10 @@ def test_pagina_bloques_sintetica(
     at.run()
 
     assert not at.exception
-    assert {item.value for item in at.subheader} >= {"DMDc", "AE β0"}
+    assert {item.value for item in at.subheader} >= {
+        "rl-ae-mlp",
+        "dmda-meteo-sin-pesos",
+    }
     assert any("no aplica" in item.value for item in at.info)
     assert len(at.dataframe) == 2
 
@@ -276,8 +308,16 @@ def test_pagina_series_sintetica(
     at.run()
 
     assert not at.exception
-    assert {item.value for item in at.subheader} >= {"DMDc", "AE β0"}
-    assert at.selectbox(key="cal_ventana").value == "test"
-    at.selectbox(key="cal_ventana").set_value("2023-01").run()
+    assert {item.value for item in at.subheader} >= {
+        "rl-ae-mlp",
+        "dmda-meteo-sin-pesos",
+    }
+    for modelo_id in ("rl-ae-mlp", "dmda-meteo-sin-pesos"):
+        assert at.selectbox(key=f"cal_series_{modelo_id}_ventana").value == "test"
+        assert at.selectbox(key=f"cal_series_{modelo_id}_serie").value in SLUGS
+    at.selectbox(key="cal_series_rl-ae-mlp_ventana").set_value("2023-01").run()
     assert not at.exception
-    assert at.selectbox(key="cal_serie").value in SLUGS
+    assert (
+        at.selectbox(key="cal_series_dmda-meteo-sin-pesos_ventana").value
+        == "test"
+    )
