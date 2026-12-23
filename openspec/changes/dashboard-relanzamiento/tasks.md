@@ -26,14 +26,14 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 
 ## Tramo 3 — Calibración: Resumen
 
-- [ ] 3.0 [OPERADOR] Revisar Modelos en pantalla (`make dashboard`): los 20, el selector y las etiquetas. Si hay ajustes, se anotan antes de seguir; el operador puede decir "sigue".
-- [ ] 3.1 `calc/calibracion.py` por (modelo, versión): 14 modelos, 3 versiones, cifras de `compare` en horas comunes de las tres (`rmse_pond`, F1, `fn`, `fp`, `rmse`, `sesgo`, `sesgo_picos`, `recall`, `precision`; valid y test) y Δ con IC (`bootstrap_diferencia`, semilla 0, 1000 réplicas). Retirar roles, G2 y veredicto D65.
-- [ ] 3.2 `filters.calibracion_sidebar`: multiselect de los 14 con memoria propia.
-- [ ] 3.3 Página `calibracion/resumen.py` con la tabla por versión y los Δ con IC.
-- [ ] 3.4 Tests sintéticos (versiones, horas comunes, Δ = 0 con IC que incluye 0, métricas) y un test `real` de `rmse_pond` y F1 contra `calibracion-offline.parquet` (±0,01).
-- [ ] 3.5 `make test` en verde y commit.
+- [x] 3.0 [OPERADOR] Revisar Modelos en pantalla (`make dashboard`): los 20, el selector y las etiquetas. Si hay ajustes, se anotan antes de seguir; el operador puede decir "sigue".
+- [x] 3.1 `calc/calibracion.py` por (modelo, versión): 14 modelos, 3 versiones, cifras de `compare` en horas comunes de las tres (`rmse_pond`, F1, `fn`, `fp`, `rmse`, `sesgo`, `sesgo_picos`, `recall`, `precision`; valid y test) y Δ con IC (`bootstrap_diferencia`, semilla 0, 1000 réplicas). Retirar roles, G2 y veredicto D65.
+- [x] 3.2 `filters.calibracion_sidebar`: multiselect de los 14 con memoria propia.
+- [x] 3.3 Página `calibracion/resumen.py` con la tabla por versión y los Δ con IC.
+- [x] 3.4 Tests sintéticos (versiones, horas comunes, Δ = 0 con IC que incluye 0, métricas) y un test `real` de `rmse_pond` y F1 contra `calibracion-offline.parquet` (±0,01).
+- [x] 3.5 `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 3 listo: `calc/calibracion.py` por (modelo, versión) con cifras de `compare` en horas comunes de las tres y Δ con IC; selector de los 14 con memoria; página Resumen con tabla por versión y Δ; test `real` contra `calibracion-offline.parquet` (±0,01) en verde. `make test` 1873 passed. Sigue Tramo 4 (Coeficientes, Bloques y Series).
 
 ## Tramo 4 — Calibración: Coeficientes, Bloques y Series
 
