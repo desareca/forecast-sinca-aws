@@ -79,17 +79,22 @@ def test_resumen_filtra_por_grupo(pagina, datos_sinteticos):
 
     grupo = at.selectbox[0]
     assert grupo.options[0] == campaigns.TODOS
-    # Iteración I6: cada opción es solo el contenido del grupo, sin fecha ni cuenta.
+    assert {"AE", "DMD", "DMDc", "Referencias"} <= set(grupo.options)
     assert all(
         opcion == campaigns.TODOS or not re.search(r"\d{4}-\d{2}-\d{2}|\(\d+\)", opcion)
         for opcion in grupo.options
     )
-    assert any("Persistencia" in opcion for opcion in grupo.options)
 
-    grupo.set_value("2026-11-27").run()
+    grupo.set_value("Referencias").run()
 
     assert not at.exception
-    assert at.multiselect[0].value == [datos_sinteticos["training"]["baseline"][0]]
+    assert set(at.multiselect[0].value) == {
+        "persistencia",
+        "lightgbm-a",
+        "lightgbm-b",
+        "sel-lgbm",
+        "sel-lgbm@x5",
+    }
 
 
 @pytest.mark.real

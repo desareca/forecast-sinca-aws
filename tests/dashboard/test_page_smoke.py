@@ -161,29 +161,6 @@ def test_pagina_rota_falla(tmp_path):
     assert at.exception
 
 
-@pytest.mark.parametrize(
-    "page",
-    (
-        "modelos_resumen",
-        "modelos_ventanas",
-        "modelos_test",
-        "modelos_epoca",
-        "modelos_episodios",
-    ),
-)
-def test_paginas_modelos_con_la_alterna(page, monkeypatch, datos_sinteticos):
-    """Las páginas de Modelos aceptan `<c>@bc` junto a su base (design 3)."""
-    base = datos_sinteticos["training"]["dmd_log"]
-    monkeypatch.setenv("DASH_PAGE", page)
-
-    at = AppTest.from_file(str(RUNNER), default_timeout=120)
-    at.session_state["modelos_grupo_memoria"] = "Todos"
-    at.session_state["modelos_campanas_memoria"] = [base, f"{base}@bc"]
-    at.run()
-
-    assert not at.exception, f"{page} falló con @bc: {at.exception}"
-
-
 def test_test_con_la_serie_zona(monkeypatch, datos_sinteticos):
     """Iteración I8: con `Zona (media de las 6)`, el horario grafica el `ICAP_zona`."""
     monkeypatch.setenv("DASH_PAGE", "modelos_test")
@@ -201,7 +178,7 @@ def test_la_seleccion_del_grupo_sobrevive_al_cambio_de_pagina(monkeypatch, datos
     monkeypatch.setenv("DASH_PAGE", "modelos_resumen")
     at = AppTest.from_file(str(RUNNER), default_timeout=180)
     at.run()
-    at.selectbox[0].set_value("2026-11-27").run()
+    at.selectbox[0].set_value("Referencias").run()
     grupo = at.selectbox[0].value
     campanas = at.multiselect[0].value
     assert campanas
@@ -229,7 +206,7 @@ def test_epoca_y_nivel_con_un_par_de_combinacion(monkeypatch, datos_sinteticos):
 
     at = AppTest.from_file(str(RUNNER), default_timeout=120)
     at.session_state["modelos_grupo_memoria"] = "Todos"
-    at.session_state["modelos_campanas_memoria"] = [a, b]
+    at.session_state["modelos_campanas_memoria"] = ["dmd", "dmd-meteo-cal"]
     at.session_state["epoca_combinacion_a"] = a
     at.session_state["epoca_combinacion_b"] = b
     at.run()

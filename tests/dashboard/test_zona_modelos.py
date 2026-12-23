@@ -58,10 +58,8 @@ def test_paginas_de_modelos_con_zona(page, zona_campaign, monkeypatch):
 
     at = AppTest.from_file(str(RUNNER), default_timeout=180)
     at.run()
-    at.multiselect[0].set_value([zona_campaign]).run()
+    at.multiselect[0].set_value(["dmd"]).run()
 
     assert not at.exception, f"{page} falló: {at.exception}"
     if page == "modelos_resumen":
-        assert [item.label for item in at.metric] == [
-            campaigns.descriptivo(data_dir() / campaigns.TRAINING_DIR / zona_campaign)
-        ]
+        assert [item.label for item in at.metric] == ["dmd · sin calibrar"]

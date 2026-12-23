@@ -19,6 +19,7 @@ from sinca.ingest.config import STATIONS
 from sinca.ingest.store import Store, write_feriados, write_open_meteo, write_sinca
 from sinca.train import (
     aggregate,
+    compare,
     config,
     metrics,
     modos as train_modos,
@@ -278,6 +279,7 @@ AE_FIJA = "aedmd-meteo-mlp-b1-20260101-0000"
 AE_GEC = "aedmdg-mlp-b05-20260101-0001"
 AE_LOG = "aedmd-meteo-conv-b0-log-20260101-0002"
 DMD_LOG = "dmda-meteo-log-20260101-0003"
+SEL_LGBM = "sel-lgbm-20260101-0004"
 RECONSTRUCCION_FILAS = 7800
 DMD_ENTRADAS: dict[str, tuple[tuple[str, ...], int]] = {
     DMD_METEO_CAL: (("meteo", "calendario"), DMD_ENTRADAS_H),
@@ -848,6 +850,17 @@ def _write_bc(folder: Path) -> None:
         )
 
 
+def _write_alternas(folder: Path, sufijos) -> None:
+    """Copia `predictions.parquet` a las salidas de calibración pedidas."""
+    for suffix in sufijos:
+        filename = compare.ALTERNAS[suffix]
+        for run in sorted(path for path in folder.iterdir() if path.is_dir()):
+            predicciones = run / "predictions.parquet"
+            if not predicciones.is_file():
+                continue
+            pd.read_parquet(predicciones).to_parquet(run / filename, index=False)
+
+
 def _write_ae_campaign(
     root: Path,
     nombre: str,
@@ -1029,6 +1042,14 @@ def _write_training(root: Path) -> dict:
         root, AE_LOG, encoder="conv1d", beta=0.0, log=True
     )
     _write_dmd_log(root, DMD_LOG)
+    sel_lgbm = _write_training_campaign(
+        root,
+        SEL_LGBM,
+        "lightgbm_a",
+        resumen={"campana": SEL_LGBM, "estado": "COMPLETA", "corridas": corridas},
+        diagnostico=True,
+    )
+    _write_alternas(sel_lgbm, ("x5", "v0", "v241", "x5v0", "x5v241"))
 
     (root / "dashboard-modelos.json").write_text(
         json.dumps(
@@ -1045,6 +1066,8 @@ def _write_training(root: Path) -> dict:
                     _nombre_base(AE_LOG),
                     _nombre_base(AE_FIJA),
                     _nombre_base(AE_GEC),
+                    _nombre_base(SEL_LGBM),
+                    f"{_nombre_base(SEL_LGBM)}@x5",
                 ],
                 "sin_selector": [
                     _nombre_base(PERSISTENCIA),
@@ -1068,6 +1091,7 @@ def _write_training(root: Path) -> dict:
         "ae_fija": AE_FIJA,
         "ae_gec": AE_GEC,
         "ae_log": AE_LOG,
+        "sel_lgbm": SEL_LGBM,
     }
 
 
