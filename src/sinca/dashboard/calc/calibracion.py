@@ -1,14 +1,14 @@
-"""Roles, métricas, diferencia e IC de la sección Calibración (design P6).
+"""Calibración por modelo y versión (design 5).
 
-Puro y sin streamlit: recibe la carpeta de datos y resuelve los roles de cada
-modelo por `campaign.json.nombre` (la carpeta más nueva si hay varias).
+Puro y sin streamlit: cada modelo visible con selector (`config/dashboard-modelos.json`)
+se evalúa en sus tres versiones (sin calibrar, V0 y V2+V4+V1) sobre las horas
+comunes de las tres. Las cifras salen de `compare` (las mismas que
+`scripts/calibracion_offline.py`); la diferencia de cada versión contra sin
+calibrar lleva IC 95 % por bloques de semanas (`bootstrap_diferencia`,
+semilla 0, 1000 réplicas).
 
-Las métricas (`rmse_pond`, F1, fn, fp) se calculan sobre las horas comunes de
-los roles disponibles del modelo, con `calibracion_analisis` y una `Ventana`
-liviana armada desde las predicciones (sin leer `validated/`). La diferencia
-entre un rol y su referencia lleva IC 95 % por bloques de semanas
-(`bootstrap_diferencia`, semilla 0, 1000 réplicas) y la regla D65 se lee en
-valid.
+Queda un bloque legado de resolución de roles (`resolver_roles`, `definicion`,
+`bloques_modelo`) que usan Coeficientes, Bloques y Series hasta su tramo.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from ...train import (
+    aggregate,
     calibracion_analisis as ca,
     compare,
     config,
@@ -29,94 +30,24 @@ from ...train import (
 from . import campaigns as calc_campaigns
 from . import visibles
 
-NOTA_AE_V241 = "AE · V2+V4+V1 ajustado sobre el promedio de semillas (no por semilla)"
-
 TRAMOS: tuple[str, ...] = ("valid", "test")
 KEYS: tuple[str, ...] = ("serie", "ventana", "tramo", "timestamp")
 UMBRALES = np.asarray(
     [metrics.icap_threshold(config.SERIES[slug][1]) for slug in config.ALL_SERIES],
     dtype=float,
 )
-
-ETIQUETAS_ROL: dict[str, str] = {
-    "original": "original",
-    "alternativa": "alternativa",
-    "g1_v0": "G1 V0",
-    "g1_v241": "G1 V2+V4+V1",
-    "g2_control": "G2 control",
-    "g2_calibrado": "G2 calibrado",
-}
-
-# Referencia de cada rol para la diferencia; `None` = es referencia o informa.
-REFERENCIAS: dict[str, str | None] = {
-    "original": "alternativa",
-    "alternativa": None,
-    "g1_v0": "alternativa",
-    "g1_v241": "alternativa",
-    "g2_control": None,
-    "g2_calibrado": "g2_control",
-}
-CON_VEREDICTO: tuple[str, ...] = ("g1_v0", "g1_v241", "g2_calibrado")
-
-
-@dataclass(frozen=True)
-class DefinicionModelo:
-    """Modelo de la sección y sus roles (clave -> `campaign.json.nombre`)."""
-
-    id: str
-    nombre: str
-    roles: tuple[tuple[str, str], ...]
-
-
-MODELOS: tuple[DefinicionModelo, ...] = (
-    DefinicionModelo(
-        "dmdc",
-        "DMDc",
-        (
-            ("original", "dmda-meteo-cal-sin-pesos"),
-            ("alternativa", "cal-dmdc@bc"),
-            ("g1_v0", "cal-dmdc"),
-            ("g1_v241", "cal-dmdc@v241"),
-        ),
-    ),
-    DefinicionModelo(
-        "ae_b0",
-        "AE β0",
-        (
-            ("original", "aedmdg-mlp-b0"),
-            ("alternativa", "cal-ae-b0@bc"),
-            ("g1_v0", "cal-ae-b0"),
-            ("g1_v241", "cal-ae-b0@v241"),
-            ("g2_control", "calep-ae-b0-ctl"),
-            ("g2_calibrado", "calep-ae-b0"),
-        ),
-    ),
-    DefinicionModelo(
-        "khp_lc",
-        "khp-lc",
-        (
-            ("original", "khp-mlp-lc"),
-            ("alternativa", "cal-khp-lc@bc"),
-            ("g1_v0", "cal-khp-lc"),
-            ("g1_v241", "cal-khp-lc@v241"),
-            ("g2_control", "calep-khp-lc-ctl"),
-            ("g2_calibrado", "calep-khp-lc"),
-        ),
-    ),
-    DefinicionModelo(
-        "khp_rid_c",
-        "khp-rid-c",
-        (
-            ("original", "khp-rid-c"),
-            ("alternativa", "cal-khp-rid-c@bc"),
-            ("g1_v0", "cal-khp-rid-c"),
-            ("g1_v241", "cal-khp-rid-c@v241"),
-            ("g2_control", "calep-khp-rid-c-ctl"),
-            ("g2_calibrado", "calep-khp-rid-c"),
-        ),
-    ),
+VERSIONES: tuple[str, ...] = visibles.CALIBRACIONES
+METRICAS: tuple[str, ...] = (
+    "rmse_pond",
+    "f1",
+    "fn",
+    "fp",
+    "rmse",
+    "sesgo",
+    "sesgo_picos",
+    "recall",
+    "precision",
 )
-_MODELOS_POR_ID = {item.id: item for item in MODELOS}
 
 
 @dataclass(frozen=True)
@@ -130,11 +61,18 @@ class Ventana:
 
 
 @dataclass(frozen=True)
-class MetricasTramo:
+class Metricas:
+    """Cifras de una versión en un tramo."""
+
     rmse_pond: float
     f1: float
     fn: int
     fp: int
+    rmse: float
+    sesgo: float
+    sesgo_picos: float
+    recall: float
+    precision: float
 
 
 @dataclass(frozen=True)
@@ -155,182 +93,54 @@ class Diferencia:
 
 
 @dataclass(frozen=True)
-class Veredicto:
-    i: bool
-    ii: bool
-    mejora: bool
-    texto: str
+class VersionResumen:
+    """Una versión del modelo: sus cifras y su diferencia contra sin calibrar."""
 
-
-@dataclass(frozen=True)
-class RolResumen:
-    clave: str
-    etiqueta: str
+    version: str
     campana: str | None
-    nota: str | None
-    metricas: dict[str, MetricasTramo | None]
+    metricas: dict[str, Metricas | None]
     diferencias: dict[str, Diferencia | None]
-    veredicto: Veredicto | None
-    referencia: str | None
 
 
 @dataclass(frozen=True)
 class ModeloResumen:
     id: str
     nombre: str
-    roles: dict[str, RolResumen]
+    versiones: tuple[VersionResumen, ...]
     comunes: int
 
 
-@dataclass(frozen=True)
-class BloqueVentana:
-    """Bloques apartados del train de una ventana (`calibracion.json.bloques`)."""
-
-    ventana: str
-    pares_train: int
-    pares_perdidos: int
-    pares_perdidos_pct: float
-    dias_episodio: dict[str, int]
-
-
-@dataclass(frozen=True)
-class BloquesModelo:
-    """Bloques apartados de un modelo; `ventanas` vacío si no hay bloques."""
-
-    id: str
-    nombre: str
-    campana: str | None
-    ventanas: tuple[BloqueVentana, ...]
-    texto_sin_bloques: str = "no aplica: calibra con todo el train"
-
-
-def definicion(modelo_id: str) -> DefinicionModelo:
-    """Definición del modelo; falla si no existe."""
-    try:
-        return _MODELOS_POR_ID[str(modelo_id)]
-    except KeyError as exc:
-        raise KeyError(f"modelo de calibración desconocido: {modelo_id!r}") from exc
-
-
-def nota_rol(modelo_id: str, clave: str) -> str | None:
-    """Nota fija de un rol (hoy solo el AE V2+V4+V1)."""
-    if modelo_id == "ae_b0" and clave == "g1_v241":
-        return NOTA_AE_V241
-    return None
-
-
-def _tiene_artefacto(folder: Path, sufijo: str | None) -> bool:
-    """El archivo de predicciones del rol está en todos sus runs vigentes."""
-    filename = (
-        "predictions.parquet"
-        if sufijo is None
-        else compare.ALTERNAS.get(str(sufijo))
-    )
-    if filename is None:
-        return False
-    doc = calc_campaigns.campaign_doc(folder)
-    if not doc:
-        return False
-    try:
-        desc = descartes.load(folder)
-    except (OSError, ValueError):
-        desc = descartes.empty()
-    descartados = descartes.runs_descartados(desc)
-    runs = [
-        str(item.get("run"))
-        for item in config.series_runs(doc)
-        if str(item.get("run")) not in descartados
+def modelos_disponibles(directory: str | Path) -> list[str]:
+    """Ids de los modelos visibles con selector de calibración."""
+    return [
+        modelo.id
+        for modelo in visibles.cargar(directory).modelos
+        if modelo.con_selector
     ]
-    return bool(runs) and all((folder / run / filename).is_file() for run in runs)
 
 
-def _resolver_definicion(
-    por_nombre: dict[str, Path], defn: DefinicionModelo
-) -> dict[str, str | None]:
-    roles: dict[str, str | None] = {}
-    for clave, objetivo in defn.roles:
-        base, sep, sufijo = str(objetivo).partition("@")
-        sufijo = sufijo if sep else None
-        folder = por_nombre.get(base)
-        if folder is None or not _tiene_artefacto(folder, sufijo):
-            roles[clave] = None
-            continue
-        roles[clave] = folder.name + (f"@{sufijo}" if sufijo else "")
-    return roles
+def _modelo(directory: str | Path, modelo_id: str) -> visibles.Modelo:
+    for modelo in visibles.cargar(directory).modelos:
+        if modelo.id == modelo_id:
+            if not modelo.con_selector:
+                break
+            return modelo
+    raise KeyError(f"modelo de calibración desconocido: {modelo_id!r}")
 
 
-def resolver_roles(directory: str | Path) -> dict[str, dict[str, str | None]]:
-    """Campaña (nombre de carpeta, con sufijo si aplica) de cada rol por modelo."""
-    por_nombre = visibles.campanas_por_nombre(directory)
+def _sufijo_o_none(sufijo: str) -> str | None:
+    return str(sufijo) if sufijo else None
+
+
+def claves_version(modelo: visibles.Modelo) -> dict[str, str]:
+    """`<carpeta>[@sufijo]` de cada versión del modelo."""
     return {
-        defn.id: _resolver_definicion(por_nombre, defn) for defn in MODELOS
+        version: visibles.clave(modelo, version) for version in VERSIONES
     }
 
 
-def _leer_json(path: Path) -> dict:
-    import json
-
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return doc if isinstance(doc, dict) else {}
-
-
-def _entero(valor) -> int:
-    try:
-        return int(valor)
-    except (TypeError, ValueError):
-        return 0
-
-
-def _flotante(valor) -> float:
-    try:
-        return float(valor)
-    except (TypeError, ValueError):
-        return float("nan")
-
-
-def bloques_modelo(directory: str | Path, modelo_id: str) -> BloquesModelo:
-    """Bloques apartados por ventana de la campaña calibrada G1 del modelo.
-
-    Lee `zona/calibracion.json.bloques` de la campaña del rol `g1_v0`.
-    DMDc no calibra por bloques: `ventanas` queda vacío y la página lo informa.
-    """
-    defn = definicion(modelo_id)
-    campana = resolver_roles(directory)[defn.id].get("g1_v0")
-    if campana is None:
-        return BloquesModelo(defn.id, defn.nombre, None, ())
-    folder = calc_campaigns.carpeta(directory, campana) / calc_campaigns.ZONA_DIR
-    doc = _leer_json(folder / "calibracion.json")
-    bloques = doc.get("bloques")
-    if not isinstance(bloques, dict) or not bloques:
-        return BloquesModelo(defn.id, defn.nombre, campana, ())
-    orden = _orden_ventanas(bloques.keys())
-    ventanas: list[BloqueVentana] = []
-    for nombre in orden:
-        item = bloques.get(nombre)
-        if not isinstance(item, dict):
-            continue
-        dias = item.get("dias_episodio")
-        dias_episodio = {
-            str(serie): _entero(valor)
-            for serie, valor in (dias.items() if isinstance(dias, dict) else ())
-        }
-        ventanas.append(
-            BloqueVentana(
-                ventana=str(nombre),
-                pares_train=_entero(item.get("pares_train")),
-                pares_perdidos=_entero(item.get("pares_perdidos")),
-                pares_perdidos_pct=_flotante(item.get("pares_perdidos_pct")),
-                dias_episodio=dias_episodio,
-            )
-        )
-    return BloquesModelo(defn.id, defn.nombre, campana, tuple(ventanas))
-
-
 def cargar_predicciones(directory: str | Path, nombre: str) -> pd.DataFrame:
-    """Predicciones de la campaña o su alterna (`@bc`, `@v241`, ...)."""
+    """Predicciones de la campaña o su alterna (`@v0`, `@v241`, `@x5`, ...)."""
     root = Path(directory) / calc_campaigns.TRAINING_DIR
     base = calc_campaigns.base_campana(nombre)
     sufijo = calc_campaigns.sufijo_alterna(nombre)
@@ -408,48 +218,27 @@ def armar_ventanas(frame: pd.DataFrame, tramo: str) -> dict[str, Ventana]:
     return ventanas
 
 
-def _metricas_de_est(est: dict) -> MetricasTramo:
-    valores = ca.metricas_desde_estadisticas(est)
-    conteos = np.asarray(est.get("conteos"), dtype=float)
-    if conteos.size:
-        fp = int(np.sum(conteos[:, 1]))
-        fn = int(np.sum(conteos[:, 2]))
-    else:
-        fp = fn = 0
-    return MetricasTramo(
-        rmse_pond=float(valores["rmse_pond"]),
-        f1=float(valores["f1"]),
-        fn=fn,
-        fp=fp,
-    )
+def evaluar_predicciones(predicciones_por_version: dict[str, pd.DataFrame]) -> dict:
+    """Suficientes por semana de las versiones disponibles sobre sus horas comunes.
 
-
-def evaluar_predicciones(predicciones_por_rol: dict[str, pd.DataFrame]) -> dict:
-    """Métricas sobre las horas comunes de los roles disponibles de un modelo.
-
-    Devuelve `comunes` (claves comunes), `metricas` y `estadisticas` (los
-    suficientes por semana para el bootstrap) por rol y tramo.
+    Devuelve `comunes` (n claves), `estadisticas` (version -> tramo -> est).
     """
     disponibles = {
         clave: frame
-        for clave, frame in predicciones_por_rol.items()
+        for clave, frame in predicciones_por_version.items()
         if frame is not None and not frame.empty
     }
     if not disponibles:
-        return {"comunes": 0, "metricas": {}, "estadisticas": {}}
+        return {"comunes": 0, "estadisticas": {}}
     keys = claves_comunes(disponibles.values())
-    metricas: dict[str, dict[str, MetricasTramo]] = {}
     estadisticas: dict[str, dict[str, dict]] = {}
     if len(keys) == 0:
-        return {"comunes": 0, "metricas": metricas, "estadisticas": estadisticas}
+        return {"comunes": 0, "estadisticas": estadisticas}
     comunes = {
         clave: filtrar_comunes(frame, keys)
         for clave, frame in disponibles.items()
     }
-    ref = next(
-        (clave for clave in ETIQUETAS_ROL if clave in comunes),
-        next(iter(comunes)),
-    )
+    ref = next(iter(comunes))
     for tramo in TRAMOS:
         ventanas = armar_ventanas(comunes[ref], tramo)
         if not ventanas:
@@ -466,12 +255,7 @@ def evaluar_predicciones(predicciones_por_rol: dict[str, pd.DataFrame]) -> dict:
             }
             est = ca.estadisticas_semanas(ventanas, preds, tramo=tramo)
             estadisticas.setdefault(clave, {})[tramo] = est
-            metricas.setdefault(clave, {})[tramo] = _metricas_de_est(est)
-    return {
-        "comunes": int(len(keys)),
-        "metricas": metricas,
-        "estadisticas": estadisticas,
-    }
+    return {"comunes": int(len(keys)), "estadisticas": estadisticas}
 
 
 def _intervalo(item: dict) -> Intervalo:
@@ -504,88 +288,379 @@ def diferencia_ic(est_a: dict | None, est_b: dict | None) -> Diferencia | None:
     )
 
 
-def veredicto_d65(
-    candidato: MetricasTramo | None, referencia: MetricasTramo | None
-) -> Veredicto | None:
-    """Regla D65 (i)/(ii) del candidato contra la referencia (en valid)."""
-    if candidato is None or referencia is None:
-        return None
-    valores = (
-        candidato.rmse_pond,
-        candidato.f1,
-        referencia.rmse_pond,
-        referencia.f1,
+def _tiene_artefacto(folder: Path, sufijo: str | None) -> bool:
+    """El archivo de predicciones de la versión está en todos sus runs vigentes."""
+    filename = (
+        "predictions.parquet"
+        if sufijo is None
+        else compare.ALTERNAS.get(str(sufijo))
     )
-    if not all(np.isfinite(float(valor)) for valor in valores):
-        return None
-    regla = ca.evaluar_regla(*valores[:2], *valores[2:])
-    return Veredicto(
-        i=bool(regla["i"]),
-        ii=bool(regla["ii"]),
-        mejora=bool(regla["mejora"]),
-        texto=ca.veredicto(regla),
+    if filename is None:
+        return False
+    doc = calc_campaigns.campaign_doc(folder)
+    if not doc:
+        return False
+    try:
+        desc = descartes.load(folder)
+    except (OSError, ValueError):
+        desc = descartes.empty()
+    descartados = descartes.runs_descartados(desc)
+    runs = [
+        str(item.get("run"))
+        for item in config.series_runs(doc)
+        if str(item.get("run")) not in descartados
+    ]
+    return bool(runs) and all((folder / run / filename).is_file() for run in runs)
+
+
+def versiones_completas(modelo: visibles.Modelo) -> bool:
+    """Están las salidas de las tres versiones del modelo."""
+    for version in VERSIONES:
+        sufijo = _sufijo_o_none(visibles.sufijo(modelo, version))
+        if not _tiene_artefacto(Path(modelo.carpeta), sufijo):
+            return False
+    return True
+
+
+def _cargar_campanas(directory: str | Path, ids: dict[str, str]):
+    root = Path(directory) / calc_campaigns.TRAINING_DIR
+    campanas = []
+    for version in VERSIONES:
+        nombre = ids[version]
+        base, alterna = compare.split_alterna(nombre)
+        doc, _ = compare.load_descartes(root, base)
+        campanas.append(
+            compare.load_campaign(
+                root,
+                base,
+                doc_descartes=doc,
+                incluir_descartes=False,
+                alterna=alterna,
+                nombre=nombre,
+            )
+        )
+    return campanas
+
+
+def _valor(tabla: pd.DataFrame, serie: str, ventana: str, tramo: str, metrica: str) -> float:
+    if tabla is None or tabla.empty:
+        return float("nan")
+    sel = (
+        (tabla["serie"].astype(str) == str(serie))
+        & (tabla["ventana"].astype(str) == str(ventana))
+        & (tabla["tramo"].astype(str) == str(tramo))
+        & (tabla["metrica"].astype(str) == str(metrica))
+    )
+    if not bool(sel.any()):
+        return float("nan")
+    return float(tabla.loc[sel, "valor"].iloc[0])
+
+
+def _metricas_de_tabla(tabla: pd.DataFrame, tramo: str) -> Metricas:
+    ventana_agregada = aggregate.MEDIA
+    ventana_episodios = (
+        aggregate.TOTAL if tramo == "valid" else aggregate.TEST_WINDOW
+    )
+
+    def agregada(metrica: str) -> float:
+        return _valor(
+            tabla, aggregate.CAMPANA_SERIES, ventana_agregada, tramo, metrica
+        )
+
+    def episodios(metrica: str) -> float:
+        return _valor(
+            tabla, aggregate.ICAP_SERIES, ventana_episodios, tramo, metrica
+        )
+
+    def entero(valor: float) -> int:
+        return int(valor) if np.isfinite(valor) else 0
+
+    return Metricas(
+        rmse_pond=agregada("rmse_pond"),
+        f1=episodios("f1"),
+        fn=entero(episodios("fn")),
+        fp=entero(episodios("fp")),
+        rmse=agregada("rmse"),
+        sesgo=agregada("sesgo"),
+        sesgo_picos=agregada("sesgo_picos"),
+        recall=episodios("recall"),
+        precision=episodios("precision"),
     )
 
 
-def resumen_modelo(directory: str | Path, modelo_id: str) -> ModeloResumen:
-    """Roles, métricas, diferencia e IC de un modelo."""
-    defn = definicion(modelo_id)
-    roles = resolver_roles(directory)[defn.id]
-    predicciones: dict[str, pd.DataFrame] = {}
-    for clave, campana in roles.items():
-        if campana is None:
-            continue
-        try:
-            frame = cargar_predicciones(directory, campana)
-        except Exception:  # rol ilegible: se muestra como faltante
-            continue
-        if frame is not None and not frame.empty:
-            predicciones[clave] = frame
-    evaluado = evaluar_predicciones(predicciones)
-    metricas = evaluado["metricas"]
-    estadisticas = evaluado["estadisticas"]
-    filas: dict[str, RolResumen] = {}
-    for clave, _objetivo in defn.roles:
-        ref = REFERENCIAS.get(clave)
-        metricas_rol = {
-            tramo: metricas.get(clave, {}).get(tramo) for tramo in TRAMOS
-        }
-        diferencias = {
-            tramo: diferencia_ic(
-                estadisticas.get(clave, {}).get(tramo),
-                estadisticas.get(ref, {}).get(tramo) if ref else None,
+def _tablas_versiones(campanas, keys) -> dict[str, pd.DataFrame]:
+    tablas: dict[str, pd.DataFrame] = {}
+    for version, campaign in zip(VERSIONES, campanas):
+        frame = compare.common_predictions(campaign, keys)
+        rows = compare.campaign_rows(
+            campaign.campana, compare.COMUNES, frame, campaign.pollutants
+        )
+        tablas[version] = pd.DataFrame(rows, columns=list(compare.COLUMNS))
+    return tablas
+
+
+def _metricas_versiones(
+    tablas: dict[str, pd.DataFrame],
+) -> dict[str, dict[str, Metricas | None]]:
+    return {
+        version: {
+            tramo: (
+                _metricas_de_tabla(tablas[version], tramo)
+                if not tablas[version].empty
+                else None
             )
             for tramo in TRAMOS
         }
-        veredicto = None
-        if clave in CON_VEREDICTO:
-            veredicto = veredicto_d65(
-                metricas_rol.get("valid"),
-                metricas.get(ref, {}).get("valid") if ref else None,
+        for version in VERSIONES
+    }
+
+
+def metricas_versiones(
+    directory: str | Path, modelo_id: str
+) -> tuple[int, dict[str, dict[str, Metricas | None]]]:
+    """Horas comunes y cifras de las tres versiones de un modelo."""
+    modelo = _modelo(directory, modelo_id)
+    vacio = {version: {tramo: None for tramo in TRAMOS} for version in VERSIONES}
+    if not versiones_completas(modelo):
+        return 0, vacio
+    ids = claves_version(modelo)
+    campanas = _cargar_campanas(directory, ids)
+    keys = compare.common_keys(campanas)
+    if len(keys) == 0:
+        return 0, vacio
+    tablas = _tablas_versiones(campanas, keys)
+    return int(len(keys)), _metricas_versiones(tablas)
+
+
+def resumen_modelo(directory: str | Path, modelo_id: str) -> ModeloResumen:
+    """Tres versiones de un modelo con sus cifras y diferencias contra sin calibrar."""
+    modelo = _modelo(directory, modelo_id)
+    ids = claves_version(modelo)
+    if not versiones_completas(modelo):
+        versiones = tuple(
+            VersionResumen(
+                version=version,
+                campana=ids[version],
+                metricas={tramo: None for tramo in TRAMOS},
+                diferencias={tramo: None for tramo in TRAMOS},
             )
-        filas[clave] = RolResumen(
-            clave=clave,
-            etiqueta=ETIQUETAS_ROL.get(clave, clave),
-            campana=roles.get(clave),
-            nota=nota_rol(defn.id, clave),
-            metricas=metricas_rol,
-            diferencias=diferencias,
-            veredicto=veredicto,
-            referencia=ref,
+            for version in VERSIONES
+        )
+        return ModeloResumen(modelo.id, modelo.id, versiones, 0)
+
+    campanas = _cargar_campanas(directory, ids)
+    keys = compare.common_keys(campanas)
+    if len(keys) == 0:
+        metricas = {version: {tramo: None for tramo in TRAMOS} for version in VERSIONES}
+        estadisticas: dict[str, dict[str, dict]] = {}
+    else:
+        tablas = _tablas_versiones(campanas, keys)
+        metricas = _metricas_versiones(tablas)
+        predicciones = {
+            version: campaign.predictions
+            for version, campaign in zip(VERSIONES, campanas)
+        }
+        evaluado = evaluar_predicciones(predicciones)
+        estadisticas = evaluado["estadisticas"]
+
+    referencia = next(iter(VERSIONES))
+    versiones = []
+    for version in VERSIONES:
+        if version == referencia:
+            diferencias = {tramo: None for tramo in TRAMOS}
+        else:
+            diferencias = {
+                tramo: diferencia_ic(
+                    estadisticas.get(version, {}).get(tramo),
+                    estadisticas.get(referencia, {}).get(tramo),
+                )
+                for tramo in TRAMOS
+            }
+        versiones.append(
+            VersionResumen(
+                version=version,
+                campana=ids[version],
+                metricas=metricas[version],
+                diferencias=diferencias,
+            )
         )
     return ModeloResumen(
-        id=defn.id,
-        nombre=defn.nombre,
-        roles=filas,
-        comunes=int(evaluado["comunes"]),
+        id=modelo.id,
+        nombre=modelo.id,
+        versiones=tuple(versiones),
+        comunes=int(len(keys)),
     )
 
 
-def modelos_disponibles(directory: str | Path) -> list[str]:
-    """Ids de modelos con al menos un rol resuelto."""
-    roles = resolver_roles(directory)
-    return [
-        defn.id
-        for defn in MODELOS
-        if any(valor is not None for valor in roles.get(defn.id, {}).values())
-    ]
+# --- Legado: roles de calibración (Coeficientes, Bloques y Series) -----------
+
+
+@dataclass(frozen=True)
+class DefinicionModelo:
+    """Modelo de la sección y sus roles (clave -> `campaign.json.nombre`)."""
+
+    id: str
+    nombre: str
+    roles: tuple[tuple[str, str], ...]
+
+
+MODELOS: tuple[DefinicionModelo, ...] = (
+    DefinicionModelo(
+        "dmdc",
+        "DMDc",
+        (
+            ("original", "dmda-meteo-cal-sin-pesos"),
+            ("alternativa", "cal-dmdc@bc"),
+            ("g1_v0", "cal-dmdc"),
+            ("g1_v241", "cal-dmdc@v241"),
+        ),
+    ),
+    DefinicionModelo(
+        "ae_b0",
+        "AE β0",
+        (
+            ("original", "aedmdg-mlp-b0"),
+            ("alternativa", "cal-ae-b0@bc"),
+            ("g1_v0", "cal-ae-b0"),
+            ("g1_v241", "cal-ae-b0@v241"),
+            ("g2_control", "calep-ae-b0-ctl"),
+            ("g2_calibrado", "calep-ae-b0"),
+        ),
+    ),
+    DefinicionModelo(
+        "khp_lc",
+        "khp-lc",
+        (
+            ("original", "khp-mlp-lc"),
+            ("alternativa", "cal-khp-lc@bc"),
+            ("g1_v0", "cal-khp-lc"),
+            ("g1_v241", "cal-khp-lc@v241"),
+            ("g2_control", "calep-khp-lc-ctl"),
+            ("g2_calibrado", "calep-khp-lc"),
+        ),
+    ),
+    DefinicionModelo(
+        "khp_rid_c",
+        "khp-rid-c",
+        (
+            ("original", "khp-rid-c"),
+            ("alternativa", "cal-khp-rid-c@bc"),
+            ("g1_v0", "cal-khp-rid-c"),
+            ("g1_v241", "cal-khp-rid-c@v241"),
+            ("g2_control", "calep-khp-rid-c-ctl"),
+            ("g2_calibrado", "calep-khp-rid-c"),
+        ),
+    ),
+)
+_MODELOS_POR_ID = {item.id: item for item in MODELOS}
+
+
+def definicion(modelo_id: str) -> DefinicionModelo:
+    """Definición del modelo; falla si no existe."""
+    try:
+        return _MODELOS_POR_ID[str(modelo_id)]
+    except KeyError as exc:
+        raise KeyError(f"modelo de calibración desconocido: {modelo_id!r}") from exc
+
+
+def _resolver_definicion(
+    por_nombre: dict[str, Path], defn: DefinicionModelo
+) -> dict[str, str | None]:
+    roles: dict[str, str | None] = {}
+    for clave, objetivo in defn.roles:
+        base, sep, sufijo = str(objetivo).partition("@")
+        sufijo = sufijo if sep else None
+        folder = por_nombre.get(base)
+        if folder is None or not _tiene_artefacto(folder, sufijo):
+            roles[clave] = None
+            continue
+        roles[clave] = folder.name + (f"@{sufijo}" if sufijo else "")
+    return roles
+
+
+def resolver_roles(directory: str | Path) -> dict[str, dict[str, str | None]]:
+    """Campaña (nombre de carpeta, con sufijo si aplica) de cada rol por modelo."""
+    por_nombre = visibles.campanas_por_nombre(directory)
+    return {
+        defn.id: _resolver_definicion(por_nombre, defn) for defn in MODELOS
+    }
+
+
+def _leer_json(path: Path) -> dict:
+    import json
+
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def _entero(valor) -> int:
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _flotante(valor) -> float:
+    try:
+        return float(valor)
+    except (TypeError, ValueError):
+        return float("nan")
+
+
+@dataclass(frozen=True)
+class BloqueVentana:
+    """Bloques apartados del train de una ventana (`calibracion.json.bloques`)."""
+
+    ventana: str
+    pares_train: int
+    pares_perdidos: int
+    pares_perdidos_pct: float
+    dias_episodio: dict[str, int]
+
+
+@dataclass(frozen=True)
+class BloquesModelo:
+    """Bloques apartados de un modelo; `ventanas` vacío si no hay bloques."""
+
+    id: str
+    nombre: str
+    campana: str | None
+    ventanas: tuple[BloqueVentana, ...]
+    texto_sin_bloques: str = "no aplica: calibra con todo el train"
+
+
+def bloques_modelo(directory: str | Path, modelo_id: str) -> BloquesModelo:
+    """Bloques apartados por ventana de la campaña calibrada G1 del modelo."""
+    defn = definicion(modelo_id)
+    campana = resolver_roles(directory)[defn.id].get("g1_v0")
+    if campana is None:
+        return BloquesModelo(defn.id, defn.nombre, None, ())
+    folder = calc_campaigns.carpeta(directory, campana) / calc_campaigns.ZONA_DIR
+    doc = _leer_json(folder / "calibracion.json")
+    bloques = doc.get("bloques")
+    if not isinstance(bloques, dict) or not bloques:
+        return BloquesModelo(defn.id, defn.nombre, campana, ())
+    orden = _orden_ventanas(bloques.keys())
+    ventanas: list[BloqueVentana] = []
+    for nombre in orden:
+        item = bloques.get(nombre)
+        if not isinstance(item, dict):
+            continue
+        dias = item.get("dias_episodio")
+        dias_episodio = {
+            str(serie): _entero(valor)
+            for serie, valor in (dias.items() if isinstance(dias, dict) else ())
+        }
+        ventanas.append(
+            BloqueVentana(
+                ventana=str(nombre),
+                pares_train=_entero(item.get("pares_train")),
+                pares_perdidos=_entero(item.get("pares_perdidos")),
+                pares_perdidos_pct=_flotante(item.get("pares_perdidos_pct")),
+                dias_episodio=dias_episodio,
+            )
+        )
+    return BloquesModelo(defn.id, defn.nombre, campana, tuple(ventanas))
