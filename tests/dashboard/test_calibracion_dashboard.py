@@ -11,7 +11,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from sinca.dashboard import filters
-from sinca.dashboard.calc import calibracion, coeficientes
+from sinca.dashboard.calc import calibracion, coeficientes, visibles
 from sinca.dashboard.pages.calibracion import coeficientes as pagina_coef
 from sinca.dashboard.pages.calibracion import resumen as pagina_resumen
 from sinca.train import config
@@ -86,7 +86,64 @@ def _zona(folder: Path, archivo: str, doc: dict) -> None:
     (zona / archivo).write_text(json.dumps(doc), encoding="utf-8")
 
 
+def _visible_legado(root: Path, nombre: str, modelo: str) -> None:
+    """Campaña visible mínima para que el sidebar liste un modelo legado."""
+    folder = root / "training" / f"{nombre}-20260101-0000"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "nombre": nombre,
+                "campana": folder.name,
+                "modelo": modelo,
+                "params": {},
+                "series": "todas",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def _modelo_versiones(
+    root: Path,
+    carpeta: str,
+    nombre: str,
+    offsets: dict[str, float],
+    *,
+    modelo: str = "dmd_entradas",
+) -> Path:
+    """Modelo visible con salidas por versión (archivo -> offset)."""
+    folder = root / "training" / carpeta
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "nombre": nombre,
+                "campana": carpeta,
+                "modelo": modelo,
+                "params": {},
+                "series": "todas",
+            }
+        ),
+        encoding="utf-8",
+    )
+    for slug in SLUGS:
+        run = folder / slug
+        run.mkdir(exist_ok=True)
+        base = _base(slug)
+        for archivo, offset in offsets.items():
+            frame = base.assign(y_pred=base["y_true"] + float(offset))
+            frame.to_parquet(run / archivo, index=False)
+    return folder
+
+
 def _montar(root: Path) -> None:
+    _visible_legado(root, "dmdc", "dmd_entradas")
+    _visible_legado(root, "ae_b0", "ae_dmd")
+    (root / "dashboard-modelos.json").write_text(
+        json.dumps({"visibles": ["dmdc", "ae_b0"], "sin_selector": []}),
+        encoding="utf-8",
+    )
     # DMDc: una carpeta vieja con mismo nombre comprueba que gana la más nueva.
     _campana(
         root,
@@ -258,93 +315,87 @@ def test_roles_por_nombre_y_carpeta_mas_nueva(raiz_calibracion):
     }
 
 
-def test_rol_faltante_sin_error(tmp_path):
-    _campana(
-        tmp_path,
-        "cal-dmdc-20260101-0001",
-        "cal-dmdc",
-        {"predictions.parquet": 2.0, "predictions_bc.parquet": 2.0},
+@pytest.fixture(scope="session")
+def raiz_resumen(tmp_path_factory) -> Path:
+    root = tmp_path_factory.mktemp("resumen")
+    _modelo_versiones(
+        root,
+        "modelo-a-20260101-0001",
+        "modelo-a",
+        {
+            "predictions.parquet": 2.0,
+            "predictions_v0.parquet": 1.0,
+            "predictions_v241.parquet": 0.5,
+        },
     )
+    _modelo_versiones(
+        root,
+        "modelo-b-20260101-0002",
+        "modelo-b",
+        {
+            "predictions.parquet": 2.0,
+            "predictions_v0.parquet": 2.0,
+            "predictions_v241.parquet": 2.0,
+        },
+    )
+    (root / "dashboard-modelos.json").write_text(
+        json.dumps({"visibles": ["modelo-a", "modelo-b"], "sin_selector": []}),
+        encoding="utf-8",
+    )
+    return root
 
-    roles = calibracion.resolver_roles(tmp_path)["dmdc"]
-    assert roles["g1_v241"] is None
-    modelo = calibracion.resumen_modelo(tmp_path, "dmdc")
-    assert modelo.roles["g1_v241"].campana is None
-    assert modelo.roles["g1_v241"].metricas["valid"] is None
-    assert modelo.roles["g1_v0"].metricas["valid"].rmse_pond == pytest.approx(2.0)
 
+def test_resumen_tres_versiones_y_metricas(raiz_resumen):
+    modelo = calibracion.resumen_modelo(raiz_resumen, "modelo-a")
 
-def test_metricas_y_diferencia_dmdc(raiz_calibracion):
-    modelo = calibracion.resumen_modelo(raiz_calibracion, "dmdc")
-
-    assert list(modelo.roles) == ["original", "alternativa", "g1_v0", "g1_v241"]
-    esperado = {"original": 4.0, "alternativa": 2.0, "g1_v0": 1.0, "g1_v241": 1.0}
-    for clave, rmse in esperado.items():
+    assert modelo.nombre == "modelo-a"
+    assert [version.version for version in modelo.versiones] == list(
+        visibles.CALIBRACIONES
+    )
+    assert [version.campana for version in modelo.versiones] == [
+        "modelo-a-20260101-0001",
+        "modelo-a-20260101-0001@v0",
+        "modelo-a-20260101-0001@v241",
+    ]
+    assert modelo.comunes == len(SLUGS) * (2 * 48 + 48)
+    for version, rmse in zip(modelo.versiones, (2.0, 1.0, 0.5)):
         for tramo in ("valid", "test"):
-            metrica = modelo.roles[clave].metricas[tramo]
+            metrica = version.metricas[tramo]
             assert metrica.rmse_pond == pytest.approx(rmse, abs=1e-9)
+            assert metrica.rmse == pytest.approx(rmse, abs=1e-9)
+            assert metrica.sesgo == pytest.approx(rmse, abs=1e-9)
+            assert metrica.sesgo_picos == pytest.approx(rmse, abs=1e-9)
             assert metrica.f1 == pytest.approx(1.0)
+            assert metrica.recall == pytest.approx(1.0)
+            assert metrica.precision == pytest.approx(1.0)
             assert metrica.fn == 0 and metrica.fp == 0
-    assert modelo.roles["alternativa"].campana == "cal-dmdc-20260101-0001@bc"
 
-    dif = modelo.roles["g1_v0"].diferencias["valid"]
-    assert dif.rmse_pond.dif == pytest.approx(-1.0, abs=1e-9)
-    assert dif.rmse_pond.lo < 0 and dif.rmse_pond.hi < 0
-    assert dif.rmse_pond.incluye_cero is False
-    assert dif.f1.dif == pytest.approx(0.0)
-    assert dif.f1.incluye_cero is True
-    assert dif.n_boot == 1000 and dif.seed == 0
-    assert modelo.roles["g1_v0"].veredicto is not None
-    assert modelo.roles["g1_v0"].veredicto.i is True
-    assert modelo.roles["g1_v0"].veredicto.texto == "i"
-    assert modelo.roles["original"].veredicto is None
-    assert modelo.roles["alternativa"].veredicto is None
-    assert modelo.roles["original"].diferencias["valid"].rmse_pond.dif == pytest.approx(2.0)
+    sin_calibrar = modelo.versiones[0]
+    assert all(valor is None for valor in sin_calibrar.diferencias.values())
+    v0 = modelo.versiones[1]
+    for tramo in ("valid", "test"):
+        diferencia = v0.diferencias[tramo]
+        assert diferencia.rmse_pond.dif == pytest.approx(-1.0, abs=1e-9)
+        assert diferencia.rmse_pond.lo < 0 and diferencia.rmse_pond.hi < 0
+        assert diferencia.rmse_pond.incluye_cero is False
+        assert diferencia.f1.dif == pytest.approx(0.0)
+        assert diferencia.f1.incluye_cero is True
+        assert diferencia.n_boot == 1000 and diferencia.seed == 0
 
 
-def test_ic_diferencia_cero_dentro_del_intervalo(raiz_calibracion):
-    igual = calibracion.cargar_predicciones(
-        raiz_calibracion, "cal-dmdc-20260101-0001@bc"
-    )
-    evaluado = calibracion.evaluar_predicciones(
-        {"alternativa": igual, "g1_v241": igual}
-    )
-    est = evaluado["estadisticas"]
+def test_ic_diferencia_cero_dentro_del_intervalo(raiz_resumen):
+    modelo = calibracion.resumen_modelo(raiz_resumen, "modelo-b")
 
-    diferencia = calibracion.diferencia_ic(est["g1_v241"]["valid"], est["alternativa"]["valid"])
-
-    assert diferencia is not None
-    assert diferencia.rmse_pond.dif == pytest.approx(0.0)
-    assert diferencia.rmse_pond.lo == pytest.approx(0.0)
-    assert diferencia.rmse_pond.hi == pytest.approx(0.0)
-    assert diferencia.rmse_pond.incluye_cero is True
-    veredicto = calibracion.veredicto_d65(
-        evaluado["metricas"]["g1_v241"]["valid"],
-        evaluado["metricas"]["alternativa"]["valid"],
-    )
-    assert veredicto is not None and veredicto.mejora is False
-    assert veredicto.texto == "no"
-
-
-def test_ae_grupo2_nota_y_control(raiz_calibracion):
-    modelo = calibracion.resumen_modelo(raiz_calibracion, "ae_b0")
-
-    nota = modelo.roles["g1_v241"].nota
-    assert nota == calibracion.NOTA_AE_V241
-    tabla = pagina_resumen.tabla_modelo(modelo)
-    assert tabla.loc["G1 V2+V4+V1", "nota"] == calibracion.NOTA_AE_V241
-    assert modelo.roles["original"].nota is None
-
-    g2 = modelo.roles["g2_calibrado"]
-    assert g2.referencia == "g2_control"
-    assert g2.metricas["valid"].rmse_pond == pytest.approx(1.0)
-    assert modelo.roles["g2_control"].metricas["valid"].rmse_pond == pytest.approx(3.0)
-    assert g2.diferencias["valid"].rmse_pond.dif == pytest.approx(-2.0)
-    assert g2.veredicto is not None and g2.veredicto.i is True
-    tabla_dif = pagina_resumen.tabla_diferencias(modelo)
-    assert ("G2 calibrado", "valid") in tabla_dif.index
-    assert tabla_dif.loc[("G2 calibrado", "valid"), "Veredicto D65"] == "D65: i"
-    assert tabla_dif.loc[("original", "valid"), "Veredicto D65"] == "informa"
+    for version in modelo.versiones[1:]:
+        for tramo in ("valid", "test"):
+            diferencia = version.diferencias[tramo]
+            assert diferencia is not None
+            assert diferencia.rmse_pond.dif == pytest.approx(0.0)
+            assert diferencia.rmse_pond.lo == pytest.approx(0.0)
+            assert diferencia.rmse_pond.hi == pytest.approx(0.0)
+            assert diferencia.rmse_pond.incluye_cero is True
+            assert diferencia.f1.dif == pytest.approx(0.0)
+            assert diferencia.f1.incluye_cero is True
 
 
 def test_coeficientes_v0_y_v241(raiz_calibracion):
@@ -422,22 +473,24 @@ def pagina_limpia():
 
 
 def test_pagina_resumen_con_datos_sinteticos(
-    pagina_limpia, raiz_calibracion, monkeypatch
+    pagina_limpia, raiz_resumen, monkeypatch
 ):
-    monkeypatch.setenv("SINCA_DATA_DIR", str(raiz_calibracion))
+    monkeypatch.setenv("SINCA_DATA_DIR", str(raiz_resumen))
     monkeypatch.setenv("DASH_PAGE", "calibracion_resumen")
     at = AppTest.from_file(str(RUNNER), default_timeout=180)
     at.run()
 
     assert not at.exception
-    assert {item.value for item in at.subheader} >= {"DMDc", "AE β0"}
+    assert {item.value for item in at.subheader} >= {"modelo-a", "modelo-b"}
     tablas = [item.value for item in at.dataframe]
-    assert any(
-        "nota" in tabla.columns
-        and tabla.loc["G1 V2+V4+V1", "nota"] == calibracion.NOTA_AE_V241
-        for tabla in tablas
-    )
-    assert any("Veredicto D65" in tabla.columns for tabla in tablas)
+    metricas = [
+        tabla for tabla in tablas if list(tabla.index) == list(visibles.CALIBRACIONES)
+    ]
+    assert metricas
+    assert "valid rmse_pond" in metricas[0].columns
+    assert "test precision" in metricas[0].columns
+    assert any("Δ F1" in tabla.columns for tabla in tablas)
+    assert not any("Veredicto D65" in tabla.columns for tabla in tablas)
 
 
 def test_pagina_coeficientes_con_datos_sinteticos(
