@@ -120,23 +120,32 @@ def test_selector_solo_ofrece_campanas_dmd(monkeypatch, datos_sinteticos):
     ]
 
 
-def test_selector_filtra_por_grupo(monkeypatch, datos_sinteticos):
+def test_selector_filtra_por_familia(monkeypatch, datos_sinteticos):
     monkeypatch.setenv("DASH_PAGE", "dmd_resumen")
 
     at = _run()
 
     grupo = at.selectbox(key="dmd_grupo")
     assert grupo.options[0] == campaigns.TODOS
-    # Iteración I6: la opción es el contenido del grupo, sin fecha.
+    assert "DMDc" in grupo.options
     assert all("2026-01-01" not in opcion for opcion in grupo.options)
 
-    grupo.set_value("2026-01-01").run()
+    grupo.set_value("DMDc").run()
 
     assert not at.exception
     root = Path(datos_sinteticos["root"]) / "training"
+    training = datos_sinteticos["training"]
+    esperadas = [
+        nombre
+        for nombre in (
+            training["dmd_base96"],
+            training["dmd_cal"],
+            training["dmd_meteo_cal"],
+            training["dmd_log"],
+        )
+    ]
     assert at.selectbox(key="dmd_campana").options == [
-        campaigns.opcion(nombre, root / nombre)
-        for nombre in _dmd_fixture(datos_sinteticos)
+        campaigns.opcion(nombre, root / nombre) for nombre in esperadas
     ]
 
 

@@ -31,10 +31,6 @@ BC_PREDICCIONES = "predictions_bc.parquet"
 BC_METRICAS = "metrics_bc.json"
 V241_PREDICCIONES = compare.ALTERNAS["v241"]
 
-# Filtro `Calibrados` de la barra lateral de Modelos.
-CALIBRADOS: tuple[str, ...] = ("Sí", "No", "Solo")
-CALIBRADOS_TODOS = CALIBRADOS[0]
-
 # Artefactos del run multiserie `zona` que necesita la sección DMD.
 ZONA_DIR = "zona"
 PARAMS_FILE = "params.json"
@@ -224,36 +220,6 @@ def es_de_calibracion(folder: str | Path) -> bool:
     return tiene_calibracion(folder) or folder.name.startswith(("cal-", "calep-"))
 
 
-def campana_calibrada(directory: str | Path, nombre: str) -> bool:
-    """Definición del filtro `Calibrados`: base calibrada o `<c>@v241`."""
-    sufijo = sufijo_alterna(nombre)
-    if sufijo == "v241":
-        return True
-    if sufijo is not None:
-        return False
-    return es_calibrada(carpeta(directory, nombre))
-
-
-def filtrar_calibrados(directory: str | Path, nombres, opcion: str) -> list[str]:
-    """Aplica el filtro `Calibrados` (`Sí`, `No` o `Solo`) a `nombres`."""
-    nombres = list(nombres)
-    if opcion == "No":
-        return [nombre for nombre in nombres if not campana_calibrada(directory, nombre)]
-    if opcion == "Solo":
-        return [nombre for nombre in nombres if campana_calibrada(directory, nombre)]
-    return nombres
-
-
-def _tiene_alterna(folder: Path) -> bool:
-    """`predictions_bc.parquet` y `metrics_bc.json` en todos sus runs."""
-    runs = [item.get("run") for item in config.series_runs(campaign_doc(folder))]
-    return bool(runs) and all(
-        (folder / str(run) / BC_PREDICCIONES).is_file()
-        and (folder / str(run) / BC_METRICAS).is_file()
-        for run in runs
-    )
-
-
 def _tiene_v241(folder: Path) -> bool:
     """`predictions_v241.parquet` en todos sus runs."""
     runs = [item.get("run") for item in config.series_runs(campaign_doc(folder))]
@@ -366,22 +332,6 @@ def listar(directory: str | Path) -> Inventario:
                 corridas=tuple(doc.get("corridas") or ()),
             )
         )
-        if _tiene_alterna(folder):
-            campanas.append(
-                Campana(
-                    nombre=f"{folder.name}{ALTERNA}",
-                    estado=state,
-                    corridas=tuple(doc.get("corridas") or ()),
-                )
-            )
-        if _tiene_v241(folder):
-            campanas.append(
-                Campana(
-                    nombre=f"{folder.name}@v241",
-                    estado=state,
-                    corridas=tuple(doc.get("corridas") or ()),
-                )
-            )
     return Inventario(tuple(sorted(campanas, key=lambda item: item.nombre)), tuple(avisos))
 
 
@@ -522,13 +472,10 @@ def descriptivo(folder: str | Path) -> str:
 def _marca_alterna(sufijo: str, folder: str | Path) -> str | None:
     """Marca del sufijo de alterna en las etiquetas.
 
-    `@v241` agrega `V2+V4+V1`; `@bc` agrega `sin calibrar` si la base está
-    calibrada y `corrección σ²/2` si no. `@ridge` y `@pre` no agregan marca.
+    `@v241` agrega `V2+V4+V1`; `@bc`, `@ridge` y `@pre` no agregan marca.
     """
     if sufijo == "v241":
         return "V2+V4+V1"
-    if sufijo == "bc":
-        return "sin calibrar" if tiene_calibracion(folder) else "corrección σ²/2"
     return None
 
 
@@ -570,14 +517,37 @@ def nombre_corto(nombre: str) -> str:
     return f"{corto}@{sufijo}" if sufijo is not None else corto
 
 
+def _etiqueta_visible(nombre: str, directory: str | Path) -> str | None:
+    """Etiqueta de un modelo visible (`<nombre>[@x5] · <calibración>`), o `None`."""
+    from . import visibles
+
+    resuelto = visibles.resolver_campana(directory, nombre)
+    if resuelto is None:
+        return None
+    modelo, calibracion = resuelto
+    if not modelo.con_selector:
+        return modelo.id
+    return visibles.etiqueta(modelo, calibracion)
+
+
 def opcion(nombre: str, folder: str | Path) -> str:
-    """Opción del selector: `<nombre corto> — <descriptivo>` (design 1)."""
-    partes = [nombre_corto(nombre)]
-    descripcion = descriptivo(folder)
+    """Opción del selector: `<nombre> — <descriptivo>` (design 1).
+
+    Con un sufijo de calibración (`@v0`, `@x5v241`, …) el nombre es el del
+    modelo visible con su calibración (`rl-ae-mlp · V0`).
+    """
+    folder = Path(folder)
     sufijo = sufijo_alterna(nombre)
+    etiqueta = None
+    if sufijo:
+        etiqueta = _etiqueta_visible(nombre, folder.parent.parent)
+    if etiqueta is None:
+        etiqueta = nombre_corto(nombre)
+    partes = [etiqueta]
+    descripcion = descriptivo(folder)
     if sufijo is not None:
         marca = _marca_alterna(sufijo, folder)
-        if marca:
+        if marca and marca not in etiqueta:
             descripcion = " · ".join(part for part in (descripcion, marca) if part)
     if descripcion:
         partes.append(descripcion)
@@ -587,11 +557,12 @@ def opcion(nombre: str, folder: str | Path) -> str:
 def etiquetas_tabla(
     nombres, directory: str | Path | None = None
 ) -> dict[str, str]:
-    """Etiqueta por campaña para tablas y gráficos (iteraciones I5 e I7).
+    """Etiqueta por campaña para tablas y gráficos.
 
-    Con `directory`, la etiqueta es el descriptivo de la campaña (I7); sin él,
-    el nombre corto. Los choques caen al nombre corto y, si también choca, al
-    completo. `@bc` conserva la marca para distinguirse de su base.
+    Con `directory`, los modelos visibles usan `<nombre>[@x5] · <calibración>`
+    (o solo el nombre si no tienen selector); los demás caen al descriptivo.
+    Sin él, el nombre corto. Los choques caen al nombre corto y, si también
+    choca, al completo.
     """
     nombres = [str(nombre) for nombre in nombres]
     cortos = {nombre: nombre_corto(nombre) for nombre in nombres}
@@ -601,6 +572,10 @@ def etiquetas_tabla(
         root = Path(directory) / TRAINING_DIR
         etiquetas = {}
         for nombre in nombres:
+            visible = _etiqueta_visible(nombre, directory)
+            if visible is not None:
+                etiquetas[nombre] = visible
+                continue
             folder = root / base_campana(nombre)
             etiqueta = descriptivo(folder)
             sufijo = sufijo_alterna(nombre)
@@ -655,59 +630,39 @@ def baseline_existentes(nombres) -> list[str]:
     return [nombre for nombre in BASELINE if nombre in disponibles]
 
 
-def grupo(nombre: str) -> str:
-    """Grupo de una campaña: la fecha del nombre (`2026-12-02`).
+def grupo(directory: str | Path, nombre: str) -> str:
+    """Grupo de una campaña: su familia (`AE`, `Koopman`, `DMD`, `DMDc`,
+    `Referencias`), según `campaign.json.modelo`."""
+    from . import visibles
 
-    Sin sufijo `-AAAAMMDD-HHMM` queda en `sin fecha`. La alterna comparte el
-    grupo de su base.
-    """
-    match = _FECHA.search(base_campana(nombre))
-    if match is None:
-        return SIN_FECHA
-    fecha = match.group(1)
-    return f"{fecha[:4]}-{fecha[4:6]}-{fecha[6:]}"
+    return visibles.familia(carpeta(directory, nombre))
 
 
-def grupos(nombres) -> list[str]:
-    """Grupos presentes, para el selector: `Todos`, las fechas y `sin fecha`."""
-    presentes = {grupo(nombre) for nombre in nombres}
+def grupos(directory: str | Path, nombres) -> list[str]:
+    """`Todos` y las familias presentes, en el orden de `visibles.FAMILIAS_ORDEN`."""
+    from . import visibles
+
+    presentes = {grupo(directory, nombre) for nombre in nombres}
     return [
         TODOS,
-        *sorted(presentes - {SIN_FECHA}),
-        *([SIN_FECHA] if SIN_FECHA in presentes else []),
+        *[familia for familia in visibles.FAMILIAS_ORDEN if familia in presentes],
     ]
 
 
-def en_grupo(nombres, seleccion: str) -> list[str]:
-    """Campañas del grupo elegido, en su orden; `Todos` no filtra."""
+def en_grupo(directory: str | Path, nombres, seleccion: str) -> list[str]:
+    """Campañas de la familia elegida, en su orden; `Todos` no filtra."""
     if seleccion == TODOS:
         return list(nombres)
-    return [nombre for nombre in nombres if grupo(nombre) == seleccion]
+    return [nombre for nombre in nombres if grupo(directory, nombre) == seleccion]
 
 
 def familias(directory: str | Path, nombres, seleccion: str) -> str:
-    """Qué contiene el grupo: la familia de cada campaña, sin fecha ni cuenta (I6).
-
-    Ejemplo: `AE búsqueda GEC · AE log1p`. `Todos` no tiene contenido propio.
-    """
+    """Familia del grupo, sin fecha ni cuenta: `AE`, `Koopman`, …."""
     if seleccion == TODOS:
         return ""
-    root = Path(directory) / TRAINING_DIR
-    vistas: list[str] = []
-    for nombre in en_grupo(nombres, seleccion):
-        sufijo = sufijo_alterna(nombre)
-        familia = familia_corta(
-            root / base_campana(nombre), sufijo if sufijo is not None else False
-        )
-        familia = familia.replace(" · ", " ")
-        if familia not in vistas:
-            vistas.append(familia)
-    return " · ".join(vistas)
+    return seleccion
 
 
 def etiqueta_grupo(directory: str | Path, nombres, seleccion: str) -> str:
-    """Texto del grupo: `<fecha> · <familia> (<n>) · …` (design 1)."""
-    if seleccion == TODOS:
-        return TODOS
-    detalle = familias(directory, nombres, seleccion)
-    return f"{seleccion} · {detalle}" if detalle else seleccion
+    """Texto del grupo: `Todos` o la familia, sin fecha ni calibración."""
+    return seleccion

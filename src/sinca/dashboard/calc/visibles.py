@@ -32,6 +32,17 @@ SUFIJOS: dict[tuple[str, bool], str] = {
     (V241, True): "x5v241",
 }
 
+# Sufijo de la salida → calibración que representa.
+CALIBRACION_SUFIJO: dict[str, str] = {
+    "": SIN_CALIBRAR,
+    "x5": SIN_CALIBRAR,
+    "v0": V0,
+    "v241": V241,
+    "x5v0": V0,
+    "x5v241": V241,
+}
+SUFIJOS_X5: tuple[str, ...] = ("x5", "x5v0", "x5v241")
+
 FAMILIAS: dict[str, str] = {
     "ae_dmd": "AE",
     "koopman_hp": "Koopman",
@@ -122,6 +133,29 @@ def etiqueta(modelo: Modelo, calibracion: str | None = None) -> str:
     if not modelo.con_selector or calibracion is None:
         return modelo.id
     return f"{modelo.id} · {calibracion}"
+
+
+def resolver_campana(
+    directory: str | Path,
+    nombre: str,
+    catalogo: Catalogo | None = None,
+) -> tuple[Modelo, str] | None:
+    """Resuelve `<carpeta>[@sufijo]` a su `Modelo` y calibración.
+
+    Devuelve `None` si la campaña no está en la lista de visibles o su sufijo
+    no corresponde al selector (`v0`, `v241`, `x5`, `x5v0`, `x5v241`).
+    """
+    catalogo = cargar(directory) if catalogo is None else catalogo
+    sufijo = calc_campaigns.sufijo_alterna(nombre)
+    clave = "" if sufijo is None else str(sufijo)
+    if clave not in CALIBRACION_SUFIJO:
+        return None
+    folder_name = calc_campaigns.base_campana(nombre)
+    x5 = clave in SUFIJOS_X5
+    for modelo in catalogo.modelos:
+        if Path(modelo.carpeta).name == folder_name and modelo.x5 == x5:
+            return modelo, CALIBRACION_SUFIJO[clave]
+    return None
 
 
 def _leer_documento(path: Path) -> dict:

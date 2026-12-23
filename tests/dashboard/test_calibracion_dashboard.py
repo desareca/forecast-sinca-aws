@@ -331,7 +331,6 @@ def test_ae_grupo2_nota_y_control(raiz_calibracion):
 
     nota = modelo.roles["g1_v241"].nota
     assert nota == calibracion.NOTA_AE_V241
-    assert filters.NOTA_AE_V241 == calibracion.NOTA_AE_V241
     tabla = pagina_resumen.tabla_modelo(modelo)
     assert tabla.loc["G1 V2+V4+V1", "nota"] == calibracion.NOTA_AE_V241
     assert modelo.roles["original"].nota is None

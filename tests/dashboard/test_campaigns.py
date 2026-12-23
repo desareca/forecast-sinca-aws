@@ -198,29 +198,41 @@ def test_baseline_existentes_sin_las_tres(tmp_path):
     assert campaigns.baseline_existentes(nombres) == [campaigns.BASELINE[1]]
 
 
-def test_grupo_es_la_fecha_del_nombre():
-    assert campaigns.grupo("dmd-meteo-cal-sin-pesos-20261202-0002") == "2026-12-02"
-    assert campaigns.grupo("persistencia-20261127-2352") == "2026-11-27"
-    assert campaigns.grupo("smoke") == campaigns.SIN_FECHA
+def test_grupo_es_la_familia_del_modelo(tmp_path):
+    dmd = _campana(tmp_path, "dmd-meteo-cal-20261202-0002")
+    _campaign_json(dmd, "dmd_entradas")
+    persistencia = _campana(tmp_path, "persistencia-20261127-2352")
+    _campaign_json(persistencia, "persistencia")
+
+    assert campaigns.grupo(tmp_path, dmd.name) == "DMDc"
+    assert campaigns.grupo(tmp_path, persistencia.name) == "Referencias"
 
 
-def test_grupos_todos_primero_y_fechas_ordenadas():
-    nombres = ["b-20261202-0002", "a-20261129-0125", "smoke", "c-20261202-0001"]
+def test_grupos_todos_primero_y_familias_ordenadas(tmp_path):
+    nombres = ["dmd-sin-pesos-20260101-0000", "rl-ae-mlp-20260101-0001", "persistencia-20260101-0002"]
+    for nombre, modelo in zip(
+        nombres, ("dmd", "ae_dmd", "persistencia")
+    ):
+        _campaign_json(_campana(tmp_path, nombre), modelo)
 
-    assert campaigns.grupos(nombres) == [
+    assert campaigns.grupos(tmp_path, nombres) == [
         campaigns.TODOS,
-        "2026-11-29",
-        "2026-12-02",
-        campaigns.SIN_FECHA,
+        "AE",
+        "DMD",
+        "Referencias",
     ]
 
 
-def test_en_grupo_filtra_y_todos_no_filtra():
-    nombres = ["a-20261129-0125", "b-20261202-0002", "smoke"]
+def test_en_grupo_filtra_por_familia_y_todos_no_filtra(tmp_path):
+    nombres = ["dmd-sin-pesos-20260101-0000", "rl-ae-mlp-20260101-0001", "persistencia-20260101-0002"]
+    for nombre, modelo in zip(
+        nombres, ("dmd", "ae_dmd", "persistencia")
+    ):
+        _campaign_json(_campana(tmp_path, nombre), modelo)
 
-    assert campaigns.en_grupo(nombres, campaigns.TODOS) == nombres
-    assert campaigns.en_grupo(nombres, "2026-12-02") == ["b-20261202-0002"]
-    assert campaigns.en_grupo(nombres, campaigns.SIN_FECHA) == ["smoke"]
+    assert campaigns.en_grupo(tmp_path, nombres, campaigns.TODOS) == nombres
+    assert campaigns.en_grupo(tmp_path, nombres, "DMD") == [nombres[0]]
+    assert campaigns.en_grupo(tmp_path, nombres, "Referencias") == [nombres[2]]
 
 
 def test_descriptivo_por_modelo(tmp_path):
@@ -319,19 +331,56 @@ def test_etiquetas_tabla_repite_el_nombre_completo_si_choca():
     assert etiquetas == {nombre: nombre for nombre in nombres}
 
 
-def test_etiquetas_tabla_con_directorio_usa_el_descriptivo(tmp_path):
-    """Iteración I7: con la carpeta, las tablas usan el descriptivo."""
-    nombre = "dmd-meteo-20261207-1643"
-    alterna = f"{nombre}@bc"
+def test_etiquetas_tabla_con_directorio_usa_la_etiqueta_visible(tmp_path):
+    nombre = "rl-khp-modal-20260101-0000"
     folder = _campana(tmp_path, nombre)
-    _campaign_json(folder, "dmd", {"entradas": ["meteo"], "pesos": False})
-
-    etiquetas = campaigns.etiquetas_tabla([nombre, alterna], tmp_path)
-
-    assert etiquetas[nombre] == "DMD · meteo · sin pesos"
-    assert etiquetas[alterna] == (
-        "DMD · meteo · sin pesos · corrección σ²/2"
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "nombre": "rl-khp-modal",
+                "modelo": "koopman_hp",
+                "params": {"entradas": ["meteo", "calendario"], "decoder": "mlp"},
+            }
+        ),
+        encoding="utf-8",
     )
+    (tmp_path / "dashboard-modelos.json").write_text(
+        json.dumps({"visibles": ["rl-khp-modal"], "sin_selector": []}),
+        encoding="utf-8",
+    )
+
+    etiquetas = campaigns.etiquetas_tabla(
+        [nombre, f"{nombre}@v0", f"{nombre}@v241"], tmp_path
+    )
+
+    assert etiquetas[nombre] == "rl-khp-modal · sin calibrar"
+    assert etiquetas[f"{nombre}@v0"] == "rl-khp-modal · V0"
+    assert etiquetas[f"{nombre}@v241"] == "rl-khp-modal · V2+V4+V1"
+
+
+def test_etiquetas_tabla_sin_selector_usa_solo_el_nombre(tmp_path):
+    nombre = "dmd-meteo-20261207-1643"
+    folder = _campana(tmp_path, nombre)
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "nombre": "dmd-meteo",
+                "modelo": "dmd",
+                "params": {"entradas": ["meteo"], "pesos": False},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "dashboard-modelos.json").write_text(
+        json.dumps({"visibles": ["dmd-meteo"], "sin_selector": ["dmd-meteo"]}),
+        encoding="utf-8",
+    )
+
+    etiquetas = campaigns.etiquetas_tabla([nombre], tmp_path)
+
+    assert etiquetas[nombre] == "dmd-meteo"
 
 
 def test_renombrar_la_columna_campana():
@@ -343,7 +392,7 @@ def test_renombrar_la_columna_campana():
     assert list(frame["campana"]) == ["a-20261207-0001", "otra"]
 
 
-def test_etiqueta_grupo_cuenta_familias(tmp_path):
+def test_etiqueta_grupo_es_la_familia_sin_fecha(tmp_path):
     nombres = [
         "aedmdg-mlp-b05-20261207-0239",
         "aedmdg-conv-b0-20261207-0240",
@@ -357,16 +406,12 @@ def test_etiqueta_grupo_cuenta_familias(tmp_path):
         folder = _campana(tmp_path, nombre, _resumen("SUCCEEDED"))
         _campaign_json(folder, modelo, params)
 
-    etiqueta = campaigns.etiqueta_grupo(tmp_path, nombres, "2026-12-07")
-
-    assert etiqueta == "2026-12-07 · AE búsqueda GEC · AE log1p"
+    assert campaigns.etiqueta_grupo(tmp_path, nombres, "AE") == "AE"
+    assert "2026-12-07" not in campaigns.etiqueta_grupo(tmp_path, nombres, "AE")
     assert campaigns.etiqueta_grupo(tmp_path, nombres, campaigns.TODOS) == (
         campaigns.TODOS
     )
-    # Iteración I6: el contenido del grupo, sin fecha ni cantidades.
-    assert campaigns.familias(tmp_path, nombres, "2026-12-07") == (
-        "AE búsqueda GEC · AE log1p"
-    )
+    assert campaigns.familias(tmp_path, nombres, "AE") == "AE"
     assert campaigns.familias(tmp_path, nombres, campaigns.TODOS) == ""
 
 
@@ -387,8 +432,7 @@ def test_fixture_training_lista_el_baseline(datos_sinteticos):
         training["ae_fija"],
         training["ae_gec"],
         training["ae_log"],
-        f"{training['ae_log']}@bc",
-        f"{training['dmd_log']}@bc",
+        training["sel_lgbm"],
     ]
     assert sorted(item.nombre for item in inventario.campanas) == sorted(esperadas)
     assert all(item.estado == campaigns.COMPLETA for item in inventario.campanas)
@@ -660,14 +704,14 @@ def _series(folder, *runs: str) -> None:
     )
 
 
-def test_listar_suma_la_alterna(tmp_path):
+def test_listar_no_suma_la_alterna_bc(tmp_path):
     folder = _campana(tmp_path, "dmd-log-20261207-1643", _resumen("SUCCEEDED"))
     _series(folder, "pm25-enc", "pm10-enc")
     _bc(folder, "pm25-enc", "pm10-enc")
 
     nombres = [item.nombre for item in campaigns.listar(tmp_path).campanas]
 
-    assert nombres == ["dmd-log-20261207-1643", "dmd-log-20261207-1643@bc"]
+    assert nombres == ["dmd-log-20261207-1643"]
 
 
 def _v241(folder, *runs: str) -> None:
@@ -680,17 +724,14 @@ def _v241(folder, *runs: str) -> None:
         )
 
 
-def test_listar_suma_v241_cuando_todos_los_runs_traen_el_archivo(tmp_path):
+def test_listar_no_suma_v241_como_campana(tmp_path):
     folder = _campana(tmp_path, "cal-khp-lc-20261218-0235", _resumen("SUCCEEDED"))
     _series(folder, "pm25-enc", "pm10-enc")
     _v241(folder, "pm25-enc", "pm10-enc")
 
     nombres = [item.nombre for item in campaigns.listar(tmp_path).campanas]
 
-    assert nombres == [
-        "cal-khp-lc-20261218-0235",
-        "cal-khp-lc-20261218-0235@v241",
-    ]
+    assert nombres == ["cal-khp-lc-20261218-0235"]
 
 
 def test_v241_no_aparece_si_falta_un_run(tmp_path):
@@ -739,7 +780,7 @@ def test_descriptivo_de_calibracion(tmp_path):
     assert campaigns.descriptivo(control).endswith("calibrada por época · control")
 
 
-def test_opcion_y_etiquetas_de_v241_y_bc_calibrada(tmp_path):
+def test_opcion_y_etiquetas_de_v241_y_bc_sin_marca_vieja(tmp_path):
     folder = _campana(tmp_path, "cal-khp-rid-c-20261218-0236", _resumen("SUCCEEDED"))
     _campaign_json(
         folder,
@@ -754,49 +795,12 @@ def test_opcion_y_etiquetas_de_v241_y_bc_calibrada(tmp_path):
     v241 = f"{folder.name}@v241"
     bc = f"{folder.name}@bc"
 
-    assert campaigns.opcion(v241, folder).endswith(
-        "calibrada V0 · V2+V4+V1"
-    )
-    assert campaigns.opcion(bc, folder).endswith("calibrada V0 · sin calibrar")
+    assert campaigns.opcion(v241, folder).endswith("calibrada V0 · V2+V4+V1")
+    assert "corrección" not in campaigns.opcion(bc, folder)
     etiquetas = campaigns.etiquetas_tabla([folder.name, v241, bc], tmp_path)
     assert etiquetas[v241].endswith("calibrada V0 · V2+V4+V1")
-    assert etiquetas[bc].endswith("calibrada V0 · sin calibrar")
-    assert "corrección σ²/2" not in etiquetas[bc]
-
-
-def test_filtro_calibrados(tmp_path):
-    folder = _campana(tmp_path, "cal-khp-rid-c-20261218-0236", _resumen("SUCCEEDED"))
-    _campaign_json(folder, "koopman_hp", {"calibracion": {"modo": "final"}})
-    ctl = _campana(tmp_path, "calep-khp-rid-c-ctl-20261218-1459", _resumen("SUCCEEDED"))
-    _campaign_json(
-        ctl, "koopman_hp", {"calibracion": {"modo": "epoca", "control": True}}
-    )
-    base = _campana(tmp_path, "persistencia-20261127-2352", _resumen("SUCCEEDED"))
-    _campaign_json(base, "persistencia")
-
-    nombres = [
-        "persistencia-20261127-2352",
-        ctl.name,
-        f"{folder.name}@bc",
-        folder.name,
-        f"{folder.name}@v241",
-    ]
-
-    assert not campaigns.campana_calibrada(tmp_path, nombres[0])
-    assert not campaigns.campana_calibrada(tmp_path, ctl.name)
-    assert not campaigns.campana_calibrada(tmp_path, f"{folder.name}@bc")
-    assert campaigns.campana_calibrada(tmp_path, folder.name)
-    assert campaigns.campana_calibrada(tmp_path, f"{folder.name}@v241")
-    assert campaigns.filtrar_calibrados(tmp_path, nombres, "Sí") == nombres
-    assert campaigns.filtrar_calibrados(tmp_path, nombres, "No") == [
-        nombres[0],
-        ctl.name,
-        f"{folder.name}@bc",
-    ]
-    assert campaigns.filtrar_calibrados(tmp_path, nombres, "Solo") == [
-        folder.name,
-        f"{folder.name}@v241",
-    ]
+    assert "corrección" not in etiquetas[bc]
+    assert "sin calibrar" not in etiquetas[bc]
 
 
 def test_alterna_sin_salida_no_aparece(tmp_path):
@@ -809,7 +813,7 @@ def test_alterna_sin_salida_no_aparece(tmp_path):
     assert nombres == ["dmd-20261207-1643"]
 
 
-def test_alterna_hereda_el_estado_de_la_base(tmp_path):
+def test_alterna_bc_no_se_lista(tmp_path):
     folder = _campana(
         tmp_path, "dmd-20261207-1643", _resumen("SUCCEEDED", "FAILED")
     )
@@ -818,29 +822,11 @@ def test_alterna_hereda_el_estado_de_la_base(tmp_path):
 
     inventario = campaigns.listar(tmp_path)
 
-    assert [item.estado for item in inventario.campanas] == [
-        campaigns.PARCIAL,
-        campaigns.PARCIAL,
-    ]
+    assert [item.nombre for item in inventario.campanas] == ["dmd-20261207-1643"]
+    assert inventario.campanas[0].estado == campaigns.PARCIAL
 
 
-def test_opcion_de_la_alterna_usa_la_base_y_la_correccion(tmp_path):
-    folder = _campana(tmp_path, "dmd-log-20261207-1643", _resumen("SUCCEEDED"))
-    _campaign_json(
-        folder,
-        "dmd_entradas",
-        {"entradas": ["meteo"], "transformacion": "log1p"},
-    )
-
-    nombre = f"{folder.name}{campaigns.ALTERNA}"
-    assert campaigns.opcion(nombre, folder) == (
-        "dmd-log@bc — DMDc · meteo · log1p · corrección σ²/2"
-    )
-    assert campaigns.grupo(nombre) == "2026-12-07"
-    assert campaigns.nombre_corto(nombre) == "dmd-log@bc"
-
-
-def test_familia_corta_de_la_alterna_separa_de_la_base(tmp_path):
+def test_familia_corta_de_la_alterna_bc_no_agrega_marca(tmp_path):
     folder = _campana(tmp_path, "dmd-log-20261207-1643", _resumen("SUCCEEDED"))
     _campaign_json(
         folder,
@@ -849,9 +835,7 @@ def test_familia_corta_de_la_alterna_separa_de_la_base(tmp_path):
     )
 
     assert campaigns.familia_corta(folder) == "DMDc · log1p"
-    assert campaigns.familia_corta(folder, alterna=True) == (
-        "DMDc · log1p · corrección σ²/2"
-    )
+    assert campaigns.familia_corta(folder, alterna=True) == "DMDc · log1p"
 
 
 def test_descriptivo_koopman_hp(tmp_path):

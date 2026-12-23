@@ -133,7 +133,7 @@ def test_reconstruccion_reset_al_cambiar_de_grupo(monkeypatch, datos_sinteticos)
     at.multiselect(key="ae_campanas").set_value([training["ae_fija"], training["ae_gec"]]).run()
 
     grupo = at.sidebar.selectbox[0]
-    grupo.set_value("2026-01-01").run()
+    grupo.set_value("AE").run()
 
     assert not at.exception
     assert at.multiselect(key="ae_campanas").value == [training["ae_log"]]
@@ -145,13 +145,13 @@ def test_grupo_y_campana_de_ae_se_mantienen(monkeypatch, datos_sinteticos):
     monkeypatch.setenv("DASH_PAGE", "ae_entrenamiento")
     at = _app("ae_entrenamiento")
     at.run()
-    at.sidebar.selectbox[0].set_value("2026-01-01").run()
+    at.sidebar.selectbox[0].set_value("AE").run()
     at.selectbox(key="ae_campana").set_value(gec).run()
     memoria = {
-        filters.MEMORIA_GRUPO_AE: "2026-01-01",
+        filters.MEMORIA_GRUPO_AE: "AE",
         filters.MEMORIA_CAMPANA_AE: gec,
     }
-    assert at.session_state[filters.MEMORIA_GRUPO_AE] == "2026-01-01"
+    assert at.session_state[filters.MEMORIA_GRUPO_AE] == "AE"
 
     monkeypatch.setenv("DASH_PAGE", "ae_configs")
     otra = _app("ae_configs", timeout=180)
@@ -160,7 +160,7 @@ def test_grupo_y_campana_de_ae_se_mantienen(monkeypatch, datos_sinteticos):
     otra.run()
 
     assert not otra.exception
-    assert otra.session_state[filters.MEMORIA_GRUPO_AE] == "2026-01-01"
+    assert otra.session_state[filters.MEMORIA_GRUPO_AE] == "AE"
     assert otra.selectbox(key="ae_campana").value == gec
 
 
