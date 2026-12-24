@@ -1860,3 +1860,22 @@ Semilla 0, `variante = aprendida`, combo y corte de la elegida de `configs.json`
   - `HALLAZGO:` 17 modelos calibrados: 3 AE × 14 archivos (5,46–5,47 MB), 2 Koopman × 26 archivos (10,97 MB) y 10 DMD/DMDc × 14 archivos (5,38–6,42 MB); `rho-dmd-offline.parquet` 5 698 filas y tabla 17 filas.
   - `HALLAZGO:` controles: reconstrucción DMD/DMDc 10/10 (≤ 1e-3 µg/m³); V0 de `dmda-meteo-cal-sin-pesos` contra `cal-dmdc` 222 filas (`a`/`b` dif 0, `n` exacto); ρ de las 2 campañas de control 1 120 filas iguales a `rho-dmdc.parquet`.
 - **Decisión / siguiente paso:** registro de `calibracion-offline` (D67). Cierre con orden del operador.
+
+---
+
+## 2026-12-23 — dashboard-relanzamiento: dashboard sobre los 20 modelos de D66/D67
+
+- **Hipótesis:** el dashboard puede quedar reducido a 20 modelos visibles (5 campañas `rl-*` de D66 con sus `@x5` y calibraciones de D67, 10 DMD/DMDc y 3 referencias), con selector de calibración por modelo, Calibración por (modelo, versión) y Dinámica/AE sobre los formatos `hp_*`, sin tocar el job ni los datos.
+- **Qué se probó:** `config/dashboard-modelos.json` (versionado), `calc/visibles.py`, selector de familias y calibración, páginas Modelos, Calibración, Dinámica, AE y Línea de tiempo/Linealidad; precálculo de las 10 DMD/DMDc verificado (sin `make precalc-dmd`); `make test` y `make test-real` en verde.
+- **Lista de visibles (20; 14 con selector):**
+  - AE (3): `rl-ae-mlp`, `rl-ae-mlp-cal`, `rl-ae-conv`.
+  - Koopman (4): `rl-khp-modal`, `rl-khp-modal@x5`, `rl-khp-ridge`, `rl-khp-ridge@x5`.
+  - DMD (2): `dmd-sin-pesos`, `dmd-con-pesos`.
+  - DMDc (8): `dmd-cal-sin-pesos`, `dmd-cal-con-pesos`, `dmd-meteo-sin-pesos`, `dmd-meteo-con-pesos`, `dmd-meteo-cal-sin-pesos`, `dmda-meteo-sin-pesos`, `dmda-meteo-cal-sin-pesos`, `dmda-meteo-log`.
+  - Referencias (3): `lightgbm-a`, `lightgbm-b`, `persistencia`.
+  - Sin selector (6): `dmd-con-pesos`, `dmd-cal-con-pesos`, `dmd-meteo-con-pesos`, `lightgbm-a`, `lightgbm-b`, `persistencia`. Los otros 14 tienen sin calibrar / V0 / V2+V4+V1.
+- **Qué queda oculto:** todo lo demás de `data/training/` (campañas `cal-*`, `calep-*`, `koop-*`, `ae-*`, `koop-gru-*`, etc.), aunque no esté descartado; y lo descartado (`descartes.json`) manda igual. No se borra nada.
+- **Cómo editarla:** editar `config/dashboard-modelos.json` (lista `visibles` con nombres de `campaign.json.nombre`; `@x5` como entrada propia) y la lista `sin_selector` (visibles sin selector de calibración). El nombre se resuelve a la carpeta más nueva no descartada de `data/training/`.
+- **Hallazgos:**
+  - `HALLAZGO:` ver `tasks.md` (Notas de implementación y traspasos) y el cierre del change; el arquitecto agrega D68.
+- **Decisión / siguiente paso:** registro del change `dashboard-relanzamiento`. Cierre con orden del operador.

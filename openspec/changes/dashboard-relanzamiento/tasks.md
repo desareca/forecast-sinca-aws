@@ -85,7 +85,7 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 
 ## Cierre
 
-- [ ] C.1 Registrar en `EXPERIMENT-LOG.md` la lista de visibles, lo que queda oculto y cómo editarla (`config/dashboard-modelos.json`).
+- [x] C.1 Registrar en `EXPERIMENT-LOG.md` la lista de visibles, lo que queda oculto y cómo editarla (`config/dashboard-modelos.json`).
 - [ ] C.2 `make test-real` en segundo plano desde el inicio (`background`, sin timeout), con la salida a `data/tmp/test_real_dashboard_relanzamiento.log`; resumen del resultado en el traspaso (no relanzar si corta: ver AGENTS). Smoke `real` de los 20 en Modelos, Calibración, Dinámica (17) y AE (7); anotar las cifras vistas y comprobar los 7 arreglos de la revisión.
 
 > Traspaso:
