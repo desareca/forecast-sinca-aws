@@ -203,6 +203,15 @@ def opcion_modelo(directory, modelo, calibracion: str | None = None) -> str:
     return " — ".join(part for part in (etiqueta, descripcion) if part)
 
 
+def opcion_ae(directory, nombre: str) -> str:
+    """Opción de AE o Koopman HP: nombre visible (`@x5`) y descriptivo."""
+    etiqueta = calc_campaigns.nombre_corto(nombre)
+    descripcion = calc_campaigns.descriptivo(
+        calc_campaigns.carpeta(directory, nombre)
+    )
+    return " — ".join(part for part in (etiqueta, descripcion) if part)
+
+
 def fuera_sidebar(fuera) -> None:
     """Expander con las campañas excluidas de la sección y su motivo."""
     if not fuera:
@@ -790,18 +799,22 @@ def linealidad_sidebar() -> LinealidadSeleccion | None:
 
 
 def ae_sidebar(multiple: bool = False) -> AeSeleccion | None:
-    """Selector de AE: grupo y campaña(s) con su descriptivo (design 9).
+    """Selector de AE: grupo y campaña(s) con su descriptivo (design 7).
 
-    Reconstrucción pide varias (`multiple=True`); Entrenamiento y Configs, una.
-    Las campañas que no son AE quedan en "Fuera de esta sección" con su motivo.
+    Ofrece los visibles con `zona/hp_curvas.json` (AE y Koopman HP; `@x5` es
+    entrada propia). Los demás quedan en "Fuera de esta sección" con
+    `sin hp_curvas`. Reconstrucción pide varias (`multiple=True`) y abre con
+    todas las del grupo; Entrenamiento y Configs, una.
     """
     incluidas, fuera = calc_cobertura.seccion(calc_cobertura.AE, data_dir())
-    nombres = list(dict.fromkeys(item.carpeta.name for item in incluidas))
+    nombres = list(
+        dict.fromkeys(calc_visibles.clave(item) for item in incluidas)
+    )
     with st.sidebar:
         st.subheader("AE")
         if not nombres:
             st.info(
-                "Sin campañas AE en `data/training/`: falta `zona/reconstruccion.parquet`."
+                "Sin campañas AE en `data/training/`: falta `zona/hp_curvas.json`."
             )
             fuera_sidebar(fuera)
             return None
@@ -821,21 +834,23 @@ def ae_sidebar(multiple: bool = False) -> AeSeleccion | None:
         visibles = calc_campaigns.en_grupo(data_dir(), nombres, grupo)
         if multiple:
             if cambio or st.session_state.get("ae_campanas") is None:
-                previas = (
-                    []
+                guardadas = (
+                    None
                     if cambio
-                    else [
-                        nombre
-                        for nombre in st.session_state.get(MEMORIA_CAMPANAS_AE, [])
-                        if nombre in visibles
-                    ]
+                    else st.session_state.get(MEMORIA_CAMPANAS_AE)
                 )
-                st.session_state["ae_campanas"] = previas or visibles[:1]
+                if guardadas is None:
+                    previas = list(visibles)
+                else:
+                    previas = [
+                        nombre for nombre in guardadas if nombre in visibles
+                    ]
+                st.session_state["ae_campanas"] = previas
             campanas = st.multiselect(
                 "Campañas",
                 visibles,
                 key="ae_campanas",
-                format_func=lambda nombre: opcion_campana(data_dir(), nombre),
+                format_func=lambda nombre: opcion_ae(data_dir(), nombre),
             )
             st.session_state[MEMORIA_CAMPANAS_AE] = list(campanas)
         else:
@@ -849,7 +864,7 @@ def ae_sidebar(multiple: bool = False) -> AeSeleccion | None:
                     "Campaña",
                     visibles,
                     key="ae_campana",
-                    format_func=lambda nombre: opcion_campana(data_dir(), nombre),
+                    format_func=lambda nombre: opcion_ae(data_dir(), nombre),
                 )
             ]
             st.session_state[MEMORIA_CAMPANA_AE] = campanas[0]
