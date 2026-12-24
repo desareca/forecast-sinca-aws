@@ -441,3 +441,56 @@ def test_paginas_calibracion_cargan_solo_el_modelo_abierto(
     at.toggle(key="cal_resumen_abrir_modelo-b").set_value(True).run()
     assert not at.exception
     assert llamadas == ["modelo-a", "modelo-b"]
+
+
+@pytest.mark.parametrize("metrica", ("sesgo_picos", "rmse_picos"))
+def test_resumen_picos_promedia_las_series_con_picos(metrica):
+    filas = []
+    for indice, serie in enumerate(SLUGS):
+        for ventana, valor in (("2023-01", 10.0), ("2023-02", 20.0)):
+            filas.append(
+                {
+                    "campana": "modelo",
+                    "base": "comunes",
+                    "serie": serie,
+                    "ventana": ventana,
+                    "tramo": "valid",
+                    "metrica": metrica,
+                    "valor": valor,
+                    "n": 1,
+                }
+            )
+        if serie != SLUGS[-1]:
+            filas.append(
+                {
+                    "campana": "modelo",
+                    "base": "comunes",
+                    "serie": serie,
+                    "ventana": "test",
+                    "tramo": "test",
+                    "metrica": metrica,
+                    "valor": float(indice + 1),
+                    "n": 1,
+                }
+            )
+    # La última serie solo tiene un pico en valid y ninguno en test.
+    filas = [fila for fila in filas if fila["serie"] != SLUGS[-1]]
+    filas.append(
+        {
+            "campana": "modelo",
+            "base": "comunes",
+            "serie": SLUGS[-1],
+            "ventana": "2023-01",
+            "tramo": "valid",
+            "metrica": metrica,
+            "valor": 100.0,
+            "n": 1,
+        }
+    )
+    tabla = pd.DataFrame(filas)
+
+    valid = calibracion._metricas_de_tabla(tabla, "valid")
+    test = calibracion._metricas_de_tabla(tabla, "test")
+
+    assert getattr(valid, metrica) == pytest.approx((5 * 15.0 + 100.0) / 6)
+    assert getattr(test, metrica) == pytest.approx(3.0)

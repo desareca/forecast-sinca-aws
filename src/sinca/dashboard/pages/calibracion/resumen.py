@@ -20,6 +20,7 @@ METRICAS_PAGINA = (
     "rmse",
     "sesgo",
     "sesgo_picos",
+    "rmse_picos",
     "recall",
     "precision",
 )

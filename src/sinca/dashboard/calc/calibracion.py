@@ -44,6 +44,7 @@ METRICAS: tuple[str, ...] = (
     "rmse",
     "sesgo",
     "sesgo_picos",
+    "rmse_picos",
     "recall",
     "precision",
 )
@@ -70,6 +71,7 @@ class Metricas:
     rmse: float
     sesgo: float
     sesgo_picos: float
+    rmse_picos: float
     recall: float
     precision: float
 
@@ -355,6 +357,27 @@ def _valor(tabla: pd.DataFrame, serie: str, ventana: str, tramo: str, metrica: s
     return float(tabla.loc[sel, "valor"].iloc[0])
 
 
+def _picos(tabla: pd.DataFrame, tramo: str, metrica: str) -> float:
+    """Promedio de las series con picos en el tramo (valid o test)."""
+    if tabla is None or tabla.empty:
+        return float("nan")
+    sub = tabla[
+        tabla["serie"].astype(str).isin(config.ALL_SERIES)
+        & (tabla["metrica"].astype(str) == metrica)
+        & (tabla["tramo"].astype(str) == tramo)
+    ].copy()
+    if tramo == "valid":
+        sub = sub[sub["ventana"].astype(str).isin(set(partition.windows()))]
+    else:
+        sub = sub[sub["ventana"].astype(str) == partition.TEST_WINDOW]
+    sub["valor"] = pd.to_numeric(sub["valor"], errors="coerce")
+    sub = sub.dropna(subset=["valor"])
+    if sub.empty:
+        return float("nan")
+    por_serie = sub.groupby(sub["serie"].astype(str))["valor"].mean()
+    return float(por_serie.mean()) if len(por_serie) else float("nan")
+
+
 def _metricas_de_tabla(tabla: pd.DataFrame, tramo: str) -> Metricas:
     ventana_agregada = aggregate.MEDIA
     ventana_episodios = (
@@ -381,7 +404,8 @@ def _metricas_de_tabla(tabla: pd.DataFrame, tramo: str) -> Metricas:
         fp=entero(episodios("fp")),
         rmse=agregada("rmse"),
         sesgo=agregada("sesgo"),
-        sesgo_picos=agregada("sesgo_picos"),
+        sesgo_picos=_picos(tabla, tramo, "sesgo_picos"),
+        rmse_picos=_picos(tabla, tramo, "rmse_picos"),
         recall=episodios("recall"),
         precision=episodios("precision"),
     )
