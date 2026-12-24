@@ -22,6 +22,7 @@ from .calc import series_calibracion as calc_series_calibracion
 from .calc import visibles as calc_visibles
 from .calc import ae_modos, dmd_shap, familias, precalc
 from .calc.campaigns import (
+    COMPARACION_DIR,
     CONFIGS_FILE,
     HP_CORTE_FILE,
     HP_LINEALIDAD_FILE,
@@ -29,6 +30,7 @@ from .calc.campaigns import (
     METRICAS_FILE,
     MODOS_FILE,
     OPERADORES_FILE,
+    RHO_DMD_FILE,
     TEMPORADA_FILE,
     TRAINING_DIR,
     ZONA_DIR,
@@ -338,6 +340,29 @@ def load_hp_linealidad(campana: str) -> pd.DataFrame:
     return _hp_linealidad(
         campana, _zona_archivo_key(campana, HP_LINEALIDAD_FILE)
     )
+
+
+def hay_hp_linealidad(campana: str) -> bool:
+    """La campaña trae `zona/hp_linealidad.parquet`."""
+    return (_zona(campana) / HP_LINEALIDAD_FILE).is_file()
+
+
+def _rho_dmd_key(campana: str) -> str:
+    path = data_dir() / COMPARACION_DIR / RHO_DMD_FILE
+    return f"{path}:{_mtime(path)}"
+
+
+@st.cache_data(show_spinner=False)
+def _rho_dmd(campana: str, key: str) -> pd.DataFrame:
+    path = data_dir() / COMPARACION_DIR / RHO_DMD_FILE
+    frame = pd.read_parquet(path)
+    folder = _folder(campana).name
+    return frame[frame["campana"].astype(str) == folder].reset_index(drop=True)
+
+
+def load_rho_dmd(campana: str) -> pd.DataFrame:
+    """Filas de `comparacion/rho-dmd-offline.parquet` de la campaña."""
+    return _rho_dmd(campana, _rho_dmd_key(campana))
 
 
 def hay_hp_corte(campana: str) -> bool:
