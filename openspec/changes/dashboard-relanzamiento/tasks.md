@@ -79,9 +79,9 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 - [x] 8.1 `ae/entrenamiento.py` desde `hp_curvas.json`: pérdidas por época, época 0 y `curva_pre` de Koopman; `pred` vacío con β 0.
 - [x] 8.2 `ae/configs.py` desde `configs.json` (`elegida`, `configs`, `sin_eleccion`), sin campos de la búsqueda GEC.
 - [x] 8.3 Tests sintéticos (31 entradas con época 0 y `curva_pre`; 30 sin época 0; configs de una fila) y test `real` de carga de los 7.
-- [ ] 8.4 `make test` en verde y commit.
+- [x] 8.4 `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 8 listo: Entrenamiento con combo fijo por entrada (`@x5` → `x5_sigmoide`), épocas 1..30 en AE y 0..30 con `curva_pre` en Koopman, `pred` vacío con β 0; Configs ya leía `configs.json` sin campos GEC desde 7.1 (sin cambios). Tests sintéticos y `real` de carga de los 7 en verde (2 passed). `make test` 1881 passed. Sigue Cierre: C.1 `EXPERIMENT-LOG`, C.2 `make test-real` en segundo plano y C.3 `[OPERADOR]`.
 
 ## Cierre
 
@@ -96,5 +96,4 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 ## Notas de implementación
 
 - 1.3: las 10 DMD/DMDc visibles (D67) traen completos los artefactos de `calc/precalc.py` según `plan`; SHAP y empuje faltan solo donde corresponde (log1p y sin calendario). No se corrió `make precalc-dmd`.
-- 8.2: la página Configs y `calc/ae.py` ya leían `configs.json` (`elegida`, `configs`, `sin_eleccion`) sin campos GEC desde 7.1; sin cambios de código.
 
