@@ -10,9 +10,16 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
+from sinca.dashboard import filters, models
 from sinca.dashboard.calc import cobertura, linealidad, visibles
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
+RAIZ = Path(__file__).resolve().parents[2]
+DATA = RAIZ / "data"
+HAY_REAL = (
+    (DATA / "training").is_dir()
+    and (DATA / "comparacion" / "rho-dmd-offline.parquet").is_file()
+)
 
 
 def _fila_lin(
@@ -68,6 +75,65 @@ def test_rho_suma_ventanas_por_variante_y_den_lin():
     ridge = out[out["variante"] == "ridge"].iloc[0]
     assert ridge["rho"] == pytest.approx(1.0)
     assert ridge["den_lin"] == pytest.approx(5.0)
+
+
+def test_referencia_es_quieto_sobre_den_lin():
+    frame = pd.DataFrame(
+        [_fila_lin(k=1, num_lin=1.0, quieto=2.0, den_lin=4.0)]
+    )
+
+    out = linealidad.rho(frame, tramo="valid", zona="gec")
+
+    assert out.iloc[0]["den_lin"] == pytest.approx(4.0)
+    assert out.iloc[0]["referencia"] == pytest.approx(0.5)
+
+
+def _fila_dmd(
+    ventana: str = "2023-01",
+    tramo: str = "valid",
+    zona: str = "gec",
+    version: str = "completo",
+    k: int = 1,
+    num: float = 1.0,
+    quieto: float = 1.0,
+) -> dict:
+    return {
+        "campana": "dmd-x-20260101-0000",
+        "ventana": ventana,
+        "tramo": tramo,
+        "k": k,
+        "zona": zona,
+        "version": version,
+        "num": num,
+        "quieto": quieto,
+        "n": 10,
+    }
+
+
+def test_rho_dmd_suma_ventanas_por_version_sin_den_lin():
+    frame = pd.DataFrame(
+        [
+            _fila_dmd(ventana="2023-01", version="completo", num=3.0, quieto=1.0),
+            _fila_dmd(ventana="2023-02", version="completo", num=1.0, quieto=1.0),
+            _fila_dmd(version="mp", num=4.0, quieto=4.0),
+            _fila_dmd(tramo="test", num=100.0),
+            _fila_dmd(zona="fuera", num=100.0),
+        ]
+    )
+
+    out = linealidad.rho_dmd(frame, tramo="valid", zona="gec")
+
+    assert out["version"].tolist() == ["completo", "mp"]
+    completo = out[out["version"] == "completo"].iloc[0]
+    assert completo["k"] == 1
+    assert completo["rho"] == pytest.approx(math.sqrt(4.0 / 2.0))
+    assert "den_lin" not in out.columns
+    assert out[out["version"] == "mp"].iloc[0]["rho"] == pytest.approx(1.0)
+
+    solo_mp = linealidad.rho_dmd(
+        frame, tramo="valid", zona="gec", versiones=["mp"]
+    )
+    assert solo_mp["version"].tolist() == ["mp"]
 
 
 def test_rho_filtra_variante_semilla_y_corte():
@@ -307,3 +373,82 @@ def test_pagina_linealidad_sin_hp_corte_lo_informa(tmp_path, monkeypatch):
 
     assert not at.exception
     assert any("no tiene `hp_corte.parquet`" in item.value for item in at.info)
+
+
+def _campana_x5(root: Path) -> Path:
+    folder = _campana_lin(root, "khp-x5-20260101-0000")
+    filas = [
+        _fila_lin(k=k, combo=combo, num_lin=float(k + indice))
+        for indice, combo in enumerate(("x1_sigmoide", "x5_sigmoide"))
+        for k in (1, 2)
+    ]
+    pd.DataFrame(filas).to_parquet(
+        folder / "zona" / "hp_linealidad.parquet", index=False
+    )
+    cortes = [
+        {
+            "ventana": "2023-01",
+            "tramo": "valid",
+            "semilla": 0,
+            "combo": combo,
+            "corte": 5,
+            "rmse_train": 8.0,
+            "rmse_eval": 4.0,
+        }
+        for combo in ("x1_sigmoide", "x5_sigmoide")
+    ]
+    pd.DataFrame(cortes).to_parquet(
+        folder / "zona" / "hp_corte.parquet", index=False
+    )
+    path = root / "dashboard-modelos.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if "khp-x5@x5" not in doc["visibles"]:
+        doc["visibles"].append("khp-x5@x5")
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return folder
+
+
+def test_x5_filtra_combo_en_linealidad_y_corte_y_se_ofrece(tmp_path, monkeypatch):
+    folder = _campana_x5(tmp_path)
+    monkeypatch.setenv("SINCA_DATA_DIR", str(tmp_path))
+    st.cache_data.clear()
+    base = folder.name
+
+    x1 = models.load_hp_linealidad(base)
+    x5 = models.load_hp_linealidad(f"{base}@x5")
+
+    assert set(x1["combo"]) == {"x1_sigmoide"}
+    assert set(x5["combo"]) == {"x5_sigmoide"}
+    assert set(models.load_hp_corte(f"{base}@x5")["combo"]) == {"x5_sigmoide"}
+
+    monkeypatch.setenv("DASH_PAGE", "dmd_linealidad")
+    at = AppTest.from_file(str(RUNNER), default_timeout=120)
+    at.run()
+
+    assert not at.exception
+    esperada = filters.opcion_campana(tmp_path, f"{base}@x5")
+    assert esperada in at.selectbox(key="lin_campana").options
+
+
+@pytest.mark.real
+@pytest.mark.skipif(not HAY_REAL, reason="sin data/training o rho-dmd-offline")
+def test_linealidad_real_carga_los_17(monkeypatch):
+    monkeypatch.setenv("SINCA_DATA_DIR", str(DATA))
+    st.cache_data.clear()
+    incluidas, _ = cobertura.seccion(cobertura.LINEALIDAD, DATA)
+    claves = list(dict.fromkeys(visibles.clave(item) for item in incluidas))
+
+    assert len(claves) == 17
+    hp = [clave for clave in claves if models.hay_hp_linealidad(clave)]
+    dmd = [clave for clave in claves if not models.hay_hp_linealidad(clave)]
+    assert len(hp) == 7
+    assert len(dmd) == 10
+    for clave in hp:
+        frame = models.load_hp_linealidad(clave)
+        assert not frame.empty, clave
+        if "@x5" in clave:
+            assert set(frame["combo"]) == {"x5_sigmoide"}
+    for clave in dmd:
+        frame = models.load_rho_dmd(clave)
+        assert not frame.empty, clave
+        assert {"num", "quieto", "version"} <= set(frame.columns)
