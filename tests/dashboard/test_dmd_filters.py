@@ -12,11 +12,13 @@ from streamlit.testing.v1 import AppTest
 
 from sinca.dashboard import filters
 from sinca.dashboard.calc import campaigns
+from sinca.dashboard.calc import cobertura
 from sinca.dashboard.calc import familias as calc_familias
+from sinca.dashboard.calc import visibles
 from sinca.dashboard.pages.dmd import espectro
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
-AVISO = "Sin campañas DMD"
+AVISO = "Sin campañas de Dinámica"
 
 
 def _dmd_fixture(datos_sinteticos) -> list[str]:
@@ -62,7 +64,11 @@ def test_fuera_de_esta_seccion_lista_los_motivos(datos_sinteticos, monkeypatch):
     assert not at.exception
     assert any(item.label.startswith("Fuera de esta sección") for item in at.expander)
     captions = [item.value for item in at.caption]
-    assert any("sin modos DMD: modelo ae_dmd" in texto for texto in captions)
+    assert any(
+        "sin modos Koopman HP: modelo koopman_hp" in texto
+        for texto in captions
+    )
+    assert not any("sin modos DMD: modelo ae_dmd" in texto for texto in captions)
 
 
 def test_campana_log_muestra_el_aviso(datos_sinteticos, monkeypatch):
@@ -107,7 +113,7 @@ def _campana_sin_zona(root: Path, nombre: str = "lightgbm-x-20260101-0000") -> P
     return folder
 
 
-def test_selector_solo_ofrece_campanas_dmd(monkeypatch, datos_sinteticos):
+def test_selector_ofrece_campanas_de_dinamica(monkeypatch, datos_sinteticos):
     monkeypatch.setenv("DASH_PAGE", "dmd_resumen")
 
     at = _run()
@@ -115,10 +121,13 @@ def test_selector_solo_ofrece_campanas_dmd(monkeypatch, datos_sinteticos):
     assert not at.exception
     selector = at.selectbox(key="dmd_campana")
     root = Path(datos_sinteticos["root"])
+    incluidas, _ = cobertura.seccion(cobertura.DINAMICA, root)
+    aptas = list(dict.fromkeys(visibles.clave(item) for item in incluidas))
     assert selector.options == [
-        filters.opcion_sin_calibracion(root, nombre)
-        for nombre in _dmd_fixture(datos_sinteticos)
+        filters.opcion_sin_calibracion(root, nombre) for nombre in aptas
     ]
+    assert set(_dmd_fixture(datos_sinteticos)) <= set(aptas)
+    assert datos_sinteticos["training"]["ae_fija"] in aptas
 
 
 def test_selector_filtra_por_familia(monkeypatch, datos_sinteticos):
@@ -282,7 +291,10 @@ def test_resumen_compara_campanas(datos_sinteticos, monkeypatch):
 
     assert not at.exception
     selector = at.multiselect(key="dmd_resumen_campanas")
-    assert selector.value == _dmd_fixture(datos_sinteticos)
+    root = Path(datos_sinteticos["root"])
+    incluidas, _ = cobertura.seccion(cobertura.DINAMICA, root)
+    aptas = list(dict.fromkeys(visibles.clave(item) for item in incluidas))
+    assert selector.value == aptas
     etapa = at.dataframe[0].value
     etiquetas = campaigns.etiquetas_tabla(selector.value)
     assert list(etapa.index) == [etiquetas[nombre] for nombre in selector.value]
@@ -291,6 +303,10 @@ def test_resumen_compara_campanas(datos_sinteticos, monkeypatch):
     assert "Entradas" in etapa.columns
     meteo_cal = etiquetas[datos_sinteticos["training"]["dmd_meteo_cal"]]
     assert etapa.loc[meteo_cal, "Entradas"] == "meteo + calendario"
+    ae = etiquetas[datos_sinteticos["training"]["ae_fija"]]
+    assert etapa.loc[ae, "Entradas"] == "—"
+    assert etapa.loc[ae, "Condición de W (test)"] == "—"
+    assert etapa.loc[ae, "|λ| modo 1 diario (test)"] != "—"
 
 
 def test_resumen_dinamica_altura_por_filas():

@@ -304,6 +304,46 @@ def test_load_hp_modos_filtra_combo_por_entrada(tmp_path, monkeypatch):
     assert set(x5["combo"]) == {"x5_sigmoide"}
 
 
+def test_final_toma_corte_mayor_su_momento_y_primera_semilla():
+    from sinca.dashboard.calc import hp_modos
+
+    frame = pd.DataFrame(
+        [
+            {"ventana": "test", "semilla": 1, "corte": 30, "momento": "30", "r": 0.9, "theta": 0.0},
+            {"ventana": "test", "semilla": 0, "corte": 30, "momento": "30", "r": 0.9, "theta": 0.0},
+            {"ventana": "test", "semilla": 0, "corte": 30, "momento": "inicio", "r": 0.8, "theta": 0.0},
+            {"ventana": "test", "semilla": 0, "corte": 10, "momento": "10", "r": 0.7, "theta": 0.0},
+        ]
+    )
+
+    out = hp_modos.final(frame)
+
+    assert set(out["corte"]) == {30}
+    assert set(out["momento"]) == {"30"}
+    assert set(out["semilla"]) == {0}
+
+
+def test_resumen_incluye_koopman_con_combo_segun_entrada(tmp_path, monkeypatch):
+    from sinca.dashboard.calc import dmd_summary
+
+    _campana_hp_x5(tmp_path)
+    monkeypatch.setenv("SINCA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DASH_PAGE", "dmd_resumen")
+
+    at = AppTest.from_file(str(RUNNER), default_timeout=120)
+    at.run()
+
+    assert not at.exception
+    tabla = at.dataframe[0].value
+    assert set(tabla.index) == {"rl-khp-ridge", "rl-khp-ridge@x5"}
+    assert tabla.loc["rl-khp-ridge", dmd_summary.LAMBDA] == "0.91"
+    assert tabla.loc["rl-khp-ridge@x5", dmd_summary.LAMBDA] == "0.97"
+    assert tabla.loc["rl-khp-ridge", dmd_summary.DIARIOS] == "1"
+    assert tabla.loc["rl-khp-ridge", dmd_summary.CONFIG] == "—"
+    assert tabla.loc["rl-khp-ridge", dmd_summary.ENERGIA] == "—"
+    assert tabla.loc["rl-khp-ridge", dmd_summary.ENTRADAS] == "—"
+
+
 def test_selector_dinamica_ofrece_x5_como_entrada_propia(tmp_path, monkeypatch):
     folder = _campana_hp_x5(tmp_path)
     monkeypatch.setenv("SINCA_DATA_DIR", str(tmp_path))

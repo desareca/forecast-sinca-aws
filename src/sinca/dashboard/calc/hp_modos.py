@@ -69,6 +69,34 @@ def preparar(frame: pd.DataFrame) -> pd.DataFrame:
     return out.reset_index(drop=True)
 
 
+def final(frame: pd.DataFrame) -> pd.DataFrame:
+    """Corte final (mayor `corte` y su `momento`) y primera semilla."""
+    out = frame
+    if out is None or out.empty:
+        return out
+    if "corte" in out.columns:
+        cortes = pd.to_numeric(out["corte"], errors="coerce")
+        if cortes.notna().any():
+            maximo = float(cortes.max())
+            out = out[cortes == maximo]
+            if "momento" in out.columns:
+                valores = out["momento"].astype(str)
+                momentos = list(dict.fromkeys(valores))
+                preferido = (
+                    str(int(maximo)) if maximo.is_integer() else str(maximo)
+                )
+                if len(momentos) > 1:
+                    elegido = (
+                        preferido if preferido in momentos else momentos[0]
+                    )
+                    out = out[valores == elegido]
+    if "semilla" in out.columns:
+        semillas = pd.to_numeric(out["semilla"], errors="coerce")
+        if semillas.notna().any():
+            out = out[semillas == semillas.min()]
+    return out.reset_index(drop=True)
+
+
 def estabilidad(
     frame: pd.DataFrame, banda: str, posicion: int = 1
 ) -> pd.DataFrame:
