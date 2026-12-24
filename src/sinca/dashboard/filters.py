@@ -321,6 +321,13 @@ def memorizar_calibracion(modelo_id: str, calibracion: str) -> None:
     state[MEMORIA_CALIBRACION] = guardadas
 
 
+def _al_cambiar_calibracion(modelo_id: str) -> None:
+    """Callback del selector de calibración: guarda el valor en la memoria."""
+    valor = st.session_state.get(f"modelos_cal_{modelo_id}")
+    if valor in calc_visibles.CALIBRACIONES:
+        memorizar_calibracion(modelo_id, valor)
+
+
 def models_sidebar() -> Seleccion | None:
     """Selector global de Modelos: familia, visibles, calibración y horas.
 
@@ -343,14 +350,6 @@ def models_sidebar() -> Seleccion | None:
                 "`config/dashboard-modelos.json`."
             )
             return None
-        # Sincroniza la calibración que dejaron los widgets en esta corrida.
-        guardadas = dict(st.session_state.get(MEMORIA_CALIBRACION) or {})
-        for modelo_id in por_id:
-            clave_widget = f"modelos_cal_{modelo_id}"
-            valor = st.session_state.get(clave_widget)
-            if valor in calc_visibles.CALIBRACIONES:
-                guardadas[modelo_id] = valor
-        st.session_state[MEMORIA_CALIBRACION] = guardadas
         familias = [
             calc_campaigns.TODOS,
             *[
@@ -389,12 +388,14 @@ def models_sidebar() -> Seleccion | None:
                 continue
             clave_widget = f"modelos_cal_{modelo.id}"
             previa = calibracion_previa(st.session_state, modelo.id)
-            if st.session_state.get(clave_widget) not in calc_visibles.CALIBRACIONES:
+            if st.session_state.get(clave_widget) != previa:
                 st.session_state[clave_widget] = previa
             calibracion = st.selectbox(
                 f"Calibración · {modelo.id}",
                 list(calc_visibles.CALIBRACIONES),
                 key=clave_widget,
+                on_change=_al_cambiar_calibracion,
+                args=(modelo.id,),
             )
             memorizar_calibracion(modelo.id, calibracion)
             calibraciones[modelo.id] = calibracion

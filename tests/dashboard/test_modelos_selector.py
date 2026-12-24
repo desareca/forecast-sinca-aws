@@ -149,3 +149,25 @@ def test_paginas_modelos_con_sufijos(
     assert not at.exception, f"{page} falló con {sufijo}: {at.exception}"
     if page == "modelos_resumen":
         assert etiqueta in [item.label for item in at.metric]
+
+
+def test_memoria_calibracion_gana_a_un_widget_viejo(monkeypatch, datos_sinteticos):
+    """Al pasar de Ventanas a Test un widget viejo no pisa la memoria."""
+    monkeypatch.setenv("DASH_PAGE", "modelos_test")
+
+    at = _run(
+        "modelos_test",
+        estado={
+            filters.MEMORIA_GRUPO: "Todos",
+            filters.MEMORIA_CAMPANAS: ["sel-lgbm"],
+            filters.MEMORIA_CALIBRACION: {"sel-lgbm": "V2+V4+V1"},
+            "modelos_cal_sel-lgbm": "sin calibrar",
+        },
+    )
+
+    assert not at.exception
+    assert at.selectbox(key="modelos_cal_sel-lgbm").value == "V2+V4+V1"
+    assert any(
+        "sel-lgbm · V2+V4+V1" in opcion
+        for opcion in at.multiselect[0].options
+    )
