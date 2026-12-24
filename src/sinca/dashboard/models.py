@@ -671,15 +671,22 @@ def load_bloques_calibracion(
     return _bloques_calibracion(directory, modelo_id, key)
 
 
-@st.cache_data(show_spinner="Cargando series de calibración…")
-def _series_calibracion(directory: str, modelo_id: str, key: str):
-    return calc_series_calibracion.cargar_modelo(directory, modelo_id)
+@st.cache_data(show_spinner="Cargando serie de calibración…")
+def _serie_calibracion(
+    directory: str, modelo_id: str, ventana: str, serie: str, key: str
+):
+    return calc_series_calibracion.cargar_serie(
+        directory, modelo_id, ventana, serie
+    )
 
 
-def load_series_calibracion(
-    modelo_id: str, directory: str | Path | None = None
+def load_serie_calibracion(
+    modelo_id: str,
+    ventana: str,
+    serie: str,
+    directory: str | Path | None = None,
 ) -> calc_series_calibracion.SerieModelo:
-    """Predicciones sin calibrar, V0 y V2+V4+V1 de un modelo de Calibración."""
+    """Serie y tramo elegidos, en las tres versiones de Calibración."""
     directory = str(data_dir() if directory is None else directory)
     key = calibracion_key(modelo_id, directory)
     if not key:
@@ -689,4 +696,4 @@ def load_series_calibracion(
             {},
             pd.DataFrame(columns=list(calc_series_calibracion.COLUMNAS)),
         )
-    return _series_calibracion(directory, modelo_id, key)
+    return _serie_calibracion(directory, modelo_id, ventana, serie, key)

@@ -176,7 +176,9 @@ def test_altura_tabla_por_filas():
 
 
 def test_serie_combinada_y_filas_faltantes(raiz_bloques_series):
-    modelo = series_calibracion.cargar_modelo(raiz_bloques_series, "rl-ae-mlp")
+    modelo = series_calibracion.cargar_serie(
+        raiz_bloques_series, "rl-ae-mlp", "2023-01", "pm25-plc2"
+    )
 
     assert modelo.campanas == {
         "sin calibrar": "rl-ae-mlp-20260101-0001",
@@ -195,13 +197,38 @@ def test_serie_combinada_y_filas_faltantes(raiz_bloques_series):
     stamps = list(pd.to_datetime(datos["timestamp"]).dt.tz_convert(TZ).dt.strftime("%Y-%m-%d %H:%M"))
     assert "2023-04-01 01:00" in stamps
     assert "2023-04-01 00:00" in stamps
+    assert set(modelo.datos["ventana"]) == {"2023-01"}
+    assert set(modelo.datos["tramo"]) == {"valid"}
+    assert set(modelo.datos["serie"]) == {"pm25-plc2"}
 
-    test = series_calibracion.recortar(modelo.datos, "test", "pm25-plc2")
-    assert len(test) == 1
-    assert list(series_calibracion.opciones_ventana(modelo.datos)) == [
-        "2023-01",
-        "test",
-    ]
+    test = series_calibracion.cargar_serie(
+        raiz_bloques_series, "rl-ae-mlp", "test", "pm25-plc2"
+    )
+    assert len(test.datos) == 1
+    assert set(test.datos["tramo"]) == {"test"}
+    assert set(test.datos["serie"]) == {"pm25-plc2"}
+
+
+def test_serie_lee_solo_la_serie_y_el_tramo(raiz_bloques_series, monkeypatch):
+    lecturas = []
+    original = series_calibracion.pq.read_table
+
+    def espia(path, *args, **kwargs):
+        lecturas.append((Path(path), kwargs.get("filters")))
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(series_calibracion.pq, "read_table", espia)
+    series_calibracion.cargar_serie(
+        raiz_bloques_series, "rl-ae-mlp", "2023-01", "pm25-nie"
+    )
+
+    assert len(lecturas) == 3
+    for path, filtros in lecturas:
+        assert path.parent.name == "pm25-nie"
+        assert filtros == [
+            ("ventana", "==", "2023-01"),
+            ("tramo", "==", "valid"),
+        ]
 
 
 def test_umbral_y_gec(raiz_bloques_series):

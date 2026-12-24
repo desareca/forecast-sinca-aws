@@ -9,6 +9,7 @@ from ... import filters, models
 from ...calc import series_calibracion as calc_series
 from ...calc import visibles
 from ...data import data_dir
+from ....train import config, partition
 
 TITLE = "Series"
 RANGO = "completo"
@@ -75,28 +76,19 @@ def _opcion(clave: str, opciones: list, defecto=None):
     return st.session_state[clave]
 
 
-def controles_modelo(
-    modelo_id: str, datos: pd.DataFrame
-) -> tuple[str | None, str | None]:
+def controles_modelo(modelo_id: str) -> tuple[str, str]:
     """Controles propios del modelo: ventana y serie."""
-    ventanas = calc_series.opciones_ventana(datos)
-    series = calc_series.opciones_serie(datos)
+    ventanas = calc_series.ventanas()
+    series = list(config.ALL_SERIES)
     columnas = st.columns(2)
     with columnas[0]:
-        ventana = None
-        if ventanas:
-            defecto = (
-                "test" if "test" in ventanas else ventanas[-1]
-            )
-            clave = f"cal_series_{modelo_id}_ventana"
-            _opcion(clave, ventanas, defecto)
-            ventana = st.selectbox("Ventana", ventanas, key=clave)
+        clave = f"cal_series_{modelo_id}_ventana"
+        _opcion(clave, ventanas, partition.TEST_WINDOW)
+        ventana = st.selectbox("Ventana", ventanas, key=clave)
     with columnas[1]:
-        serie = None
-        if series:
-            clave = f"cal_series_{modelo_id}_serie"
-            _opcion(clave, series)
-            serie = st.selectbox("Serie", series, key=clave)
+        clave = f"cal_series_{modelo_id}_serie"
+        _opcion(clave, series)
+        serie = st.selectbox("Serie", series, key=clave)
     return ventana, serie
 
 
@@ -117,14 +109,13 @@ def render() -> None:
             "cal_series_abrir", modelo_id, indice == 0
         ):
             continue
-        modelo = models.load_series_calibracion(modelo_id, data_dir())
-        st.subheader(modelo.nombre)
+        st.subheader(modelo_id)
+        ventana, serie = controles_modelo(modelo_id)
+        modelo = models.load_serie_calibracion(
+            modelo_id, ventana, serie, data_dir()
+        )
         if modelo.datos.empty:
             st.caption("Sin predicciones de calibración.")
-            continue
-        ventana, serie = controles_modelo(modelo_id, modelo.datos)
-        if ventana is None or serie is None:
-            st.caption("Sin ventanas o series para graficar.")
             continue
         datos = calc_series.recortar(modelo.datos, ventana, serie)
         if datos.empty:
