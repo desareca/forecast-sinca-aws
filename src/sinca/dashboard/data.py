@@ -19,12 +19,14 @@ import re
 from pathlib import Path
 
 import pandas as pd
+import pyarrow.parquet as pq
 import streamlit as st
 
 from ..features.build import build_features
 from ..features.imputacion import Imputacion, imputar_meteo
 from ..ingest.config import STATIONS, TIMEZONE
 from ..ingest.store import DATA_FILE, REASON_FILE, Store
+from ..train import config as train_config
 from ..train import zona_frame
 from .calc import meteo_imputacion
 
@@ -190,6 +192,45 @@ def _load_meteo_zona_cached(directory: str, stamp: str) -> zona_frame.ZonaFrame:
     return zona_frame.load(
         Store(directory), entradas=("meteo",), series_meteo="regla_b"
     )
+
+
+@st.cache_data(show_spinner=False)
+def _load_observado_cached(
+    directory: str, stamp: str, serie: str
+) -> pd.Series:
+    """SINCA observado de una sola serie, leyendo solo su estación y variable."""
+    estacion, pollutant = train_config.SERIES[serie]
+    slug = STATIONS[estacion]["slug"]
+    base = Path(directory) / "validated" / "sinca" / f"estacion={slug}"
+    frames: list[pd.DataFrame] = []
+    paths = sorted(base.rglob(DATA_FILE)) if base.is_dir() else []
+    for path in paths:
+        try:
+            tabla = pq.ParquetFile(path).read(
+                columns=["timestamp", pollutant]
+            ).to_pandas()
+        except (OSError, ValueError, KeyError):
+            continue
+        if not tabla.empty:
+            frames.append(tabla)
+    if not frames:
+        return pd.Series(dtype=float)
+    df = pd.concat(frames, ignore_index=True)
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    valores = (
+        df.dropna(subset=["timestamp"])
+        .drop_duplicates("timestamp", keep="last")
+        .sort_values("timestamp")
+        .set_index("timestamp")[pollutant]
+        .astype(float)
+    )
+    valores.index.name = "timestamp"
+    return valores
+
+
+def load_observado(serie: str) -> pd.Series:
+    """Valores observados de una serie de `validated/sinca/`."""
+    return _load_observado_cached(str(data_dir()), pull_stamp(), str(serie))
 
 
 @st.cache_data(show_spinner=False)

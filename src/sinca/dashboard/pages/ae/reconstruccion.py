@@ -167,8 +167,7 @@ def render() -> None:
     if not recs:
         return
 
-    frame = data.load_meteo_zona()
-    reales = frame.values.where(frame.observado)
+    reales = pd.DataFrame({serie: data.load_observado(serie)})
 
     _grafico(recs, reales, serie, etiquetas)
 
