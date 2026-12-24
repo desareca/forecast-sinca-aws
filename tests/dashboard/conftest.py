@@ -274,13 +274,13 @@ DMD_METEO_CAL = "dmd-meteo-cal-20260101-0000"
 DMD_CAL = "dmd-cal-20260101-0000"
 DMD_BASE96 = "dmd-base96-20260101-0000"
 
-# Fixtures de AE y de la campaña DMD log1p (tramo 1, tarea 1.2).
+# Fixtures de AE y Koopman HP y de la campaña DMD log1p (tramo 1, tarea 1.2).
 AE_FIJA = "aedmd-meteo-mlp-b1-20260101-0000"
 AE_GEC = "aedmdg-mlp-b05-20260101-0001"
 AE_LOG = "aedmd-meteo-conv-b0-log-20260101-0002"
+AE_KHP = "rl-khp-modal-20260101-0005"
 DMD_LOG = "dmda-meteo-log-20260101-0003"
 SEL_LGBM = "sel-lgbm-20260101-0004"
-RECONSTRUCCION_FILAS = 7800
 DMD_ENTRADAS: dict[str, tuple[tuple[str, ...], int]] = {
     DMD_METEO_CAL: (("meteo", "calendario"), DMD_ENTRADAS_H),
     DMD_CAL: (("calendario",), DMD_ENTRADAS_H),
@@ -697,18 +697,45 @@ def _write_zona_campaign(root: Path, nombre: str) -> Path:
     return folder
 
 
-def _reconstruccion() -> pd.DataFrame:
-    """Reconstrucción del tramo test: 7800 filas × 6 series, sin timestamp."""
-    index = pd.date_range(
-        pd.Timestamp(partition.TEST_INI, tz=TZ), periods=RECONSTRUCCION_FILAS, freq="h"
+def _hp_reconstruccion(combos: tuple[str | None, ...] = (None,)) -> pd.DataFrame:
+    """`hp_reconstruccion`: valid y test, cortes 20/30, ensamble y semilla 0.
+
+    El valor de cada serie codifica corte, semilla y combo para probar los
+    filtros por defecto: `20 + 5·serie + 100·(corte 30) + (semilla+1) +
+    1000·(combo x5)`.
+    """
+    tramos = (
+        ("valid", "2025-12-01", "2025-12"),
+        ("test", "2026-01-01", "test"),
     )
-    h = np.arange(len(index), dtype=float)
-    return pd.DataFrame(
-        {
-            serie: 20.0 + 5.0 * factor + 4.0 * np.sin(2 * np.pi * h / 24.0)
-            for factor, serie in enumerate(config.ALL_SERIES)
-        }
-    )
+    frames: list[pd.DataFrame] = []
+    for tramo, inicio, ventana in tramos:
+        index = pd.date_range(
+            pd.Timestamp(inicio, tz=TZ), periods=48, freq="h"
+        )
+        for corte in (20, 30):
+            for semilla in (-1, 0):
+                for combo in combos:
+                    extra = (
+                        (100.0 if corte == 30 else 0.0)
+                        + float(semilla + 1)
+                        + (1000.0 if combo == "x5_sigmoide" else 0.0)
+                    )
+                    frame = pd.DataFrame(
+                        {
+                            "variante": "aprendida",
+                            "corte": corte,
+                            "combo": combo,
+                            "semilla": semilla,
+                            "tramo": tramo,
+                            "ventana": ventana,
+                            "timestamp": index,
+                        }
+                    )
+                    for factor, serie in enumerate(config.ALL_SERIES):
+                        frame[serie] = 20.0 + 5.0 * factor + extra
+                    frames.append(frame)
+    return pd.concat(frames, ignore_index=True)
 
 
 def _ae_params(encoder: str, beta: float, busqueda: str | None, log: bool) -> dict:
@@ -732,105 +759,88 @@ def _ae_params(encoder: str, beta: float, busqueda: str | None, log: bool) -> di
 
 
 def _ae_configs(gec: bool) -> dict:
-    """`configs.json` del fixture: 9 configs (GEC) o 12 (fijas)."""
-    ds = (16, 32, 64) if gec else (16, 32, 64, 128)
-    ridges = (0.01, 0.001, 0.0001)
-    configs: list[dict] = []
-    elegida: dict = {}
-    for index, (d, ridge) in enumerate(
-        [(d, ridge) for d in ds for ridge in ridges]
-    ):
-        config = {"d": d, "ridge": ridge}
-        elegidas = index == 2
-        if elegidas:
-            elegida = dict(config)
-        item = {
-            "config": config,
-            "puntaje": 20.0 - 0.1 * index,
-            "celdas": 72,
-            "f1": 0.70 + 0.005 * index,
-            "tp": 30,
-            "fp": 12,
-            "fn": 10,
-            "dias": 220,
-            "rmse_rec": 0.60 + 0.001 * index,
-            "lambda_max": 0.99,
-            "en_tolerancia": index < 2,
-            "elegida": elegidas,
-        }
-        if gec:
-            item["mejor_epoca_mediana"] = 9 + index % 3
-        configs.append(item)
-    if not elegida:
-        elegida = dict(configs[2]["config"])
-    return {
-        "elegida": elegida,
-        "configs": configs,
-        "control_test": {
-            "mejor_rmse": {
-                "config": dict(elegida),
-                "rmse_pond": 27.0,
-                "f1": 0.62,
-                "dias": 217,
-            },
-            "elegida": {
-                "config": dict(elegida),
-                "rmse_pond": 27.5,
-                "f1": 0.60,
-                "dias": 217,
-            },
-        },
+    """`configs.json` de los relanzados: una fila, `elegida` y `sin_eleccion`."""
+    elegida = {"d": 64, "ridge": 0.001, "corte": 30}
+    item = {
+        "config": {"d": 64, "ridge": 0.001},
+        "d": 64,
+        "ridge": 0.001,
+        "corte": 30,
+        "elegida": False,
     }
+    return {"elegida": elegida, "configs": [item], "sin_eleccion": True}
 
 
-def _ae_entrenamiento(log: bool) -> dict:
-    """`entrenamiento.json`: `rec` y `pred` por semilla (pred nulo con β = 0)."""
-    rec = [1.0 - 0.03 * epoca for epoca in range(20)]
-    pred = [None if log else 1.1 - 0.03 * epoca for epoca in range(20)]
-    return {
-        "ventana": partition.TEST_WINDOW,
-        "semillas": [{"semilla": 0, "rec": rec, "pred": pred}],
-    }
+def _khp_configs() -> dict:
+    """`configs.json` de Koopman HP: combos por corte, sin `d` ni `ridge`."""
+    elegida = {"w_lin_factor": 1.0, "param_r": "sigmoide", "corte": 30}
+    configs = []
+    for w_lin in (1.0, 5.0):
+        for corte in (10, 30):
+            configs.append(
+                {
+                    "combo": {"w_lin_factor": w_lin, "param_r": "sigmoide"},
+                    "w_lin_factor": w_lin,
+                    "param_r": "sigmoide",
+                    "corte": corte,
+                    "puntaje": 20.0 - corte * 0.01 + w_lin * 0.001,
+                    "elegida": False,
+                }
+            )
+    return {"elegida": elegida, "configs": configs, "sin_eleccion": True}
 
 
-def _ae_curvas() -> dict:
-    """`curvas.json` de una AE GEC: búsqueda, reajuste y test."""
-    curvas = [
-        {
-            "epoca": epoca,
-            "rec": 1.0 - 0.03 * epoca,
-            "pred": 1.1 - 0.03 * epoca,
-            "rmse_pond": {
-                "0.001": 27.0 - 0.1 * epoca,
-                "0.0001": 27.5 - 0.1 * epoca,
-            },
-        }
-        for epoca in range(1, 21)
-    ]
-    return {
-        "busqueda": [
+def _ae_hp_curvas(log: bool) -> dict:
+    """`hp_curvas.json` de AE: historial 1..20 sin época 0, `pred` nulo con β 0."""
+    curvas = []
+    for semilla in (0, 1):
+        historial = [
             {
-                "d": 16,
-                "ventana": "2023-02",
-                "semilla": 0,
-                "mejor_epoca": 15,
-                "epocas": 20,
-                "baja_lr": [8],
-                "curvas": curvas,
+                "rec": 1.0 - 0.03 * epoca,
+                "pred": None if log else 1.1 - 0.03 * epoca,
             }
-        ],
-        "reajuste": [
+            for epoca in range(1, 21)
+        ]
+        curvas.append(
             {
-                "ventana": "2023-02",
-                "semilla": 0,
-                "mejor_epoca": 15,
-                "epocas": 20,
-                "baja_lr": [8],
-                "origen": "reajuste",
+                "ventana": "2025-12",
+                "semilla": semilla,
+                "combo": None,
+                "historial": historial,
             }
-        ],
-        "test": {"epocas": 9, "baja_lr_en": 6},
-    }
+        )
+    return {"curvas": curvas}
+
+
+def _khp_hp_curvas() -> dict:
+    """`hp_curvas.json` de Koopman HP: época 0, 1..30, `curva_pre` y 2 combos."""
+    curvas = []
+    for combo in ("x1_sigmoide", "x5_sigmoide"):
+        historial = [
+            {
+                "epoca": epoca,
+                "rec": 0.4 - 0.01 * epoca,
+                "pred": 0.6 - 0.01 * epoca,
+                "lin": 0.1 - 0.001 * epoca,
+                "num_lin": 50.0 + epoca,
+                "den_lin": 400.0 + epoca,
+            }
+            for epoca in range(31)
+        ]
+        curva_pre = [
+            {"epoca": epoca, "rec": 0.85 - 0.015 * epoca}
+            for epoca in range(1, 31)
+        ]
+        curvas.append(
+            {
+                "ventana": "2025-12",
+                "semilla": 0,
+                "combo": combo,
+                "historial": historial,
+                "curva_pre": curva_pre,
+            }
+        )
+    return {"curvas": curvas}
 
 
 def _write_bc(folder: Path) -> None:
@@ -940,13 +950,12 @@ def _write_ae_campaign(
     (zona / "configs.json").write_text(
         json.dumps(_ae_configs(gec=busqueda == "gec")), encoding="utf-8"
     )
-    (zona / "entrenamiento.json").write_text(
-        json.dumps(_ae_entrenamiento(log)), encoding="utf-8"
+    (zona / "hp_curvas.json").write_text(
+        json.dumps(_ae_hp_curvas(log)), encoding="utf-8"
     )
-    if busqueda == "gec":
-        (zona / "curvas.json").write_text(json.dumps(_ae_curvas()), encoding="utf-8")
-    (zona / "hp_curvas.json").write_text("{}", encoding="utf-8")
-    _reconstruccion().to_parquet(zona / "reconstruccion.parquet", index=False)
+    _hp_reconstruccion().to_parquet(
+        zona / "hp_reconstruccion.parquet", index=False
+    )
     _write_ae_operadores(zona)
 
     runs: dict[str, aggregate.RunData] = {}
@@ -1009,6 +1018,43 @@ def _write_dmd_log(root: Path, nombre: str) -> Path:
     return folder
 
 
+def _write_khp_campaign(root: Path, nombre: str) -> Path:
+    """Campaña Koopman HP: `hp_curvas`, `hp_reconstruccion` y `configs`."""
+    folder = root / "training" / nombre
+    folder.mkdir(parents=True)
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "nombre": _nombre_base(nombre),
+                "modelo": "koopman_hp",
+                "params": {
+                    "decoder": "mlp",
+                    "entradas": ["meteo"],
+                    "cortes": [10, 20, 30],
+                },
+                "series": config.ZONA,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (folder / "descartes.json").write_text(
+        json.dumps({"campana": None, "runs": {}}), encoding="utf-8"
+    )
+    zona = folder / config.ZONA
+    zona.mkdir()
+    (zona / "hp_curvas.json").write_text(
+        json.dumps(_khp_hp_curvas()), encoding="utf-8"
+    )
+    (zona / "configs.json").write_text(
+        json.dumps(_khp_configs()), encoding="utf-8"
+    )
+    _hp_reconstruccion(("x1_sigmoide", "x5_sigmoide")).to_parquet(
+        zona / "hp_reconstruccion.parquet", index=False
+    )
+    return folder
+
+
 def _write_training(root: Path) -> dict:
     """`training/` sintético: baseline, una descartada y una sin resumen."""
     corridas = [{"run": serie, "estado": "SUCCEEDED"} for serie in config.ALL_SERIES]
@@ -1063,6 +1109,7 @@ def _write_training(root: Path) -> dict:
     _write_ae_campaign(
         root, AE_LOG, encoder="conv1d", beta=0.0, log=True
     )
+    _write_khp_campaign(root, AE_KHP)
     _write_dmd_log(root, DMD_LOG)
     sel_lgbm = _write_training_campaign(
         root,
@@ -1088,6 +1135,8 @@ def _write_training(root: Path) -> dict:
                     _nombre_base(AE_LOG),
                     _nombre_base(AE_FIJA),
                     _nombre_base(AE_GEC),
+                    _nombre_base(AE_KHP),
+                    f"{_nombre_base(AE_KHP)}@x5",
                     _nombre_base(SEL_LGBM),
                     f"{_nombre_base(SEL_LGBM)}@x5",
                 ],
@@ -1113,6 +1162,7 @@ def _write_training(root: Path) -> dict:
         "ae_fija": AE_FIJA,
         "ae_gec": AE_GEC,
         "ae_log": AE_LOG,
+        "ae_khp": AE_KHP,
         "sel_lgbm": SEL_LGBM,
     }
 

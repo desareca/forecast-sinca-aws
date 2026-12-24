@@ -1,13 +1,13 @@
-"""Sección AE: reconstrucción, curvas y configs (design 9).
+"""Sección AE: lectores de `hp_reconstruccion`, `hp_curvas` y `configs` (design 7).
 
-Puro y sin streamlit: recibe la carpeta de una campaña AE o el documento de uno
-de sus JSON y devuelve tablas listas para graficar. Los JSON del run `zona`
-(`configs.json`, `entrenamiento.json`, `curvas.json`) se leen de forma
-tolerante: si falta el archivo o un campo, ese dato queda vacío y nunca falla.
+Puro y sin streamlit: recibe la carpeta de una campaña AE o Koopman HP y
+devuelve tablas listas para graficar. Los archivos se leen de forma tolerante:
+si falta el archivo o un campo, ese dato queda vacío y nunca falla.
 
-La reconstrucción del test viene en `zona/reconstruccion.parquet` sin
-timestamp; el índice se arma desde el inicio del test de la partición y se
-verifica contra `predictions.parquet`. El valor real sale de `validated/`.
+Reconstrucción lee `zona/hp_reconstruccion.parquet` (valid y test, con
+timestamp) del corte final y el ensamble (`semilla = -1`) por defecto; en
+Koopman filtra el combo fijo de la entrada (`@x5` → `x5_sigmoide`). El valor
+real sale de `validated/`.
 """
 from __future__ import annotations
 
@@ -18,50 +18,32 @@ import numpy as np
 import pandas as pd
 
 from ...ingest.config import TIMEZONE
-from ...train import config, partition
+from ...train import config
 from . import campaigns, cobertura
 
 CONFIGS_FILE = "configs.json"
-ENTRENAMIENTO_FILE = "entrenamiento.json"
-CURVAS_FILE = "curvas.json"
-RECONSTRUCCION_FILE = "reconstruccion.parquet"
-PREDICCIONES_FILE = "predictions.parquet"
+HP_CURVAS_FILE = "hp_curvas.json"
+HP_RECONSTRUCCION_FILE = "hp_reconstruccion.parquet"
 
-VALID_NO_GUARDADA = (
-    "valid no está guardada: el job solo guarda la reconstrucción del test"
+TRAMOS: tuple[str, ...] = ("valid", "test")
+METRICAS_CURVA: tuple[str, ...] = ("rec", "pred", "lin", "num_lin", "den_lin")
+CURVAS_COLUMNS: tuple[str, ...] = (
+    "ventana",
+    "semilla",
+    "combo",
+    "epoca",
+    *METRICAS_CURVA,
 )
-
-CURVAS_COLUMNS: tuple[str, ...] = ("semilla", "epoca", "rec", "pred")
-CURVA_COLUMNS: tuple[str, ...] = ("epoca", "rec", "pred", "ridge", "rmse_pond")
-OPCIONES_COLUMNS: tuple[str, ...] = ("d", "ventana", "semilla")
-HISTOGRAMA_COLUMNS: tuple[str, ...] = ("origen", "tipo", "epoca", "n")
-MENSUAL_COLUMNS: tuple[str, ...] = ("serie", "mes", "rmse", "sesgo", "n")
+CURVA_PRE_COLUMNS: tuple[str, ...] = ("ventana", "semilla", "combo", "epoca", "rec")
 CONFIGS_COLUMNS: tuple[str, ...] = (
     "d",
     "ridge",
+    "combo",
+    "corte",
     "puntaje",
-    "f1",
-    "tp",
-    "fp",
-    "fn",
-    "dias",
-    "rmse_rec",
-    "lambda_max",
-    "mejor_epoca_mediana",
-    "en_tolerancia",
     "elegida",
 )
-CONTROL_COLUMNS: tuple[str, ...] = ("criterio", "d", "ridge", "rmse_pond", "f1", "dias")
-CONTROL_ETIQUETAS: dict[str, str] = {
-    "mejor_rmse": "mejor rmse_pond",
-    "elegida": "elegida",
-}
-HISTOGRAMA_ORIGENES: tuple[str, ...] = ("busqueda", "reajuste")
-HISTOGRAMA_TIPOS: tuple[str, ...] = ("mejor_epoca", "epocas")
-
-
-class IndiceNoCalza(ValueError):
-    """El índice de la reconstrucción no cubre las horas del test."""
+MENSUAL_COLUMNS: tuple[str, ...] = ("serie", "mes", "rmse", "sesgo", "n")
 
 
 def listar_ae(directory: str | Path):
@@ -88,88 +70,89 @@ def leer_configs(folder: str | Path) -> dict:
     return _leer_json(_zona(folder) / CONFIGS_FILE)
 
 
-def leer_entrenamiento(folder: str | Path) -> dict:
-    """`zona/entrenamiento.json`; `{}` si falta o no es legible."""
-    return _leer_json(_zona(folder) / ENTRENAMIENTO_FILE)
-
-
-def leer_curvas(folder: str | Path) -> dict:
-    """`zona/curvas.json`; `{}` en las campañas fijas (no lo guardan)."""
-    return _leer_json(_zona(folder) / CURVAS_FILE)
+def leer_hp_curvas(folder: str | Path) -> dict:
+    """`zona/hp_curvas.json`; `{}` si falta o no es legible."""
+    return _leer_json(_zona(folder) / HP_CURVAS_FILE)
 
 
 def leer_reconstruccion(folder: str | Path) -> pd.DataFrame:
-    """`zona/reconstruccion.parquet`; vacío si falta o no es legible."""
-    path = _zona(folder) / RECONSTRUCCION_FILE
+    """`zona/hp_reconstruccion.parquet`; vacío si falta o no es legible."""
+    path = _zona(folder) / HP_RECONSTRUCCION_FILE
     try:
         return pd.read_parquet(path)
     except (OSError, ValueError):
         return pd.DataFrame()
 
 
-# --- Reconstrucción (design 9) ------------------------------------------------
-def indice_reconstruccion(
-    filas: int, ini: str | pd.Timestamp = partition.TEST_INI
-) -> pd.DatetimeIndex:
-    """Grilla horaria del test: `periods = filas` desde el inicio del test."""
-    inicio = pd.Timestamp(ini)
-    if inicio.tz is None:
-        inicio = inicio.tz_localize(TIMEZONE)
-    return pd.date_range(inicio, periods=int(filas), freq="h")
+# --- Reconstrucción -----------------------------------------------------------
+def _filtrar_combo(frame: pd.DataFrame, x5: bool) -> pd.DataFrame:
+    """Deja el combo fijo de la entrada (`x5_sigmoide` o `x1_sigmoide`)."""
+    if frame.empty or "combo" not in frame.columns:
+        return frame
+    if not bool(frame["combo"].notna().any()):
+        return frame
+    fijo = "x5_sigmoide" if x5 else "x1_sigmoide"
+    mascara = frame["combo"].astype(str) == fijo
+    if not bool(mascara.any()):
+        return frame
+    return frame[mascara]
 
 
-def predicciones_test(folder: str | Path) -> pd.DataFrame:
-    """`predictions.parquet` del tramo test del primer run; vacío si no hay."""
-    doc = campaigns.campaign_doc(folder)
-    for item in config.series_runs(doc):
-        path = Path(folder) / str(item.get("run")) / PREDICCIONES_FILE
-        if not path.is_file():
-            continue
-        frame = pd.read_parquet(path)
-        if "tramo" not in frame.columns:
-            return frame
-        return frame[frame["tramo"] == partition.TEST_WINDOW].reset_index(drop=True)
-    return pd.DataFrame(columns=["timestamp", "tramo"])
+def preparar_reconstruccion(
+    frame: pd.DataFrame,
+    *,
+    tramo: str | None = None,
+    corte: int | None = None,
+    semilla: int = -1,
+    x5: bool = False,
+) -> pd.DataFrame:
+    """Ancha con timestamp en el índice: tramo, corte final y ensamble.
 
-
-def _stamps(frame: pd.DataFrame) -> pd.DatetimeIndex:
-    if frame is None or frame.empty or "timestamp" not in frame.columns:
-        return pd.DatetimeIndex([])
-    return pd.DatetimeIndex(pd.to_datetime(frame["timestamp"]))
-
-
-def verificar_indice(indice: pd.DatetimeIndex, predicciones: pd.DataFrame) -> None:
-    """`IndiceNoCalza` si las horas del test no caen dentro de `indice`."""
-    stamps = _stamps(predicciones)
-    if stamps.empty:
-        return
-    if stamps.min() < indice[0] or stamps.max() > indice[-1]:
-        raise IndiceNoCalza(
-            "el índice de la reconstrucción no cubre las horas del test: "
-            f"{stamps.min()} a {stamps.max()} fuera de "
-            f"{indice[0]} a {indice[-1]}"
-        )
+    `corte=None` toma el mayor corte del archivo; `semilla=-1` es el ensamble.
+    Con `combo` con valores en el archivo filtra el combo fijo de la entrada.
+    """
+    if frame is None or frame.empty:
+        return pd.DataFrame()
+    out = frame
+    if tramo is not None and "tramo" in out.columns:
+        out = out[out["tramo"].astype(str) == str(tramo)]
+    out = _filtrar_combo(out, x5)
+    if out.empty:
+        return pd.DataFrame()
+    if "corte" in out.columns:
+        valores = pd.to_numeric(out["corte"], errors="coerce").dropna()
+        if not valores.empty:
+            objetivo = int(valores.max()) if corte is None else int(corte)
+            out = out[pd.to_numeric(out["corte"], errors="coerce") == objetivo]
+    if semilla is not None and "semilla" in out.columns:
+        out = out[pd.to_numeric(out["semilla"], errors="coerce") == int(semilla)]
+    if out.empty or "timestamp" not in out.columns:
+        return pd.DataFrame()
+    out = out.copy()
+    out.index = pd.to_datetime(out["timestamp"])
+    out.index.name = "timestamp"
+    series = [serie for serie in config.ALL_SERIES if serie in out.columns]
+    if not series:
+        return pd.DataFrame()
+    return out[series].sort_index()
 
 
 def reconstruccion(
-    folder: str | Path, predicciones: pd.DataFrame | None = None
+    folder: str | Path,
+    *,
+    tramo: str | None = None,
+    corte: int | None = None,
+    semilla: int = -1,
+    x5: bool = False,
 ) -> pd.DataFrame:
-    """Reconstrucción del test con su índice, verificada contra las predicciones.
-
-    Una fila por hora desde el inicio del test, con una columna por serie. Si
-    no se pasan las predicciones, se leen del primer run de la campaña.
-    """
-    rec = leer_reconstruccion(folder)
-    if rec.empty:
-        return rec
-    indice = indice_reconstruccion(len(rec))
-    if predicciones is None:
-        predicciones = predicciones_test(folder)
-    verificar_indice(indice, predicciones)
-    rec = rec.copy()
-    rec.index = indice
-    rec.index.name = "timestamp"
-    return rec
+    """Reconstrucción ancha con timestamp en el índice (corte final y ensamble)."""
+    return preparar_reconstruccion(
+        leer_reconstruccion(folder),
+        tramo=tramo,
+        corte=corte,
+        semilla=semilla,
+        x5=x5,
+    )
 
 
 def _local(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
@@ -215,148 +198,93 @@ def mensual(reconstruido: pd.DataFrame, reales: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=list(MENSUAL_COLUMNS))
 
 
-# --- Entrenamiento (design 9) -------------------------------------------------
-def curvas_entrenamiento(doc: dict) -> pd.DataFrame:
-    """Curvas del test por semilla: `rec` y `pred` por época.
+# --- Curvas de entrenamiento (`hp_curvas.json`) -------------------------------
+def _combo(valor):
+    if valor is None:
+        return None
+    if isinstance(valor, float) and np.isnan(valor):
+        return None
+    return str(valor)
 
-    `pred` puede traer nulos (β = 0) y queda vacío en esas épocas.
+
+def _epoca(paso: dict, posicion: int):
+    valor = paso.get("epoca")
+    if valor is None:
+        return posicion + 1
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return posicion + 1
+
+
+def _entradas_curvas(doc: dict) -> list[dict]:
+    entradas = doc.get("curvas") if isinstance(doc, dict) else None
+    return [item for item in entradas or [] if isinstance(item, dict)]
+
+
+def curvas_hp(doc: dict) -> pd.DataFrame:
+    """Historial largo por ventana, semilla y combo: pérdidas por época.
+
+    La época sale del propio paso (`epoca`, con época 0 en Koopman) o, si no
+    está, de su posición empezando en 1 (AE).
     """
     rows: list[dict] = []
-    semillas = doc.get("semillas") if isinstance(doc, dict) else None
-    for item in semillas or []:
-        if not isinstance(item, dict):
-            continue
-        rec = item.get("rec") or []
-        pred = item.get("pred") or []
+    for item in _entradas_curvas(doc):
+        ventana = item.get("ventana")
         semilla = item.get("semilla")
-        for posicion, valor in enumerate(rec):
+        combo = _combo(item.get("combo"))
+        historial = item.get("historial")
+        for posicion, paso in enumerate(
+            historial if isinstance(historial, list) else []
+        ):
+            if not isinstance(paso, dict):
+                continue
             rows.append(
                 {
+                    "ventana": ventana,
                     "semilla": semilla,
-                    "epoca": posicion + 1,
-                    "rec": valor,
-                    "pred": pred[posicion] if posicion < len(pred) else None,
+                    "combo": combo,
+                    "epoca": _epoca(paso, posicion),
+                    **{metrica: paso.get(metrica) for metrica in METRICAS_CURVA},
                 }
             )
     frame = pd.DataFrame(rows, columns=list(CURVAS_COLUMNS))
-    return frame.astype({"rec": float, "pred": float}) if not frame.empty else frame
+    if frame.empty:
+        return frame
+    frame["epoca"] = pd.to_numeric(frame["epoca"], errors="coerce").astype("Int64")
+    for metrica in METRICAS_CURVA:
+        frame[metrica] = pd.to_numeric(frame[metrica], errors="coerce").astype(float)
+    return frame
 
 
-def opciones_busqueda(doc: dict) -> pd.DataFrame:
-    """(d, ventana, semilla) disponibles en `curvas["busqueda"]`, en su orden."""
+def curva_pre_hp(doc: dict) -> pd.DataFrame:
+    """`curva_pre` del precalentado por ventana, semilla y combo."""
     rows: list[dict] = []
-    busqueda = doc.get("busqueda") if isinstance(doc, dict) else None
-    for item in busqueda or []:
-        if not isinstance(item, dict):
-            continue
-        clave = {campo: item.get(campo) for campo in OPCIONES_COLUMNS}
-        if clave not in rows:
-            rows.append(clave)
-    return pd.DataFrame(rows, columns=list(OPCIONES_COLUMNS))
-
-
-def _rmse_pond(entrada: dict) -> dict:
-    """`rmse_pond` por ridge; un escalar (fixture viejo) cuenta como un ridge."""
-    valor = entrada.get("rmse_pond")
-    if isinstance(valor, dict):
-        return {str(clave): dato for clave, dato in valor.items()}
-    if valor is None:
-        return {}
-    return {"ridge": valor}
-
-
-def curva_busqueda(
-    doc: dict,
-    d: int | None = None,
-    ventana: str | None = None,
-    semilla: int | None = None,
-) -> dict | None:
-    """Curva de un (d, ventana, semilla) de la búsqueda, con sus marcas.
-
-    Devuelve `d`, `ventana`, `semilla`, `mejor_epoca`, `epocas`, `baja_lr` y
-    `curvas` (largo: época, `rec`, `pred`, `ridge` y `rmse_pond`). Sin
-    coincidencia, `None`.
-    """
-    busqueda = doc.get("busqueda") if isinstance(doc, dict) else None
-    for item in busqueda or []:
-        if not isinstance(item, dict):
-            continue
-        if d is not None and item.get("d") != d:
-            continue
-        if ventana is not None and item.get("ventana") != ventana:
-            continue
-        if semilla is not None and item.get("semilla") != semilla:
-            continue
-        return _curva(item)
-    return None
-
-
-def _curva(item: dict) -> dict:
-    rows: list[dict] = []
-    for entrada in item.get("curvas") or []:
-        if not isinstance(entrada, dict):
-            continue
-        valores = _rmse_pond(entrada)
-        if not valores:
-            valores = {None: None}
-        for ridge, rmse in valores.items():
+    for item in _entradas_curvas(doc):
+        curva = item.get("curva_pre")
+        for posicion, paso in enumerate(
+            curva if isinstance(curva, list) else []
+        ):
+            if not isinstance(paso, dict):
+                continue
             rows.append(
                 {
-                    "epoca": entrada.get("epoca"),
-                    "rec": entrada.get("rec"),
-                    "pred": entrada.get("pred"),
-                    "ridge": ridge,
-                    "rmse_pond": rmse,
+                    "ventana": item.get("ventana"),
+                    "semilla": item.get("semilla"),
+                    "combo": _combo(item.get("combo")),
+                    "epoca": _epoca(paso, posicion),
+                    "rec": paso.get("rec"),
                 }
             )
-    curvas = pd.DataFrame(rows, columns=list(CURVA_COLUMNS))
-    return {
-        "d": item.get("d"),
-        "ventana": item.get("ventana"),
-        "semilla": item.get("semilla"),
-        "mejor_epoca": item.get("mejor_epoca"),
-        "epocas": item.get("epocas"),
-        "baja_lr": tuple(item.get("baja_lr") or ()),
-        "curvas": curvas,
-    }
+    frame = pd.DataFrame(rows, columns=list(CURVA_PRE_COLUMNS))
+    if frame.empty:
+        return frame
+    frame["epoca"] = pd.to_numeric(frame["epoca"], errors="coerce").astype("Int64")
+    frame["rec"] = pd.to_numeric(frame["rec"], errors="coerce").astype(float)
+    return frame
 
 
-def epocas_test(doc: dict) -> dict:
-    """Épocas del test (E) y época de su bajada de lr; `None` si no están."""
-    test = doc.get("test") if isinstance(doc, dict) else None
-    test = test if isinstance(test, dict) else {}
-
-    def _entero(valor):
-        try:
-            return int(valor)
-        except (TypeError, ValueError):
-            return None
-
-    return {
-        "epocas": _entero(test.get("epocas")),
-        "baja_lr_en": _entero(test.get("baja_lr_en")),
-    }
-
-
-def histogramas(doc: dict) -> pd.DataFrame:
-    """Conteo de mejores épocas y épocas totales, de la búsqueda y del reajuste."""
-    rows: list[dict] = []
-    for origen in HISTOGRAMA_ORIGENES:
-        entradas = doc.get(origen) if isinstance(doc, dict) else None
-        for tipo in HISTOGRAMA_TIPOS:
-            valores = [
-                int(item[tipo])
-                for item in entradas or []
-                if isinstance(item, dict) and isinstance(item.get(tipo), (int, float))
-            ]
-            for epoca, n in pd.Series(valores, dtype="int64").value_counts().sort_index().items():
-                rows.append(
-                    {"origen": origen, "tipo": tipo, "epoca": int(epoca), "n": int(n)}
-                )
-    return pd.DataFrame(rows, columns=list(HISTOGRAMA_COLUMNS))
-
-
-# --- Configs (design 9) -------------------------------------------------------
+# --- Configs (`configs.json`) -------------------------------------------------
 def _numero(valor):
     try:
         return float(valor)
@@ -364,65 +292,73 @@ def _numero(valor):
         return float("nan")
 
 
-def configs(doc: dict) -> pd.DataFrame:
-    """Tabla de `configs.json` con la elegida marcada y `mejor_epoca_mediana`.
+def _combo_texto(valor):
+    if isinstance(valor, dict):
+        return " · ".join(f"{clave}={dato}" for clave, dato in valor.items())
+    if valor is None:
+        return None
+    return str(valor)
 
-    La columna `mejor_epoca_mediana` solo aparece si alguna config la trae
-    (campañas GEC).
+
+def elegida(doc: dict) -> dict:
+    """`elegida` de `configs.json`; `{}` si falta."""
+    valor = doc.get("elegida") if isinstance(doc, dict) else None
+    return dict(valor) if isinstance(valor, dict) else {}
+
+
+def sin_eleccion(doc: dict) -> bool:
+    """`sin_eleccion` de `configs.json`."""
+    return bool(doc.get("sin_eleccion")) if isinstance(doc, dict) else False
+
+
+def _es_elegida(item: dict, elegida_doc: dict) -> bool:
+    if bool(item.get("elegida")):
+        return True
+    if not elegida_doc:
+        return False
+    cfg = item.get("config") if isinstance(item.get("config"), dict) else {}
+    for clave, valor in elegida_doc.items():
+        actual = item.get(clave, cfg.get(clave))
+        if actual != valor:
+            return False
+    return True
+
+
+def configs(doc: dict) -> pd.DataFrame:
+    """Tabla de `configs.json`: `d`, `ridge` o combo, `corte`, `puntaje` y `elegida`.
+
+    Solo aparecen las columnas que traen las configuraciones; la elegida (por
+    el campo o por coincidir con `elegida`) queda marcada.
     """
     entradas = doc.get("configs") if isinstance(doc, dict) else None
-    elegida = doc.get("elegida") if isinstance(doc, dict) else None
+    elegida_doc = elegida(doc)
     rows: list[dict] = []
-    tiene_mediana = False
+    vistas: set[str] = set()
     for item in entradas or []:
         if not isinstance(item, dict):
             continue
         cfg = item.get("config") if isinstance(item.get("config"), dict) else {}
-        mediana = item.get("mejor_epoca_mediana")
-        tiene_mediana = tiene_mediana or mediana is not None
-        rows.append(
-            {
-                "d": _numero(cfg.get("d")),
-                "ridge": _numero(cfg.get("ridge")),
-                "puntaje": _numero(item.get("puntaje")),
-                "f1": _numero(item.get("f1")),
-                "tp": _numero(item.get("tp")),
-                "fp": _numero(item.get("fp")),
-                "fn": _numero(item.get("fn")),
-                "dias": _numero(item.get("dias")),
-                "rmse_rec": _numero(item.get("rmse_rec")),
-                "lambda_max": _numero(item.get("lambda_max")),
-                "mejor_epoca_mediana": _numero(mediana),
-                "en_tolerancia": bool(item.get("en_tolerancia")),
-                "elegida": bool(item.get("elegida") or cfg == elegida),
-            }
-        )
+        fila: dict = {}
+        for campo in ("d", "ridge"):
+            if campo in item or campo in cfg:
+                vistas.add(campo)
+                fila[campo] = _numero(item.get(campo, cfg.get(campo)))
+        if "combo" in item or "combo" in cfg:
+            vistas.add("combo")
+            fila["combo"] = _combo_texto(item.get("combo", cfg.get("combo")))
+        if "corte" in item or "corte" in cfg:
+            vistas.add("corte")
+            fila["corte"] = _numero(item.get("corte", cfg.get("corte")))
+        if "puntaje" in item or "puntaje" in cfg:
+            vistas.add("puntaje")
+            fila["puntaje"] = _numero(item.get("puntaje", cfg.get("puntaje")))
+        fila["elegida"] = _es_elegida(item, elegida_doc)
+        rows.append(fila)
     columnas = [
         campo
         for campo in CONFIGS_COLUMNS
-        if campo != "mejor_epoca_mediana" or tiene_mediana
+        if campo == "elegida" or campo in vistas
     ]
+    if not rows:
+        return pd.DataFrame(columns=list(CONFIGS_COLUMNS))
     return pd.DataFrame(rows, columns=columnas)
-
-
-def control_test(doc: dict) -> pd.DataFrame:
-    """La mejor por `rmse_pond` frente a la elegida, del test."""
-    control = doc.get("control_test") if isinstance(doc, dict) else None
-    control = control if isinstance(control, dict) else {}
-    rows: list[dict] = []
-    for clave, etiqueta in CONTROL_ETIQUETAS.items():
-        item = control.get(clave)
-        if not isinstance(item, dict):
-            continue
-        cfg = item.get("config") if isinstance(item.get("config"), dict) else {}
-        rows.append(
-            {
-                "criterio": etiqueta,
-                "d": _numero(cfg.get("d")),
-                "ridge": _numero(cfg.get("ridge")),
-                "rmse_pond": _numero(item.get("rmse_pond")),
-                "f1": _numero(item.get("f1")),
-                "dias": _numero(item.get("dias")),
-            }
-        )
-    return pd.DataFrame(rows, columns=list(CONTROL_COLUMNS))
