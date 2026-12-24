@@ -142,3 +142,18 @@ def test_resumen_tablas_con_campana_completa_x5_y_calibracion(
     for tabla in tablas:
         assert "Campaña" in tabla.columns
         assert etiqueta in set(tabla["Campaña"])
+
+
+def test_tarjeta_de_alterna_muestra_estado_de_la_base(monkeypatch, datos_sinteticos):
+    monkeypatch.setenv("DASH_PAGE", "modelos_resumen")
+    at = AppTest.from_file(str(RUNNER), default_timeout=180)
+    at.session_state["modelos_grupo_memoria"] = "Todos"
+    at.session_state["modelos_campanas_memoria"] = ["sel-lgbm@x5"]
+    at.session_state["modelos_calibracion_memoria"] = {
+        "sel-lgbm@x5": "V2+V4+V1"
+    }
+    at.run()
+
+    assert not at.exception
+    captions = [item.value for item in at.caption]
+    assert any("COMPLETA" in texto for texto in captions), captions
