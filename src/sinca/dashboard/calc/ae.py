@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 
 from ...ingest.config import TIMEZONE
 from ...train import config
@@ -24,6 +25,15 @@ from . import campaigns, cobertura
 CONFIGS_FILE = "configs.json"
 HP_CURVAS_FILE = "hp_curvas.json"
 HP_RECONSTRUCCION_FILE = "hp_reconstruccion.parquet"
+COLUMNAS_META_RECONSTRUCCION: tuple[str, ...] = (
+    "variante",
+    "corte",
+    "combo",
+    "semilla",
+    "tramo",
+    "ventana",
+    "timestamp",
+)
 
 TRAMOS: tuple[str, ...] = ("valid", "test")
 METRICAS_CURVA: tuple[str, ...] = ("rec", "pred", "lin", "num_lin", "den_lin")
@@ -75,13 +85,64 @@ def leer_hp_curvas(folder: str | Path) -> dict:
     return _leer_json(_zona(folder) / HP_CURVAS_FILE)
 
 
-def leer_reconstruccion(folder: str | Path) -> pd.DataFrame:
-    """`zona/hp_reconstruccion.parquet`; vacío si falta o no es legible."""
+def hay_reconstruccion(folder: str | Path) -> bool:
+    return (_zona(folder) / HP_RECONSTRUCCION_FILE).is_file()
+
+
+def leer_reconstruccion(
+    folder: str | Path,
+    *,
+    tramo: str | None = None,
+    serie: str | None = None,
+) -> pd.DataFrame:
+    """`zona/hp_reconstruccion.parquet`; solo la serie y el tramo pedidos.
+
+    Con `serie`, pyarrow lee solo esa columna (más las de control) y, con
+    `tramo`, filtra en la lectura. Vacío si falta o no es legible.
+    """
     path = _zona(folder) / HP_RECONSTRUCCION_FILE
+    columnas = list(COLUMNAS_META_RECONSTRUCCION)
+    if serie is not None:
+        if str(serie) not in config.SERIES:
+            return pd.DataFrame()
+        columnas.append(str(serie))
+    else:
+        columnas.extend(config.ALL_SERIES)
+    filtros = [("tramo", "==", str(tramo))] if tramo is not None else None
     try:
-        return pd.read_parquet(path)
-    except (OSError, ValueError):
-        return pd.DataFrame()
+        return pq.read_table(
+            path, columns=columnas, filters=filtros
+        ).to_pandas()
+    except Exception:
+        try:
+            return pd.read_parquet(path)
+        except (OSError, ValueError):
+            return pd.DataFrame()
+
+
+def leer_opciones_reconstruccion(
+    folder: str | Path,
+) -> tuple[list[str], list[int]]:
+    """Tramos y cortes presentes en `hp_reconstruccion.parquet`."""
+    path = _zona(folder) / HP_RECONSTRUCCION_FILE
+    if not path.is_file():
+        return [], []
+    try:
+        tabla = pq.read_table(path, columns=["tramo", "corte"])
+        cortes_serie = pd.to_numeric(
+            tabla.column("corte").to_pandas(), errors="coerce"
+        )
+    except Exception:
+        return [], []
+    tramos = [
+        str(valor)
+        for valor in dict.fromkeys(
+            str(item) for item in tabla.column("tramo").to_pylist() if item is not None
+        )
+    ]
+    ordenados = [tramo for tramo in TRAMOS if tramo in tramos] or tramos
+    cortes = sorted(int(valor) for valor in cortes_serie.dropna().unique())
+    return ordenados, cortes
 
 
 # --- Reconstrucción -----------------------------------------------------------

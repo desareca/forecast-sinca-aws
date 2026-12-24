@@ -5,6 +5,8 @@ el valor real, de `validated/` (`data.load_meteo_zona`).
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -87,27 +89,6 @@ def _tabla_mensual(
     return display
 
 
-def _cortes(raws: dict[str, tuple[pd.DataFrame, bool]]) -> list[int]:
-    valores: set[int] = set()
-    for raw, _ in raws.values():
-        if "corte" in raw.columns:
-            for valor in pd.to_numeric(raw["corte"], errors="coerce").dropna():
-                valores.add(int(valor))
-    return sorted(valores)
-
-
-def _tramos(raws: dict[str, tuple[pd.DataFrame, bool]]) -> list[str]:
-    presentes = {
-        str(valor)
-        for raw, _ in raws.values()
-        if "tramo" in raw.columns
-        for valor in raw["tramo"].dropna()
-    }
-    return [tramo for tramo in calc_ae.TRAMOS if tramo in presentes] or list(
-        calc_ae.TRAMOS
-    )
-
-
 def render() -> None:
     st.title(TITLE)
     st.caption(
@@ -124,44 +105,63 @@ def render() -> None:
     etiquetas = {
         nombre: calc_campaigns.nombre_corto(nombre) for nombre in seleccion.campanas
     }
-    raws: dict[str, tuple[pd.DataFrame, bool]] = {}
+    carpetas: dict[str, tuple[Path, bool]] = {}
+    tramos: set[str] = set()
+    cortes: set[int] = set()
     for nombre in seleccion.campanas:
         folder = calc_campaigns.carpeta(data.data_dir(), nombre)
-        raw = calc_ae.leer_reconstruccion(folder)
-        if raw.empty:
+        if not calc_ae.hay_reconstruccion(folder):
             st.warning(f"{etiquetas[nombre]}: sin `zona/hp_reconstruccion.parquet`.")
             continue
-        x5 = nombre.endswith("@x5")
-        raws[nombre] = (raw, x5)
-    if not raws:
+        tramos_c, cortes_c = calc_ae.leer_opciones_reconstruccion(folder)
+        tramos.update(tramos_c)
+        cortes.update(cortes_c)
+        carpetas[nombre] = (folder, nombre.endswith("@x5"))
+    if not carpetas:
         return
 
-    col1, col2 = st.columns(2)
-    tramos = _tramos(raws)
+    opciones_tramo = [tramo for tramo in calc_ae.TRAMOS if tramo in tramos] or list(
+        calc_ae.TRAMOS
+    )
+    col1, col2, col3 = st.columns(3)
     tramo = col1.selectbox(
         "Tramo",
-        tramos,
-        index=tramos.index("test") if "test" in tramos else 0,
+        opciones_tramo,
+        index=opciones_tramo.index("test") if "test" in opciones_tramo else 0,
         key="ae_reconstruccion_tramo",
     )
-    cortes = _cortes(raws)
-    if cortes:
+    cortes_lista = sorted(cortes)
+    if cortes_lista:
         corte = col2.selectbox(
             "Corte",
-            cortes,
-            index=len(cortes) - 1,
+            cortes_lista,
+            index=len(cortes_lista) - 1,
             key="ae_reconstruccion_corte",
         )
     else:
         corte = None
+    serie = col3.selectbox(
+        "Serie",
+        list(SERIE_LABEL),
+        format_func=lambda slug: SERIE_LABEL.get(slug, slug),
+        key="ae_reconstruccion_serie",
+    )
 
     recs: dict[str, pd.DataFrame] = {}
-    for nombre, (raw, x5) in raws.items():
+    for nombre, (folder, x5) in carpetas.items():
+        raw = calc_ae.leer_reconstruccion(folder, tramo=tramo, serie=serie)
+        if raw.empty:
+            st.warning(
+                f"{etiquetas[nombre]}: sin reconstrucción para el corte {corte}."
+            )
+            continue
         rec = calc_ae.preparar_reconstruccion(
             raw, tramo=tramo, corte=corte, x5=x5
         )
         if rec.empty:
-            st.warning(f"{etiquetas[nombre]}: sin reconstrucción para el corte {corte}.")
+            st.warning(
+                f"{etiquetas[nombre]}: sin reconstrucción para el corte {corte}."
+            )
             continue
         recs[nombre] = rec
     if not recs:
@@ -170,12 +170,6 @@ def render() -> None:
     frame = data.load_meteo_zona()
     reales = frame.values.where(frame.observado)
 
-    serie = st.selectbox(
-        "Serie",
-        list(SERIE_LABEL),
-        format_func=lambda slug: SERIE_LABEL.get(slug, slug),
-        key="ae_reconstruccion_serie",
-    )
     _grafico(recs, reales, serie, etiquetas)
 
     tabla = _mensual(recs, reales)

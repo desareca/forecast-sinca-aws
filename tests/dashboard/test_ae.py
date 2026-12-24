@@ -74,6 +74,37 @@ def test_reconstruccion_tramo_valid(datos_sinteticos):
     assert rec.index[0] == pd.Timestamp("2025-12-01", tz=TIMEZONE)
 
 
+def test_reconstruccion_lee_solo_la_serie_y_el_tramo(
+    datos_sinteticos, monkeypatch
+):
+    fija = _folder(datos_sinteticos, "ae_fija")
+    lecturas = []
+    original = ae.pq.read_table
+
+    def espia(path, *args, **kwargs):
+        lecturas.append((kwargs.get("columns"), kwargs.get("filters")))
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(ae.pq, "read_table", espia)
+    frame = ae.leer_reconstruccion(fija, tramo="valid", serie="pm25-plc2")
+
+    assert set(frame["tramo"]) == {"valid"}
+    assert "pm25-plc2" in frame.columns
+    assert not any(
+        columna in frame.columns
+        for columna in config.ALL_SERIES
+        if columna != "pm25-plc2"
+    )
+    columnas, filtros = lecturas[-1]
+    assert "pm25-plc2" in columnas
+    assert not any(
+        columna in columnas
+        for columna in config.ALL_SERIES
+        if columna != "pm25-plc2"
+    )
+    assert filtros == [("tramo", "==", "valid")]
+
+
 def test_reconstruccion_x5_filtra_el_combo(datos_sinteticos):
     khp = _folder(datos_sinteticos, "ae_khp")
 
