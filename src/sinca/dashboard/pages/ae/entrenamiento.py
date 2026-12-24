@@ -1,7 +1,8 @@
 """Página Entrenamiento de AE: curvas de `hp_curvas.json` (design 7).
 
 Solo grafica: las pérdidas por época, la época 0 y `curva_pre` salen de
-`dashboard/calc/ae.py`.
+`dashboard/calc/ae.py`. En Koopman el combo va fijo según la entrada
+(`@x5` → `x5_sigmoide`), sin selector.
 """
 from __future__ import annotations
 
@@ -36,21 +37,15 @@ def _opciones(valores) -> list:
     return salida
 
 
-def _filtros(doc: dict) -> tuple[str, object, str | None] | None:
+def _filtros(doc: dict) -> tuple[str, object] | None:
     curvas = calc_ae.curvas_hp(doc)
     if curvas.empty:
         return None
     ventanas = _opciones(curvas["ventana"])
     semillas = _opciones(curvas["semilla"])
-    combos = _opciones(curvas["combo"])
     ventana = _opcion("ae_curvas_ventana", ventanas)
     semilla = _opcion("ae_curvas_semilla", semillas)
-    combo = None
-    if len(combos) > 1:
-        combo = _opcion("ae_curvas_combo", combos)
-    elif combos:
-        combo = combos[0]
-    return ventana, semilla, combo
+    return ventana, semilla
 
 
 def _figura(curvas: pd.DataFrame, pre: pd.DataFrame) -> go.Figure:
@@ -85,8 +80,9 @@ def render() -> None:
     st.title(TITLE)
     st.caption(
         "¿Cómo aprende el modelo? Pérdidas por época de `hp_curvas.json` por "
-        "ventana y semilla (y combo en Koopman), con la época 0 y `curva_pre` "
-        "cuando existen. Rango completo."
+        "ventana y semilla (en Koopman, combo fijo según la entrada: "
+        "`x1_sigmoide` o `x5_sigmoide`), con la época 0 y `curva_pre` cuando "
+        "existen. Rango completo."
     )
 
     seleccion = filters.ae_sidebar()
@@ -106,15 +102,13 @@ def render() -> None:
     filtros = _filtros(doc)
     if filtros is None:
         return
-    ventana, semilla, combo = filtros
+    ventana, semilla = filtros
+    x5 = nombre.endswith("@x5")
     sel = curvas[
         (curvas["ventana"].astype(str) == str(ventana))
         & (curvas["semilla"].astype(str) == str(semilla))
     ]
-    if combo is not None:
-        sel = sel[sel["combo"].astype(str) == str(combo)]
-    else:
-        sel = sel[sel["combo"].isna()]
+    sel = calc_ae.filtrar_combo(sel, x5)
 
     pre = calc_ae.curva_pre_hp(doc)
     if not pre.empty:
@@ -122,14 +116,14 @@ def render() -> None:
             (pre["ventana"].astype(str) == str(ventana))
             & (pre["semilla"].astype(str) == str(semilla))
         ]
-        if combo is not None:
-            pre = pre[pre["combo"].astype(str) == str(combo)]
-        else:
-            pre = pre[pre["combo"].isna()]
+        pre = calc_ae.filtrar_combo(pre, x5)
 
     if sel.empty:
         st.info("Sin curvas para los filtros elegidos.")
         return
+    combos = _opciones(sel["combo"]) if "combo" in sel.columns else []
+    if combos:
+        st.caption(f"Combo: {combos[0]}")
     st.plotly_chart(_figura(sel, pre), use_container_width=True)
     if "pred" in sel.columns and sel["pred"].isna().all():
         st.caption("`pred` queda vacío con β = 0; `rec` se ve completa.")

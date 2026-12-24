@@ -85,7 +85,7 @@ def leer_reconstruccion(folder: str | Path) -> pd.DataFrame:
 
 
 # --- Reconstrucción -----------------------------------------------------------
-def _filtrar_combo(frame: pd.DataFrame, x5: bool) -> pd.DataFrame:
+def filtrar_combo(frame: pd.DataFrame, x5: bool) -> pd.DataFrame:
     """Deja el combo fijo de la entrada (`x5_sigmoide` o `x1_sigmoide`)."""
     if frame.empty or "combo" not in frame.columns:
         return frame
@@ -116,7 +116,7 @@ def preparar_reconstruccion(
     out = frame
     if tramo is not None and "tramo" in out.columns:
         out = out[out["tramo"].astype(str) == str(tramo)]
-    out = _filtrar_combo(out, x5)
+    out = filtrar_combo(out, x5)
     if out.empty:
         return pd.DataFrame()
     if "corte" in out.columns:
