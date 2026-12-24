@@ -1,6 +1,7 @@
-"""Página Configs de AE: tabla de la búsqueda y control del test (design 9).
+"""Página Configs de AE: tabla de `configs.json` de los relanzados (design 7).
 
-Solo grafica: las tablas salen de `dashboard/calc/ae.py`.
+Solo grafica: la tabla y los campos `elegida` / `sin_eleccion` salen de
+`dashboard/calc/ae.py`.
 """
 from __future__ import annotations
 
@@ -17,9 +18,9 @@ RANGO = "completo"
 def render() -> None:
     st.title(TITLE)
     st.caption(
-        "¿Qué configuración eligió la búsqueda y cómo se compara con la mejor del "
-        "test? Tabla de `configs.json` con la elegida marcada y `control_test`. "
-        "Rango completo."
+        "¿Qué configuración eligió la campaña? Tabla de `configs.json` con "
+        "`d`, `ridge` o combo, `corte`, `puntaje` y la elegida marcada. Rango "
+        "completo."
     )
 
     seleccion = filters.ae_sidebar()
@@ -27,33 +28,18 @@ def render() -> None:
         return
     nombre = seleccion.campanas[0]
     folder = calc_campaigns.carpeta(data.data_dir(), nombre)
+    etiqueta = calc_campaigns.nombre_corto(nombre)
+    st.caption(f"Modelo: {etiqueta}")
     doc = calc_ae.leer_configs(folder)
 
-    if calc_campaigns.es_log(folder):
-        st.warning(
-            "Campaña log1p: `rmse_rec` está en z-log y no se compara con el de su "
-            "homóloga."
-        )
-
-    st.subheader("Búsqueda")
     tabla = calc_ae.configs(doc)
     if tabla.empty:
         st.info("`configs.json` no trae configuraciones.")
-    else:
-        st.dataframe(tabla, use_container_width=True, hide_index=True)
-        st.caption(
-            "d y ridge de la config, `puntaje`, F1 y episodios, `rmse_rec` (en "
-            "z-log si la campaña es log1p), `lambda_max`, `en_tolerancia` y "
-            "`elegida`. `mejor_epoca_mediana` solo aparece en las campañas GEC."
-        )
-
-    st.subheader("Control del test", divider=True)
-    control = calc_ae.control_test(doc)
-    if control.empty:
-        st.info("`configs.json` no trae `control_test`.")
-    else:
-        st.dataframe(control, use_container_width=True, hide_index=True)
-        st.caption(
-            "La mejor por `rmse_pond` del test frente a la elegida, con su F1 y "
-            "los días de episodio."
-        )
+        return
+    st.dataframe(tabla, use_container_width=True, hide_index=True)
+    st.caption(
+        "Columnas según lo que traiga el archivo: `d` y `ridge` o `combo`, "
+        "`corte`, `puntaje` y `elegida`."
+    )
+    if calc_ae.sin_eleccion(doc):
+        st.caption("`sin_eleccion`: la campaña no eligió entre configuraciones.")

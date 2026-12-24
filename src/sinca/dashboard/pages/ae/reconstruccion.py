@@ -1,7 +1,7 @@
-"""Página Reconstrucción de AE: real contra reconstruido del test (design 9).
+"""Página Reconstrucción de AE: real contra reconstruido en valid y test (design 7).
 
-Solo grafica: el índice y el error mensual salen de `dashboard/calc/ae.py`; el
-valor real, de `validated/` (`data.load_meteo_zona`).
+Solo grafica: la selección de corte, ensamble y combo sale de `dashboard/calc/ae.py`;
+el valor real, de `validated/` (`data.load_meteo_zona`).
 """
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ def _grafico(
     st.plotly_chart(fig, use_container_width=True)
     st.caption(
         "Línea violeta: valor real observado en `validated/`. Las demás, la "
-        "reconstrucción del test de cada campaña. Desliza la barra para acercar."
+        "reconstrucción del tramo elegido. Desliza la barra para acercar."
     )
 
 
@@ -87,11 +87,33 @@ def _tabla_mensual(
     return display
 
 
+def _cortes(raws: dict[str, tuple[pd.DataFrame, bool]]) -> list[int]:
+    valores: set[int] = set()
+    for raw, _ in raws.values():
+        if "corte" in raw.columns:
+            for valor in pd.to_numeric(raw["corte"], errors="coerce").dropna():
+                valores.add(int(valor))
+    return sorted(valores)
+
+
+def _tramos(raws: dict[str, tuple[pd.DataFrame, bool]]) -> list[str]:
+    presentes = {
+        str(valor)
+        for raw, _ in raws.values()
+        if "tramo" in raw.columns
+        for valor in raw["tramo"].dropna()
+    }
+    return [tramo for tramo in calc_ae.TRAMOS if tramo in presentes] or list(
+        calc_ae.TRAMOS
+    )
+
+
 def render() -> None:
     st.title(TITLE)
     st.caption(
-        "¿Cómo reconstruye el AE el tramo test? Real contra reconstruido por serie, "
-        "con `rmse` y sesgo por mes. Solo test: " + calc_ae.VALID_NO_GUARDADA + "."
+        "¿Cómo reconstruye el modelo el tramo valid y test? Real contra "
+        "reconstruido por serie, con corte final y ensamble por defecto, y el "
+        "`rmse` y sesgo por mes."
     )
 
     seleccion = filters.ae_sidebar(multiple=True)
@@ -102,32 +124,48 @@ def render() -> None:
     etiquetas = {
         nombre: calc_campaigns.nombre_corto(nombre) for nombre in seleccion.campanas
     }
-    recs: dict[str, pd.DataFrame] = {}
-    logs: list[str] = []
+    raws: dict[str, tuple[pd.DataFrame, bool]] = {}
     for nombre in seleccion.campanas:
         folder = calc_campaigns.carpeta(data.data_dir(), nombre)
-        try:
-            rec = calc_ae.reconstruccion(folder)
-        except calc_ae.IndiceNoCalza as exc:
-            st.error(f"{etiquetas[nombre]}: {exc}")
+        raw = calc_ae.leer_reconstruccion(folder)
+        if raw.empty:
+            st.warning(f"{etiquetas[nombre]}: sin `zona/hp_reconstruccion.parquet`.")
             continue
-        if rec.empty:
-            st.warning(f"{etiquetas[nombre]}: sin `zona/reconstruccion.parquet`.")
-            continue
-        recs[nombre] = rec
-        if calc_campaigns.es_log(folder):
-            logs.append(etiquetas[nombre])
-    if not recs:
+        x5 = nombre.endswith("@x5")
+        raws[nombre] = (raw, x5)
+    if not raws:
         return
 
-    st.warning(calc_ae.VALID_NO_GUARDADA + ". Solo se muestra el test.")
-    if logs:
-        st.info(
-            "Campañas log1p ("
-            + ", ".join(logs)
-            + "): la reconstrucción ya está en µg/m³ (`expm1`); el `rmse_rec` de "
-            "Configs está en z-log y no se compara con el de su homóloga."
+    col1, col2 = st.columns(2)
+    tramos = _tramos(raws)
+    tramo = col1.selectbox(
+        "Tramo",
+        tramos,
+        index=tramos.index("test") if "test" in tramos else 0,
+        key="ae_reconstruccion_tramo",
+    )
+    cortes = _cortes(raws)
+    if cortes:
+        corte = col2.selectbox(
+            "Corte",
+            cortes,
+            index=len(cortes) - 1,
+            key="ae_reconstruccion_corte",
         )
+    else:
+        corte = None
+
+    recs: dict[str, pd.DataFrame] = {}
+    for nombre, (raw, x5) in raws.items():
+        rec = calc_ae.preparar_reconstruccion(
+            raw, tramo=tramo, corte=corte, x5=x5
+        )
+        if rec.empty:
+            st.warning(f"{etiquetas[nombre]}: sin reconstrucción para el corte {corte}.")
+            continue
+        recs[nombre] = rec
+    if not recs:
+        return
 
     frame = data.load_meteo_zona()
     reales = frame.values.where(frame.observado)
@@ -149,6 +187,6 @@ def render() -> None:
     st.subheader("Sesgo por mes", divider=True)
     st.dataframe(_tabla_mensual(tabla, "sesgo", etiquetas), use_container_width=True)
     st.caption(
-        "Error = reconstruido − real, en µg/m³ y por mes local del test. Solo las "
-        "horas con ambos valores."
+        "Error = reconstruido − real, en µg/m³ y por mes local del tramo. Solo "
+        "las horas con ambos valores."
     )
