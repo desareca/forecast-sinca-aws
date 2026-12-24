@@ -178,20 +178,32 @@ def test_curvas_hp_koopman_con_epoca_0_y_curva_pre(datos_sinteticos):
 
 
 # --- Configs ------------------------------------------------------------------
-def test_configs_ae_de_una_fila_marcada(datos_sinteticos):
+def test_configs_ae_de_una_fila_sin_columna_elegida(datos_sinteticos):
     fija = _folder(datos_sinteticos, "ae_fija")
     doc = ae.leer_configs(fija)
 
     tabla = ae.configs(doc)
 
     assert len(tabla) == 1
-    assert int(tabla["elegida"].sum()) == 1
+    assert "elegida" not in tabla.columns
     assert {"d", "ridge", "corte"} <= set(tabla.columns)
     assert "puntaje" not in tabla.columns
     assert "control_test" not in tabla.columns
     assert "en_tolerancia" not in tabla.columns
     assert ae.sin_eleccion(doc) is True
     assert ae.elegida(doc)["corte"] == 30
+
+
+def test_configs_sin_sin_eleccion_mantiene_elegida():
+    doc = {
+        "elegida": {"d": 64},
+        "configs": [{"d": 64, "elegida": True}, {"d": 32}],
+    }
+
+    tabla = ae.configs(doc)
+
+    assert "elegida" in tabla.columns
+    assert int(tabla["elegida"].sum()) == 1
 
 
 def test_configs_koopman_por_combo_y_corte(datos_sinteticos):
@@ -205,10 +217,11 @@ def test_configs_koopman_por_combo_y_corte(datos_sinteticos):
     assert not {"f1", "tp", "fp", "fn", "dias", "en_tolerancia"} & set(
         tabla.columns
     )
-    assert int(tabla["elegida"].sum()) == 1
-    fila = tabla[tabla["elegida"]].iloc[0]
+    assert "elegida" not in tabla.columns
+    fila = tabla[
+        (tabla["corte"] == 30) & tabla["combo"].str.contains("w_lin_factor=1.0")
+    ].iloc[0]
     assert fila["corte"] == pytest.approx(30)
-    assert "w_lin_factor=1.0" in fila["combo"]
 
 
 def test_configs_vacio():

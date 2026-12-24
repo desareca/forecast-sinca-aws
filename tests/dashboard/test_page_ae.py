@@ -273,7 +273,7 @@ def test_configs_ae_una_fila_marcada(monkeypatch, datos_sinteticos):
     assert not at.exception
     tabla = at.dataframe[0].value
     assert len(tabla) == 1
-    assert int(tabla["elegida"].sum()) == 1
+    assert "elegida" not in tabla.columns
     assert any("sin_eleccion" in item.value for item in at.caption)
 
 
@@ -287,7 +287,7 @@ def test_configs_koopman_por_combo(monkeypatch, datos_sinteticos):
     tabla = at.dataframe[0].value
     assert len(tabla) == 4
     assert "combo" in tabla.columns
-    assert int(tabla["elegida"].sum()) == 1
+    assert "elegida" not in tabla.columns
 
 
 # --- Smoke `real` con los 7 visibles de AE ------------------------------------

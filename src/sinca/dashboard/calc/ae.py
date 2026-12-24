@@ -422,4 +422,7 @@ def configs(doc: dict) -> pd.DataFrame:
     ]
     if not rows:
         return pd.DataFrame(columns=list(CONFIGS_COLUMNS))
-    return pd.DataFrame(rows, columns=columnas)
+    tabla = pd.DataFrame(rows, columns=columnas)
+    if sin_eleccion(doc) and "elegida" in tabla.columns:
+        tabla = tabla.drop(columns="elegida")
+    return tabla
