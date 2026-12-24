@@ -69,26 +69,25 @@ def _tabla(resumen: pd.DataFrame, metrica: str) -> pd.DataFrame:
     )
 
 
-def _resaltar(mejores: dict[tuple[str, str], str]):
+def _muestra(resumen: pd.DataFrame, metrica: str) -> None:
+    display = _tabla(resumen, metrica)
+    mejores = model_summary.mejor(resumen, metrica)
+    columnas = list(display.columns)
+    out = display.reset_index()
+    out.columns = ["Campaña"] + [
+        f"{tramo} {serie}" for tramo, serie in columnas
+    ]
+
     def estilo(fila: pd.Series) -> list[str]:
-        campana = fila.name
-        marcas = []
-        for tramo, etiqueta in fila.index:
+        campana = fila["Campaña"]
+        marcas = [""]
+        for tramo, etiqueta in columnas:
             serie = SERIE_DE.get(etiqueta, etiqueta)
             mejor = mejores.get((str(serie), str(tramo))) == str(campana)
             marcas.append(RESALTADO if mejor else "")
         return marcas
 
-    return estilo
-
-
-def _muestra(resumen: pd.DataFrame, metrica: str) -> None:
-    display = _tabla(resumen, metrica)
-    mejores = model_summary.mejor(resumen, metrica)
-    st.dataframe(
-        display.style.apply(_resaltar(mejores), axis=1),
-        use_container_width=True,
-    )
+    st.dataframe(out.style.apply(estilo, axis=1), use_container_width=True)
 
 
 def _fila(resumen: pd.DataFrame, campana: str, serie: str = model_summary.PROMEDIO) -> pd.Series:
@@ -169,7 +168,7 @@ def _icap(tabla: pd.DataFrame) -> None:
         list(filas.values()),
         index=pd.MultiIndex.from_tuples(filas, names=["Campaña", "Tramo"]),
         columns=list(model_summary.ICAP_METRICAS),
-    )
+    ).reset_index()
     st.dataframe(display, use_container_width=True)
 
 

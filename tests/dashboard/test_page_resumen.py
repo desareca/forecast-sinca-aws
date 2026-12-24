@@ -41,19 +41,22 @@ def test_resumen_con_el_fixture(pagina, datos_sinteticos):
     assert [item.label for item in at.metric] == cortas
     assert {item.value for item in at.subheader} >= SUBHEADERS
     assert len(at.dataframe) == 7  # rmse_pond, 5 métricas de la grilla e ICAP_zona
-    # Iteración I3: campañas en las filas; (tramo, serie) en las columnas.
+    # Campaña es una columna; tramo y serie, columnas planas.
     tabla = at.dataframe[0].value
-    assert list(tabla.index.names) == ["Campaña"]
-    assert set(tabla.index) == set(cortas)
-    assert list(tabla.columns.names) == ["Tramo", "Serie"]
-    assert {tramo for tramo, _ in tabla.columns} == {"test", "valid"}
-    assert [serie for tramo, serie in tabla.columns if tramo == "test"] == [
-        *model_summary.SERIES[:-1],
-        "promedio",
+    assert "Campaña" in tabla.columns
+    assert set(tabla["Campaña"]) == set(cortas)
+    assert ftest(tabla.columns) == [
+        *[f"test {serie}" for serie in model_summary.SERIES[:-1]],
+        "test promedio",
+        *[f"valid {serie}" for serie in model_summary.SERIES[:-1]],
+        "valid promedio",
     ]
     icap = at.dataframe[6].value
-    assert list(icap.index.names) == ["Campaña", "Tramo"]
-    assert list(icap.columns) == list(model_summary.ICAP_METRICAS)
+    assert list(icap.columns) == [
+        "Campaña",
+        "Tramo",
+        *model_summary.ICAP_METRICAS,
+    ]
     # Iteración I4: una métrica por expander.
     assert [item.label for item in at.expander] == [
         "rmse",
@@ -114,3 +117,28 @@ def test_resumen_con_datos_reales(pagina, monkeypatch):
     grupos = [campaigns.TODOS, *visibles.FAMILIAS_ORDEN]
     assert at.selectbox[0].value == campaigns.TODOS
     assert list(at.selectbox[0].options) == grupos
+
+
+def ftest(columnas):
+    return [col for col in columnas if col != "Campaña"]
+
+
+def test_resumen_tablas_con_campana_completa_x5_y_calibracion(
+    monkeypatch, datos_sinteticos
+):
+    monkeypatch.setenv("DASH_PAGE", "modelos_resumen")
+    at = AppTest.from_file(str(RUNNER), default_timeout=180)
+    at.session_state["modelos_grupo_memoria"] = "Todos"
+    at.session_state["modelos_campanas_memoria"] = ["sel-lgbm@x5"]
+    at.session_state["modelos_calibracion_memoria"] = {
+        "sel-lgbm@x5": "V2+V4+V1"
+    }
+    at.run()
+
+    assert not at.exception
+    etiqueta = "sel-lgbm@x5 · V2+V4+V1"
+    tablas = [item.value for item in at.dataframe]
+    assert tablas
+    for tabla in tablas:
+        assert "Campaña" in tabla.columns
+        assert etiqueta in set(tabla["Campaña"])
