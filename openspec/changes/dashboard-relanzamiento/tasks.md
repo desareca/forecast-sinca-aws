@@ -59,7 +59,7 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 
 - [x] 6.1 `calc/linealidad.py`: referencia `Σ quieto / Σ den_lin` en lugar de `den_lin` crudo.
 - [x] 6.2 ρ de las 10 DMD/DMDc desde `data/comparacion/rho-dmd-offline.parquet` (`√(Σ num / Σ quieto)` por `version`, tramo, zona y `k`), sin referencia `den_lin`.
-- [ ] 6.3 Página Linealidad con los 17 modelos (DMD/DMDc, `rl-khp-*` con `@x5`, `rl-ae-*`): selector propio y brecha de `hp_corte` donde exista.
+- [x] 6.3 Página Linealidad con los 17 modelos (DMD/DMDc, `rl-khp-*` con `@x5`, `rl-ae-*`): selector propio y brecha de `hp_corte` donde exista.
 - [ ] 6.4 Tests sintéticos (referencia 0,5 con `quieto` 2 y `den_lin` 4; ρ de DMD; `@x5`) y test `real` de carga de los 17.
 - [ ] 6.5 `make test` en verde y commit.
 

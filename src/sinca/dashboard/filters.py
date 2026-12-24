@@ -124,7 +124,7 @@ class DmdSeleccion:
 
 @dataclass(frozen=True)
 class LinealidadSeleccion:
-    """Campaña, tramo, zona y variantes elegidos en Linealidad (P8)."""
+    """Modelo, tramo, zona, variantes o versiones y semilla/corte."""
 
     campana: str
     tramo: str
@@ -132,6 +132,7 @@ class LinealidadSeleccion:
     variantes: tuple[str, ...]
     semilla: int | None = None
     corte: int | None = None
+    dmd: bool = False
 
 
 # Sin scipy no hay Kendall; ver `calc/relations.py`.
@@ -681,22 +682,24 @@ def dmd_sidebar(
 
 
 def linealidad_sidebar() -> LinealidadSeleccion | None:
-    """Selector de Linealidad: campaña, tramo, zona, variante, semilla y corte.
+    """Selector de Linealidad: modelo, tramo, zona, variante o versión y semilla.
 
-    Solo campañas con `zona/hp_linealidad.parquet`; las demás quedan en "Fuera
-    de esta sección". Semilla y corte se ofrecen solo si hay más de un valor.
-    Claves propias para no mezclarse con el resto de Dinámica.
+    Modelos visibles con `hp_linealidad.parquet` (Koopman HP y AE; `@x5` es
+    entrada propia con el combo fijo) o, en DMD/DMDc, presentes en
+    `comparacion/rho-dmd-offline.parquet`. Semilla y corte se ofrecen solo si
+    hay más de un valor. Claves propias para no mezclarse con el resto de
+    Dinámica.
     """
     incluidas, fuera = calc_cobertura.seccion(
         calc_cobertura.LINEALIDAD, data_dir()
     )
-    aptas = list(dict.fromkeys(item.carpeta.name for item in incluidas))
+    aptas = list(dict.fromkeys(calc_visibles.clave(item) for item in incluidas))
     with st.sidebar:
         st.subheader("Dinámica")
         if not aptas:
             st.info(
                 "Sin campañas de Linealidad en `data/training/`: falta "
-                "`zona/hp_linealidad.parquet`."
+                "`zona/hp_linealidad.parquet` o `rho-dmd-offline.parquet`."
             )
             fuera_sidebar(fuera)
             return None
@@ -714,13 +717,21 @@ def linealidad_sidebar() -> LinealidadSeleccion | None:
         if st.session_state.get("lin_campana") not in visibles:
             st.session_state["lin_campana"] = visibles[0]
         campana = st.selectbox(
-            "Campaña",
+            "Modelo",
             visibles,
             key="lin_campana",
             format_func=lambda nombre: opcion_campana(data_dir(), nombre),
         )
         fuera_sidebar(fuera)
-        raw = models.load_hp_linealidad(campana)
+        dmd = not models.hay_hp_linealidad(campana)
+        if dmd:
+            raw = models.load_rho_dmd(campana)
+            opciones_variante = calc_linealidad.opciones_version(raw)
+            etiqueta_variante = "Versión"
+        else:
+            raw = models.load_hp_linealidad(campana)
+            opciones_variante = calc_linealidad.opciones_variante(raw)
+            etiqueta_variante = "Variante"
 
         tramos = calc_linealidad.opciones_tramo(raw) or ["valid"]
         if st.session_state.get("lin_tramo") not in tramos:
@@ -734,7 +745,6 @@ def linealidad_sidebar() -> LinealidadSeleccion | None:
             st.session_state["lin_zona"] = "gec" if "gec" in zonas else zonas[0]
         zona = st.selectbox("Zona", zonas, key="lin_zona")
 
-        opciones_variante = calc_linealidad.opciones_variante(raw)
         previas = st.session_state.get("lin_variantes")
         if previas is None:
             st.session_state["lin_variantes"] = list(opciones_variante)
@@ -747,7 +757,7 @@ def linealidad_sidebar() -> LinealidadSeleccion | None:
                     opciones_variante
                 )
         variantes = st.multiselect(
-            "Variante", opciones_variante, key="lin_variantes"
+            etiqueta_variante, opciones_variante, key="lin_variantes"
         )
 
         semillas = calc_linealidad.opciones_semilla(raw)
@@ -775,6 +785,7 @@ def linealidad_sidebar() -> LinealidadSeleccion | None:
         variantes=tuple(variantes),
         semilla=semilla,
         corte=corte,
+        dmd=dmd,
     )
 
 

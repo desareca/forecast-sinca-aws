@@ -1,7 +1,8 @@
-"""Linealidad de Koopman HP: ρ(k) y brecha train/test (design P8).
+"""Linealidad: ρ(k) de Koopman HP, AE y DMD/DMDc, y brecha train/test.
 
 Puro y sin streamlit. Lee `zona/hp_linealidad.parquet` y `zona/hp_corte.parquet`
-del run `zona` (livianos, escritos por el job).
+del run `zona` (livianos, escritos por el job) o, en DMD/DMDc,
+`comparacion/rho-dmd-offline.parquet`.
 
 ρ(k) = √(Σ `num_lin` / Σ `quieto`) sobre las filas de los filtros elegidos,
 sumando ventanas. La referencia es Σ `quieto` / Σ `den_lin` y no decide.

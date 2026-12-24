@@ -1,4 +1,4 @@
-"""Página Linealidad de Koopman HP: ρ(k) y brecha train/test (design P8).
+"""Página Linealidad: ρ(k) de Koopman HP, AE y DMD/DMDc, y brecha train/test.
 
 Solo grafica: los cálculos están en `dashboard/calc/linealidad.py`.
 """
@@ -21,31 +21,37 @@ COLORES = {
 }
 
 
-def figura_rho(datos: pd.DataFrame) -> go.Figure:
-    """ρ(k) contra k, una curva por variante."""
+def figura_rho(datos: pd.DataFrame, columna: str = "variante") -> go.Figure:
+    """ρ(k) contra k, una curva por variante o versión."""
     fig = go.Figure()
-    for variante in list(dict.fromkeys(datos["variante"].astype(str))):
-        parte = datos[datos["variante"].astype(str) == variante]
+    con_den = "den_lin" in datos.columns
+    for variante in list(dict.fromkeys(datos[columna].astype(str))):
+        parte = datos[datos[columna].astype(str) == variante]
+        if con_den:
+            plantilla = (
+                "k %{x}<br>ρ %{y:.3f}<br>"
+                "den_lin %{customdata:.3g}<extra>" + variante + "</extra>"
+            )
+        else:
+            plantilla = (
+                "k %{x}<br>ρ %{y:.3f}<br>"
+                "num %{customdata:.3g}<extra>" + variante + "</extra>"
+            )
         fig.add_scatter(
             x=parte["k"],
             y=parte["rho"],
             mode="lines+markers",
             name=variante,
             line=dict(color=COLORES.get(variante)),
-            customdata=parte["den_lin"],
-            hovertemplate=(
-                "k %{x}<br>ρ %{y:.3f}<br>"
-                "den_lin %{customdata:.3g}<extra>"
-                + variante
-                + "</extra>"
-            ),
+            customdata=parte["den_lin"] if con_den else parte["num"],
+            hovertemplate=plantilla,
         )
     fig.update_layout(
         height=420,
         margin=dict(l=0, r=0, t=10, b=0),
         xaxis_title="k (horas)",
         yaxis_title="ρ(k)",
-        legend_title_text="Variante",
+        legend_title_text="Versión" if columna == "version" else "Variante",
     )
     return fig
 
@@ -112,37 +118,60 @@ def figura_brecha(tabla: pd.DataFrame) -> go.Figure:
 def render() -> None:
     st.title(TITLE)
     st.caption(
-        "Linealidad de Koopman HP: ρ(k) = √(Σ num_lin / Σ quieto) sumando "
-        "ventanas, por tramo, zona y variante; den_lin es referencia contra 0 y "
-        "no decide. Abajo, la brecha train/test `rmse_eval / rmse_train` desde "
-        "`hp_corte.parquet`."
+        "Linealidad: ρ(k) = √(Σ num_lin / Σ quieto) sumando ventanas, por "
+        "tramo, zona y variante; la referencia es Σ quieto / Σ den_lin y no "
+        "decide. En DMD/DMDc, ρ = √(Σ num / Σ quieto) por versión desde "
+        "`rho-dmd-offline.parquet`. Abajo, la brecha train/test "
+        "`rmse_eval / rmse_train` desde `hp_corte.parquet` donde exista."
     )
 
     seleccion = filters.linealidad_sidebar()
     if seleccion is None:
         return
     filters.aviso_log_dmd(seleccion.campana)
-    frame = models.load_hp_linealidad(seleccion.campana)
-    if not calc_linealidad.tiene_pre(frame):
-        st.caption(calc_linealidad.NOTA_PRE)
+    if seleccion.dmd:
+        frame = models.load_rho_dmd(seleccion.campana)
+        columna = "version"
+    else:
+        frame = models.load_hp_linealidad(seleccion.campana)
+        columna = "variante"
+        if not calc_linealidad.tiene_pre(frame):
+            st.caption(calc_linealidad.NOTA_PRE)
 
     st.subheader("Linealidad ρ(k)")
     if not seleccion.variantes:
-        st.info("Elige al menos una variante en la barra lateral.")
-    else:
-        datos = calc_linealidad.rho(
-            frame,
-            tramo=seleccion.tramo,
-            zona=seleccion.zona,
-            variantes=seleccion.variantes,
-            semilla=seleccion.semilla,
-            corte=seleccion.corte,
+        st.info(
+            "Elige al menos una versión en la barra lateral."
+            if seleccion.dmd
+            else "Elige al menos una variante en la barra lateral."
         )
+    else:
+        if seleccion.dmd:
+            datos = calc_linealidad.rho_dmd(
+                frame,
+                tramo=seleccion.tramo,
+                zona=seleccion.zona,
+                versiones=seleccion.variantes,
+            )
+        else:
+            datos = calc_linealidad.rho(
+                frame,
+                tramo=seleccion.tramo,
+                zona=seleccion.zona,
+                variantes=seleccion.variantes,
+                semilla=seleccion.semilla,
+                corte=seleccion.corte,
+            )
         if datos.empty:
             st.info("Sin filas de linealidad para la selección.")
         else:
-            st.plotly_chart(figura_rho(datos), use_container_width=True)
-            st.plotly_chart(figura_referencia(datos), use_container_width=True)
+            st.plotly_chart(
+                figura_rho(datos, columna), use_container_width=True
+            )
+            if "referencia" in datos.columns:
+                st.plotly_chart(
+                    figura_referencia(datos), use_container_width=True
+                )
 
     st.subheader("Brecha train/test")
     if not models.hay_hp_corte(seleccion.campana):

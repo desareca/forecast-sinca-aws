@@ -332,7 +332,8 @@ def _zona_archivo_key(campana: str, filename: str) -> str:
 
 @st.cache_data(show_spinner=False)
 def _hp_linealidad(campana: str, key: str) -> pd.DataFrame:
-    return pd.read_parquet(_zona(campana) / HP_LINEALIDAD_FILE)
+    frame = pd.read_parquet(_zona(campana) / HP_LINEALIDAD_FILE)
+    return _filtrar_combo_hp(frame, campana)
 
 
 def load_hp_linealidad(campana: str) -> pd.DataFrame:
@@ -372,7 +373,8 @@ def hay_hp_corte(campana: str) -> bool:
 
 @st.cache_data(show_spinner=False)
 def _hp_corte(campana: str, key: str) -> pd.DataFrame:
-    return pd.read_parquet(_zona(campana) / HP_CORTE_FILE)
+    frame = pd.read_parquet(_zona(campana) / HP_CORTE_FILE)
+    return _filtrar_combo_hp(frame, campana)
 
 
 def load_hp_corte(campana: str) -> pd.DataFrame:
