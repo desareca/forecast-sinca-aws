@@ -91,17 +91,23 @@ def _similitud(tabla: pd.DataFrame) -> None:
 
 def render() -> None:
     st.title(TITLE)
-    hp = False
     seleccion = filters.dmd_sidebar(seccion=calc_cobertura.DINAMICA)
     if seleccion is None:
         _caption_generica()
         return
     hp = models.usa_hp_modos(seleccion.campana)
+    ae = models.usa_ae_operadores(seleccion.campana)
     if hp:
         st.caption(
             "¿El modo elegido se mantiene en el tiempo? |λ|, período y vida "
             "media por ventana. Franjas naranjas: ventana GEC. Koopman HP no "
             "tiene bootstrap ni Φ."
+        )
+    elif ae:
+        st.caption(
+            "¿El modo elegido se mantiene en el tiempo? |λ|, período y vida "
+            "media por ventana. Franjas naranjas: ventana GEC. AE no tiene "
+            "bootstrap, peso por serie ni Φ."
         )
     else:
         _caption_generica()
@@ -111,6 +117,9 @@ def render() -> None:
         frame = seleccion.filtrar(
             hp_modos.preparar(models.load_hp_modos(seleccion.campana))
         )
+        tabla = hp_modos.estabilidad(frame, seleccion.banda, seleccion.modo)
+    elif ae:
+        frame = seleccion.filtrar(models.load_ae_modos(seleccion.campana))
         tabla = hp_modos.estabilidad(frame, seleccion.banda, seleccion.modo)
     else:
         if not models.avisar_precalc(seleccion.campana, (precalc.ESTABILIDAD_FILE,)):
@@ -131,6 +140,13 @@ def render() -> None:
         st.info(
             "Koopman HP no tiene bootstrap ni Φ: sin barras p5–p95 y la "
             "forma por serie no aplica."
+        )
+        return
+    if ae:
+        _grafico(tabla, "vida_media", "Vida media del modo elegido (h)")
+        st.info(
+            "AE no tiene bootstrap, peso por serie ni Φ: sin barras p5–p95 "
+            "y la forma por serie no aplica."
         )
         return
 

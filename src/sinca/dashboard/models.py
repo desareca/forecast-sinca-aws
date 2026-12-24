@@ -20,7 +20,7 @@ from .calc import calibracion as calc_calibracion
 from .calc import coeficientes as calc_coeficientes
 from .calc import series_calibracion as calc_series_calibracion
 from .calc import visibles as calc_visibles
-from .calc import dmd_shap, familias, precalc
+from .calc import ae_modos, dmd_shap, familias, precalc
 from .calc.campaigns import (
     CONFIGS_FILE,
     HP_CORTE_FILE,
@@ -270,18 +270,55 @@ def usa_hp_modos(campana: str) -> bool:
     return (zona / HP_MODOS_FILE).is_file() and not (zona / MODOS_FILE).is_file()
 
 
+def usa_ae_operadores(campana: str) -> bool:
+    """La campaña de Dinámica se lee de `operadores.npz` de AE."""
+    zona = _zona(campana)
+    return (
+        (zona / OPERADORES_FILE).is_file()
+        and not (zona / MODOS_FILE).is_file()
+        and not (zona / HP_MODOS_FILE).is_file()
+    )
+
+
+def _filtrar_combo_hp(frame: pd.DataFrame, campana: str) -> pd.DataFrame:
+    """Deja el combo fijo de la entrada (`@x5` o no), si el parquet lo trae."""
+    if frame.empty or "combo" not in frame.columns:
+        return frame
+    sufijo = sufijo_alterna(campana)
+    fijo = "x5_sigmoide" if sufijo in calc_visibles.SUFIJOS_X5 else "x1_sigmoide"
+    mascara = frame["combo"].astype(str) == fijo
+    if not bool(mascara.any()):
+        return frame
+    return frame[mascara].reset_index(drop=True)
+
+
 def _hp_key(campana: str) -> str:
     return f"{campana}/{ZONA_DIR}/{HP_MODOS_FILE}:{_mtime(_zona(campana) / HP_MODOS_FILE)}"
 
 
 @st.cache_data(show_spinner=False)
 def _hp_modos(campana: str, key: str) -> pd.DataFrame:
-    return pd.read_parquet(_zona(campana) / HP_MODOS_FILE)
+    frame = pd.read_parquet(_zona(campana) / HP_MODOS_FILE)
+    return _filtrar_combo_hp(frame, campana)
 
 
 def load_hp_modos(campana: str) -> pd.DataFrame:
-    """`zona/hp_modos.parquet` de una campaña Koopman HP."""
+    """`zona/hp_modos.parquet` de una campaña Koopman HP (combo fijo por entrada)."""
     return _hp_modos(campana, _hp_key(campana))
+
+
+@st.cache_data(show_spinner=False)
+def _ae_modos(campana: str, key: str) -> pd.DataFrame:
+    with np.load(_zona(campana) / OPERADORES_FILE) as data:
+        datos = {clave: data[clave] for clave in data.files if clave.endswith("_A")}
+    return ae_modos.preparar(datos)
+
+
+def load_ae_modos(campana: str) -> pd.DataFrame:
+    """Modos de AE (autovalores de `A`) desde `zona/operadores.npz`."""
+    return _ae_modos(
+        campana, _zona_archivo_key(campana, OPERADORES_FILE)
+    )
 
 
 def _zona_archivo_key(campana: str, filename: str) -> str:

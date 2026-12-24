@@ -135,8 +135,8 @@ def render() -> None:
     st.caption(
         "¿Dónde están los modos en el plano complejo? Color por banda; los "
         "λ fuera del círculo unitario van marcados con ×. En 2023-01, 2025-01 "
-        "y el test se suman en gris los λ del bootstrap (DMD). Koopman HP "
-        "grafica λ = r·e^{iθ} sin réplicas."
+        "y el test se suman en gris los λ del bootstrap (DMD). Koopman HP y "
+        "AE grafican λ = r·e^{iθ} sin réplicas."
     )
 
     seleccion = filters.dmd_sidebar(
@@ -146,14 +146,23 @@ def render() -> None:
         return
     filters.aviso_log_dmd(seleccion.campana)
     hp = models.usa_hp_modos(seleccion.campana)
+    ae = models.usa_ae_operadores(seleccion.campana)
     if seleccion.ventana is None:
-        origen = "zona/hp_modos.parquet" if hp else "zona/modos.parquet"
+        if hp:
+            origen = "zona/hp_modos.parquet"
+        elif ae:
+            origen = "zona/operadores.npz"
+        else:
+            origen = "zona/modos.parquet"
         st.info(f"Sin ventanas en `{origen}`.")
         return
     if hp:
         frame = seleccion.filtrar(
             hp_modos.preparar(models.load_hp_modos(seleccion.campana))
         )
+        replicas = pd.DataFrame()
+    elif ae:
+        frame = seleccion.filtrar(models.load_ae_modos(seleccion.campana))
         replicas = pd.DataFrame()
     else:
         if not models.avisar_precalc(seleccion.campana, (precalc.ESPECTRO_FILE,)):
@@ -175,6 +184,8 @@ def render() -> None:
     if pesos.empty:
         if hp:
             st.info("Koopman HP no guarda peso por serie.")
+        elif ae:
+            st.info("AE no guarda peso por serie ni bootstrap.")
         else:
             st.info("Sin peso por serie para ese modo en la ventana.")
         return

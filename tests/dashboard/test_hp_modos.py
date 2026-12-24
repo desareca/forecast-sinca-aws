@@ -21,6 +21,7 @@ def _fila(
     *,
     ventana: str = "2023-01",
     semilla: int = 0,
+    combo: str = "x1_lineal",
     corte: int = 0,
     momento: str = "inicio",
     modo: int = 0,
@@ -30,7 +31,7 @@ def _fila(
     return {
         "ventana": ventana,
         "semilla": semilla,
-        "combo": "x1_lineal",
+        "combo": combo,
         "corte": corte,
         "momento": momento,
         "modo": modo,
@@ -228,6 +229,99 @@ def _campana_hp(tmp_path: Path) -> Path:
     return folder
 
 
+def _campana_hp_x5(tmp_path: Path) -> Path:
+    """Koopman HP visible con `@x5`: `hp_modos` trae los dos combos."""
+    nombre = "rl-khp-ridge-20260101-0000"
+    folder = tmp_path / "training" / nombre
+    zona = folder / "zona"
+    zona.mkdir(parents=True)
+    pd.DataFrame({"campana": [], "serie": []}).to_parquet(
+        folder / "metricas.parquet", index=False
+    )
+    (folder / "resumen.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "estado": "COMPLETA",
+                "corridas": [{"run": "zona", "estado": "SUCCEEDED"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (folder / "descartes.json").write_text(
+        json.dumps({"campana": None, "runs": {}}), encoding="utf-8"
+    )
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "nombre": "rl-khp-ridge",
+                "modelo": "koopman_hp",
+                "params": {"fase": "fija", "decoder": "mlp"},
+                "series": "zona",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "dashboard-modelos.json").write_text(
+        json.dumps(
+            {
+                "visibles": ["rl-khp-ridge", "rl-khp-ridge@x5"],
+                "sin_selector": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    filas = [
+        _fila(
+            ventana="test",
+            semilla=0,
+            combo=combo,
+            corte=corte,
+            momento=str(corte),
+            modo=modo,
+            r=r,
+            theta=2.0 * np.pi / 24.0,
+        )
+        for combo, r in (("x1_sigmoide", 0.91), ("x5_sigmoide", 0.97))
+        for corte in (10, 30)
+        for modo in (0,)
+    ]
+    pd.DataFrame(filas).to_parquet(zona / "hp_modos.parquet", index=False)
+    return folder
+
+
+def test_load_hp_modos_filtra_combo_por_entrada(tmp_path, monkeypatch):
+    from sinca.dashboard import models
+
+    folder = _campana_hp_x5(tmp_path)
+    monkeypatch.setenv("SINCA_DATA_DIR", str(tmp_path))
+
+    base = models.load_hp_modos(folder.name)
+    x5 = models.load_hp_modos(f"{folder.name}@x5")
+
+    assert set(base["combo"]) == {"x1_sigmoide"}
+    assert set(x5["combo"]) == {"x5_sigmoide"}
+
+
+def test_selector_dinamica_ofrece_x5_como_entrada_propia(tmp_path, monkeypatch):
+    folder = _campana_hp_x5(tmp_path)
+    monkeypatch.setenv("SINCA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DASH_PAGE", "dmd_espectro")
+
+    at = AppTest.from_file(str(RUNNER), default_timeout=120)
+    at.run()
+
+    assert not at.exception
+    selector = at.selectbox(key="dmd_campana")
+    assert len(selector.options) == 2
+    assert any("rl-khp-ridge@x5" in opcion for opcion in selector.options)
+    assert "Combo" not in [item.label for item in at.selectbox]
+    selector.set_value(f"{folder.name}@x5").run()
+    assert not at.exception
+    assert at.selectbox(key="dmd_campana").value == f"{folder.name}@x5"
+
+
 def test_cobertura_dinamica_acepta_hp_y_dmd_distingue_por_pagina(tmp_path):
     hp = _campana_hp(tmp_path)
     sin_hp = tmp_path / "training" / "khp-vacio-20260101-0001"
@@ -316,6 +410,10 @@ def test_sidebar_hp_ofrece_semilla_corte_y_momento_sin_familia(
     assert at.selectbox(key="hp_ventana").value == "test"
     assert set(at.selectbox(key="hp_corte").options) == {"0", "15"}
     assert set(at.selectbox(key="hp_momento").options) == {"15", "inicio"}
+    assert at.selectbox(key="hp_corte").value == 15
+    assert at.selectbox(key="hp_momento").value == "15"
+    at.selectbox(key="hp_corte").set_value(0).run()
+    assert not at.exception
     assert at.selectbox(key="hp_momento").value == "inicio"
     at.selectbox(key="hp_corte").set_value(15).run()
     assert not at.exception

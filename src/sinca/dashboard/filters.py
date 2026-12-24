@@ -521,22 +521,26 @@ def dmd_sidebar(
 ) -> DmdSeleccion | None:
     """Selector de Dinámica: una campaña, banda, modo y (opcional) ventana.
 
-    Familia y semilla solo se ofrecen si `modos.parquet` trae más de un valor.
-    Con `hp_modos.parquet` no hay familia y se ofrecen semilla, corte y
-    momento (estos dos últimos solo si hay más de uno). Sin campañas aptas
+    La campaña sale de los modelos visibles (`@x5` es entrada propia, con el
+    combo fijo de la campaña). Familia y semilla solo se ofrecen si
+    `modos.parquet` trae más de un valor. Con `hp_modos.parquet` no hay familia
+    y se ofrecen semilla, corte y momento (estos dos últimos solo si hay más
+    de uno), abriendo en el corte final y su momento. Con `operadores.npz` de
+    AE no hay familia, corte ni momento y sí semilla. Sin campañas aptas
     devuelve `None` y muestra un aviso. `con_modo=False` deja solo la campaña
     (página Familias) y devuelve la banda y el modo por defecto, que esa
     página no usa.
     """
     incluidas, fuera = calc_cobertura.seccion(seccion, data_dir())
-    aptas = list(dict.fromkeys(item.carpeta.name for item in incluidas))
+    aptas = list(dict.fromkeys(calc_visibles.clave(item) for item in incluidas))
     with st.sidebar:
         st.subheader("Dinámica")
         if not aptas:
             if seccion == calc_cobertura.DINAMICA:
                 mensaje = (
                     "Sin campañas de Dinámica en `data/training/`: faltan "
-                    "`zona/modos.parquet` y `zona/hp_modos.parquet`."
+                    "`zona/modos.parquet`, `zona/hp_modos.parquet` y "
+                    "`zona/operadores.npz` de AE."
                 )
             else:
                 mensaje = (
@@ -557,6 +561,8 @@ def dmd_sidebar(
         )
         visibles = calc_campaigns.en_grupo(data_dir(), aptas, grupo)
         _opcionvalida("dmd_campana", visibles)
+        if visibles and st.session_state.get("dmd_campana") not in visibles:
+            st.session_state["dmd_campana"] = visibles[0]
         campana = st.selectbox(
             "Campaña",
             visibles,
@@ -580,6 +586,8 @@ def dmd_sidebar(
             )
             if len(cortes) > 1:
                 _opcionvalida("hp_corte", cortes)
+                if st.session_state.get("hp_corte") not in cortes:
+                    st.session_state["hp_corte"] = cortes[-1]
                 corte = int(st.selectbox("Corte", cortes, key="hp_corte"))
             else:
                 corte = cortes[0] if cortes else None
@@ -601,7 +609,12 @@ def dmd_sidebar(
                     else []
                 )
                 if validos and st.session_state.get("hp_momento") not in validos:
-                    st.session_state["hp_momento"] = validos[0]
+                    preferido = (
+                        str(corte)
+                        if corte is not None and str(corte) in validos
+                        else validos[0]
+                    )
+                    st.session_state["hp_momento"] = preferido
                 momento = st.selectbox("Momento", momentos, key="hp_momento")
             else:
                 momento = momentos[0] if momentos else None
@@ -614,6 +627,31 @@ def dmd_sidebar(
                 semilla=semilla,
                 corte=corte,
                 momento=momento,
+            )
+
+        if models.usa_ae_operadores(campana):
+            if not con_modo:
+                return DmdSeleccion(campana, BANDAS_DMD[0], 1)
+            frame = models.load_ae_modos(campana)
+            semillas = (
+                sorted(int(value) for value in pd.unique(frame["semilla"]))
+                if "semilla" in frame.columns
+                else []
+            )
+            _opcionvalida("ae_semilla", semillas)
+            if semillas and st.session_state.get("ae_semilla") not in semillas:
+                st.session_state["ae_semilla"] = semillas[0]
+            semilla = (
+                int(st.selectbox("Semilla", semillas, key="ae_semilla"))
+                if semillas
+                else None
+            )
+            return _dmd_sidebar_seleccion(
+                campana,
+                frame,
+                con_ventana,
+                prefijo="ae",
+                semilla=semilla,
             )
 
         frame = models.load_modos(campana)
