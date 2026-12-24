@@ -124,15 +124,15 @@ class DmdSeleccion:
 
 @dataclass(frozen=True)
 class LinealidadSeleccion:
-    """Modelo, tramo, zona, variantes o versiones y semilla/corte."""
+    """Modelos, tramo, zona, variantes/versiones y semilla/corte."""
 
-    campana: str
+    campanas: tuple[str, ...]
     tramo: str
     zona: str
-    variantes: tuple[str, ...]
+    variantes: tuple[str, ...] = ()
+    versiones: tuple[str, ...] = ()
     semilla: int | None = None
     corte: int | None = None
-    dmd: bool = False
 
 
 # Sin scipy no hay Kendall; ver `calc/relations.py`.
@@ -706,13 +706,13 @@ def dmd_sidebar(
 
 
 def linealidad_sidebar() -> LinealidadSeleccion | None:
-    """Selector de Linealidad: modelo, tramo, zona, variante o versión y semilla.
+    """Selector de Linealidad: modelos, tramo, zona, variante/versión y semilla.
 
     Modelos visibles con `hp_linealidad.parquet` (Koopman HP y AE; `@x5` es
     entrada propia con el combo fijo) o, en DMD/DMDc, presentes en
-    `comparacion/rho-dmd-offline.parquet`. Semilla y corte se ofrecen solo si
-    hay más de un valor. Claves propias para no mezclarse con el resto de
-    Dinámica.
+    `comparacion/rho-dmd-offline.parquet`. Admite varios modelos para
+    superponer sus curvas ρ(k). Semilla y corte se ofrecen solo si hay más de
+    un valor. Claves propias para no mezclarse con el resto de Dinámica.
     """
     incluidas, fuera = calc_cobertura.seccion(
         calc_cobertura.LINEALIDAD, data_dir()
@@ -737,66 +737,113 @@ def linealidad_sidebar() -> LinealidadSeleccion | None:
             help="Familia del modelo.",
         )
         visibles = calc_campaigns.en_grupo(data_dir(), aptas, grupo)
-        _opcionvalida("lin_campana", visibles)
-        if st.session_state.get("lin_campana") not in visibles:
-            st.session_state["lin_campana"] = visibles[0]
-        campana = st.selectbox(
-            "Modelo",
-            visibles,
-            key="lin_campana",
-            format_func=lambda nombre: opcion_sin_calibracion(
-                data_dir(), nombre
-            ),
+        previos = st.session_state.get("lin_modelos")
+        if previos is None:
+            previos = list(visibles[:1])
+        else:
+            previos = [nombre for nombre in previos if nombre in visibles]
+            if not previos:
+                previos = list(visibles[:1])
+        st.session_state["lin_modelos"] = previos
+        modelos_sel = list(
+            st.multiselect(
+                "Modelos",
+                visibles,
+                key="lin_modelos",
+                format_func=lambda nombre: opcion_sin_calibracion(
+                    data_dir(), nombre
+                ),
+            )
         )
         fuera_sidebar(fuera)
-        dmd = not models.hay_hp_linealidad(campana)
-        if dmd:
-            raw = models.load_rho_dmd(campana)
-            opciones_variante = calc_linealidad.opciones_version(raw)
-            etiqueta_variante = "Versión"
-        else:
-            raw = models.load_hp_linealidad(campana)
-            opciones_variante = calc_linealidad.opciones_variante(raw)
-            etiqueta_variante = "Variante"
+        frames: dict[str, pd.DataFrame] = {}
+        hp_frames: list[pd.DataFrame] = []
+        dmd_frames: list[pd.DataFrame] = []
+        for nombre in modelos_sel:
+            if models.hay_hp_linealidad(nombre):
+                frame = models.load_hp_linealidad(nombre)
+                hp_frames.append(frame)
+            else:
+                frame = models.load_rho_dmd(nombre)
+                dmd_frames.append(frame)
+            frames[nombre] = frame
+        todos = pd.concat(
+            [frame for frame in frames.values() if frame is not None],
+            ignore_index=True,
+        ) if frames else pd.DataFrame()
+        opciones_variante = (
+            calc_linealidad.opciones_variante(pd.concat(hp_frames, ignore_index=True))
+            if hp_frames
+            else []
+        )
+        opciones_version = (
+            calc_linealidad.opciones_version(pd.concat(dmd_frames, ignore_index=True))
+            if dmd_frames
+            else []
+        )
 
-        tramos = calc_linealidad.opciones_tramo(raw) or ["valid"]
+        tramos = calc_linealidad.opciones_tramo(todos) or ["valid"]
         if st.session_state.get("lin_tramo") not in tramos:
             st.session_state["lin_tramo"] = (
                 "valid" if "valid" in tramos else tramos[0]
             )
         tramo = st.selectbox("Tramo", tramos, key="lin_tramo")
 
-        zonas = calc_linealidad.opciones_zona(raw) or ["gec"]
+        zonas = calc_linealidad.opciones_zona(todos) or ["gec"]
         if st.session_state.get("lin_zona") not in zonas:
             st.session_state["lin_zona"] = "gec" if "gec" in zonas else zonas[0]
         zona = st.selectbox("Zona", zonas, key="lin_zona")
 
-        previas = st.session_state.get("lin_variantes")
-        if previas is None:
-            st.session_state["lin_variantes"] = list(opciones_variante)
-        else:
-            validas = [
-                variante for variante in previas if variante in opciones_variante
-            ]
-            if validas != list(previas):
-                st.session_state["lin_variantes"] = validas or list(
-                    opciones_variante
+        variantes: tuple[str, ...] = ()
+        if opciones_variante:
+            previas = st.session_state.get("lin_variantes")
+            if previas is None:
+                st.session_state["lin_variantes"] = list(opciones_variante)
+            else:
+                validas = [
+                    item for item in previas if item in opciones_variante
+                ]
+                if validas != list(previas):
+                    st.session_state["lin_variantes"] = validas or list(
+                        opciones_variante
+                    )
+            variantes = tuple(
+                st.multiselect(
+                    "Variante", opciones_variante, key="lin_variantes"
                 )
-        variantes = st.multiselect(
-            etiqueta_variante, opciones_variante, key="lin_variantes"
-        )
+            )
+        versiones: tuple[str, ...] = ()
+        if opciones_version:
+            previas = st.session_state.get("lin_versiones")
+            if previas is None:
+                st.session_state["lin_versiones"] = list(opciones_version)
+            else:
+                validas = [
+                    item for item in previas if item in opciones_version
+                ]
+                if validas != list(previas):
+                    st.session_state["lin_versiones"] = validas or list(
+                        opciones_version
+                    )
+            versiones = tuple(
+                st.multiselect(
+                    "Versión", opciones_version, key="lin_versiones"
+                )
+            )
 
-        semillas = calc_linealidad.opciones_semilla(raw)
+        hp_todos = (
+            pd.concat(hp_frames, ignore_index=True) if hp_frames else pd.DataFrame()
+        )
+        semillas = calc_linealidad.opciones_semilla(hp_todos)
         semilla = None
         if len(semillas) > 1:
-            var_semilla = semillas[0]
             if st.session_state.get("lin_semilla") not in semillas:
-                st.session_state["lin_semilla"] = var_semilla
+                st.session_state["lin_semilla"] = semillas[0]
             semilla = int(st.selectbox("Semilla", semillas, key="lin_semilla"))
         elif semillas:
             semilla = semillas[0]
 
-        cortes = calc_linealidad.opciones_corte(raw)
+        cortes = calc_linealidad.opciones_corte(hp_todos)
         corte = None
         if len(cortes) > 1:
             if st.session_state.get("lin_corte") not in cortes:
@@ -805,13 +852,13 @@ def linealidad_sidebar() -> LinealidadSeleccion | None:
         elif cortes:
             corte = cortes[0]
     return LinealidadSeleccion(
-        campana=campana,
+        campanas=tuple(modelos_sel),
         tramo=tramo,
         zona=zona,
-        variantes=tuple(variantes),
+        variantes=variantes,
+        versiones=versiones,
         semilla=semilla,
         corte=corte,
-        dmd=dmd,
     )
 
 

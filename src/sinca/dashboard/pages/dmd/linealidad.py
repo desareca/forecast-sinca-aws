@@ -9,6 +9,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from ... import filters, models
+from ...calc import campaigns as calc_campaigns
 from ...calc import linealidad as calc_linealidad
 
 TITLE = "Linealidad"
@@ -21,28 +22,39 @@ COLORES = {
 }
 
 
+def _etiquetas_traza(datos: pd.DataFrame, columna: str) -> pd.Series:
+    """Nombre de cada curva: `modelo · variante` si hay columna `modelo`."""
+    base = datos[columna].astype(str)
+    if "modelo" not in datos.columns:
+        return base
+    return datos["modelo"].astype(str) + " · " + base
+
+
 def figura_rho(datos: pd.DataFrame, columna: str = "variante") -> go.Figure:
-    """ρ(k) contra k, una curva por variante o versión."""
+    """ρ(k) contra k, una curva por variante o versión y modelo."""
     fig = go.Figure()
     con_den = "den_lin" in datos.columns
-    for variante in list(dict.fromkeys(datos[columna].astype(str))):
-        parte = datos[datos[columna].astype(str) == variante]
+    etiquetas = _etiquetas_traza(datos, columna)
+    for nombre in list(dict.fromkeys(etiquetas)):
+        parte = datos[etiquetas == nombre]
+        variante = str(parte[columna].astype(str).iloc[0])
+        color = COLORES.get(variante)
         if con_den:
             plantilla = (
                 "k %{x}<br>ρ %{y:.3f}<br>"
-                "den_lin %{customdata:.3g}<extra>" + variante + "</extra>"
+                "den_lin %{customdata:.3g}<extra>" + nombre + "</extra>"
             )
         else:
             plantilla = (
                 "k %{x}<br>ρ %{y:.3f}<br>"
-                "num %{customdata:.3g}<extra>" + variante + "</extra>"
+                "num %{customdata:.3g}<extra>" + nombre + "</extra>"
             )
         fig.add_scatter(
             x=parte["k"],
             y=parte["rho"],
             mode="lines+markers",
-            name=variante,
-            line=dict(color=COLORES.get(variante)),
+            name=nombre,
+            line=dict(color=color) if color else None,
             customdata=parte["den_lin"] if con_den else parte["num"],
             hovertemplate=plantilla,
         )
@@ -59,17 +71,20 @@ def figura_rho(datos: pd.DataFrame, columna: str = "variante") -> go.Figure:
 def figura_referencia(datos: pd.DataFrame) -> go.Figure:
     """`Σ quieto / Σ den_lin` por k como referencia (no decide)."""
     fig = go.Figure()
-    for variante in list(dict.fromkeys(datos["variante"].astype(str))):
-        parte = datos[datos["variante"].astype(str) == variante]
+    etiquetas = _etiquetas_traza(datos, "variante")
+    for nombre in list(dict.fromkeys(etiquetas)):
+        parte = datos[etiquetas == nombre]
+        variante = str(parte["variante"].astype(str).iloc[0])
+        color = COLORES.get(variante)
         fig.add_scatter(
             x=parte["k"],
             y=parte["referencia"],
             mode="lines+markers",
-            name=variante,
-            line=dict(color=COLORES.get(variante)),
+            name=nombre,
+            line=dict(color=color) if color else None,
             hovertemplate=(
                 "k %{x}<br>quieto / den_lin %{y:.3f}<extra>"
-                + variante
+                + nombre
                 + "</extra>"
             ),
         )
@@ -128,56 +143,89 @@ def render() -> None:
     seleccion = filters.linealidad_sidebar()
     if seleccion is None:
         return
-    filters.aviso_log_dmd(seleccion.campana)
-    if seleccion.dmd:
-        frame = models.load_rho_dmd(seleccion.campana)
-        columna = "version"
-    else:
-        frame = models.load_hp_linealidad(seleccion.campana)
-        columna = "variante"
-        if not calc_linealidad.tiene_pre(frame):
-            st.caption(calc_linealidad.NOTA_PRE)
+    for campana in seleccion.campanas:
+        filters.aviso_log_dmd(campana)
+    if not seleccion.campanas:
+        st.info("Elige al menos un modelo en la barra lateral.")
+        return
+    hp_camps = [
+        campana
+        for campana in seleccion.campanas
+        if models.hay_hp_linealidad(campana)
+    ]
+    dmd_camps = [
+        campana for campana in seleccion.campanas if campana not in hp_camps
+    ]
+    if any(
+        not calc_linealidad.tiene_pre(models.load_hp_linealidad(campana))
+        for campana in hp_camps
+    ):
+        st.caption(calc_linealidad.NOTA_PRE)
 
     st.subheader("Linealidad ρ(k)")
-    if not seleccion.variantes:
+    if (hp_camps and not seleccion.variantes) or (
+        dmd_camps and not seleccion.versiones
+    ):
         st.info(
             "Elige al menos una versión en la barra lateral."
-            if seleccion.dmd
+            if dmd_camps and not seleccion.versiones
             else "Elige al menos una variante en la barra lateral."
         )
     else:
-        if seleccion.dmd:
-            datos = calc_linealidad.rho_dmd(
-                frame,
-                tramo=seleccion.tramo,
-                zona=seleccion.zona,
-                versiones=seleccion.variantes,
-            )
-        else:
-            datos = calc_linealidad.rho(
-                frame,
-                tramo=seleccion.tramo,
-                zona=seleccion.zona,
-                variantes=seleccion.variantes,
-                semilla=seleccion.semilla,
-                corte=seleccion.corte,
-            )
-        if datos.empty:
+        datos_hp: list[pd.DataFrame] = []
+        datos_dmd: list[pd.DataFrame] = []
+        for campana in seleccion.campanas:
+            etiqueta = calc_campaigns.nombre_corto(campana)
+            if campana in hp_camps:
+                datos = calc_linealidad.rho(
+                    models.load_hp_linealidad(campana),
+                    tramo=seleccion.tramo,
+                    zona=seleccion.zona,
+                    variantes=seleccion.variantes,
+                    semilla=seleccion.semilla,
+                    corte=seleccion.corte,
+                )
+                if not datos.empty:
+                    datos_hp.append(datos.assign(modelo=etiqueta))
+            else:
+                datos = calc_linealidad.rho_dmd(
+                    models.load_rho_dmd(campana),
+                    tramo=seleccion.tramo,
+                    zona=seleccion.zona,
+                    versiones=seleccion.versiones,
+                )
+                if not datos.empty:
+                    datos_dmd.append(datos.assign(modelo=etiqueta))
+        if not datos_hp and not datos_dmd:
             st.info("Sin filas de linealidad para la selección.")
         else:
-            st.plotly_chart(
-                figura_rho(datos, columna), use_container_width=True
-            )
-            if "referencia" in datos.columns:
+            if datos_hp:
+                juntos = pd.concat(datos_hp, ignore_index=True)
                 st.plotly_chart(
-                    figura_referencia(datos), use_container_width=True
+                    figura_rho(juntos, "variante"), use_container_width=True
+                )
+                st.plotly_chart(
+                    figura_referencia(juntos), use_container_width=True
+                )
+            if datos_dmd:
+                juntos = pd.concat(datos_dmd, ignore_index=True)
+                st.plotly_chart(
+                    figura_rho(juntos, "version"), use_container_width=True
                 )
 
     st.subheader("Brecha train/test")
-    if not models.hay_hp_corte(seleccion.campana):
+    con_corte = [
+        campana
+        for campana in seleccion.campanas
+        if models.hay_hp_corte(campana)
+    ]
+    if not con_corte:
         st.info("Esta campaña no tiene `hp_corte.parquet`: brecha no aplicable.")
         return
-    corte = models.load_hp_corte(seleccion.campana)
+    campana_brecha = con_corte[0]
+    if len(seleccion.campanas) > 1:
+        st.caption(f"Modelo: {calc_campaigns.nombre_corto(campana_brecha)}")
+    corte = models.load_hp_corte(campana_brecha)
     tabla = calc_linealidad.brecha(
         corte, semilla=seleccion.semilla, corte=seleccion.corte
     )

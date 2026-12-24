@@ -12,6 +12,7 @@ from streamlit.testing.v1 import AppTest
 
 from sinca.dashboard import filters, models
 from sinca.dashboard.calc import cobertura, linealidad, visibles
+from sinca.dashboard.pages.dmd import linealidad as pagina_linealidad
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
 RAIZ = Path(__file__).resolve().parents[2]
@@ -426,9 +427,30 @@ def test_x5_filtra_combo_en_linealidad_y_corte_y_se_ofrece(tmp_path, monkeypatch
     at.run()
 
     assert not at.exception
+    selector = at.multiselect(key="lin_modelos")
     esperada = filters.opcion_sin_calibracion(tmp_path, f"{base}@x5")
-    assert esperada in at.selectbox(key="lin_campana").options
+    assert esperada in selector.options
     assert "sin calibrar" not in esperada
+    selector.set_value([base, f"{base}@x5"]).run()
+    assert not at.exception
+    assert at.multiselect(key="lin_modelos").value == [base, f"{base}@x5"]
+
+
+def test_figura_rho_superpone_varios_modelos():
+    datos = pd.DataFrame(
+        [
+            {"k": 1, "variante": "aprendida", "rho": 0.5, "num": 1.0, "modelo": "m1"},
+            {"k": 1, "variante": "aprendida", "rho": 0.7, "num": 1.0, "modelo": "m2"},
+        ]
+    )
+
+    fig = pagina_linealidad.figura_rho(datos, "variante")
+
+    assert [traza.name for traza in fig.data] == [
+        "m1 · aprendida",
+        "m2 · aprendida",
+    ]
+    assert [traza.y[0] for traza in fig.data] == pytest.approx([0.5, 0.7])
 
 
 @pytest.mark.real
