@@ -9,6 +9,7 @@ from __future__ import annotations
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+from plotly.subplots import make_subplots
 
 from ... import data, filters
 from ...calc import ae as calc_ae
@@ -18,6 +19,8 @@ TITLE = "Entrenamiento"
 RANGO = "completo"
 
 METRICAS = calc_ae.METRICAS_CURVA
+METRICAS_PANEL = ("rec", "pred", "lin")
+METRICAS_LINEAL = ("num_lin", "den_lin")
 
 
 def _opcion(clave: str, opciones: list):
@@ -49,8 +52,22 @@ def _filtros(doc: dict) -> tuple[str, object] | None:
 
 
 def _figura(curvas: pd.DataFrame, pre: pd.DataFrame) -> go.Figure:
-    fig = go.Figure()
-    for metrica in METRICAS:
+    hay_lineal = any(
+        metrica in curvas.columns and curvas[metrica].notna().any()
+        for metrica in METRICAS_LINEAL
+    )
+    filas = 2 if hay_lineal else 1
+    fig = make_subplots(
+        rows=filas,
+        cols=1,
+        shared_xaxes=True,
+        subplot_titles=(
+            ("rec · pred · lin", "num_lin · den_lin")
+            if hay_lineal
+            else ("rec · pred · lin",)
+        ),
+    )
+    for metrica in METRICAS_PANEL:
         if metrica not in curvas.columns or curvas[metrica].isna().all():
             continue
         fig.add_scatter(
@@ -58,21 +75,39 @@ def _figura(curvas: pd.DataFrame, pre: pd.DataFrame) -> go.Figure:
             y=curvas[metrica],
             mode="lines+markers",
             name=metrica,
+            row=1,
+            col=1,
         )
-    if pre is not None and not pre.empty:
+    if pre is not None and not pre.empty and "epoca" in pre.columns:
+        epoca = pd.to_numeric(pre["epoca"], errors="coerce")
+        x_pre = epoca - (float(epoca.max()) + 1.0)
         fig.add_scatter(
-            x=pre["epoca"],
+            x=x_pre,
             y=pre["rec"],
             mode="lines",
             name="precalentado · rec",
             line=dict(dash="dash"),
+            row=1,
+            col=1,
         )
+    if hay_lineal:
+        for metrica in METRICAS_LINEAL:
+            if metrica not in curvas.columns or curvas[metrica].isna().all():
+                continue
+            fig.add_scatter(
+                x=curvas["epoca"],
+                y=curvas[metrica],
+                mode="lines+markers",
+                name=metrica,
+                row=2,
+                col=1,
+            )
     fig.update_layout(
-        height=420,
-        margin=dict(l=0, r=0, t=10, b=0),
-        xaxis_title="Época",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02),
+        height=560 if hay_lineal else 380,
+        margin=dict(l=0, r=0, t=40, b=0),
+        legend=dict(orientation="h", yanchor="bottom", y=1.06),
     )
+    fig.update_xaxes(title_text="Época", row=filas, col=1)
     return fig
 
 
@@ -82,7 +117,8 @@ def render() -> None:
         "¿Cómo aprende el modelo? Pérdidas por época de `hp_curvas.json` por "
         "ventana y semilla (en Koopman, combo fijo según la entrada: "
         "`x1_sigmoide` o `x5_sigmoide`), con la época 0 y `curva_pre` cuando "
-        "existen. Rango completo."
+        "existen. Arriba: `rec`, `pred` y `lin`; abajo: `num_lin` y `den_lin`; "
+        "`curva_pre` en épocas previas −30..−1. Rango completo."
     )
 
     seleccion = filters.ae_sidebar()

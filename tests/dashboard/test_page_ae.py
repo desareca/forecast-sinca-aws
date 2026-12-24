@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pandas as pd
 import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
@@ -218,6 +219,48 @@ def test_entrenamiento_koopman_con_epoca_0_combo_fijo_y_curva_pre(
 
     assert not at.exception
     assert any("Combo: x5_sigmoide" in item.value for item in at.caption)
+
+
+def test_figura_entrenamiento_separa_paneles_y_curva_pre_negativa():
+    from sinca.dashboard.pages.ae import entrenamiento as pagina
+
+    curvas = pd.DataFrame(
+        {
+            "epoca": list(range(31)),
+            "rec": [0.5] * 31,
+            "pred": [0.6] * 31,
+            "lin": [0.1] * 31,
+            "num_lin": [50.0] * 31,
+            "den_lin": [400.0] * 31,
+        }
+    )
+    pre = pd.DataFrame({"epoca": list(range(1, 31)), "rec": [0.85] * 30})
+
+    fig = pagina._figura(curvas, pre)
+
+    assert [traza.name for traza in fig.data] == [
+        "rec",
+        "pred",
+        "lin",
+        "precalentado · rec",
+        "num_lin",
+        "den_lin",
+    ]
+    assert {traza.name for traza in fig.data if traza.yaxis == "y"} == {
+        "rec",
+        "pred",
+        "lin",
+        "precalentado · rec",
+    }
+    assert {traza.name for traza in fig.data if traza.yaxis == "y2"} == {
+        "num_lin",
+        "den_lin",
+    }
+    pre_traza = next(
+        traza for traza in fig.data if traza.name == "precalentado · rec"
+    )
+    assert min(pre_traza.x) == -30
+    assert max(pre_traza.x) == -1
 
 
 # --- Configs ------------------------------------------------------------------
