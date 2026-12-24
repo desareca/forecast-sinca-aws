@@ -4,7 +4,9 @@ Puro y sin streamlit. Lee `zona/hp_linealidad.parquet` y `zona/hp_corte.parquet`
 del run `zona` (livianos, escritos por el job).
 
 ρ(k) = √(Σ `num_lin` / Σ `quieto`) sobre las filas de los filtros elegidos,
-sumando ventanas. `den_lin` se muestra como referencia contra 0 y no decide.
+sumando ventanas. La referencia es Σ `quieto` / Σ `den_lin` y no decide.
+En las DMD/DMDc, ρ sale de `comparacion/rho-dmd-offline.parquet` con
+`√(Σ num / Σ quieto)` por versión, sin `den_lin`.
 La brecha es `gap = rmse_eval / rmse_train` por ventana, tramo y corte (con
 semilla o combo si hay más de uno).
 """
@@ -22,8 +24,17 @@ COLUMNAS_RHO: tuple[str, ...] = (
     "k",
     "variante",
     "rho",
+    "referencia",
     "den_lin",
     "num_lin",
+    "quieto",
+    "n",
+)
+COLUMNAS_RHO_DMD: tuple[str, ...] = (
+    "k",
+    "version",
+    "rho",
+    "num",
     "quieto",
     "n",
 )
@@ -156,6 +167,13 @@ def rho(
             np.nan,
         )
     agrupado["rho"] = valores
+    den = agrupado["den_lin"].to_numpy(dtype=float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        agrupado["referencia"] = np.where(
+            np.isfinite(quieto) & np.isfinite(den) & (den > 0),
+            quieto / den,
+            np.nan,
+        )
     agrupado["k"] = agrupado["k"].astype(int)
     agrupado["variante"] = agrupado["variante"].astype(str)
     orden = {
@@ -164,6 +182,79 @@ def rho(
     }
     agrupado["_orden"] = (
         agrupado["variante"].map(orden).fillna(len(orden)).astype(int)
+    )
+    agrupado = agrupado.sort_values(["_orden", "k"], kind="stable")
+    return agrupado.drop(columns="_orden")[columnas].reset_index(drop=True)
+
+
+def opciones_version(frame: pd.DataFrame) -> list[str]:
+    """Versiones del archivo offline de DMD (`completo`, `mp`)."""
+    if frame is None or frame.empty or "version" not in frame.columns:
+        return []
+    return sorted(str(valor) for valor in pd.unique(frame["version"].dropna()))
+
+
+def filtrar_dmd(
+    frame: pd.DataFrame,
+    *,
+    tramo: str | None = None,
+    zona: str | None = None,
+    versiones=None,
+) -> pd.DataFrame:
+    """Copia del archivo de DMD filtrada por tramo, zona y versiones."""
+    out = frame
+    if out is None or out.empty:
+        return out
+    if tramo is not None and "tramo" in out.columns:
+        out = out[out["tramo"].astype(str) == str(tramo)]
+    if zona is not None and "zona" in out.columns:
+        out = out[out["zona"].astype(str) == str(zona)]
+    if versiones is not None and "version" in out.columns:
+        if isinstance(versiones, str):
+            lista = [versiones]
+        else:
+            lista = [str(valor) for valor in versiones]
+        out = out[out["version"].astype(str).isin(set(lista))]
+    return out.reset_index(drop=True)
+
+
+def rho_dmd(
+    frame: pd.DataFrame,
+    *,
+    tramo: str,
+    zona: str,
+    versiones=None,
+) -> pd.DataFrame:
+    """ρ(k) por versión de DMD/DMDc (`sqrt(Σ num / Σ quieto)`), sin `den_lin`."""
+    columnas = list(COLUMNAS_RHO_DMD)
+    if frame is None or frame.empty or "k" not in frame.columns:
+        return pd.DataFrame(columns=columnas)
+    sel = filtrar_dmd(frame, tramo=tramo, zona=zona, versiones=versiones)
+    if sel.empty:
+        return pd.DataFrame(columns=columnas)
+    for columna in ("k", "num", "quieto", "n"):
+        if columna in sel.columns:
+            sel[columna] = pd.to_numeric(sel[columna], errors="coerce")
+    agrupado = sel.groupby(["version", "k"], as_index=False, sort=False)[
+        ["num", "quieto", "n"]
+    ].sum(min_count=1)
+    num = agrupado["num"].to_numpy(dtype=float)
+    quieto = agrupado["quieto"].to_numpy(dtype=float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        valores = np.where(
+            np.isfinite(num) & np.isfinite(quieto) & (quieto > 0),
+            np.sqrt(np.maximum(num, 0.0) / quieto),
+            np.nan,
+        )
+    agrupado["rho"] = valores
+    agrupado["k"] = agrupado["k"].astype(int)
+    agrupado["version"] = agrupado["version"].astype(str)
+    orden = {
+        version: indice
+        for indice, version in enumerate(opciones_version(sel))
+    }
+    agrupado["_orden"] = (
+        agrupado["version"].map(orden).fillna(len(orden)).astype(int)
     )
     agrupado = agrupado.sort_values(["_orden", "k"], kind="stable")
     return agrupado.drop(columns="_orden")[columnas].reset_index(drop=True)

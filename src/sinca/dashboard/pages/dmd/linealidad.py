@@ -50,19 +50,19 @@ def figura_rho(datos: pd.DataFrame) -> go.Figure:
     return fig
 
 
-def figura_den_lin(datos: pd.DataFrame) -> go.Figure:
-    """`den_lin` por k como referencia contra 0 (no decide)."""
+def figura_referencia(datos: pd.DataFrame) -> go.Figure:
+    """`Σ quieto / Σ den_lin` por k como referencia (no decide)."""
     fig = go.Figure()
     for variante in list(dict.fromkeys(datos["variante"].astype(str))):
         parte = datos[datos["variante"].astype(str) == variante]
         fig.add_scatter(
             x=parte["k"],
-            y=parte["den_lin"],
+            y=parte["referencia"],
             mode="lines+markers",
             name=variante,
             line=dict(color=COLORES.get(variante)),
             hovertemplate=(
-                "k %{x}<br>den_lin %{y:.3g}<extra>"
+                "k %{x}<br>quieto / den_lin %{y:.3f}<extra>"
                 + variante
                 + "</extra>"
             ),
@@ -71,7 +71,7 @@ def figura_den_lin(datos: pd.DataFrame) -> go.Figure:
         height=320,
         margin=dict(l=0, r=0, t=10, b=0),
         xaxis_title="k (horas)",
-        yaxis_title="den_lin (referencia)",
+        yaxis_title="quieto / den_lin (referencia)",
         legend_title_text="Variante",
     )
     return fig
@@ -142,7 +142,7 @@ def render() -> None:
             st.info("Sin filas de linealidad para la selección.")
         else:
             st.plotly_chart(figura_rho(datos), use_container_width=True)
-            st.plotly_chart(figura_den_lin(datos), use_container_width=True)
+            st.plotly_chart(figura_referencia(datos), use_container_width=True)
 
     st.subheader("Brecha train/test")
     if not models.hay_hp_corte(seleccion.campana):
