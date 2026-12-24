@@ -145,6 +145,17 @@ def _grilla(tabla: pd.DataFrame) -> None:
             _muestra(model_summary.resumen(tabla, metrica), metrica)
 
 
+def _celda_icap(metrica: str, valor, desvio) -> str:
+    if pd.isna(valor):
+        return "-"
+    if metrica in ("fn", "fp"):
+        return str(int(round(float(valor))))
+    texto = f"{float(valor):.2f}"
+    if not pd.isna(desvio):
+        texto += f" · {float(desvio):.2f}"
+    return texto
+
+
 def _icap(tabla: pd.DataFrame) -> None:
     out = model_summary.icap_resumen(tabla)
     campanas = list(pd.unique(out["campana"]))
@@ -159,7 +170,7 @@ def _icap(tabla: pd.DataFrame) -> None:
                     continue
                 fila = part.loc[metrica]
                 desvio = fila["sd"] if metrica == "rmse" and tramo == "valid" else float("nan")
-                valores.append(_celda(fila[tramo], desvio, 0, False))
+                valores.append(_celda_icap(metrica, fila[tramo], desvio))
             filas[(campana, tramo)] = valores
     if all(valor == "-" for valores in filas.values() for valor in valores):
         st.info("Sin `icap_zona`: falta alguna de las 6 series en la campaña.")

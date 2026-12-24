@@ -157,3 +157,16 @@ def test_tarjeta_de_alterna_muestra_estado_de_la_base(monkeypatch, datos_sinteti
     assert not at.exception
     captions = [item.value for item in at.caption]
     assert any("COMPLETA" in texto for texto in captions), captions
+
+
+def test_icap_zona_trae_f1_fn_y_fp(pagina, datos_sinteticos):
+    at = _run()
+
+    assert not at.exception
+    icap = at.dataframe[6].value
+    assert {"f1", "fn", "fp"} <= set(icap.columns)
+    assert all(isinstance(valor, str) for valor in icap["fn"])
+    assert all(
+        valor == "-" or valor.lstrip("-").isdigit()
+        for valor in icap["fp"]
+    )

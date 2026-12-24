@@ -10,7 +10,7 @@ Puro y sin streamlit: recibe la tabla larga de `dashboard/models.py`
   aportaron y la sd, la desviación de las medias por ventana.
 - Mejor por fila y tramo: el menor en las métricas de error y el más cercano
   a 0 en los sesgos.
-- `icap_zona`: `rmse`, `recall` y `precision`, sin `ref`.
+- `icap_zona`: `rmse`, `f1`, `fn`, `fp`, `recall` y `precision`, sin `ref`.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ METRICAS: tuple[str, ...] = compare.METRICAS_MD
 SESGOS: tuple[str, ...] = ("sesgo", "sesgo_picos")
 PROMEDIO = aggregate.CAMPANA_SERIES
 ICAP = aggregate.ICAP_SERIES
-ICAP_METRICAS: tuple[str, ...] = ("rmse", "recall", "precision")
+ICAP_METRICAS: tuple[str, ...] = ("rmse", "f1", "fn", "fp", "recall", "precision")
 SERIES: tuple[str, ...] = (*config.ALL_SERIES, PROMEDIO)
 TRAMOS: tuple[str, ...] = ("valid", "test")
 RESUMEN_COLUMNS: tuple[str, ...] = (
