@@ -61,9 +61,9 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 - [x] 6.2 ρ de las 10 DMD/DMDc desde `data/comparacion/rho-dmd-offline.parquet` (`√(Σ num / Σ quieto)` por `version`, tramo, zona y `k`), sin referencia `den_lin`.
 - [x] 6.3 Página Linealidad con los 17 modelos (DMD/DMDc, `rl-khp-*` con `@x5`, `rl-ae-*`): selector propio y brecha de `hp_corte` donde exista.
 - [x] 6.4 Tests sintéticos (referencia 0,5 con `quieto` 2 y `den_lin` 4; ρ de DMD; `@x5`) y test `real` de carga de los 17.
-- [ ] 6.5 `make test` en verde y commit.
+- [x] 6.5 `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 6 listo: Linealidad con los 17 modelos (10 DMD/DMDc desde `rho-dmd-offline` por versión, Koopman `@x5` y AE desde `hp_linealidad`); referencia Σ quieto / Σ den_lin; `@x5` filtra combo en `hp_linealidad` y `hp_corte`; brecha donde exista `hp_corte`. Tests sintéticos (referencia 0,5, DMD, `@x5`) y real de los 17; `make test` 1884 passed. Sigue Tramo 7 (AE: lectores, selector y Reconstrucción).
 
 ## Tramo 7 — AE: lectores, selector y Reconstrucción
 
