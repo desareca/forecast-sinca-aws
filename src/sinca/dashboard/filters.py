@@ -209,7 +209,7 @@ def opcion_sin_calibracion(directory, nombre: str) -> str:
     descripcion = calc_campaigns.descriptivo(
         calc_campaigns.carpeta(directory, nombre)
     )
-    return " - ".join(part for part in (etiqueta, descripcion) if part)
+    return " — ".join(part for part in (etiqueta, descripcion) if part)
 
 
 def opcion_ae(directory, nombre: str) -> str:
