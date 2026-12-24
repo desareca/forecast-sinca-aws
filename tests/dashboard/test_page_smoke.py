@@ -130,7 +130,7 @@ def test_resumen_dmd_con_todas(monkeypatch):
 
     assert not at.exception, f"Resumen falló: {at.exception}"
     tabla = at.dataframe[0].value
-    etiquetas = campaigns.etiquetas_tabla(TODAS, DATA)
+    etiquetas = campaigns.etiquetas_tabla(TODAS)
     assert set(etiquetas.values()) <= set(tabla.index)
 
 

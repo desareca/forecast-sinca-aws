@@ -10,6 +10,7 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
+from sinca.dashboard import filters
 from sinca.dashboard.calc import campaigns
 from sinca.dashboard.calc import familias as calc_familias
 from sinca.dashboard.pages.dmd import espectro
@@ -113,9 +114,9 @@ def test_selector_solo_ofrece_campanas_dmd(monkeypatch, datos_sinteticos):
 
     assert not at.exception
     selector = at.selectbox(key="dmd_campana")
-    root = Path(datos_sinteticos["root"]) / "training"
+    root = Path(datos_sinteticos["root"])
     assert selector.options == [
-        campaigns.opcion(nombre, root / nombre)
+        filters.opcion_sin_calibracion(root, nombre)
         for nombre in _dmd_fixture(datos_sinteticos)
     ]
 
@@ -133,7 +134,7 @@ def test_selector_filtra_por_familia(monkeypatch, datos_sinteticos):
     grupo.set_value("DMDc").run()
 
     assert not at.exception
-    root = Path(datos_sinteticos["root"]) / "training"
+    root = Path(datos_sinteticos["root"])
     training = datos_sinteticos["training"]
     esperadas = [
         nombre
@@ -145,7 +146,7 @@ def test_selector_filtra_por_familia(monkeypatch, datos_sinteticos):
         )
     ]
     assert at.selectbox(key="dmd_campana").options == [
-        campaigns.opcion(nombre, root / nombre) for nombre in esperadas
+        filters.opcion_sin_calibracion(root, nombre) for nombre in esperadas
     ]
 
 
@@ -283,9 +284,9 @@ def test_resumen_compara_campanas(datos_sinteticos, monkeypatch):
     selector = at.multiselect(key="dmd_resumen_campanas")
     assert selector.value == _dmd_fixture(datos_sinteticos)
     etapa = at.dataframe[0].value
-    root = Path(datos_sinteticos["root"])
-    etiquetas = campaigns.etiquetas_tabla(selector.value, root)
+    etiquetas = campaigns.etiquetas_tabla(selector.value)
     assert list(etapa.index) == [etiquetas[nombre] for nombre in selector.value]
+    assert not any("sin calibrar" in etiqueta for etiqueta in etiquetas.values())
     assert "|λ| modo 1 diario (test)" in etapa.columns
     assert "Entradas" in etapa.columns
     meteo_cal = etiquetas[datos_sinteticos["training"]["dmd_meteo_cal"]]

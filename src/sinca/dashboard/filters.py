@@ -590,7 +590,9 @@ def dmd_sidebar(
             "Campaña",
             visibles,
             key="dmd_campana",
-            format_func=lambda nombre: opcion_campana(data_dir(), nombre),
+            format_func=lambda nombre: opcion_sin_calibracion(
+                data_dir(), nombre
+            ),
         )
         fuera_sidebar(fuera)
         if models.usa_hp_modos(campana):
@@ -742,7 +744,9 @@ def linealidad_sidebar() -> LinealidadSeleccion | None:
             "Modelo",
             visibles,
             key="lin_campana",
-            format_func=lambda nombre: opcion_campana(data_dir(), nombre),
+            format_func=lambda nombre: opcion_sin_calibracion(
+                data_dir(), nombre
+            ),
         )
         fuera_sidebar(fuera)
         dmd = not models.hay_hp_linealidad(campana)

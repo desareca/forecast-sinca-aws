@@ -316,6 +316,7 @@ def test_selector_dinamica_ofrece_x5_como_entrada_propia(tmp_path, monkeypatch):
     selector = at.selectbox(key="dmd_campana")
     assert len(selector.options) == 2
     assert any("rl-khp-ridge@x5" in opcion for opcion in selector.options)
+    assert not any("sin calibrar" in opcion for opcion in selector.options)
     assert "Combo" not in [item.label for item in at.selectbox]
     selector.set_value(f"{folder.name}@x5").run()
     assert not at.exception

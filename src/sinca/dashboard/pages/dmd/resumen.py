@@ -68,7 +68,7 @@ def render() -> None:
         filas[nombre] = models.load_resumen(nombre)
     if not filas:
         return
-    etiquetas = calc_campaigns.etiquetas_tabla(list(filas), data_dir())
+    etiquetas = calc_campaigns.etiquetas_tabla(list(filas))
     tabla = dmd_summary.frame(filas)
     tabla.index = [etiquetas.get(str(nombre), str(nombre)) for nombre in tabla.index]
     st.dataframe(

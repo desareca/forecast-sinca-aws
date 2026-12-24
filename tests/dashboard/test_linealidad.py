@@ -426,8 +426,9 @@ def test_x5_filtra_combo_en_linealidad_y_corte_y_se_ofrece(tmp_path, monkeypatch
     at.run()
 
     assert not at.exception
-    esperada = filters.opcion_campana(tmp_path, f"{base}@x5")
+    esperada = filters.opcion_sin_calibracion(tmp_path, f"{base}@x5")
     assert esperada in at.selectbox(key="lin_campana").options
+    assert "sin calibrar" not in esperada
 
 
 @pytest.mark.real
