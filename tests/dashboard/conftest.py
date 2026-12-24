@@ -861,6 +861,27 @@ def _write_alternas(folder: Path, sufijos) -> None:
             pd.read_parquet(predicciones).to_parquet(run / filename, index=False)
 
 
+def _write_ae_operadores(zona: Path) -> None:
+    """`operadores.npz` sintético de AE: matrices `A` con un modo diario y lento."""
+    arrays: dict[str, np.ndarray] = {}
+    angulo = 2.0 * np.pi / 24.0
+    for ventana in DMD_VENTANAS:
+        for semilla in (0, 1):
+            r = 0.95 - 0.02 * semilla
+            giro = r * np.array(
+                [
+                    [np.cos(angulo), -np.sin(angulo)],
+                    [np.sin(angulo), np.cos(angulo)],
+                ]
+            )
+            matriz = np.zeros((4, 4))
+            matriz[:2, :2] = giro
+            matriz[2, 2] = 0.80
+            matriz[3, 3] = 0.50
+            arrays[f"{ventana}_s{semilla}_A"] = matriz
+    np.savez(zona / "operadores.npz", **arrays)
+
+
 def _write_ae_campaign(
     root: Path,
     nombre: str,
@@ -926,6 +947,7 @@ def _write_ae_campaign(
         (zona / "curvas.json").write_text(json.dumps(_ae_curvas()), encoding="utf-8")
     (zona / "hp_curvas.json").write_text("{}", encoding="utf-8")
     _reconstruccion().to_parquet(zona / "reconstruccion.parquet", index=False)
+    _write_ae_operadores(zona)
 
     runs: dict[str, aggregate.RunData] = {}
     for serie in config.ALL_SERIES:

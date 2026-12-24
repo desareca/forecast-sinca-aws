@@ -292,6 +292,16 @@ def test_resumen_compara_campanas(datos_sinteticos, monkeypatch):
     assert etapa.loc[meteo_cal, "Entradas"] == "meteo + calendario"
 
 
+def test_resumen_dinamica_altura_por_filas():
+    from sinca.dashboard.pages.dmd import resumen as pagina_resumen
+
+    assert pagina_resumen.altura_tabla(3) < pagina_resumen.altura_tabla(10)
+    assert (
+        pagina_resumen.altura_tabla(10) - pagina_resumen.altura_tabla(3)
+        == pagina_resumen.ALTO_FILA * 7
+    )
+
+
 def test_resumen_sin_campanas_elegidas_avisa(datos_sinteticos, monkeypatch):
     monkeypatch.setenv("DASH_PAGE", "dmd_resumen")
 

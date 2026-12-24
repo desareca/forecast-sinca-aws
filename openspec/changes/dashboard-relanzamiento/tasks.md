@@ -51,9 +51,9 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 - [x] 5.2 `calc/ae_modos.py`: autovalores de la `A` de `operadores.npz` por ventana y semilla en el formato de `hp_modos`, vía `hp_modos.preparar`; rama AE del selector (semilla, sin familia, corte ni momento).
 - [x] 5.3 Espectro y Estabilidad aceptan AE con aviso de que no hay peso por serie ni bootstrap; cobertura por página y motivos de Resumen, Energía y Familias (solo DMD/DMDc).
 - [x] 5.4 Resumen de Dinámica con altura según el número de filas.
-- [ ] 5.5 Tests sintéticos (A diagonal 0,9 y 0,5; corte final; `@x5`; cobertura) y `make test` en verde y commit.
+- [x] 5.5 Tests sintéticos (A diagonal 0,9 y 0,5; corte final; `@x5`; cobertura) y `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 5 listo: `dmd_sidebar` sobre los visibles con `@x5` como combo fijo y corte final por defecto; AE en Espectro y Estabilidad desde `operadores.npz` (semilla, aviso sin peso ni bootstrap); Resumen con altura por filas. Tests sintéticos de autovalores, corte final, `@x5`, AE en páginas y cobertura; `make test` 1881 passed. Sigue Tramo 6 (Linealidad).
 
 ## Tramo 6 — Dinámica: Linealidad
 
