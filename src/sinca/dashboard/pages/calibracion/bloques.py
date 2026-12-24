@@ -76,7 +76,11 @@ def render() -> None:
     if seleccion is None or not seleccion.modelos:
         return
 
-    for modelo_id in seleccion.modelos:
+    for indice, modelo_id in enumerate(seleccion.modelos):
+        if not filters.toggle_modelo(
+            "cal_bloques_abrir", modelo_id, indice == 0
+        ):
+            continue
         bloques = models.load_bloques_calibracion(modelo_id, data_dir())
         st.subheader(bloques.nombre)
         if bloques.campana is not None:

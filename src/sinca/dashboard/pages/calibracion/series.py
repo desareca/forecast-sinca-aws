@@ -112,16 +112,12 @@ def render() -> None:
     if seleccion is None or not seleccion.modelos:
         return
 
-    series_por_modelo = {
-        modelo_id: models.load_series_calibracion(modelo_id, data_dir())
-        for modelo_id in seleccion.modelos
-    }
-    if not any(not item.datos.empty for item in series_por_modelo.values()):
-        st.info("Sin predicciones de calibración en `data/training/`.")
-        return
-
-    for modelo_id in seleccion.modelos:
-        modelo = series_por_modelo[modelo_id]
+    for indice, modelo_id in enumerate(seleccion.modelos):
+        if not filters.toggle_modelo(
+            "cal_series_abrir", modelo_id, indice == 0
+        ):
+            continue
+        modelo = models.load_series_calibracion(modelo_id, data_dir())
         st.subheader(modelo.nombre)
         if modelo.datos.empty:
             st.caption("Sin predicciones de calibración.")

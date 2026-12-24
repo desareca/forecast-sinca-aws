@@ -291,6 +291,12 @@ def test_pagina_bloques_sintetica(
     at.run()
 
     assert not at.exception
+    assert at.toggle(key="cal_bloques_abrir_rl-ae-mlp").value is True
+    assert at.toggle(key="cal_bloques_abrir_dmda-meteo-sin-pesos").value is False
+    assert "rl-ae-mlp" in {item.value for item in at.subheader}
+    assert not any("no aplica" in item.value for item in at.info)
+    at.toggle(key="cal_bloques_abrir_dmda-meteo-sin-pesos").set_value(True).run()
+    assert not at.exception
     assert {item.value for item in at.subheader} >= {
         "rl-ae-mlp",
         "dmda-meteo-sin-pesos",
@@ -307,6 +313,11 @@ def test_pagina_series_sintetica(
     at = AppTest.from_file(str(RUNNER), default_timeout=180)
     at.run()
 
+    assert not at.exception
+    assert at.toggle(key="cal_series_abrir_rl-ae-mlp").value is True
+    assert at.toggle(key="cal_series_abrir_dmda-meteo-sin-pesos").value is False
+    assert "rl-ae-mlp" in {item.value for item in at.subheader}
+    at.toggle(key="cal_series_abrir_dmda-meteo-sin-pesos").set_value(True).run()
     assert not at.exception
     assert {item.value for item in at.subheader} >= {
         "rl-ae-mlp",

@@ -283,6 +283,13 @@ def _default_grupo(grupo: str, visibles) -> list[str]:
     return list(visibles)
 
 
+def toggle_modelo(clave: str, modelo_id: str, primero: bool = False) -> bool:
+    """Desplegable de un modelo: abierto solo si el toggle está activo."""
+    return bool(
+        st.toggle(modelo_id, value=primero, key=f"{clave}_{modelo_id}")
+    )
+
+
 def campanas_previas(state, grupo: str, visibles) -> list[str]:
     """Campañas con las que se dibuja el multiselect (iteración I4).
 

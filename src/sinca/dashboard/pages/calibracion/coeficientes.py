@@ -139,7 +139,11 @@ def render() -> None:
     seleccion = filters.calibracion_sidebar()
     if seleccion is None or not seleccion.modelos:
         return
-    for modelo_id in seleccion.modelos:
+    for indice, modelo_id in enumerate(seleccion.modelos):
+        if not filters.toggle_modelo(
+            "cal_coef_abrir", modelo_id, indice == 0
+        ):
+            continue
         fuentes = models.load_coeficientes(modelo_id, data_dir())
         st.subheader(modelo_id)
         if not fuentes:

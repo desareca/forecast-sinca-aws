@@ -138,7 +138,11 @@ def render() -> None:
     if seleccion is None or not seleccion.modelos:
         return
 
-    for modelo_id in seleccion.modelos:
+    for indice, modelo_id in enumerate(seleccion.modelos):
+        if not filters.toggle_modelo(
+            "cal_resumen_abrir", modelo_id, indice == 0
+        ):
+            continue
         modelo = models.load_resumen_calibracion(modelo_id, data_dir())
         st.subheader(modelo.nombre)
         st.caption(f"Horas comunes de las tres versiones: {modelo.comunes}")

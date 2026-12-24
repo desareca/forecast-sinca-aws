@@ -368,6 +368,12 @@ def test_pagina_resumen_con_datos_sinteticos(
     at.run()
 
     assert not at.exception
+    assert at.toggle(key="cal_resumen_abrir_modelo-a").value is True
+    assert at.toggle(key="cal_resumen_abrir_modelo-b").value is False
+    assert "modelo-a" in {item.value for item in at.subheader}
+    assert "modelo-b" not in {item.value for item in at.subheader}
+    at.toggle(key="cal_resumen_abrir_modelo-b").set_value(True).run()
+    assert not at.exception
     assert {item.value for item in at.subheader} >= {"modelo-a", "modelo-b"}
     tablas = [item.value for item in at.dataframe]
     metricas = [
@@ -389,6 +395,11 @@ def test_pagina_coeficientes_controles_por_modelo(
     at.run()
 
     assert not at.exception
+    assert at.toggle(key="cal_coef_abrir_rl-ae-mlp").value is True
+    assert at.toggle(key="cal_coef_abrir_dmda-meteo-sin-pesos").value is False
+    assert "rl-ae-mlp" in {item.value for item in at.subheader}
+    at.toggle(key="cal_coef_abrir_dmda-meteo-sin-pesos").set_value(True).run()
+    assert not at.exception
     assert {item.value for item in at.subheader} >= {
         "rl-ae-mlp",
         "dmda-meteo-sin-pesos",
@@ -404,3 +415,29 @@ def test_pagina_coeficientes_controles_por_modelo(
     assert not at.exception
     assert at.selectbox(key="coef_dmda-meteo-sin-pesos_serie").value == otro_antes
     assert at.selectbox(key="coef_rl-ae-mlp_serie").value == "pm25-nie"
+
+
+def test_paginas_calibracion_cargan_solo_el_modelo_abierto(
+    pagina_limpia, raiz_resumen, monkeypatch
+):
+    from sinca.dashboard import models as dashboard_models
+
+    llamadas: list[str] = []
+    original = dashboard_models.load_resumen_calibracion
+
+    def espia(modelo_id, *args, **kwargs):
+        llamadas.append(modelo_id)
+        return original(modelo_id, *args, **kwargs)
+
+    monkeypatch.setattr(dashboard_models, "load_resumen_calibracion", espia)
+    monkeypatch.setenv("SINCA_DATA_DIR", str(raiz_resumen))
+    monkeypatch.setenv("DASH_PAGE", "calibracion_resumen")
+    at = AppTest.from_file(str(RUNNER), default_timeout=180)
+    at.run()
+
+    assert not at.exception
+    assert llamadas == ["modelo-a"]
+    llamadas.clear()
+    at.toggle(key="cal_resumen_abrir_modelo-b").set_value(True).run()
+    assert not at.exception
+    assert llamadas == ["modelo-a", "modelo-b"]
