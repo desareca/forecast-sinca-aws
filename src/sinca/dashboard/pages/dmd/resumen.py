@@ -17,6 +17,15 @@ TITLE = "Resumen"
 RANGO = "completo"
 CLAVE_CAMPANAS = "dmd_resumen_campanas"
 
+# Alto de tabla por filas: encabezado y una línea por fila.
+ALTO_ENCABEZADO = 38
+ALTO_FILA = 35
+
+
+def altura_tabla(filas: int) -> int:
+    """Alto de una tabla según su número de filas, sin altura fija."""
+    return ALTO_ENCABEZADO + ALTO_FILA * max(1, int(filas))
+
 
 def render() -> None:
     st.title(TITLE)
@@ -62,4 +71,8 @@ def render() -> None:
     etiquetas = calc_campaigns.etiquetas_tabla(list(filas), data_dir())
     tabla = dmd_summary.frame(filas)
     tabla.index = [etiquetas.get(str(nombre), str(nombre)) for nombre in tabla.index]
-    st.dataframe(tabla, use_container_width=True)
+    st.dataframe(
+        tabla,
+        use_container_width=True,
+        height=altura_tabla(len(tabla)),
+    )

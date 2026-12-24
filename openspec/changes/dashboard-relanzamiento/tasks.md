@@ -50,7 +50,7 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 - [x] 5.1 `filters.dmd_sidebar` sobre los visibles (sin selector de calibración; `@x5` como combo); Espectro y Estabilidad abren en el corte final y su momento.
 - [x] 5.2 `calc/ae_modos.py`: autovalores de la `A` de `operadores.npz` por ventana y semilla en el formato de `hp_modos`, vía `hp_modos.preparar`; rama AE del selector (semilla, sin familia, corte ni momento).
 - [x] 5.3 Espectro y Estabilidad aceptan AE con aviso de que no hay peso por serie ni bootstrap; cobertura por página y motivos de Resumen, Energía y Familias (solo DMD/DMDc).
-- [ ] 5.4 Resumen de Dinámica con altura según el número de filas.
+- [x] 5.4 Resumen de Dinámica con altura según el número de filas.
 - [ ] 5.5 Tests sintéticos (A diagonal 0,9 y 0,5; corte final; `@x5`; cobertura) y `make test` en verde y commit.
 
 > Traspaso:
