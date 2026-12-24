@@ -1,4 +1,4 @@
-"""Smoke de las páginas AE: selector, Reconstrucción, Entrenamiento y Configs (tramo 10)."""
+"""Smoke de las páginas AE: selector, Reconstrucción, Entrenamiento y Configs (tramo 7)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -15,45 +15,48 @@ RUNNER = Path(__file__).with_name("_page_runner.py")
 RAIZ = Path(__file__).resolve().parents[2]
 DATA = RAIZ / "data"
 
-# Las 12 campañas AE de data/training/ (tramo 10, tarea 10.4).
+# Los 7 visibles de AE con `hp_curvas` (3 AE y 4 Koopman HP con @x5).
 AE_REALES = (
-    "aedmd-cal-conv-b1-20261206-0212",
-    "aedmd-cal-mlp-b1-20261206-0210",
-    "aedmd-meteo-conv-b0-20261206-0215",
-    "aedmd-meteo-conv-b1-20261206-0209",
-    "aedmd-meteo-mlp-b0-20261206-0213",
-    "aedmd-meteo-mlp-b1-20261206-0207",
-    "aedmd-meteo-conv-b0-log-20261207-1639",
-    "aedmd-meteo-mlp-b0-log-20261207-1641",
-    "aedmdg-conv-b0-20261207-0240",
-    "aedmdg-conv-b05-20261207-0237",
-    "aedmdg-mlp-b0-20261207-0242",
-    "aedmdg-mlp-b05-20261207-0239",
+    "rl-ae-conv-20261219-2356",
+    "rl-ae-mlp-20261219-2359",
+    "rl-ae-mlp-cal-20261219-2358",
+    "rl-khp-modal-20261219-2354",
+    "rl-khp-modal-20261219-2354@x5",
+    "rl-khp-ridge-20261219-2355",
+    "rl-khp-ridge-20261219-2355@x5",
 )
 HAY_AE = all(
-    (DATA / "training" / nombre / "zona" / "reconstruccion.parquet").is_file()
+    (DATA / "training" / nombre.split("@")[0] / "zona" / "hp_curvas.json").is_file()
+    and (
+        DATA / "training" / nombre.split("@")[0] / "zona" / "hp_reconstruccion.parquet"
+    ).is_file()
     for nombre in AE_REALES
 )
 
 
-def _app(page: str, timeout: int = 120) -> AppTest:
-    at = AppTest.from_file(str(RUNNER), default_timeout=timeout)
-    return at
+def _app(timeout: int = 120) -> AppTest:
+    return AppTest.from_file(str(RUNNER), default_timeout=timeout)
 
 
-# --- 10.1 Selector ------------------------------------------------------------
-def test_selector_ae_lista_las_ae_y_las_demas_con_motivo(monkeypatch, datos_sinteticos):
+# --- Selector ----------------------------------------------------------------
+def test_selector_ae_lista_ae_y_koopman_y_las_demas_con_motivo(
+    monkeypatch, datos_sinteticos
+):
     monkeypatch.setenv("DASH_PAGE", "ae_reconstruccion")
 
-    at = _app("ae_reconstruccion")
+    at = _app()
     at.run()
 
     assert not at.exception
     opciones = list(at.multiselect(key="ae_campanas").options)
-    for clave in ("ae_fija", "ae_gec", "ae_log"):
-        corto = calc_campaigns.nombre_corto(datos_sinteticos["training"][clave])
-        assert any(opcion.startswith(corto) for opcion in opciones), opciones
-    assert all("no es AE" not in opcion for opcion in opciones)
+    for prefijo in (
+        "aedmd-meteo-mlp-b1",
+        "aedmdg-mlp-b05",
+        "aedmd-meteo-conv-b0-log",
+        "rl-khp-modal —",
+        "rl-khp-modal@x5 —",
+    ):
+        assert any(opcion.startswith(prefijo) for opcion in opciones), opciones
     assert any(item.label.startswith("Fuera de esta sección") for item in at.expander)
     assert any(
         cobertura.MOTIVO_SIN_HP_CURVAS in item.value for item in at.caption
@@ -63,54 +66,45 @@ def test_selector_ae_lista_las_ae_y_las_demas_con_motivo(monkeypatch, datos_sint
 def test_selector_ae_una_campana_en_entrenamiento(monkeypatch, datos_sinteticos):
     monkeypatch.setenv("DASH_PAGE", "ae_entrenamiento")
 
-    at = _app("ae_entrenamiento")
+    at = _app()
     at.run()
 
     assert not at.exception
     assert at.selectbox(key="ae_campana")
 
 
-# --- 10.2 Reconstrucción ------------------------------------------------------
-def test_reconstruccion_con_una_fija(monkeypatch, datos_sinteticos):
+# --- Reconstrucción -----------------------------------------------------------
+def test_reconstruccion_valida_y_test_con_corte_final(monkeypatch, datos_sinteticos):
     monkeypatch.setenv("DASH_PAGE", "ae_reconstruccion")
-    at = _app("ae_reconstruccion")
+    at = _app()
     at.session_state["ae_campanas"] = [datos_sinteticos["training"]["ae_fija"]]
     at.run()
 
     assert not at.exception
-    captions = " ".join(item.value for item in at.caption) + " ".join(
-        item.value for item in at.info
-    )
-    assert "valid no está guardada" in captions
+    tramo = at.selectbox(key="ae_reconstruccion_tramo")
+    assert set(tramo.options) == {"valid", "test"}
+    assert tramo.value == "test"
+    corte = at.selectbox(key="ae_reconstruccion_corte")
+    assert list(corte.options) == ["20", "30"]
+    assert str(corte.value) == "30"
     assert len(at.dataframe) == 2  # RMSE y sesgo por mes
 
-
-def test_reconstruccion_avisa_las_log(monkeypatch, datos_sinteticos):
-    monkeypatch.setenv("DASH_PAGE", "ae_reconstruccion")
-    at = _app("ae_reconstruccion")
-    at.session_state["ae_campanas"] = [datos_sinteticos["training"]["ae_log"]]
-    at.run()
-
+    tramo.set_value("valid").run()
     assert not at.exception
-    assert any("z-log" in item.value for item in at.info)
-
-
-# --- I12: la página sigue a la selección y al grupo --------------------------
-def _filas(at: AppTest) -> list[str]:
-    return list(at.dataframe[0].value.index)
+    assert len(at.dataframe) == 2
 
 
 def test_reconstruccion_sigue_la_seleccion(monkeypatch, datos_sinteticos):
     fija = datos_sinteticos["training"]["ae_fija"]
     gec = datos_sinteticos["training"]["ae_gec"]
     monkeypatch.setenv("DASH_PAGE", "ae_reconstruccion")
-    at = _app("ae_reconstruccion")
+    at = _app()
     at.run()
 
     at.multiselect(key="ae_campanas").set_value([fija, gec]).run()
 
     assert not at.exception
-    filas = _filas(at)
+    filas = list(at.dataframe[0].value.index)
     for nombre in (fija, gec):
         corto = calc_campaigns.nombre_corto(nombre)
         assert any(fila.startswith(corto) for fila in filas), filas
@@ -118,32 +112,49 @@ def test_reconstruccion_sigue_la_seleccion(monkeypatch, datos_sinteticos):
     at.multiselect(key="ae_campanas").set_value([gec]).run()
 
     assert not at.exception
-    filas = _filas(at)
+    filas = list(at.dataframe[0].value.index)
     assert any(fila.startswith(calc_campaigns.nombre_corto(gec)) for fila in filas)
     assert all(
         not fila.startswith(calc_campaigns.nombre_corto(fija)) for fila in filas
     )
 
 
+def test_reconstruccion_abre_con_todo_el_grupo(monkeypatch, datos_sinteticos):
+    training = datos_sinteticos["training"]
+    khp = training["ae_khp"]
+    monkeypatch.setenv("DASH_PAGE", "ae_reconstruccion")
+    at = _app()
+    at.run()
+
+    at.sidebar.selectbox[0].set_value("Koopman").run()
+
+    assert not at.exception
+    assert at.multiselect(key="ae_campanas").value == [khp, f"{khp}@x5"]
+
+
 def test_reconstruccion_reset_al_cambiar_de_grupo(monkeypatch, datos_sinteticos):
     training = datos_sinteticos["training"]
     monkeypatch.setenv("DASH_PAGE", "ae_reconstruccion")
-    at = _app("ae_reconstruccion")
+    at = _app()
     at.run()
-    at.multiselect(key="ae_campanas").set_value([training["ae_fija"], training["ae_gec"]]).run()
+    at.multiselect(key="ae_campanas").set_value(
+        [training["ae_fija"], training["ae_gec"]]
+    ).run()
 
-    grupo = at.sidebar.selectbox[0]
-    grupo.set_value("AE").run()
+    at.sidebar.selectbox[0].set_value("AE").run()
 
     assert not at.exception
-    assert at.multiselect(key="ae_campanas").value == [training["ae_log"]]
+    assert set(at.multiselect(key="ae_campanas").value) == {
+        training["ae_log"],
+        training["ae_fija"],
+        training["ae_gec"],
+    }
 
 
 def test_grupo_y_campana_de_ae_se_mantienen(monkeypatch, datos_sinteticos):
-    """I16: el grupo y la campaña siguen al cambiar entre páginas de AE."""
     gec = datos_sinteticos["training"]["ae_gec"]
     monkeypatch.setenv("DASH_PAGE", "ae_entrenamiento")
-    at = _app("ae_entrenamiento")
+    at = _app()
     at.run()
     at.sidebar.selectbox[0].set_value("AE").run()
     at.selectbox(key="ae_campana").set_value(gec).run()
@@ -154,7 +165,7 @@ def test_grupo_y_campana_de_ae_se_mantienen(monkeypatch, datos_sinteticos):
     assert at.session_state[filters.MEMORIA_GRUPO_AE] == "AE"
 
     monkeypatch.setenv("DASH_PAGE", "ae_configs")
-    otra = _app("ae_configs", timeout=180)
+    otra = _app(timeout=180)
     for clave, valor in memoria.items():
         otra.session_state[clave] = valor
     otra.run()
@@ -164,32 +175,22 @@ def test_grupo_y_campana_de_ae_se_mantienen(monkeypatch, datos_sinteticos):
     assert otra.selectbox(key="ae_campana").value == gec
 
 
-# --- 10.3 Entrenamiento -------------------------------------------------------
-def test_entrenamiento_fija_sin_curvas(monkeypatch, datos_sinteticos):
+# --- Entrenamiento ------------------------------------------------------------
+def test_entrenamiento_ae_muestra_curvas(monkeypatch, datos_sinteticos):
     monkeypatch.setenv("DASH_PAGE", "ae_entrenamiento")
-    at = _app("ae_entrenamiento")
+    at = _app()
     at.session_state["ae_campana"] = datos_sinteticos["training"]["ae_fija"]
     at.run()
 
     assert not at.exception
-    assert any("Sin `curvas.json`" in item.value for item in at.info)
-
-
-def test_entrenamiento_gec_muestra_busqueda(monkeypatch, datos_sinteticos):
-    monkeypatch.setenv("DASH_PAGE", "ae_entrenamiento")
-    at = _app("ae_entrenamiento")
-    at.session_state["ae_campana"] = datos_sinteticos["training"]["ae_gec"]
-    at.run()
-
-    assert not at.exception
-    assert at.selectbox(key="ae_busqueda_d").value == 16
-    assert at.selectbox(key="ae_busqueda_semilla").value == 0
-    assert any("Épocas del test (E)" in item.label for item in at.metric)
+    assert at.selectbox(key="ae_curvas_ventana").value == "2025-12"
+    assert at.selectbox(key="ae_curvas_semilla").value == 0
+    assert at.get("plotly_chart")
 
 
 def test_entrenamiento_log_sin_pred(monkeypatch, datos_sinteticos):
     monkeypatch.setenv("DASH_PAGE", "ae_entrenamiento")
-    at = _app("ae_entrenamiento")
+    at = _app()
     at.session_state["ae_campana"] = datos_sinteticos["training"]["ae_log"]
     at.run()
 
@@ -197,39 +198,52 @@ def test_entrenamiento_log_sin_pred(monkeypatch, datos_sinteticos):
     assert any("β = 0" in item.value for item in at.caption)
 
 
-# --- 10.4 Configs -------------------------------------------------------------
-def test_configs_fija_doce_filas(monkeypatch, datos_sinteticos):
+def test_entrenamiento_koopman_con_epoca_0_combo_y_curva_pre(
+    monkeypatch, datos_sinteticos
+):
+    monkeypatch.setenv("DASH_PAGE", "ae_entrenamiento")
+    at = _app()
+    at.session_state["ae_campana"] = datos_sinteticos["training"]["ae_khp"]
+    at.run()
+
+    assert not at.exception
+    assert at.selectbox(key="ae_curvas_combo").options == [
+        "x1_sigmoide",
+        "x5_sigmoide",
+    ]
+    assert any("época 0" in item.value for item in at.caption)
+
+
+# --- Configs ------------------------------------------------------------------
+def test_configs_ae_una_fila_marcada(monkeypatch, datos_sinteticos):
     monkeypatch.setenv("DASH_PAGE", "ae_configs")
-    at = _app("ae_configs")
+    at = _app()
     at.session_state["ae_campana"] = datos_sinteticos["training"]["ae_fija"]
     at.run()
 
     assert not at.exception
     tabla = at.dataframe[0].value
-    assert len(tabla) == 12
-    assert "mejor_epoca_mediana" not in tabla.columns
-    assert at.dataframe[1].value["criterio"].tolist() == [
-        "mejor rmse_pond",
-        "elegida",
-    ]
+    assert len(tabla) == 1
+    assert int(tabla["elegida"].sum()) == 1
+    assert any("sin_eleccion" in item.value for item in at.caption)
 
 
-def test_configs_gec_nueve_filas(monkeypatch, datos_sinteticos):
+def test_configs_koopman_por_combo(monkeypatch, datos_sinteticos):
     monkeypatch.setenv("DASH_PAGE", "ae_configs")
-    at = _app("ae_configs")
-    at.session_state["ae_campana"] = datos_sinteticos["training"]["ae_gec"]
+    at = _app()
+    at.session_state["ae_campana"] = datos_sinteticos["training"]["ae_khp"]
     at.run()
 
     assert not at.exception
     tabla = at.dataframe[0].value
-    assert len(tabla) == 9
-    assert "mejor_epoca_mediana" in tabla.columns
+    assert len(tabla) == 4
+    assert "combo" in tabla.columns
     assert int(tabla["elegida"].sum()) == 1
 
 
-# --- 10.4 Smoke `real` con las 12 campañas AE ---------------------------------
+# --- Smoke `real` con los 7 visibles de AE ------------------------------------
 @pytest.mark.real
-@pytest.mark.skipif(not HAY_AE, reason="sin las 12 campañas AE en data/training")
+@pytest.mark.skipif(not HAY_AE, reason="sin los 7 visibles AE/Koopman en data/training")
 def test_reconstruccion_con_datos_reales(monkeypatch):
     st.cache_data.clear()
     monkeypatch.setenv("SINCA_DATA_DIR", str(DATA))
@@ -243,7 +257,7 @@ def test_reconstruccion_con_datos_reales(monkeypatch):
 
 
 @pytest.mark.real
-@pytest.mark.skipif(not HAY_AE, reason="sin las 12 campañas AE en data/training")
+@pytest.mark.skipif(not HAY_AE, reason="sin los 7 visibles AE/Koopman en data/training")
 @pytest.mark.parametrize("page", ("ae_entrenamiento", "ae_configs"))
 def test_paginas_ae_con_datos_reales(page, monkeypatch):
     st.cache_data.clear()

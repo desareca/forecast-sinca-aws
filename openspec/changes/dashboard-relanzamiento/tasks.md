@@ -70,9 +70,9 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 - [x] 7.1 `calc/ae.py`: lectores de `hp_reconstruccion.parquet` (corte final y ensamble por defecto; combo en `@x5`), `hp_curvas.json` y `configs.json`; eliminar los del formato viejo con sus tests.
 - [x] 7.2 Selector de AE: 7 entradas (3 `rl-ae-*` y 4 `rl-khp-*`), cobertura `sin hp_curvas`, memoria de grupo y campañas.
 - [x] 7.3 Página Reconstrucción sobre `hp_reconstruccion` (valid y test, error mensual); abre con todas las campañas del grupo.
-- [ ] 7.4 Tests sintéticos (corte y ensamble por defecto, combo `@x5`, grupo completo) y `make test` en verde y commit.
+- [x] 7.4 Tests sintéticos (corte y ensamble por defecto, combo `@x5`, grupo completo) y `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 7 listo: `calc/ae.py` lee `hp_reconstruccion` (corte final y ensamble, combo `@x5`), `hp_curvas.json` y `configs.json`, y se retiraron los lectores viejos con sus tests; selector AE con los 7 visibles, cobertura `sin hp_curvas`, memoria y Reconstrucción con valid/test y grupo completo. Entrenamiento y Configs ya leen los formatos nuevos (pulido en Tramo 8). `make test` 1881 passed (pytest en Docker). Sigue Tramo 8.
 
 ## Tramo 8 — AE: Entrenamiento y Configs
 
