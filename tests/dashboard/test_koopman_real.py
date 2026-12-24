@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sinca.dashboard.calc import campaigns, cobertura
+from sinca.dashboard.calc import cobertura, visibles
 from sinca.train import compare, partition
 
 RAIZ = Path(__file__).resolve().parents[2]
@@ -78,22 +78,27 @@ def _series(campana: str) -> list[str]:
 @pytest.mark.real
 @pytest.mark.skipif(not HAY_NUEVAS, reason="sin las 4 campañas koopman en data/")
 def test_koopman_en_modelos_y_fuera_del_resto():
-    """Las 4 cargan en Modelos y quedan fuera de DMD, Diagnóstico y AE."""
-    modelos = {c.nombre for c in campaigns.listar(RAIZ / "data").campanas}
-    dmd = {c.nombre for c in campaigns.listar_dmd(RAIZ / "data").campanas}
+    """Los 4 Koopman visibles cargan en Modelos y quedan fuera de DMD."""
+    catalogo = visibles.cargar(RAIZ / "data")
+    carpetas = {modelo.carpeta.name for modelo in catalogo.modelos}
+    koopman = [modelo for modelo in catalogo.modelos if modelo.familia == "Koopman"]
 
-    assert set(NUEVAS) <= modelos
-    assert not set(NUEVAS) & dmd
-    for nombre in NUEVAS:
-        carpeta = _carpeta(nombre)
-        assert cobertura.motivo(cobertura.MODELOS, carpeta) is None
-        assert cobertura.motivo(cobertura.DMD, carpeta) == (
-            f"sin modos DMD: modelo koopman"
+    assert not set(NUEVAS) & carpetas
+    assert {modelo.id for modelo in koopman} == {
+        "rl-khp-modal",
+        "rl-khp-modal@x5",
+        "rl-khp-ridge",
+        "rl-khp-ridge@x5",
+    }
+    for modelo in koopman:
+        assert cobertura.motivo(cobertura.MODELOS, modelo) is None
+        assert cobertura.motivo(cobertura.DMD, modelo) == (
+            "sin modos DMD: modelo koopman_hp"
         )
-        assert cobertura.motivo(cobertura.DIAGNOSTICO, carpeta) == (
+        assert cobertura.motivo(cobertura.DIAGNOSTICO, modelo) == (
             cobertura.MOTIVO_SIN_OPERADORES
         )
-        assert cobertura.motivo(cobertura.AE, carpeta) == cobertura.MOTIVO_NO_AE
+        assert cobertura.motivo(cobertura.AE, modelo) is None
 
 
 @pytest.mark.real
@@ -182,12 +187,15 @@ def test_compare_acepta_ridge_y_pre():
 @pytest.mark.real
 @pytest.mark.skipif(not HAY_ANTERIORES, reason="sin las campañas anteriores en data/")
 def test_anteriores_siguen_cargando():
-    """`ae-dmd`, `ae-dmd-gec`, 011 y `dmd-ampliado` conservan su pestaña."""
-    modelos = {c.nombre for c in campaigns.listar(RAIZ / "data").campanas}
-    dmd = {c.nombre for c in campaigns.listar_dmd(RAIZ / "data").campanas}
+    """Las AE viejas quedan ocultas; las DMD visibles siguen."""
+    catalogo = visibles.cargar(RAIZ / "data")
+    carpetas = {modelo.carpeta.name for modelo in catalogo.modelos}
+    ids = {modelo.id for modelo in catalogo.modelos}
 
-    assert set(AE_DMD) <= modelos
-    assert set(AE_GEC) <= modelos
-    assert set(DMD_011) <= dmd
-    assert set(DMD_AMPLIADO) <= dmd
-    assert not set(AE_DMD + AE_GEC) & dmd
+    assert not set(AE_DMD + AE_GEC) & carpetas
+    assert {
+        "dmd-sin-pesos",
+        "dmd-con-pesos",
+        "dmda-meteo-sin-pesos",
+        "dmda-meteo-cal-sin-pesos",
+    } <= ids

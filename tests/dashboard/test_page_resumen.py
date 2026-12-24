@@ -8,7 +8,7 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-from sinca.dashboard.calc import campaigns, model_summary
+from sinca.dashboard.calc import campaigns, model_summary, visibles
 from sinca.dashboard.pages.modelos import resumen
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
@@ -110,11 +110,7 @@ def test_resumen_con_datos_reales(pagina, monkeypatch):
     assert valores[etiquetas[campaigns.BASELINE[0]]] == "25.11"
     assert valores[etiquetas[campaigns.BASELINE[1]]] == "23.58"
     assert valores[etiquetas[campaigns.BASELINE[2]]] == "23.26"
-    # Iteraciones I4 e I6: el grupo no lleva `key` y la opción muestra solo su
-    # contenido; el valor sigue siendo la fecha del grupo.
-    grupos = campaigns.grupos(
-        [item.nombre for item in campaigns.listar(REAL.parent).campanas]
-    )
+    # El grupo es la familia del modelo (`dashboard-relanzamiento`).
+    grupos = [campaigns.TODOS, *visibles.FAMILIAS_ORDEN]
     assert at.selectbox[0].value == campaigns.TODOS
-    assert "2026-12-02" in grupos
-    assert len(at.selectbox[0].options) == len(grupos)
+    assert list(at.selectbox[0].options) == grupos

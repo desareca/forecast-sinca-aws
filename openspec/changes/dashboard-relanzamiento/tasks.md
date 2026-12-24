@@ -86,9 +86,9 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 ## Cierre
 
 - [x] C.1 Registrar en `EXPERIMENT-LOG.md` la lista de visibles, lo que queda oculto y cómo editarla (`config/dashboard-modelos.json`).
-- [ ] C.2 `make test-real` en segundo plano desde el inicio (`background`, sin timeout), con la salida a `data/tmp/test_real_dashboard_relanzamiento.log`; resumen del resultado en el traspaso (no relanzar si corta: ver AGENTS). Smoke `real` de los 20 en Modelos, Calibración, Dinámica (17) y AE (7); anotar las cifras vistas y comprobar los 7 arreglos de la revisión.
+- [x] C.2 `make test-real` en segundo plano desde el inicio (`background`, sin timeout), con la salida a `data/tmp/test_real_dashboard_relanzamiento.log`; resumen del resultado en el traspaso (no relanzar si corta: ver AGENTS). Smoke `real` de los 20 en Modelos, Calibración, Dinámica (17) y AE (7); anotar las cifras vistas y comprobar los 7 arreglos de la revisión.
 
-> Traspaso:
+> Traspaso: `test-real` 282 passed en 40:43 (log `data/tmp/test_real_dashboard_relanzamiento.log`); los 16 fallos del primer intento eran tests `real` viejos con campañas ocultas/API previa y se actualizaron a los visibles. Smoke real 57/57 checks (`data/tmp/smoke_dashboard_relanzamiento.json`): 20 visibles (14 con selector, 14 etiquetas con calibración), Calibración 14×3 versiones vs offline dif máx 0,005, Dinámica 17 y AE 7, y los 7 arreglos verificados (connectgaps 20/20; observado `#f9fafb`; corte final 30; referencia quieto/den_lin; alturas por filas; grupo completo en Reconstrucción: 7/3/4). `make test` 1881 passed. Sigue C.3 `[OPERADOR]`.
 
 - [ ] C.3 [OPERADOR] Revisar en pantalla (`make dashboard`) y el criterio de cierre; ordenar `/opsx-archive` y el push.
 - [ ] C.4 Con la orden: `/opsx-archive dashboard-relanzamiento`, tag `dashboard-relanzamiento` y push.

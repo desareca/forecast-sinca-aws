@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from sinca.dashboard.calc import cobertura
+from sinca.dashboard.calc import visibles
 from sinca.train import hp_lin_analisis as hl
 
 RAIZ = Path(__file__).resolve().parents[2]
@@ -19,12 +19,13 @@ HAY = (ZONA / "verificacion.json").is_file()
 @pytest.mark.real
 @pytest.mark.skipif(not HAY, reason="sin la campana khp-mlp-lc en data/")
 def test_busqueda_en_modelos():
-    """La campana de busqueda carga en Modelos (P5)."""
-    incluidas, _ = cobertura.seccion(cobertura.MODELOS, RAIZ / "data")
-    nombres = {item.nombre for item in incluidas}
+    """La campana vieja queda oculta; el dashboard muestra los rl-khp-*."""
+    catalogo = visibles.cargar(RAIZ / "data")
+    carpetas = {modelo.carpeta.name for modelo in catalogo.modelos}
+    ids = {modelo.id for modelo in catalogo.modelos}
 
-    assert CAMPANA in nombres
-    assert cobertura.motivo(cobertura.MODELOS, ZONA.parent) is None
+    assert CAMPANA not in carpetas
+    assert {"rl-khp-modal", "rl-khp-modal@x5", "rl-khp-ridge", "rl-khp-ridge@x5"} <= ids
 
 
 @pytest.mark.real

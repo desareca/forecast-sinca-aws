@@ -8,7 +8,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from sinca.dashboard.registry import all_pages
-from sinca.dashboard.calc import campaigns, cobertura
+from sinca.dashboard.calc import campaigns, cobertura, visibles
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
 PAGES = all_pages()
@@ -73,24 +73,25 @@ def test_meteo_con_datos_reales(monkeypatch):
     assert not at.exception, f"Meteo falló con datos reales: {at.exception}"
 
 
-# Las 11 campañas DMD de la sección (tramo 8, tarea 8.3).
-TODAS = (
-    "dmd-sin-pesos-20261129-0125",
-    "dmd-con-pesos-20261129-0127",
-    "dmd-base-sin-pesos-20261202-0014",
-    "dmd-meteo-sin-pesos-20261202-0015",
-    "dmd-meteo-con-pesos-20261202-0017",
-    "dmd-cal-sin-pesos-20261202-0027",
-    "dmd-cal-con-pesos-20261202-0031",
-    "dmd-meteo-cal-sin-pesos-20261202-0002",
-    "dmda-meteo-sin-pesos-20261205-1958",
-    "dmda-meteo-cal-sin-pesos-20261205-1959",
-    "dmda-meteo-log-20261207-1643",
+# Los 10 DMD/DMDc visibles de la sección (`dashboard-relanzamiento`).
+MODELOS_DMD = [
+    modelo
+    for modelo in visibles.cargar(DATA).modelos
+    if modelo.familia in ("DMD", "DMDc")
+]
+TODAS = tuple(visibles.clave(modelo) for modelo in MODELOS_DMD)
+HAY_TODAS = bool(TODAS) and all(
+    (modelo.carpeta / "zona" / "modos.parquet").is_file()
+    for modelo in MODELOS_DMD
 )
-HAY_TODAS = all(
-    (DATA / "training" / nombre / "zona" / "operadores.npz").is_file()
-    for nombre in TODAS
-)
+
+
+def _grupos_dmd() -> dict[str, list[str]]:
+    return {
+        grupo: campaigns.en_grupo(DATA, TODAS, grupo)
+        for grupo in campaigns.grupos(DATA, TODAS)
+        if grupo != campaigns.TODOS
+    }
 # Diagnóstico → DMD excluye las log1p (sin SHAP comparable).
 CON_SHAP = tuple(
     item.carpeta.name for item in cobertura.seccion(cobertura.DIAGNOSTICO, DATA)[0]
@@ -110,9 +111,12 @@ def test_paginas_dmd_con_todas(page, monkeypatch):
     at.run()
     assert not at.exception, f"{page} falló: {at.exception}"
 
-    for campana in TODAS:
-        at.selectbox(key="dmd_campana").set_value(campana).run()
-        assert not at.exception, f"{page} falló con {campana}: {at.exception}"
+    for grupo, campanas in _grupos_dmd().items():
+        at.selectbox(key="dmd_grupo").set_value(grupo).run()
+        assert not at.exception, f"{page} falló con grupo {grupo}: {at.exception}"
+        for campana in campanas:
+            at.selectbox(key="dmd_campana").set_value(campana).run()
+            assert not at.exception, f"{page} falló con {campana}: {at.exception}"
 
 
 @pytest.mark.real

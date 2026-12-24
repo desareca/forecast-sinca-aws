@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from sinca.dashboard.calc import cobertura
+from sinca.dashboard.calc import visibles
 
 RAIZ = Path(__file__).resolve().parents[2]
 CAMPANAS = (
@@ -28,12 +28,13 @@ def _zona(campana: str) -> Path:
 @pytest.mark.skipif(not HAY_DOS, reason="sin las 2 campanas koopman-hp-sp en data/")
 @pytest.mark.parametrize("campana", CAMPANAS)
 def test_busqueda_en_modelos(campana):
-    """Las 2 campanas de busqueda cargan en Modelos (P5)."""
-    incluidas, _ = cobertura.seccion(cobertura.MODELOS, RAIZ / "data")
-    nombres = {item.nombre for item in incluidas}
+    """Las campanas viejas quedan ocultas; el dashboard muestra los rl-khp-*."""
+    catalogo = visibles.cargar(RAIZ / "data")
+    carpetas = {modelo.carpeta.name for modelo in catalogo.modelos}
+    ids = {modelo.id for modelo in catalogo.modelos}
 
-    assert campana in nombres
-    assert cobertura.motivo(cobertura.MODELOS, _zona(campana).parent) is None
+    assert campana not in carpetas
+    assert {"rl-khp-modal", "rl-khp-ridge"} <= ids
 
 
 @pytest.mark.real

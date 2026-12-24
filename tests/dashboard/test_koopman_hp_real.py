@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sinca.dashboard.calc import campaigns, cobertura
+from sinca.dashboard.calc import cobertura, visibles
 from sinca.ingest.store import Store
 from sinca.train import aedmd, hp_analisis, koopman_hp, partition, zona_frame
 
@@ -75,26 +75,22 @@ def _ventana_test(entradas: tuple[str, ...]):
 @pytest.mark.real
 @pytest.mark.skipif(not HAY_OCHO, reason="sin las 8 campanas koopman_hp en data/")
 def test_reajuste_y_busqueda_en_modelos():
-    """Las 8 campanas koopman_hp cargan en Modelos (P5)."""
-    incluidas, _ = cobertura.seccion(cobertura.MODELOS, RAIZ / "data")
-    nombres_incluidas = {campana.nombre for campana in incluidas}
-    dmd = {c.nombre for c in campaigns.listar_dmd(RAIZ / "data").campanas}
+    """Las campanas viejas quedan ocultas; los 4 Koopman visibles siguen."""
+    catalogo = visibles.cargar(RAIZ / "data")
+    carpetas = {modelo.carpeta.name for modelo in catalogo.modelos}
+    koopman = [modelo for modelo in catalogo.modelos if modelo.familia == "Koopman"]
+    claves = {"rl-khp-modal", "rl-khp-modal@x5", "rl-khp-ridge", "rl-khp-ridge@x5"}
 
-    assert set(REAJUSTE) <= nombres_incluidas
-    assert set(BUSQUEDA) <= nombres_incluidas
-    assert not set(REAJUSTE) & dmd
-    for nombre in (*BUSQUEDA, *REAJUSTE):
-        carpeta = _carpeta(nombre)
-        assert cobertura.motivo(cobertura.MODELOS, carpeta) is None
-    for nombre in REAJUSTE:
-        carpeta = _carpeta(nombre)
-        assert cobertura.motivo(cobertura.DMD, carpeta) == (
+    assert not set(BUSQUEDA + REAJUSTE) & carpetas
+    assert {modelo.id for modelo in koopman} == claves
+    for modelo in koopman:
+        assert cobertura.motivo(cobertura.MODELOS, modelo) is None
+        assert cobertura.motivo(cobertura.DMD, modelo) == (
             "sin modos DMD: modelo koopman_hp"
         )
-        assert cobertura.motivo(cobertura.DIAGNOSTICO, carpeta) == (
+        assert cobertura.motivo(cobertura.DIAGNOSTICO, modelo) == (
             cobertura.MOTIVO_SIN_OPERADORES
         )
-        assert cobertura.motivo(cobertura.AE, carpeta) == cobertura.MOTIVO_NO_AE
 
 
 @pytest.mark.real
@@ -197,12 +193,11 @@ def test_redes_de_reajuste_reproducen_su_prediccion(campana, monkeypatch):
 @pytest.mark.real
 @pytest.mark.skipif(not HAY_ANTERIORES, reason="sin campanas anteriores en data/")
 def test_anteriores_siguen_cargando():
-    """`koopman` y las campanas anteriores conservan su lugar."""
-    incluidas, _ = cobertura.seccion(cobertura.MODELOS, RAIZ / "data")
-    modelos = {campana.nombre for campana in incluidas}
-    dmd = {c.nombre for c in campaigns.listar_dmd(RAIZ / "data").campanas}
+    """Las campanas viejas koopman y AE quedan ocultas; las DMD siguen."""
+    catalogo = visibles.cargar(RAIZ / "data")
+    carpetas = {modelo.carpeta.name for modelo in catalogo.modelos}
+    ids = {modelo.id for modelo in catalogo.modelos}
 
-    assert set(KOOPMAN) <= modelos
-    assert set(ANTERIORES) <= modelos
-    assert not set(KOOPMAN) & dmd
-    assert set(ANTERIORES_DMD) <= dmd
+    assert not set(KOOPMAN + ANTERIORES) & carpetas
+    assert not set(KOOPMAN + ANTERIORES) & ids
+    assert {"dmda-meteo-sin-pesos", "dmda-meteo-cal-sin-pesos"} <= ids
