@@ -96,4 +96,6 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 ## Notas de implementación
 
 - 1.3: las 10 DMD/DMDc visibles (D67) traen completos los artefactos de `calc/precalc.py` según `plan`; SHAP y empuje faltan solo donde corresponde (log1p y sin calendario). No se corrió `make precalc-dmd`.
+- C.3: Episodios solo cubre valid y su franja diaria parece mal dibujada; Test une huecos con rectas.
+- C.3 pendientes para un change posterior (sin reentrenar, desde las redes guardadas del corte final): aportes por serie de Koopman/AE en Diagnóstico (atribución) y Familias/Energía de Koopman vía bloque lineal (Φ = V_r·w).
 
