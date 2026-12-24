@@ -203,13 +203,18 @@ def opcion_modelo(directory, modelo, calibracion: str | None = None) -> str:
     return " — ".join(part for part in (etiqueta, descripcion) if part)
 
 
-def opcion_ae(directory, nombre: str) -> str:
-    """Opción de AE o Koopman HP: nombre visible (`@x5`) y descriptivo."""
+def opcion_sin_calibracion(directory, nombre: str) -> str:
+    """Opción solo con el nombre (`@x5` incluido) y el descriptivo."""
     etiqueta = calc_campaigns.nombre_corto(nombre)
     descripcion = calc_campaigns.descriptivo(
         calc_campaigns.carpeta(directory, nombre)
     )
-    return " — ".join(part for part in (etiqueta, descripcion) if part)
+    return " - ".join(part for part in (etiqueta, descripcion) if part)
+
+
+def opcion_ae(directory, nombre: str) -> str:
+    """Opción de AE o Koopman HP: nombre visible (`@x5`) y descriptivo."""
+    return opcion_sin_calibracion(directory, nombre)
 
 
 def fuera_sidebar(fuera) -> None:
@@ -871,6 +876,87 @@ def ae_sidebar(multiple: bool = False) -> AeSeleccion | None:
             st.session_state[MEMORIA_CAMPANA_AE] = campanas[0]
         fuera_sidebar(fuera)
     return AeSeleccion(tuple(campanas))
+
+
+def _tiene_diagnostico(directory, nombre: str) -> bool:
+    """La campaña trae algún `diagnostico.json` en sus runs."""
+    folder = calc_campaigns.carpeta(directory, nombre)
+    try:
+        return any(
+            (path / "diagnostico.json").is_file()
+            for path in folder.iterdir()
+            if path.is_dir()
+        )
+    except OSError:
+        return False
+
+
+def diagnostico_sidebar():
+    """Selector de Diagnóstico: grupo y una campaña visible.
+
+    Oculta el selector global de modelos (multiselect, calibración y horas);
+    queda un solo selector de campaña. Al cambiar de grupo, la campaña abre
+    en una del grupo elegido (la primera con `diagnostico.json` si existe).
+    """
+    directory = data_dir()
+    catalogo = calc_visibles.cargar(directory)
+    modelos = list(catalogo.modelos)
+    por_id = {modelo.id: modelo for modelo in modelos}
+    with st.sidebar:
+        st.subheader("Diagnóstico")
+        for aviso in catalogo.avisos:
+            st.caption(aviso)
+        if not modelos:
+            st.info(
+                "Sin campañas visibles en `data/training/`: revisa "
+                "`config/dashboard-modelos.json`."
+            )
+            return None
+        familias = [
+            calc_campaigns.TODOS,
+            *[
+                familia
+                for familia in calc_visibles.FAMILIAS_ORDEN
+                if any(modelo.familia == familia for modelo in modelos)
+            ],
+        ]
+        anterior = st.session_state.get("diagnostico_grupo")
+        indice = familias.index(anterior) if anterior in familias else 0
+        grupo = st.selectbox(
+            "Grupo",
+            familias,
+            index=indice,
+            key="diagnostico_grupo",
+            help="Familia del modelo.",
+        )
+        visibles = [
+            modelo.id
+            for modelo in modelos
+            if grupo == calc_campaigns.TODOS or modelo.familia == grupo
+        ]
+        _opcionvalida("diagnostico_campana", visibles)
+        if st.session_state.get("diagnostico_campana") not in visibles:
+            con_diag = [
+                modelo_id
+                for modelo_id in visibles
+                if _tiene_diagnostico(
+                    directory, calc_visibles.clave(por_id[modelo_id])
+                )
+            ]
+            st.session_state["diagnostico_campana"] = (
+                con_diag[0] if con_diag else visibles[0]
+            )
+        modelo_id = st.selectbox(
+            "Campaña",
+            visibles,
+            key="diagnostico_campana",
+            format_func=lambda item: opcion_sin_calibracion(
+                directory, calc_visibles.clave(por_id[item])
+            ),
+        )
+        _, fuera = calc_cobertura.seccion(calc_cobertura.DIAGNOSTICO, directory)
+        fuera_sidebar(fuera)
+    return por_id[modelo_id]
 
 
 def date_range(timestamps: pd.Series, key: str = "fechas"):

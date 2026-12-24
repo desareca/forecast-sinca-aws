@@ -136,7 +136,7 @@ def test_koopman_en_modelos_y_fuera_del_resto(tmp_path):
         "sin modos DMD: modelo koopman"
     )
     assert cobertura.motivo(cobertura.DIAGNOSTICO, modelo) == (
-        cobertura.MOTIVO_SIN_OPERADORES
+        cobertura.MOTIVO_NO_DMD
     )
     assert cobertura.motivo(cobertura.AE, modelo) == cobertura.MOTIVO_SIN_HP_CURVAS
 
@@ -152,13 +152,13 @@ def test_motivo_log_en_diagnostico_y_dmd_adentro(tmp_path):
     assert cobertura.motivo(cobertura.DIAGNOSTICO, modelo) == cobertura.MOTIVO_LOG
 
 
-def test_motivo_ae_log_es_sin_operadores(tmp_path):
-    """Un AE log no tiene operadores y no es un log con SHAP."""
+def test_motivo_ae_log_es_no_es_dmd(tmp_path):
+    """Un AE queda fuera de Diagnóstico porque no es DMD."""
     folder = _campana(tmp_path, "aedmd-meteo-log-20260101-0000", "ae_dmd")
     _log(folder, "ae_dmd")
 
     assert cobertura.motivo(cobertura.DIAGNOSTICO, _modelo(folder)) == (
-        cobertura.MOTIVO_SIN_OPERADORES
+        cobertura.MOTIVO_NO_DMD
     )
 
 
@@ -167,7 +167,7 @@ def test_ae_con_operadores_queda_fuera_de_diagnostico(tmp_path):
     _archivo(folder, "operadores.npz", parquet=False)
 
     assert cobertura.motivo(cobertura.DIAGNOSTICO, _modelo(folder)) == (
-        cobertura.MOTIVO_SIN_OPERADORES
+        cobertura.MOTIVO_NO_DMD
     )
 
 

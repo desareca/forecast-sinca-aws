@@ -10,7 +10,7 @@ from streamlit.testing.v1 import AppTest
 from sinca.dashboard.calc import campaigns
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
-AVISO = "Sin campañas DMD"
+AVISO = "Sin campañas visibles"
 
 
 @pytest.fixture(autouse=True)
@@ -40,17 +40,16 @@ def test_pestanas_lightgbm_y_dmd(datos_sinteticos, monkeypatch):
     assert not at.exception
     assert [tab.label for tab in at.tabs] == ["LightGBM", "DMD"]
     assert at.selectbox(key="diagnostico_serie").value is not None
-    training = datos_sinteticos["training"]
-    root = Path(datos_sinteticos["root"]) / "training"
-    esperadas = [
-        training["dmd"],
-        training["dmd_base96"],
-        training["dmd_cal"],
-        training["dmd_meteo_cal"],
-    ]
-    assert at.selectbox(key="diagnostico_dmd_campana").options == [
-        campaigns.opcion(nombre, root / nombre) for nombre in esperadas
-    ]
+    assert not at.multiselect
+    assert not any(
+        (item.key or "").startswith("modelos_cal_")
+        for item in at.sidebar.selectbox
+    )
+    assert not any(item.key == "modelos_horas" for item in at.radio)
+    assert "diagnostico_campana" in {item.key for item in at.selectbox}
+    grupo = at.selectbox(key="diagnostico_grupo")
+    assert grupo.options[0] == campaigns.TODOS
+    assert {"AE", "DMD", "DMDc", "Referencias"} <= set(grupo.options)
 
 
 def test_lightgbm_sigue_igual_con_el_fixture(datos_sinteticos, monkeypatch):
@@ -67,6 +66,7 @@ def test_dmd_muestra_los_graficos(datos_sinteticos, monkeypatch):
     monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
 
     at = _run()
+    at.selectbox(key="diagnostico_campana").set_value("dmd").run()
 
     assert not at.exception
     assert len(at.get("plotly_chart")) == 2
@@ -83,9 +83,7 @@ def test_dmd_con_h_96_muestra_los_cinco_retardos(datos_sinteticos, monkeypatch):
     monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
     at = _run()
 
-    at.selectbox(key="diagnostico_dmd_campana").set_value(
-        datos_sinteticos["training"]["dmd_base96"]
-    ).run()
+    at.selectbox(key="diagnostico_campana").set_value("dmd-base96").run()
 
     assert not at.exception
     captions = [item.value for item in at.caption]
@@ -96,9 +94,7 @@ def test_dmd_con_calendario_muestra_el_reparto(datos_sinteticos, monkeypatch):
     monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
     at = _run()
 
-    at.selectbox(key="diagnostico_dmd_campana").set_value(
-        datos_sinteticos["training"]["dmd_cal"]
-    ).run()
+    at.selectbox(key="diagnostico_campana").set_value("dmd-cal").run()
 
     assert not at.exception
     captions = [item.value for item in at.caption]
@@ -111,9 +107,7 @@ def test_dmd_con_meteo_muestra_el_reparto_y_solo_mp(datos_sinteticos, monkeypatc
     monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
     at = _run()
 
-    at.selectbox(key="diagnostico_dmd_campana").set_value(
-        datos_sinteticos["training"]["dmd_meteo_cal"]
-    ).run()
+    at.selectbox(key="diagnostico_campana").set_value("dmd-meteo-cal").run()
 
     assert not at.exception
     assert len(at.get("plotly_chart")) == 2
@@ -153,3 +147,24 @@ def test_sin_campanas_dmd_avisa(monkeypatch, tmp_path):
 
     assert not at.exception
     assert any(AVISO in item.value for item in at.info)
+
+
+def test_grupo_dmd_abre_en_su_campana_y_ae_dice_no_es_dmd(
+    datos_sinteticos, monkeypatch
+):
+    monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
+
+    at = _run()
+    at.selectbox(key="diagnostico_grupo").set_value("DMDc").run()
+    assert not at.exception
+    opcion = at.selectbox(key="diagnostico_campana").value
+    assert opcion in {"dmd-base96", "dmd-cal", "dmd-meteo-cal", "dmda-meteo-log"}
+
+    at.selectbox(key="diagnostico_grupo").set_value("AE").run()
+    assert not at.exception
+    assert at.selectbox(key="diagnostico_campana").value in {
+        "aedmd-meteo-mlp-b1",
+        "aedmd-meteo-mlp-cal",
+        "aedmd-meteo-conv-b0-log",
+    }
+    assert any("no es DMD" in item.value for item in at.info)

@@ -94,7 +94,7 @@ def _grupos_dmd() -> dict[str, list[str]]:
     }
 # Diagnóstico → DMD excluye las log1p (sin SHAP comparable).
 CON_SHAP = tuple(
-    item.carpeta.name for item in cobertura.seccion(cobertura.DIAGNOSTICO, DATA)[0]
+    item.id for item in cobertura.seccion(cobertura.DIAGNOSTICO, DATA)[0]
 )
 
 
@@ -147,11 +147,11 @@ def test_diagnostico_dmd_con_todas(monkeypatch):
         item.label.startswith("Fuera de esta sección") for item in at.expander
     )
     captions = [item.value for item in at.caption]
-    assert any("sin operadores" in texto for texto in captions)
+    assert any("no es DMD" in texto for texto in captions)
     assert any("log1p" in texto for texto in captions)
 
     for campana in CON_SHAP:
-        at.selectbox(key="diagnostico_dmd_campana").set_value(campana).run()
+        at.selectbox(key="diagnostico_campana").set_value(campana).run()
         assert not at.exception, f"Diagnóstico falló con {campana}: {at.exception}"
 
 

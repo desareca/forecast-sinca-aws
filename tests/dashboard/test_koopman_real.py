@@ -96,7 +96,7 @@ def test_koopman_en_modelos_y_fuera_del_resto():
             "sin modos DMD: modelo koopman_hp"
         )
         assert cobertura.motivo(cobertura.DIAGNOSTICO, modelo) == (
-            cobertura.MOTIVO_SIN_OPERADORES
+            cobertura.MOTIVO_NO_DMD
         )
         assert cobertura.motivo(cobertura.AE, modelo) is None
 

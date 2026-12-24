@@ -89,7 +89,7 @@ def test_reajuste_y_busqueda_en_modelos():
             "sin modos DMD: modelo koopman_hp"
         )
         assert cobertura.motivo(cobertura.DIAGNOSTICO, modelo) == (
-            cobertura.MOTIVO_SIN_OPERADORES
+            cobertura.MOTIVO_NO_DMD
         )
 
 

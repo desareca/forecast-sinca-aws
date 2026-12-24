@@ -36,6 +36,7 @@ MOTIVO_SIN_MODOS = "sin modos DMD: modelo {modelo}"
 MOTIVO_SIN_MODOS_HP = "sin modos Koopman HP: modelo {modelo}"
 MOTIVO_SIN_HP_LINEALIDAD = "sin hp_linealidad: modelo {modelo}"
 MOTIVO_SIN_OPERADORES = "sin operadores"
+MOTIVO_NO_DMD = "no es DMD"
 MOTIVO_SIN_HP_CURVAS = "sin hp_curvas"
 
 HP_CURVAS_FILE = "hp_curvas.json"
@@ -102,7 +103,7 @@ def motivo(seccion: str, modelo: Modelo) -> str | None:
         return MOTIVO_SIN_HP_LINEALIDAD.format(modelo=nombre_modelo)
     if seccion == DIAGNOSTICO:
         if modelo.familia not in ("DMD", "DMDc"):
-            return MOTIVO_SIN_OPERADORES
+            return MOTIVO_NO_DMD
         if not (zona / calc_campaigns.OPERADORES_FILE).is_file():
             return MOTIVO_SIN_OPERADORES
         if calc_campaigns.es_log(folder):

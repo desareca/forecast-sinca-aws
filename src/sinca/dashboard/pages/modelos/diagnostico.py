@@ -71,62 +71,36 @@ def _configuraciones(por_campana: dict, serie: str) -> None:
     )
 
 
-def _lightgbm() -> None:
+def _lightgbm(modelo) -> None:
     st.caption(
-        "¿En qué se apoya el modelo y qué configuraciones probó? Solo campañas "
+        "En qué se apoya el modelo y qué configuraciones probó? Solo campañas "
         "con `diagnostico.json` y solo los bloques que trae cada una. Rango completo."
     )
-
-    seleccion = filters.models_sidebar()
-    if seleccion is None or not seleccion.campanas:
+    if modelo is None:
         return
 
-    por_campana = models.load_diagnostics(seleccion.campanas)
-    cortos = calc_campaigns.etiquetas_tabla(seleccion.campanas, models.data_dir())
-    por_campana = {
-        cortos.get(str(nombre), str(nombre)): runs
-        for nombre, runs in por_campana.items()
-    }
+    nombre = modelo.carpeta.name
+    cargados = models.load_diagnostics([nombre])
+    por_campana = (
+        {modelo.id: cargados[nombre]} if nombre in cargados else {}
+    )
     campanas = diagnostics.campanas_con_diagnostico(por_campana)
     if not campanas:
         st.info(
-            "Ninguna campaña seleccionada tiene `diagnostico.json` en algún run. "
+            "La campaña elegida no tiene `diagnostico.json` en algún run. "
             "La persistencia no lo genera."
         )
         return
 
     series = diagnostics.series(por_campana)
     if not series:
-        st.info("Sin series con diagnóstico en las campañas seleccionadas.")
+        st.info("Sin series con diagnóstico en la campaña elegida.")
         return
     serie = _filtro(series)
 
     _importancia(por_campana, serie)
     _excluidas(por_campana, serie)
     _configuraciones(por_campana, serie)
-
-
-def _campana_dmd() -> str | None:
-    """Selector de campañas DMD: `operadores.npz` y sin log1p (design 2)."""
-    incluidas, fuera = calc_cobertura.seccion(
-        calc_cobertura.DIAGNOSTICO, data_dir()
-    )
-    nombres = list(dict.fromkeys(item.carpeta.name for item in incluidas))
-    with st.sidebar:
-        if not nombres:
-            st.info(SIN_DMD)
-            filters.fuera_sidebar(fuera)
-            return None
-        if st.session_state.get(CLAVE_DMD) not in nombres:
-            st.session_state.pop(CLAVE_DMD, None)
-        campana = st.selectbox(
-            "Campaña DMD",
-            nombres,
-            key=CLAVE_DMD,
-            format_func=lambda nombre: filters.opcion_campana(data_dir(), nombre),
-        )
-        filters.fuera_sidebar(fuera)
-    return campana
 
 
 def _label(serie: str) -> str:
@@ -218,10 +192,14 @@ def _reparto(tabla: pd.DataFrame) -> str:
     )
 
 
-def _dmd() -> None:
-    campana = _campana_dmd()
-    if campana is None:
+def _dmd(modelo) -> None:
+    if modelo is None:
         return
+    razon = calc_cobertura.motivo(calc_cobertura.DIAGNOSTICO, modelo)
+    if razon is not None:
+        st.info(f"{modelo.id}: {razon}.")
+        return
+    campana = modelo.carpeta.name
 
     if not models.avisar_precalc(campana, (precalc.SHAP_FILE,)):
         return
@@ -265,8 +243,9 @@ def _dmd() -> None:
 
 def render() -> None:
     st.title(TITLE)
+    modelo = filters.diagnostico_sidebar()
     lightgbm, dmd = st.tabs(["LightGBM", "DMD"])
     with lightgbm:
-        _lightgbm()
+        _lightgbm(modelo)
     with dmd:
-        _dmd()
+        _dmd(modelo)
