@@ -745,7 +745,7 @@ def _ae_params(encoder: str, beta: float, busqueda: str | None, log: bool) -> di
         "beta": beta,
         "h": 144,
         "m": 24,
-        "epocas": 20,
+        "epocas": 30,
         "semillas": 3,
         "seed": 0,
         "paso_ventanas": 3,
@@ -791,7 +791,7 @@ def _khp_configs() -> dict:
 
 
 def _ae_hp_curvas(log: bool) -> dict:
-    """`hp_curvas.json` de AE: historial 1..20 sin época 0, `pred` nulo con β 0."""
+    """`hp_curvas.json` de AE: historial 1..30 sin época 0, `pred` nulo con β 0."""
     curvas = []
     for semilla in (0, 1):
         historial = [
@@ -799,7 +799,7 @@ def _ae_hp_curvas(log: bool) -> dict:
                 "rec": 1.0 - 0.03 * epoca,
                 "pred": None if log else 1.1 - 0.03 * epoca,
             }
-            for epoca in range(1, 21)
+            for epoca in range(1, 31)
         ]
         curvas.append(
             {

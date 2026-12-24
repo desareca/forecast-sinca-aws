@@ -78,7 +78,7 @@ Solo dashboard, en local. Sin entrenar, sin S3, sin tocar las salidas de los job
 
 - [x] 8.1 `ae/entrenamiento.py` desde `hp_curvas.json`: pérdidas por época, época 0 y `curva_pre` de Koopman; `pred` vacío con β 0.
 - [x] 8.2 `ae/configs.py` desde `configs.json` (`elegida`, `configs`, `sin_eleccion`), sin campos de la búsqueda GEC.
-- [ ] 8.3 Tests sintéticos (31 entradas con época 0 y `curva_pre`; 30 sin época 0; configs de una fila) y test `real` de carga de los 7.
+- [x] 8.3 Tests sintéticos (31 entradas con época 0 y `curva_pre`; 30 sin época 0; configs de una fila) y test `real` de carga de los 7.
 - [ ] 8.4 `make test` en verde y commit.
 
 > Traspaso:

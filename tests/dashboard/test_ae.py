@@ -117,7 +117,8 @@ def test_curvas_hp_ae_sin_epoca_0_y_pred_nula_con_beta_0(datos_sinteticos):
     curvas = ae.curvas_hp(ae.leer_hp_curvas(fija))
 
     assert list(curvas.columns) == list(ae.CURVAS_COLUMNS)
-    assert sorted(set(curvas["epoca"])) == list(range(1, 21))
+    assert len(curvas) == 60
+    assert sorted(set(curvas["epoca"])) == list(range(1, 31))
     assert curvas["pred"].notna().all()
 
     curvas_log = ae.curvas_hp(ae.leer_hp_curvas(log))
@@ -132,6 +133,7 @@ def test_curvas_hp_koopman_con_epoca_0_y_curva_pre(datos_sinteticos):
     curvas = ae.curvas_hp(doc)
     curva = curvas[curvas["combo"].astype(str) == "x1_sigmoide"]
 
+    assert len(curva) == 31
     assert sorted(set(curva["epoca"])) == list(range(0, 31))
     assert curva["lin"].notna().all()
     assert curva["num_lin"].notna().all()
@@ -155,6 +157,8 @@ def test_configs_ae_de_una_fila_marcada(datos_sinteticos):
     assert int(tabla["elegida"].sum()) == 1
     assert {"d", "ridge", "corte"} <= set(tabla.columns)
     assert "puntaje" not in tabla.columns
+    assert "control_test" not in tabla.columns
+    assert "en_tolerancia" not in tabla.columns
     assert ae.sin_eleccion(doc) is True
     assert ae.elegida(doc)["corte"] == 30
 
@@ -167,6 +171,9 @@ def test_configs_koopman_por_combo_y_corte(datos_sinteticos):
     assert len(tabla) == 4
     assert {"combo", "corte", "puntaje"} <= set(tabla.columns)
     assert "d" not in tabla.columns
+    assert not {"f1", "tp", "fp", "fn", "dias", "en_tolerancia"} & set(
+        tabla.columns
+    )
     assert int(tabla["elegida"].sum()) == 1
     fila = tabla[tabla["elegida"]].iloc[0]
     assert fila["corte"] == pytest.approx(30)

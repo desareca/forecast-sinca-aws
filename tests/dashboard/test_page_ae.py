@@ -198,20 +198,26 @@ def test_entrenamiento_log_sin_pred(monkeypatch, datos_sinteticos):
     assert any("β = 0" in item.value for item in at.caption)
 
 
-def test_entrenamiento_koopman_con_epoca_0_combo_y_curva_pre(
+def test_entrenamiento_koopman_con_epoca_0_combo_fijo_y_curva_pre(
     monkeypatch, datos_sinteticos
 ):
+    khp = datos_sinteticos["training"]["ae_khp"]
     monkeypatch.setenv("DASH_PAGE", "ae_entrenamiento")
     at = _app()
-    at.session_state["ae_campana"] = datos_sinteticos["training"]["ae_khp"]
+    at.session_state["ae_campana"] = khp
     at.run()
 
     assert not at.exception
-    assert at.selectbox(key="ae_curvas_combo").options == [
-        "x1_sigmoide",
-        "x5_sigmoide",
-    ]
+    assert "ae_curvas_combo" not in [widget.key for widget in at.selectbox]
+    assert any("Combo: x1_sigmoide" in item.value for item in at.caption)
     assert any("época 0" in item.value for item in at.caption)
+    assert at.get("plotly_chart")
+
+    at.session_state["ae_campana"] = f"{khp}@x5"
+    at.run()
+
+    assert not at.exception
+    assert any("Combo: x5_sigmoide" in item.value for item in at.caption)
 
 
 # --- Configs ------------------------------------------------------------------
