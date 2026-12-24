@@ -336,18 +336,35 @@ def test_coeficientes_filtros_ventana_combo_y_serie():
     assert float(filtrado["b"].iloc[0]) == pytest.approx(1.1)
 
 
-def test_figura_marca_b_1_y_b_2():
-    datos = pd.DataFrame(
-        {
-            "ventana": ["2023-01", "2023-02"],
-            "a": [-1.0, -2.0],
-            "b": [1.1, 1.3],
-            "c": [0.2, 0.4],
-        }
-    )
-    fig = pagina_coef.figura(datos, "ventana")
+def test_figura_junta_v0_y_v241_en_ventanas():
+    ventanas = ["2023-01", "2023-02", "test"]
+    datos = {
+        "V0": pd.DataFrame(
+            {
+                "ventana": ventanas,
+                "a": [-1.0, -2.0, -3.0],
+                "b": [1.1, 1.3, 1.2],
+                "c": [0.0, 0.0, 0.0],
+            }
+        ),
+        "V2+V4+V1": pd.DataFrame(
+            {
+                "ventana": ["2023-01", "test"],
+                "a": [-1.5, -3.5],
+                "b": [1.2, 1.3],
+                "c": [0.2, 0.3],
+            }
+        ),
+    }
+    fig = pagina_coef.figura(datos)
 
-    assert [trace.name for trace in fig.data] == ["a", "b", "c"]
+    assert len(fig.data) == 6
+    assert {trace.name for trace in fig.data} == {"V0", "V2+V4+V1"}
+    for trace in fig.data:
+        assert list(trace.x) == ventanas
+    v241_a = [trace for trace in fig.data if trace.name == "V2+V4+V1"][0]
+    assert float(v241_a.y[0]) == pytest.approx(-1.5)
+    assert pd.isna(v241_a.y[1])
     textos = {anotacion.text for anotacion in fig.layout.annotations}
     assert {"b = 1", "b = 2"} <= textos
 
@@ -404,12 +421,10 @@ def test_pagina_coeficientes_controles_por_modelo(
         "rl-ae-mlp",
         "dmda-meteo-sin-pesos",
     }
+    claves = {widget.key for widget in at.selectbox}
     for modelo_id in ("rl-ae-mlp", "dmda-meteo-sin-pesos"):
         assert at.selectbox(key=f"coef_{modelo_id}_serie").value
-        assert at.selectbox(key=f"coef_{modelo_id}_ventana").value in (
-            "2023-01",
-            "2023-02",
-        )
+        assert f"coef_{modelo_id}_ventana" not in claves
     otro_antes = at.selectbox(key="coef_dmda-meteo-sin-pesos_serie").value
     at.selectbox(key="coef_rl-ae-mlp_serie").set_value("pm25-nie").run()
     assert not at.exception
