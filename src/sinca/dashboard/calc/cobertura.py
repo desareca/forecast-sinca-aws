@@ -12,12 +12,15 @@ from pathlib import Path
 import pandas as pd
 
 from . import campaigns as calc_campaigns
+from . import precalc
 from . import visibles
 from .visibles import Modelo
 
 MODELOS = "modelos"
 DMD = "dmd"
 DINAMICA = "dinamica"
+FAMILIAS = "familias"
+ENERGIA = "energia"
 LINEALIDAD = "linealidad"
 DIAGNOSTICO = "diagnostico"
 AE = "ae"
@@ -26,6 +29,8 @@ SECCIONES: tuple[str, ...] = (
     MODELOS,
     DMD,
     DINAMICA,
+    FAMILIAS,
+    ENERGIA,
     LINEALIDAD,
     DIAGNOSTICO,
     AE,
@@ -38,6 +43,8 @@ MOTIVO_SIN_HP_LINEALIDAD = "sin hp_linealidad: modelo {modelo}"
 MOTIVO_SIN_OPERADORES = "sin operadores"
 MOTIVO_NO_DMD = "no es DMD"
 MOTIVO_SIN_HP_CURVAS = "sin hp_curvas"
+MOTIVO_AE_SIN_PHI = "AE: sin V_r, sin Φ por serie"
+REDES_DIR = "redes"
 
 HP_CURVAS_FILE = "hp_curvas.json"
 RHO_DMD_FILE = "rho-dmd-offline.parquet"
@@ -67,6 +74,23 @@ def _tiene_rho_dmd(folder: Path) -> bool:
     return folder.name in _campanas_rho(str(path), int(mtime))
 
 
+def _precalc(folder: Path, clave: str, archivo: str) -> bool:
+    """El precálculo de `clave` trae `archivo` en `data/precalc/`."""
+    return precalc.existe(folder.parent.parent, clave, archivo)
+
+
+def _tiene_redes(zona: Path) -> bool:
+    """La campaña trae redes del corte final (`zona/redes/test_*.pt`)."""
+    redes = zona / REDES_DIR
+    return redes.is_dir() and any(redes.glob("test_*.pt"))
+
+
+def _motivo_sin_modos(modelo: Modelo, nombre_modelo: str) -> str:
+    if nombre_modelo == "koopman_hp":
+        return MOTIVO_SIN_MODOS_HP.format(modelo=nombre_modelo)
+    return MOTIVO_SIN_MODOS.format(modelo=nombre_modelo)
+
+
 def motivo(seccion: str, modelo: Modelo) -> str | None:
     """Motivo de exclusión de `modelo` en `seccion`, o `None` si le toca."""
     if seccion not in SECCIONES:
@@ -74,6 +98,7 @@ def motivo(seccion: str, modelo: Modelo) -> str | None:
     folder = Path(modelo.carpeta)
     zona = folder / calc_campaigns.ZONA_DIR
     nombre_modelo = calc_campaigns.modelo(folder) or "desconocido"
+    clave = visibles.clave(modelo, visibles.SIN_CALIBRAR)
 
     if seccion == MODELOS:
         return None
@@ -81,6 +106,28 @@ def motivo(seccion: str, modelo: Modelo) -> str | None:
         if (zona / calc_campaigns.MODOS_FILE).is_file():
             return None
         return MOTIVO_SIN_MODOS.format(modelo=nombre_modelo)
+    if seccion == FAMILIAS:
+        if modelo.familia == "AE":
+            return MOTIVO_AE_SIN_PHI
+        if modelo.familia in ("DMD", "DMDc"):
+            if (zona / calc_campaigns.MODOS_FILE).is_file():
+                return None
+            return MOTIVO_SIN_MODOS.format(modelo=nombre_modelo)
+        if modelo.familia == "Koopman" and _precalc(
+            folder, clave, precalc.VENTANAS_FILE
+        ):
+            return None
+        return _motivo_sin_modos(modelo, nombre_modelo)
+    if seccion == ENERGIA:
+        if modelo.familia in ("DMD", "DMDc"):
+            if (zona / calc_campaigns.MODOS_FILE).is_file():
+                return None
+            return MOTIVO_SIN_MODOS.format(modelo=nombre_modelo)
+        if modelo.familia in ("Koopman", "AE") and _precalc(
+            folder, clave, precalc.ENERGIA_FILE
+        ):
+            return None
+        return _motivo_sin_modos(modelo, nombre_modelo)
     if seccion == DINAMICA:
         if (
             (zona / calc_campaigns.MODOS_FILE).is_file()
@@ -102,6 +149,8 @@ def motivo(seccion: str, modelo: Modelo) -> str | None:
             return None
         return MOTIVO_SIN_HP_LINEALIDAD.format(modelo=nombre_modelo)
     if seccion == DIAGNOSTICO:
+        if modelo.familia in ("Koopman", "AE") and _tiene_redes(zona):
+            return None
         if modelo.familia not in ("DMD", "DMDc"):
             return MOTIVO_NO_DMD
         if not (zona / calc_campaigns.OPERADORES_FILE).is_file():

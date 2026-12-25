@@ -171,6 +171,78 @@ def test_ae_con_operadores_queda_fuera_de_diagnostico(tmp_path):
     )
 
 
+def _precalc_archivo(folder: Path, clave: str, archivo: str) -> None:
+    path = folder.parent.parent / "precalc" / clave / archivo
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"")
+
+
+def test_familias_koopman_con_precalculo_y_ae_fuera(tmp_path):
+    koop = _campana(tmp_path, "rl-khp-modal-20261219-2354", "koopman_hp")
+    _archivo(koop, "operadores.npz", parquet=False)
+    ae = _campana(tmp_path, "rl-ae-mlp-20261219-2359", "ae_dmd")
+    _precalc_archivo(ae, ae.name, "energia.parquet")
+    dmd = _campana(tmp_path, "dmd-20260101-0000", "dmd")
+    _archivo(dmd, "modos.parquet")
+
+    assert cobertura.motivo(cobertura.FAMILIAS, _modelo(koop)) is not None
+    _precalc_archivo(koop, koop.name, "ventanas.parquet")
+    assert cobertura.motivo(cobertura.FAMILIAS, _modelo(koop)) is None
+    assert cobertura.motivo(cobertura.FAMILIAS, _modelo(ae)) == (
+        cobertura.MOTIVO_AE_SIN_PHI
+    )
+    assert cobertura.motivo(cobertura.FAMILIAS, _modelo(dmd)) is None
+
+
+def test_familias_koopman_x5_lee_su_carpeta(tmp_path):
+    koop = _campana(tmp_path, "rl-khp-modal-20261219-2354", "koopman_hp")
+    modelo = visibles.Modelo(
+        id="rl-khp-modal@x5",
+        nombre="rl-khp-modal",
+        carpeta=koop,
+        x5=True,
+        con_selector=False,
+        familia="Koopman",
+    )
+    _precalc_archivo(koop, koop.name, "ventanas.parquet")
+    assert cobertura.motivo(cobertura.FAMILIAS, modelo) is not None
+
+    _precalc_archivo(koop, f"{koop.name}@x5", "ventanas.parquet")
+    assert cobertura.motivo(cobertura.FAMILIAS, modelo) is None
+
+
+def test_energia_incluye_koopman_y_ae_con_precalculo(tmp_path):
+    koop = _campana(tmp_path, "rl-khp-ridge-20261219-2355", "koopman_hp")
+    ae = _campana(tmp_path, "rl-ae-conv-20261219-2356", "ae_dmd")
+    dmd = _campana(tmp_path, "dmd-20260101-0000", "dmd")
+    _archivo(dmd, "modos.parquet")
+
+    assert cobertura.motivo(cobertura.ENERGIA, _modelo(koop)) is not None
+    assert cobertura.motivo(cobertura.ENERGIA, _modelo(ae)) is not None
+    assert cobertura.motivo(cobertura.ENERGIA, _modelo(dmd)) is None
+    _precalc_archivo(koop, koop.name, "energia.parquet")
+    _precalc_archivo(ae, ae.name, "energia.parquet")
+    assert cobertura.motivo(cobertura.ENERGIA, _modelo(koop)) is None
+    assert cobertura.motivo(cobertura.ENERGIA, _modelo(ae)) is None
+
+
+def test_diagnostico_incluye_redes_de_koopman_y_ae(tmp_path):
+    koop = _campana(tmp_path, "rl-khp-modal-20261219-2354", "koopman_hp")
+    ae = _campana(tmp_path, "rl-ae-mlp-20261219-2359", "ae_dmd")
+    redes = koop / "zona" / "redes"
+    redes.mkdir(parents=True)
+    (redes / "test_x1_sigmoide_s0_c30.pt").write_bytes(b"")
+
+    assert cobertura.motivo(cobertura.DIAGNOSTICO, _modelo(koop)) is None
+    assert cobertura.motivo(cobertura.DIAGNOSTICO, _modelo(ae)) == (
+        cobertura.MOTIVO_NO_DMD
+    )
+    redes_ae = ae / "zona" / "redes"
+    redes_ae.mkdir(parents=True)
+    (redes_ae / "test_s0_c30.pt").write_bytes(b"")
+    assert cobertura.motivo(cobertura.DIAGNOSTICO, _modelo(ae)) is None
+
+
 def test_motivo_sin_operadores(tmp_path):
     folder = _campana(tmp_path, "dmd-20260101-0000", "dmd")
     _archivo(folder, "modos.parquet")
