@@ -15,7 +15,7 @@ Solo cálculo local en Docker y dashboard. Sin entrenar, sin S3, sin tocar las s
 
 ## Tramo 2 — Dinámica de redes en formato DMD
 
-- [ ] 2.1 `calc/redes_dinamica.py`: Koopman `λ, W = eig(A)` ordenados con `train_modos.ordered_indices`, `Im(λ) ≥ 0`, `Φ = V_r·w[:64]` (984 filas), pesos por serie con `train_modos.pesos_serie(Φ, 6)`; AE sin Φ; ventanas/pares/formas con `familias.*`. Test sintético con sistema lineal conocido (autovalores, Φ y pesos esperados).
+- [x] 2.1 `calc/redes_dinamica.py`: Koopman `λ, W = eig(A)` ordenados con `train_modos.ordered_indices`, `Im(λ) ≥ 0`, `Φ = V_r·w[:64]` (984 filas), pesos por serie con `train_modos.pesos_serie(Φ, 6)`; AE sin Φ; ventanas/pares/formas con `familias.*`. Test sintético con sistema lineal conocido (autovalores, Φ y pesos esperados).
 - [ ] 2.2 Amplitudes sobre `dmdc.train_pairs` (sin quitar bloques de D65), `b = W⁻¹ z0` con `modos.amplitudes`, `|b|²` GEC/resto con `modos.gec_flags` sobre `pos − 1`; `energia.parquet`, `reparto.parquet` y `condicion.json` (Koopman y AE) con las funciones de `calc/modes.py`. Tests comparan contra el cálculo directo.
 - [ ] 2.3 Integrar en `scripts/precalc_redes.py`: semilla 0 y corte 30, artefactos Koopman (`ventanas`, `pares`, `formas`, `energia`, `reparto`, `condicion`) y AE (`energia`, `reparto`, `condicion`), fuentes con los `.pt` usados. Test: los artefactos se leen con `familias`/`modes` y `reparto` suma 100 por ventana.
 - [ ] 2.4 `make test` en verde y commit.
