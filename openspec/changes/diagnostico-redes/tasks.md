@@ -42,12 +42,12 @@ Solo cálculo local en Docker y dashboard. Sin entrenar, sin S3, sin tocar las s
 
 ## Tramo 5 — Dashboard: Dinámica › Familias y Energía
 
-- [ ] 5.1 `filters.dmd_sidebar` y selección para `rl-khp-*` y `rl-ae-*` en Familias y Energía: solo grupo, campaña y (Energía) banda y modo desde `energia.parquet`; sin semilla, corte, momento ni ventana; `@x5` lee `<carpeta>@x5`. DMD/DMDc sin cambios.
-- [ ] 5.2 `pages/dmd/familias.py`: Koopman con el precálculo en formato DMD (mapa, detalle, forma); AE no aparece (motivo en cobertura) y, si se abre, aviso de que no aplica; caption de semilla 0 y por qué no se promedian semillas.
-- [ ] 5.3 `pages/dmd/energia.py`: Koopman y AE con Energía del modo, Condición de W y Reparto por banda; sin Empuje del calendario en `rl-*`; captions de semilla 0 y de AE en latente (sin Φ por serie, no comparable en µg/m³).
-- [ ] 5.4 Tests sintéticos (selector, AE sin `V_r`, sin empuje, semilla 0, `@x5`) y `make test` en verde y commit.
+- [x] 5.1 `filters.dmd_sidebar` y selección para `rl-khp-*` y `rl-ae-*` en Familias y Energía: solo grupo, campaña y (Energía) banda y modo desde `energia.parquet`; sin semilla, corte, momento ni ventana; `@x5` lee `<carpeta>@x5`. DMD/DMDc sin cambios.
+- [x] 5.2 `pages/dmd/familias.py`: Koopman con el precálculo en formato DMD (mapa, detalle, forma); AE no aparece (motivo en cobertura) y, si se abre, aviso de que no aplica; caption de semilla 0 y por qué no se promedian semillas.
+- [x] 5.3 `pages/dmd/energia.py`: Koopman y AE con Energía del modo, Condición de W y Reparto por banda; sin Empuje del calendario en `rl-*`; captions de semilla 0 y de AE en latente (sin Φ por serie, no comparable en µg/m³).
+- [x] 5.4 Tests sintéticos (selector, AE sin `V_r`, sin empuje, semilla 0, `@x5`) y `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 5 listo: selector de redes en Familias y Energía (sin semilla, corte, momento ni ventana; banda y modo desde `energia.parquet`; `@x5` lee su carpeta), Familias con Koopman precargado y AE fuera con aviso, Energía con Koopman/AE en latente y sin empuje, captions de semilla 0. `make test` (docker compose run --rm dev pytest -q): 1940 passed, 285 deselected. Sigue el Cierre: C.1 `make test-real` y smoke real de los 7.
 
 ## Cierre
 
