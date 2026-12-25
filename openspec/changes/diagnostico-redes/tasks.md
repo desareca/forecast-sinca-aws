@@ -1,0 +1,61 @@
+# Tareas — diagnostico-redes
+
+Solo cálculo local en Docker y dashboard. Sin entrenar, sin S3, sin tocar las salidas de los jobs. Cada tramo termina con `make test` en verde y un commit por tarea.
+
+- [ ] [OPERADOR] Revisar tramos, paradas y criterio de cierre (ver `proposal.md`).
+
+## Tramo 1 — Atribución: cálculo y script
+
+- [ ] 1.1 `calc/atribucion.py`: gradientes integrados (senda recta, base `x=0, c=0`, 32 pasos midpoint), decoder recortado a las 6 primeras salidas, grupos de `dmd_shap` (MP serie × retardo, meteo por serie, calendario por grupo), media de 3 semillas firmada, tabla `APORTES_COLUMNS` y error de completitud. Tests sintéticos: control lineal exacto (`w·x`, ≤ 1e-6) y Σ aportes = `f(x) − f(base)`.
+- [ ] 1.2 Carga de las redes del corte final (`koopman_hp.cargar_red` con `dinamica`/`V`; `aedmd.cargar_red_ae` + `operadores.npz`) y de la ventana `test` desde `validated` (mismo `zona_frame`/`ventana_data` que el job); guardia de reconstrucción del ensamble del test contra `predictions.parquet` / `predictions_x5.parquet` (≤ 1e-3 µg/m³). Test sintético de la guardia.
+- [ ] 1.3 `scripts/precalc_redes.py [campaña...] [--forzar]` y target `make precalc-redes`: por modelo visible (`<carpeta>` y `<carpeta>@x5`), `precalc.temporal`, `fuentes.json`, solo si falta, frame compartido entre modelos, escribe `atribucion.parquet` y `atribucion.json` (método, pasos, horas, completitud, reconstrucción). Tests sintéticos del script (solo si falta, `--forzar`, fuentes, error de un modelo no corta al resto).
+- [ ] 1.4 `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 2 — Dinámica de redes en formato DMD
+
+- [ ] 2.1 `calc/redes_dinamica.py`: Koopman `λ, W = eig(A)` ordenados con `train_modos.ordered_indices`, `Im(λ) ≥ 0`, `Φ = V_r·w[:64]` (984 filas), pesos por serie con `train_modos.pesos_serie(Φ, 6)`; AE sin Φ; ventanas/pares/formas con `familias.*`. Test sintético con sistema lineal conocido (autovalores, Φ y pesos esperados).
+- [ ] 2.2 Amplitudes sobre `dmdc.train_pairs` (sin quitar bloques de D65), `b = W⁻¹ z0` con `modos.amplitudes`, `|b|²` GEC/resto con `modos.gec_flags` sobre `pos − 1`; `energia.parquet`, `reparto.parquet` y `condicion.json` (Koopman y AE) con las funciones de `calc/modes.py`. Tests comparan contra el cálculo directo.
+- [ ] 2.3 Integrar en `scripts/precalc_redes.py`: semilla 0 y corte 30, artefactos Koopman (`ventanas`, `pares`, `formas`, `energia`, `reparto`, `condicion`) y AE (`energia`, `reparto`, `condicion`), fuentes con los `.pt` usados. Test: los artefactos se leen con `familias`/`modes` y `reparto` suma 100 por ventana.
+- [ ] 2.4 `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 3 — Precálculo real, cobertura y lectores
+
+- [ ] 3.1 Correr `make precalc-redes` sobre los 7 visibles (local, Docker) y verificar artefactos, `fuentes.json`, completitud/reconstrucción guardadas y `data/precalc/` < 2 GB; anotar tiempos por modelo en Notas. Si una guardia falla, no relanzar: anotar y consultar.
+- [ ] 3.2 `campaigns.zona_info`: leer `h`, `m` y `entradas` de `zona/params.json` de los `rl-*` (`params.h`, `params.m`, `params.entradas`/arriba) cuando falten arriba. Tests sintéticos y `real`.
+- [ ] 3.3 `calc/cobertura.py`: secciones `FAMILIAS` (DMD/DMDc; Koopman con precálculo; AE excluido con motivo `AE: sin V_r, sin Φ por serie`) y `ENERGIA` (DMD/DMDc, Koopman y AE); `DIAGNOSTICO` incluye Koopman y AE con redes. Tests.
+- [ ] 3.4 `models.py`: claves y `load_*` de `atribucion.parquet/json`, `energia`, `reparto`, `condicion`, `ventanas`, `pares`, `formas` en `data/precalc/<campaña>/` (con `@x5`), `avisar_precalc` con el comando. Tests sintéticos y test `real` de los 7.
+- [ ] 3.5 `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 4 — Dashboard: Diagnóstico › Redes
+
+- [ ] 4.1 `pages/modelos/diagnostico.py`: tercera pestaña `Redes` con la tabla de `atribucion.parquet` y las mismas vistas que DMD (mapa salida × entrada, barras por grupo de retardo, propia vs otras, reparto), `avisar_precalc` si falta, caption del método (IG, 32 pasos, base 0, media de 3 semillas, horas del test).
+- [ ] 4.2 `diagnostico_sidebar` y cobertura: los 7 `rl-*` elegibles en Redes; LightGBM y DMD sin cambios. Tests sintéticos de página y `real` smoke de los 7.
+- [ ] 4.3 `make test` en verde y commit.
+
+> Traspaso:
+
+## Tramo 5 — Dashboard: Dinámica › Familias y Energía
+
+- [ ] 5.1 `filters.dmd_sidebar` y selección para `rl-khp-*` y `rl-ae-*` en Familias y Energía: solo grupo, campaña y (Energía) banda y modo desde `energia.parquet`; sin semilla, corte, momento ni ventana; `@x5` lee `<carpeta>@x5`. DMD/DMDc sin cambios.
+- [ ] 5.2 `pages/dmd/familias.py`: Koopman con el precálculo en formato DMD (mapa, detalle, forma); AE no aparece (motivo en cobertura) y, si se abre, aviso de que no aplica; caption de semilla 0 y por qué no se promedian semillas.
+- [ ] 5.3 `pages/dmd/energia.py`: Koopman y AE con Energía del modo, Condición de W y Reparto por banda; sin Empuje del calendario en `rl-*`; captions de semilla 0 y de AE en latente (sin Φ por serie, no comparable en µg/m³).
+- [ ] 5.4 Tests sintéticos (selector, AE sin `V_r`, sin empuje, semilla 0, `@x5`) y `make test` en verde y commit.
+
+> Traspaso:
+
+## Cierre
+
+- [ ] C.1 `make test-real` en segundo plano (salida a `data/tmp/test_real_diagnostico_redes.log`, sin relanzar si corta) y smoke `real` de las páginas con los 7; anotar completitud y reconstrucción de los 7 en el traspaso.
+- [ ] C.2 [OPERADOR] Revisar en pantalla (`make dashboard`): Diagnóstico › Redes (7), Dinámica › Familias (4 Koopman) y Energía (4 Koopman + 3 AE en latente), y el criterio de cierre.
+- [ ] C.3 Con la orden: `/opsx-archive diagnostico-redes`, tag `diagnostico-redes` y push.
+- [ ] C.4 Arquitecto: actualizar `decisions.md` (D69) y `README.md` con `make precalc-redes`.
+
+> Traspaso:
+
+## Notas de implementación
