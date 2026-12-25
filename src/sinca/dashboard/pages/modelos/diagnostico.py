@@ -9,9 +9,11 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from ... import filters, models
+from ...calc import atribucion
 from ...calc import campaigns as calc_campaigns
 from ...calc import cobertura as calc_cobertura
 from ...calc import diagnostics, dmd_shap, precalc
+from ...calc import visibles as calc_visibles
 from ...data import data_dir
 from ....train import config
 
@@ -20,6 +22,7 @@ RANGO = "completo"
 
 CLAVE_DMD = "diagnostico_dmd_campana"
 SIN_DMD = "Sin campañas DMD con `zona/operadores.npz` en `data/training/`."
+SIN_REDES = "La pestaña Redes aplica a los modelos `rl-khp-*` y `rl-ae-*`."
 
 # Etiquetas de las series de MP; las de meteo salen de `filters.meteo_label`.
 SERIE_LABEL = {
@@ -195,6 +198,9 @@ def _reparto(tabla: pd.DataFrame) -> str:
 def _dmd(modelo) -> None:
     if modelo is None:
         return
+    if modelo.familia not in ("DMD", "DMDc"):
+        st.info(f"{modelo.id}: {calc_cobertura.MOTIVO_NO_DMD}.")
+        return
     razon = calc_cobertura.motivo(calc_cobertura.DIAGNOSTICO, modelo)
     if razon is not None:
         st.info(f"{modelo.id}: {razon}.")
@@ -241,11 +247,93 @@ def _dmd(modelo) -> None:
     st.caption(_reparto(tabla))
 
 
+def _horas_texto(horas: int) -> str:
+    """Horas con punto de miles: `6482` → `6.482`."""
+    return f"{int(horas):,}".replace(",", ".")
+
+
+def _caption_redes(meta: dict) -> str:
+    """Caption del método de la atribución de redes."""
+    pasos = int(meta.get("pasos", atribucion.PASOS))
+    semillas = meta.get("semillas") or atribucion.SEMILLAS
+    horas = _horas_texto(int(meta.get("horas", 0)))
+    return (
+        f"{atribucion.METODO.capitalize()}, {pasos} pasos, base "
+        "`x = 0, c = 0` (media del train); "
+        f"media de {len(semillas)} semillas; test ({horas} h)."
+    )
+
+
+def _tabla_atribucion(tabla: pd.DataFrame) -> None:
+    """Tabla de `atribucion.parquet` con las columnas de `dmd_shap`."""
+    st.subheader("Tabla de aportes por salida, entrada y retardo")
+    redondeada = tabla.copy()
+    if "valor" in redondeada.columns:
+        redondeada["valor"] = redondeada["valor"].astype(float).round(3)
+    if "pct" in redondeada.columns:
+        redondeada["pct"] = redondeada["pct"].astype(float).round(1)
+    st.dataframe(redondeada, use_container_width=True, hide_index=True)
+
+
+def _redes(modelo) -> None:
+    if modelo is None:
+        return
+    if modelo.familia not in ("Koopman", "AE"):
+        st.info(f"{modelo.id}: {SIN_REDES}")
+        return
+    razon = calc_cobertura.motivo(calc_cobertura.DIAGNOSTICO, modelo)
+    if razon is not None:
+        st.info(f"{modelo.id}: {razon}.")
+        return
+    clave = calc_visibles.clave(modelo, calc_visibles.SIN_CALIBRAR)
+
+    if not models.avisar_precalc(clave, atribucion.ARCHIVOS):
+        return
+    tabla = models.load_atribucion(clave)
+    meta = models.load_atribucion_meta(clave)
+    if tabla.empty:
+        st.info("La ventana `test` no tiene horas usables para la atribución.")
+        return
+
+    st.caption(_caption_redes(meta))
+    entradas = list(dict.fromkeys(tabla["entrada"]))
+    retardos_mp = list(dict.fromkeys(dmd_shap.por_retardo(tabla)["retardo"]))
+    horas = int(meta.get("horas", 0))
+
+    st.subheader("Aporte por salida y serie de entrada")
+    _heatmap(dmd_shap.por_entrada(tabla), entradas)
+    st.caption(
+        "Aporte absoluto medio (% dentro de cada salida, sumando los retardos), "
+        "sobre las horas del test. Las series de MP van primero; después, las "
+        "de meteo y las columnas de calendario."
+    )
+
+    st.subheader("Aporte por grupo de retardo")
+    _retardos(dmd_shap.por_retardo(tabla))
+    st.caption(
+        "Solo MP. Cada salida reparte su aporte entre "
+        + _lista(retardos_mp)
+        + "; el % es sobre el total de la salida (con meteo o calendario, MP "
+        "suma menos de 100)."
+    )
+
+    st.subheader("Serie propia frente a las otras cinco")
+    _propias(tabla)
+    st.caption(
+        f"Solo MP: gradientes integrados por grupo serie × retardo sobre el "
+        f"test ({horas} horas); LightGBM mide ganancia por variable y por serie."
+    )
+    st.caption(_reparto(tabla))
+    _tabla_atribucion(tabla)
+
+
 def render() -> None:
     st.title(TITLE)
     modelo = filters.diagnostico_sidebar()
-    lightgbm, dmd = st.tabs(["LightGBM", "DMD"])
+    lightgbm, dmd, redes = st.tabs(["LightGBM", "DMD", "Redes"])
     with lightgbm:
         _lightgbm(modelo)
     with dmd:
         _dmd(modelo)
+    with redes:
+        _redes(modelo)
