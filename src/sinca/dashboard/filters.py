@@ -532,6 +532,29 @@ def _dmd_sidebar_seleccion(
     )
 
 
+def _redes_sidebar_seleccion(campana: str, frame: pd.DataFrame) -> DmdSeleccion:
+    """Banda y modo leídos de `energia.parquet` (redes, semilla 0)."""
+    presentes = set(frame["banda"].astype(str))
+    bandas = [banda for banda in BANDAS_DMD if banda in presentes]
+    if not bandas:
+        bandas = [BANDAS_DMD[0]]
+    _opcionvalida("redes_banda", bandas)
+    if st.session_state.get("redes_banda") not in bandas:
+        st.session_state["redes_banda"] = bandas[0]
+    banda = st.selectbox("Banda", bandas, key="redes_banda")
+    de_banda = frame[frame["banda"].astype(str) == banda]
+    modos = sorted(int(valor) for valor in pd.unique(de_banda["modo"]))
+    if not modos:
+        modos = [1]
+    _opcionvalida("redes_modo", modos)
+    if st.session_state.get("redes_modo") not in modos:
+        st.session_state["redes_modo"] = modos[0]
+    modo = int(st.selectbox("Modo de la banda", modos, key="redes_modo"))
+    if len(modos) == 1:
+        st.caption("La banda trae un solo modo.")
+    return DmdSeleccion(campana, banda, modo)
+
+
 def dmd_sidebar(
     con_ventana: bool = False,
     con_modo: bool = True,
@@ -590,6 +613,14 @@ def dmd_sidebar(
             ),
         )
         fuera_sidebar(fuera)
+        if seccion in (calc_cobertura.FAMILIAS, calc_cobertura.ENERGIA) and (
+            models.es_redes(campana)
+        ):
+            if not con_modo:
+                return DmdSeleccion(campana, BANDAS_DMD[0], 1)
+            return _redes_sidebar_seleccion(
+                campana, models.load_energia(campana)
+            )
         if models.usa_hp_modos(campana):
             if not con_modo:
                 return DmdSeleccion(campana, BANDAS_DMD[0], 1)

@@ -412,6 +412,11 @@ def precalc_key(campana: str, archivo: str) -> str:
     return f"{campana}/{archivo}:{_mtime(precalc.ruta(data_dir(), campana, archivo))}"
 
 
+def es_redes(campana: str) -> bool:
+    """Campaña visible `rl-*` (Koopman HP o AE con precálculo de redes)."""
+    return base_campana(campana).startswith("rl-")
+
+
 def comando_precalc(campana: str) -> str:
     """Comando del precálculo: `precalc_redes.py` en `rl-*`, si no DMD."""
     clave = str(campana)

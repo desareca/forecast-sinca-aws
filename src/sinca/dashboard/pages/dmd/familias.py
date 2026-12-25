@@ -13,6 +13,7 @@ import streamlit as st
 from ... import filters, models
 from ...calc import familias as calc
 from ...calc import campaigns as calc_campaigns, precalc
+from ...calc import cobertura as calc_cobertura
 from ...data import data_dir
 from ....train import config
 
@@ -275,7 +276,9 @@ def render() -> None:
     )
     filters.aviso_koopman_sin_peso()
 
-    seleccion = filters.dmd_sidebar(con_modo=False)
+    seleccion = filters.dmd_sidebar(
+        con_modo=False, seccion=calc_cobertura.FAMILIAS
+    )
     if seleccion is None:
         return
     filters.aviso_log_dmd(seleccion.campana)
