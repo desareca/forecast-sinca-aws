@@ -440,6 +440,7 @@ def test_figura_rho_superpone_varios_modelos():
     datos = pd.DataFrame(
         [
             {"k": 1, "variante": "aprendida", "rho": 0.5, "num": 1.0, "modelo": "m1"},
+            {"k": 1, "variante": "ridge", "rho": 0.6, "num": 1.0, "modelo": "m1"},
             {"k": 1, "variante": "aprendida", "rho": 0.7, "num": 1.0, "modelo": "m2"},
         ]
     )
@@ -448,9 +449,13 @@ def test_figura_rho_superpone_varios_modelos():
 
     assert [traza.name for traza in fig.data] == [
         "m1 · aprendida",
+        "m1 · ridge",
         "m2 · aprendida",
     ]
-    assert [traza.y[0] for traza in fig.data] == pytest.approx([0.5, 0.7])
+    assert [traza.y[0] for traza in fig.data] == pytest.approx([0.5, 0.6, 0.7])
+    colores = [traza.line.color for traza in fig.data]
+    assert colores[0] == colores[1]
+    assert colores[0] != colores[2]
 
 
 @pytest.mark.real

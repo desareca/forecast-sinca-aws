@@ -5,6 +5,7 @@ Solo grafica: los cálculos están en `dashboard/calc/linealidad.py`.
 from __future__ import annotations
 
 import pandas as pd
+import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -15,11 +16,12 @@ from ...calc import linealidad as calc_linealidad
 TITLE = "Linealidad"
 RANGO = "completo"
 
-COLORES = {
-    "aprendida": "#1f77b4",
-    "ridge": "#ff7f0e",
-    "pre": "#7f7f7f",
-}
+# Paleta cualitativa: un color por modelo, no por variante.
+COLORES: tuple[str, ...] = tuple(px.colors.qualitative.Alphabet)
+
+
+def _color(posicion: int) -> str:
+    return COLORES[posicion % len(COLORES)]
 
 
 def _etiquetas_traza(datos: pd.DataFrame, columna: str) -> pd.Series:
@@ -35,10 +37,17 @@ def figura_rho(datos: pd.DataFrame, columna: str = "variante") -> go.Figure:
     fig = go.Figure()
     con_den = "den_lin" in datos.columns
     etiquetas = _etiquetas_traza(datos, columna)
+    modelos: list[str] = []
     for nombre in list(dict.fromkeys(etiquetas)):
         parte = datos[etiquetas == nombre]
-        variante = str(parte[columna].astype(str).iloc[0])
-        color = COLORES.get(variante)
+        modelo = (
+            str(parte["modelo"].astype(str).iloc[0])
+            if "modelo" in datos.columns
+            else str(nombre)
+        )
+        if modelo not in modelos:
+            modelos.append(modelo)
+        color = _color(modelos.index(modelo))
         if con_den:
             plantilla = (
                 "k %{x}<br>ρ %{y:.3f}<br>"
@@ -54,7 +63,8 @@ def figura_rho(datos: pd.DataFrame, columna: str = "variante") -> go.Figure:
             y=parte["rho"],
             mode="lines+markers",
             name=nombre,
-            line=dict(color=color) if color else None,
+            line=dict(color=color),
+            marker=dict(color=color),
             customdata=parte["den_lin"] if con_den else parte["num"],
             hovertemplate=plantilla,
         )
@@ -72,16 +82,24 @@ def figura_referencia(datos: pd.DataFrame) -> go.Figure:
     """`Σ quieto / Σ den_lin` por k como referencia (no decide)."""
     fig = go.Figure()
     etiquetas = _etiquetas_traza(datos, "variante")
+    modelos: list[str] = []
     for nombre in list(dict.fromkeys(etiquetas)):
         parte = datos[etiquetas == nombre]
-        variante = str(parte["variante"].astype(str).iloc[0])
-        color = COLORES.get(variante)
+        modelo = (
+            str(parte["modelo"].astype(str).iloc[0])
+            if "modelo" in datos.columns
+            else str(nombre)
+        )
+        if modelo not in modelos:
+            modelos.append(modelo)
+        color = _color(modelos.index(modelo))
         fig.add_scatter(
             x=parte["k"],
             y=parte["referencia"],
             mode="lines+markers",
             name=nombre,
-            line=dict(color=color) if color else None,
+            line=dict(color=color),
+            marker=dict(color=color),
             hovertemplate=(
                 "k %{x}<br>quieto / den_lin %{y:.3f}<extra>"
                 + nombre
