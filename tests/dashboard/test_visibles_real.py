@@ -1,6 +1,7 @@
 """Test real de `dashboard/calc/visibles.py` (tramo 1, tarea 1.4)."""
 from __future__ import annotations
 
+import json
 from collections import Counter
 from pathlib import Path
 
@@ -12,6 +13,25 @@ from sinca.train import compare, config, descartes
 RAIZ = Path(__file__).resolve().parents[2]
 DATA = RAIZ / "data"
 HAY_TRAINING = (DATA / "training").is_dir()
+
+
+@pytest.mark.real
+@pytest.mark.skipif(not HAY_TRAINING, reason="sin data/training real")
+def test_zona_info_lee_h_y_m_de_los_rl():
+    carpetas = [
+        path for path in (DATA / "training").iterdir() if path.name.startswith("rl-")
+    ]
+    assert carpetas
+    for folder in carpetas:
+        doc = json.loads(
+            (folder / "zona" / "params.json").read_text(encoding="utf-8")
+        )
+        params = doc["params"]
+        info = campaigns.zona_info(folder)
+        assert info.h == params["h"] > 0, folder.name
+        assert info.m == params["m"] > 0, folder.name
+        assert info.retardos_meteo == params["m"], folder.name
+        assert info.dim_estado == 6 * info.h + len(info.meteo) * info.m, folder.name
 
 
 @pytest.mark.real

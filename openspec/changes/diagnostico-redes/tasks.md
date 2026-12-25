@@ -25,7 +25,7 @@ Solo cálculo local en Docker y dashboard. Sin entrenar, sin S3, sin tocar las s
 ## Tramo 3 — Precálculo real, cobertura y lectores
 
 - [ ] 3.1 Correr `make precalc-redes` real sobre los 7 visibles (local, Docker) en **segundo plano, sin timeout**, con la salida a `data/tmp/precalc_redes.log`; no relanzar si se corta (ver AGENTS). Verificar artefactos, `fuentes.json`, completitud/reconstrucción guardadas y `data/precalc/` < 2 GB; poner en el traspaso el resumen (tiempos, completitud y reconstrucción por modelo). Si una guardia falla, anotar y consultar.
-- [ ] 3.2 `campaigns.zona_info`: leer `h`, `m`, `entradas`, `meteo` y `retardos_meteo` de `zona/params.json` de los `rl-*` (`params.h`, `params.m`, campos de arriba) cuando falten arriba. Tests sintéticos y `real`.
+- [x] 3.2 `campaigns.zona_info`: leer `h`, `m`, `entradas`, `meteo` y `retardos_meteo` de `zona/params.json` de los `rl-*` (`params.h`, `params.m`, campos de arriba) cuando falten arriba. Tests sintéticos y `real`.
 - [ ] 3.3 `calc/cobertura.py`: secciones `FAMILIAS` (DMD/DMDc; Koopman con precálculo; AE excluido con motivo `AE: sin V_r, sin Φ por serie`) y `ENERGIA` (DMD/DMDc, Koopman y AE); `DIAGNOSTICO` incluye Koopman y AE con redes. Tests.
 - [ ] 3.4 `models.py`: claves y `load_*` de `atribucion.parquet/json`, `energia`, `reparto`, `condicion`, `ventanas`, `pares`, `formas` en `data/precalc/<campaña>/` (con `@x5`), `avisar_precalc` con el comando. Tests sintéticos y test `real` de los 7.
 - [ ] 3.5 `make test` en verde y commit.

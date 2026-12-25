@@ -579,6 +579,54 @@ def test_zona_info_sin_entradas_es_la_de_009(tmp_path):
     assert info.dim_estado == 432
 
 
+def test_zona_info_lee_params_de_rl(tmp_path):
+    folder = _campana(tmp_path, "rl-ae-mlp-cal", _resumen("SUCCEEDED"))
+    zona = folder / "zona"
+    zona.mkdir()
+    doc = {
+        "params": {
+            "h": 144,
+            "m": 48,
+            "entradas": ["meteo", "calendario"],
+            "meteo": ["Nielol|pres"],
+            "control": ["fourier_daily_sin"],
+            "retardos_meteo": 48,
+        }
+    }
+    (zona / "params.json").write_text(json.dumps(doc), encoding="utf-8")
+
+    info = campaigns.zona_info(folder)
+
+    assert info.h == 144
+    assert info.m == 48
+    assert info.entradas == ("meteo", "calendario")
+    assert info.meteo == ("Nielol|pres",)
+    assert info.control == ("fourier_daily_sin",)
+    assert info.retardos_meteo == 48
+    assert info.dim_estado == 6 * 144
+
+
+def test_zona_info_arriba_manda_sobre_params(tmp_path):
+    folder = _campana(tmp_path, "rl-ae-mlp", _resumen("SUCCEEDED"))
+    zona = folder / "zona"
+    zona.mkdir()
+    doc = {
+        "params": {"h": 144, "m": 24, "entradas": ["meteo"]},
+        "entradas": ["meteo", "calendario"],
+        "elegida": {"h": 72},
+        "retardos_meteo": 24,
+        "dim_estado": 500,
+    }
+    (zona / "params.json").write_text(json.dumps(doc), encoding="utf-8")
+
+    info = campaigns.zona_info(folder)
+
+    assert info.h == 72
+    assert info.m == 24
+    assert info.entradas == ("meteo", "calendario")
+    assert info.dim_estado == 500
+
+
 def test_zona_info_ilegible_deduce_h_de_operadores(tmp_path):
     folder = _campana(tmp_path, "rota", _resumen("SUCCEEDED"))
     _zona(folder)

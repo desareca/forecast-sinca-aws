@@ -109,7 +109,8 @@ class ZonaInfo:
 
     Lo que `zona/params.json` dejó de 011; las campañas de 009 no traen
     `entradas` y equivalen a `entradas = ()`. Las de 011 no traen `espacio` ni
-    `retardos_meteo` (`base` y 24).
+    `retardos_meteo` (`base` y 24). En los `rl-*`, `h` y `m` viven en `params`
+    (`m = 0` si no está).
     """
 
     entradas: tuple[str, ...] = ()
@@ -119,6 +120,7 @@ class ZonaInfo:
     control: tuple[str, ...] = ()
     espacio: str = "base"
     retardos_meteo: int = METEO_RETARDOS
+    m: int = 0
 
 
 def resumen_doc(folder: str | Path) -> dict | None:
@@ -272,26 +274,36 @@ def _dimension_u(folder: Path) -> int:
 def zona_info(folder: str | Path) -> ZonaInfo:
     """Entradas, `h` y dimensión del estado desde `zona/params.json`.
 
-    Sin `entradas` (009) vale `()`. Sin `h` en `elegida`, se deduce de `U`: el
-    bloque de MP es `6·h` y, con meteo, `24` retardos por serie. Archivo ausente
-    o ilegible: los valores de 009. `dim_estado` ausente, `6·h`.
+    Sin `entradas` (009) vale `()`. Sin `h` en `elegida`, toma `params.h` (los
+    `rl-*`) o lo deduce de `U`: el bloque de MP es `6·h` y, con meteo, `24`
+    retardos por serie. Archivo ausente o ilegible: los valores de 009.
+    `dim_estado` ausente, `6·h`.
     """
     folder = Path(folder)
     doc = _params_doc(folder)
-    entradas = _lista(doc, "entradas")
-    meteo = _lista(doc, "meteo")
-    control = _lista(doc, "control")
-    espacio = str(doc.get("espacio") or "base")
+    params = doc.get("params") if isinstance(doc.get("params"), dict) else {}
+    entradas = _lista(doc, "entradas") or _lista(params, "entradas")
+    meteo = _lista(doc, "meteo") or _lista(params, "meteo")
+    control = _lista(doc, "control") or _lista(params, "control")
+    espacio = str(doc.get("espacio") or params.get("espacio") or "base")
     retardos = doc.get("retardos_meteo")
+    if retardos is None:
+        retardos = params.get("retardos_meteo")
     retardos = int(retardos) if isinstance(retardos, (int, float)) else METEO_RETARDOS
     elegida = doc.get("elegida") if isinstance(doc.get("elegida"), dict) else {}
     h = elegida.get("h") if isinstance(elegida, dict) else None
+    if not isinstance(h, (int, float)):
+        h = params.get("h")
+    if not isinstance(h, (int, float)):
+        h = None
     if h is None:
         dimension = _dimension_u(folder)
         if dimension:
             retardos_h = retardos * len(meteo) if "meteo" in entradas else 0
             h = (dimension - retardos_h) // 6
     h = int(h) if h is not None else 0
+    m = params.get("m")
+    m = int(m) if isinstance(m, (int, float)) else 0
     dim_estado = doc.get("dim_estado")
     dim_estado = int(dim_estado) if isinstance(dim_estado, (int, float)) else 6 * h
     return ZonaInfo(
@@ -302,6 +314,7 @@ def zona_info(folder: str | Path) -> ZonaInfo:
         control=control,
         espacio=espacio,
         retardos_meteo=retardos,
+        m=m,
     )
 
 
