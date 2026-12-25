@@ -34,9 +34,9 @@ Solo cálculo local en Docker y dashboard. Sin entrenar, sin S3, sin tocar las s
 
 ## Tramo 4 — Dashboard: Diagnóstico › Redes
 
-- [ ] 4.1 `pages/modelos/diagnostico.py`: tercera pestaña `Redes` con la tabla de `atribucion.parquet` y las mismas vistas que DMD (mapa salida × entrada, barras por grupo de retardo, propia vs otras, reparto), `avisar_precalc` si falta, caption del método (IG, 32 pasos, base 0, media de 3 semillas, horas del test).
-- [ ] 4.2 `diagnostico_sidebar` y cobertura: los 7 `rl-*` elegibles en Redes; LightGBM y DMD sin cambios. Tests sintéticos de página y `real` smoke de los 7.
-- [ ] 4.3 `make test` en verde y commit.
+- [x] 4.1 `pages/modelos/diagnostico.py`: tercera pestaña `Redes` con la tabla de `atribucion.parquet` y las mismas vistas que DMD (mapa salida × entrada, barras por grupo de retardo, propia vs otras, reparto), `avisar_precalc` si falta, caption del método (IG, 32 pasos, base 0, media de 3 semillas, horas del test).
+- [x] 4.2 `diagnostico_sidebar` y cobertura: los 7 `rl-*` elegibles en Redes; LightGBM y DMD sin cambios. Tests sintéticos de página y `real` smoke de los 7.
+- [x] 4.3 `make test` en verde y commit.
 
 > Traspaso:
 
