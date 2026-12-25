@@ -38,7 +38,7 @@ Solo cálculo local en Docker y dashboard. Sin entrenar, sin S3, sin tocar las s
 - [x] 4.2 `diagnostico_sidebar` y cobertura: los 7 `rl-*` elegibles en Redes; LightGBM y DMD sin cambios. Tests sintéticos de página y `real` smoke de los 7.
 - [x] 4.3 `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 4 listo: pestaña `Redes` en Diagnóstico (tabla de `atribucion.parquet`, mapa salida × entrada, barras por retardo, propia vs otras, reparto y caption del método); DMD mantiene "no es DMD" para los `rl-*`. `make test` (docker compose run --rm dev pytest -q): 1934 passed, 285 deselected; smoke `real` de los 7 en verde con `pct` = 100 por salida. Sigue Tramo 5: Dinámica › Familias y Energía.
 
 ## Tramo 5 — Dashboard: Dinámica › Familias y Energía
 
