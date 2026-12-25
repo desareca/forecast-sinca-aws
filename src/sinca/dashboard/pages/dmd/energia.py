@@ -16,6 +16,15 @@ from ...data import data_dir
 
 TITLE = "Energía y método"
 RANGO = "completo"
+AVISO_SEMILLA = (
+    "Solo semilla 0; en Dinámica no se promedian semillas (el orden de modos "
+    "con |λ| parecidos y la fase/escala de los vectores propios lo hacen "
+    "poco fiable)."
+)
+AVISO_AE = (
+    "AE: energía en el latente, sin Φ por serie (no tiene V_r); no comparable "
+    "con DMD en µg/m³."
+)
 
 COLORES = {
     modes.DIARIO: "#1f77b4",
@@ -168,15 +177,21 @@ def render() -> None:
         return
     filters.aviso_log_dmd(seleccion.campana)
 
-    info = calc_campaigns.zona_info(
-        data_dir() / calc_campaigns.TRAINING_DIR / seleccion.campana
-    )
+    carpeta = calc_campaigns.carpeta(data_dir(), seleccion.campana)
+    es_redes = models.es_redes(seleccion.campana)
+    es_ae = es_redes and calc_campaigns.modelo(carpeta) == "ae_dmd"
+    if es_redes:
+        st.caption(AVISO_SEMILLA)
+    if es_ae:
+        st.caption(AVISO_AE)
+
+    info = calc_campaigns.zona_info(carpeta)
     archivos = (
         precalc.ENERGIA_FILE,
         precalc.REPARTO_FILE,
         precalc.CONDICION_FILE,
     )
-    if "calendario" in info.entradas:
+    if "calendario" in info.entradas and not es_redes:
         archivos += (precalc.EMPUJE_FILE,)
     if not models.avisar_precalc(seleccion.campana, archivos):
         return
@@ -210,6 +225,8 @@ def render() -> None:
     else:
         _reparto(reparto)
 
+    if es_redes:
+        return
     st.subheader("Empuje del calendario")
     if "calendario" not in info.entradas:
         st.info("Sin calendario en la campaña: no hay empuje que medir.")
