@@ -26,6 +26,12 @@ COLORES = dict(zip(config.ALL_SERIES, px.colors.qualitative.Plotly))
 COLORES_METEO = px.colors.qualitative.Set2
 CLAVE_DETALLE = "familias_detalle"
 CLAVE_FORMA = "familias_forma"
+AVISO_SEMILLA = (
+    "Solo semilla 0; en Dinámica no se promedian semillas (el orden de modos "
+    "con |λ| parecidos y la fase/escala de los vectores propios lo hacen "
+    "poco fiable)."
+)
+AVISO_AE = "Familias no aplica a AE: sin V_r, sin Φ por serie."
 
 
 def _etiqueta_serie(slug: str) -> str:
@@ -282,6 +288,12 @@ def render() -> None:
     if seleccion is None:
         return
     filters.aviso_log_dmd(seleccion.campana)
+    carpeta = calc_campaigns.carpeta(data_dir(), seleccion.campana)
+    if calc_campaigns.modelo(carpeta) == "ae_dmd":
+        st.warning(AVISO_AE)
+        return
+    if models.es_redes(seleccion.campana):
+        st.caption(AVISO_SEMILLA)
 
     if not models.avisar_precalc(
         seleccion.campana, (precalc.VENTANAS_FILE, precalc.PARES_FILE)
@@ -323,7 +335,5 @@ def render() -> None:
     _forma(
         seleccion.campana,
         cadena,
-        calc_campaigns.zona_info(
-            data_dir() / calc_campaigns.TRAINING_DIR / seleccion.campana
-        ),
+        calc_campaigns.zona_info(carpeta),
     )
