@@ -67,9 +67,12 @@ El detalle de cada experimento está en [`EXPERIMENT-LOG.md`](EXPERIMENT-LOG.md)
 Un solo dashboard local (Streamlit + Plotly) que fue creciendo con el proyecto:
 
 - **Datos:** calidad, series, episodios, relaciones y meteo.
-- **Modelos:** resumen, ventanas, test por mes, episodios, error por época y nivel, y diagnóstico (SHAP).
-- **DMD:** espectro, estabilidad, familias de modos y energía, a partir de un precálculo.
+- **Modelos:** resumen (por versión de calibración), ventanas, test por mes, episodios, error por época y nivel, y diagnóstico (SHAP).
+- **Calibración:** resumen por versión con Δ e IC, coeficientes, bloques y series.
+- **Dinámica:** espectro, estabilidad, familias de modos, energía y linealidad.
 - **AE:** reconstrucción, curvas de entrenamiento y configuraciones.
+
+Los 20 modelos visibles y los 6 sin selector de calibración se definen en [`config/dashboard-modelos.json`](config/dashboard-modelos.json); el resto de las campañas queda oculto en `Fuera de esta sección`, con su motivo.
 
 ## Forma de trabajo: desarrollo con agentes
 
@@ -79,11 +82,11 @@ El proyecto se desarrolla con agentes de IA (opencode) sobre [OpenSpec](https://
 - **Arquitecto:** propone cada *change* (`proposal.md`, `design.md`, `tasks.md`), lo corta en tramos y mantiene [`decisions.md`](decisions.md) como fuente de verdad. No implementa.
 - **Implementador:** ejecuta los tramos de forma autónoma, con commits atómicos, y se detiene solo ante infraestructura, despliegues o dudas mayores.
 
-Cada tramo (3 a 6 tareas) cabe en una sesión y termina con los tests en verde. Un plugin propio de opencode ([`.opencode/plugins/tramos`](.opencode/plugins/tramos)) abre una sesión nueva al terminar cada tramo, para limitar el contexto. Llevo **19 changes cerrados**, cada uno con su tag. Las reglas completas están en [`AGENTS.md`](AGENTS.md).
+Cada tramo (3 a 6 tareas) cabe en una sesión y termina con los tests en verde. Un plugin propio de opencode ([`.opencode/plugins/tramos`](.opencode/plugins/tramos)) abre una sesión nueva al terminar cada tramo, para limitar el contexto. Llevo **20 changes cerrados**, cada uno con su tag. Las reglas completas están en [`AGENTS.md`](AGENTS.md).
 
 ## Stack
 
-Python 3.12 · pandas · pandera · LightGBM · PyTorch · MLflow · Streamlit · Plotly · Docker · Terraform · AWS (S3, ECR, IAM, SageMaker, Step Functions) · OpenSpec · opencode · pytest (1 069 tests sintéticos + 106 con datos reales)
+Python 3.12 · pandas · pandera · LightGBM · PyTorch · MLflow · Streamlit · Plotly · Docker · Terraform · AWS (S3, ECR, IAM, SageMaker, Step Functions) · OpenSpec · opencode · pytest (1 901 tests sintéticos + 282 con datos reales)
 
 ## Estructura
 
