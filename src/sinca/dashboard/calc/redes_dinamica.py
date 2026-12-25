@@ -89,3 +89,108 @@ def koopman(
         formas=formas,
     )
     return ventana, lambdas, vectores
+
+
+# --- Amplitudes y energía (design 3) ------------------------------------------
+def codificar(red, x: np.ndarray, lote: int = atribucion.LOTE) -> np.ndarray:
+    """`z = red.encode(x)` por lotes, en float64 y sin gradiente."""
+    x = np.asarray(x, dtype=float)
+    if x.ndim != 2:
+        raise ValueError("se espera una matriz (filas, coordenadas)")
+    if len(x) == 0:
+        with torch.no_grad():
+            prueba = torch.zeros((1, x.shape[1]), dtype=torch.float32)
+            salidas = int(red.encode(prueba).shape[1])
+        return np.zeros((0, salidas), dtype=float)
+    partes: list[np.ndarray] = []
+    with torch.no_grad():
+        for ini in range(0, len(x), int(lote)):
+            xb = torch.as_tensor(x[ini : ini + lote], dtype=torch.float32)
+            partes.append(red.encode(xb).to(torch.float64).cpu().numpy())
+    return np.concatenate(partes, axis=0)
+
+
+def amplitudes(
+    lambdas: np.ndarray, W: np.ndarray, z0: np.ndarray, horario
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """`k`, energía GEC y resto por modo con `Im(λ) ≥ 0` del estado `z0`.
+
+    `b = W⁻¹ z0` (`train.modos.amplitudes`); `|b|²` se reparte en GEC y resto
+    por hora local (`train.modos.gec_flags`).
+    """
+    lambdas = np.asarray(lambdas, dtype=complex)
+    amplitudes_ = train_modos.amplitudes(W, z0)
+    gec = train_modos.gec_flags(horario)
+    dentro, fuera = train_modos.season_energy(amplitudes_, gec)
+    mascara = lambdas.imag >= 0
+    k = np.arange(len(lambdas))[mascara]
+    return k, dentro[mascara], fuera[mascara]
+
+
+def filas_modos(
+    nombre: str,
+    lambdas: np.ndarray,
+    k: np.ndarray,
+    pesos: np.ndarray | None = None,
+    series: tuple[str, ...] = config.ALL_SERIES,
+) -> pd.DataFrame:
+    """Frame interno de modos con `replica = 0` y `k` ordenado, como `modos`."""
+    lambdas = np.asarray(lambdas, dtype=complex)
+    k = np.asarray(k, dtype=int)
+    if len(lambdas) != len(k):
+        raise ValueError("lambdas y k deben coincidir")
+    datos: dict = {
+        "ventana": nombre,
+        "replica": 0,
+        "k": k,
+        "lambda_re": lambdas.real,
+        "lambda_im": lambdas.imag,
+        "modulo": np.abs(lambdas),
+        "periodo_h": train_modos.periodos(lambdas),
+    }
+    if pesos is not None:
+        pesos = np.asarray(pesos, dtype=float)
+        if pesos.shape != (len(series), len(lambdas)):
+            raise ValueError("pesos no calzan con series y modos")
+        for i, serie in enumerate(series):
+            datos[f"peso_{serie}"] = pesos[i]
+    return pd.DataFrame(datos)
+
+
+def filas_temporada(
+    nombre: str, k: np.ndarray, gec: np.ndarray, resto: np.ndarray
+) -> pd.DataFrame:
+    """Frame interno de energía por temporada con `replica = 0`."""
+    return pd.DataFrame(
+        {
+            "ventana": nombre,
+            "replica": 0,
+            "k": np.asarray(k, dtype=int),
+            "energia_gec": np.asarray(gec, dtype=float),
+            "energia_resto": np.asarray(resto, dtype=float),
+        }
+    )
+
+
+def tabla_energia(frame: pd.DataFrame, temporada: pd.DataFrame) -> pd.DataFrame:
+    """Energía GEC/resto del modo elegido por (banda, modo) y ventana."""
+    filas: list[pd.DataFrame] = []
+    for banda in modes.BANDAS:
+        for modo in range(1, modes.cuantos_modos(frame, banda) + 1):
+            tabla = modes.energia_modo(frame, temporada, banda, modo)
+            filas.append(tabla.assign(banda=banda, modo=modo))
+    columnas = ["banda", "modo", *modes.ENERGIA_COLUMNS]
+    filas = [tabla for tabla in filas if not tabla.empty]
+    if not filas:
+        return pd.DataFrame(columns=columnas)
+    return pd.concat(filas, ignore_index=True)[columnas]
+
+
+def energia_reparto(
+    frame: pd.DataFrame, temporada: pd.DataFrame
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """`energia.parquet` y `reparto.parquet` con las funciones de `modes`."""
+    return (
+        tabla_energia(frame, temporada),
+        modes.reparto_ventanas(frame, temporada),
+    )
