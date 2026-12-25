@@ -190,7 +190,7 @@ def _icap(tabla: pd.DataFrame) -> None:
         index=pd.MultiIndex.from_tuples(filas, names=["Campaña", "Tramo"]),
         columns=list(model_summary.ICAP_METRICAS),
     ).reset_index()
-    st.dataframe(display, use_container_width=True)
+    st.dataframe(display, use_container_width=True, hide_index=True)
 
 
 def render() -> None:

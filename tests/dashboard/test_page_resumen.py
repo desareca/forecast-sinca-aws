@@ -160,6 +160,22 @@ def test_tarjeta_de_alterna_muestra_estado_de_la_base(monkeypatch, datos_sinteti
     assert any("COMPLETA" in texto for texto in captions), captions
 
 
+def test_icap_zona_sin_columna_de_indice(pagina, datos_sinteticos, monkeypatch):
+    capturadas = []
+    original = resumen.st.dataframe
+
+    def espia(*args, **kwargs):
+        capturadas.append(kwargs)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(resumen.st, "dataframe", espia)
+    at = _run()
+
+    assert not at.exception
+    assert len(capturadas) == 7
+    assert capturadas[6].get("hide_index") is True
+
+
 def test_icap_zona_trae_f1_fn_y_fp(pagina, datos_sinteticos):
     at = _run()
 
