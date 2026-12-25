@@ -1,13 +1,19 @@
 """Tests de `calc/atribucion.py`: gradientes integrados, grupos y guardias."""
 from __future__ import annotations
 
+import json
+import shutil
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
+import pytest
 import torch
 
-from sinca.dashboard.calc import atribucion, dmd_shap
+from sinca.dashboard.calc import atribucion, campaigns, dmd_shap
 from sinca.features.build import CALENDARIO_COLS
-from sinca.train import aedmd, config
+from sinca.ingest.store import Store
+from sinca.train import aedmd, config, zona_frame
 
 SALIDAS = config.ALL_SERIES
 METEO = ("Nielol|pres", "Nielol|temp", "Las Encinas|temp", "Las Encinas|wspd", "Padre Las Casas II|wspd")
@@ -169,3 +175,208 @@ def test_sin_control_usa_solo_x():
     assert all(g.tipo != dmd_shap.TIPO_CALENDARIO for g in grupos)
     medio, maximo = atribucion.error_completitud(attr, base, predicho)
     assert medio < 1e-2 and maximo < 5e-2
+
+
+# --- campaña AE sintética con calendario y guardias ---------------------------
+CLAVE_AE = "rl-ae-sint-20260101-0000"
+
+
+def _crear_campana_ae(
+    root: Path,
+    nombre: str = CLAVE_AE,
+    *,
+    con_control: bool = True,
+    h: int = 2,
+    m: int = 2,
+    d: int = 4,
+) -> Path:
+    """Campaña AE sintética con redes, operadores y `predictions.parquet`."""
+    entradas = ["meteo", "calendario"] if con_control else ["meteo"]
+    frame = zona_frame.load(Store(str(root)), entradas=entradas)
+    ventana = zona_frame.ventana_data(frame, "test")
+    salidas = frame.slugs
+    meteo = tuple(frame.meteo.columns)
+    control = tuple(frame.calendario.columns) if con_control else ()
+    q = len(control)
+    ini, fin = ventana.tramos["test"]
+    dim = 6 * h + 5 * m
+    rng = np.random.default_rng(11)
+    arrays: dict[str, np.ndarray] = {}
+    preds = []
+    folder = root / "training" / nombre
+    zona = folder / "zona"
+    (zona / "redes").mkdir(parents=True)
+    params = {
+        "entradas": entradas,
+        "encoder": "mlp",
+        "beta": 0.0,
+        "h": h,
+        "m": m,
+        "semillas": 3,
+        "seed": 0,
+    }
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "nombre": nombre.rsplit("-", 2)[0],
+                "modelo": "ae_dmd",
+                "params": params,
+                "series": config.ZONA,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (zona / "params.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "run": config.ZONA,
+                "modelo": "ae_dmd",
+                "params": params,
+                "elegida": {"d": d, "ridge": 0.001, "corte": 30},
+                "entradas": entradas,
+                "dim_estado": dim,
+                "meteo": list(meteo),
+                "control": list(control),
+                "retardos_meteo": m,
+            }
+        ),
+        encoding="utf-8",
+    )
+    for semilla in (0, 1, 2):
+        red = _red_ae(h=h, m=m, d=d, semilla=semilla, escala=0.03)
+        qr, _ = np.linalg.qr(rng.normal(size=(d, d)))
+        A = 0.5 * qr
+        B = rng.normal(0, 0.1, size=(d, q)) if con_control else None
+        arrays[f"test_s{semilla}_A"] = A
+        if B is not None:
+            arrays[f"test_s{semilla}_B"] = B
+        meta = {
+            "ventana": "test",
+            "semilla": semilla,
+            "corte": 30,
+            "encoder": "mlp",
+            "h": h,
+            "m": m,
+            "d": d,
+            "ridge": 0.001,
+            "entradas": entradas,
+            "A": A.tolist(),
+            "B": None if B is None else B.tolist(),
+            "media": np.asarray(ventana.media).tolist(),
+            "desv": np.asarray(ventana.desv).tolist(),
+        }
+        (zona / "redes" / aedmd.nombre_red_ae("test", semilla, 30)).write_bytes(
+            aedmd.serializar_red_ae(red, meta)
+        )
+        preds.append(aedmd.predict_range_ae(ventana, red, A, B, h, m, ini, fin))
+    np.savez(zona / "operadores.npz", **arrays)
+    pred = np.mean(preds, axis=0)
+    target = np.asarray(ventana.target, dtype=float)[ini : fin + 1]
+    index = ventana.index[ini : fin + 1]
+    for i, slug in enumerate(salidas):
+        keep = np.isfinite(target[:, i]) & np.isfinite(pred[:, i])
+        run = folder / slug
+        run.mkdir()
+        pd.DataFrame(
+            {
+                "ventana": "test",
+                "tramo": "test",
+                "timestamp": index[keep],
+                "y_true": target[keep, i],
+                "y_pred": pred[keep, i],
+            }
+        ).to_parquet(run / "predictions.parquet", index=False)
+    return folder
+
+
+@pytest.fixture()
+def copia(datos_sinteticos, tmp_path):
+    """Copia del `data/` sintético para crear campañas sin tocar el fixture."""
+    destino = tmp_path / "data"
+    shutil.copytree(datos_sinteticos["root"], destino)
+    return destino
+
+
+def test_info_campana_lee_params(copia):
+    _crear_campana_ae(copia)
+    campana = atribucion.info_campana(copia, CLAVE_AE)
+    assert campana.modelo == "ae_dmd"
+    assert campana.h == 2 and campana.m == 2
+    assert campana.retardos_meteo == 2
+    assert campana.entradas == ("meteo", "calendario")
+    assert campana.control == CALENDARIO_COLS
+    assert len(campana.meteo) == 5
+    assert campana.combo is None
+
+
+def test_ae_con_calendario_calcular_y_tabla(copia):
+    _crear_campana_ae(copia)
+
+    shap, meta = atribucion.calcular(copia, CLAVE_AE)
+
+    assert meta["metodo"] == atribucion.METODO
+    assert meta["pasos"] == atribucion.PASOS
+    assert meta["semillas"] == [0, 1, 2]
+    assert meta["horas"] == len(shap.horas) > 0
+    assert meta["recon_max"] <= atribucion.ATOL_RECON
+    assert meta["error_completitud_medio"] <= atribucion.MAX_COMPLETITUD_MEDIA
+    assert meta["error_completitud_max"] <= atribucion.MAX_COMPLETITUD_MAX
+    calendario = [g for g in shap.grupos if g.tipo == dmd_shap.TIPO_CALENDARIO]
+    meteo = [g for g in shap.grupos if g.tipo == dmd_shap.TIPO_METEO]
+    assert [g.serie for g in calendario] == [
+        "hora", "día de la semana", "feriado", "GEC"
+    ]
+    assert len(meteo) == 5 and all(g.fin == 1 for g in meteo)
+    tabla = dmd_shap.aportes(shap)
+    assert list(tabla.columns) == list(dmd_shap.APORTES_COLUMNS)
+    assert (tabla["tipo"] == dmd_shap.TIPO_CALENDARIO).any()
+    por_salida = tabla.groupby("salida")["pct"].sum()
+    np.testing.assert_allclose(por_salida.to_numpy(), 100.0, rtol=0, atol=1e-9)
+
+
+def test_ae_sin_calendario_sin_grupos_de_calendario(copia):
+    _crear_campana_ae(copia, con_control=False)
+
+    shap, meta = atribucion.calcular(copia, CLAVE_AE)
+
+    assert meta["recon_max"] <= atribucion.ATOL_RECON
+    assert all(g.tipo != dmd_shap.TIPO_CALENDARIO for g in shap.grupos)
+
+
+def test_guardia_completitud_falla(copia, monkeypatch):
+    _crear_campana_ae(copia)
+    original = atribucion.integrados
+
+    def malo(func, z, **kwargs):
+        attr, base = original(func, z, **kwargs)
+        return attr * 1000.0, base
+
+    monkeypatch.setattr(atribucion, "integrados", malo)
+
+    with pytest.raises(atribucion.GuardiaError, match="completitud"):
+        atribucion.calcular(copia, CLAVE_AE)
+
+
+def test_guardia_reconstruccion_falla_no_escribe(copia):
+    folder = _crear_campana_ae(copia)
+    path = folder / SALIDAS[0] / "predictions.parquet"
+    doc = pd.read_parquet(path)
+    doc.loc[0, "y_pred"] = doc.loc[0, "y_pred"] + 0.01
+    doc.to_parquet(path, index=False)
+
+    with pytest.raises(atribucion.GuardiaError, match="reconstrucción"):
+        atribucion.calcular(copia, CLAVE_AE)
+
+
+def test_fuentes_incluye_redes_params_y_validated(copia):
+    folder = _crear_campana_ae(copia)
+    doc = atribucion.fuentes(copia, CLAVE_AE)
+    base = f"training/{folder.name}"
+    assert f"{base}/campaign.json" in doc
+    assert f"{base}/zona/params.json" in doc
+    assert f"{base}/zona/operadores.npz" in doc
+    for semilla in (0, 1, 2):
+        assert f"{base}/zona/redes/test_s{semilla}_c30.pt" in doc
+    assert any(nombre.startswith("validated/") for nombre in doc)
