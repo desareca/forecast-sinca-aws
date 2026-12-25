@@ -376,6 +376,30 @@ def test_pagina_linealidad_sin_hp_corte_lo_informa(tmp_path, monkeypatch):
     assert any("no tiene `hp_corte.parquet`" in item.value for item in at.info)
 
 
+def test_pagina_linealidad_abre_en_corte_final(tmp_path, monkeypatch):
+    folder = _campana_lin(tmp_path)
+    zona = folder / "zona"
+    lineal = pd.read_parquet(zona / "hp_linealidad.parquet")
+    repetida = lineal.assign(corte=30)
+    pd.concat([lineal.assign(corte=20), repetida], ignore_index=True).to_parquet(
+        zona / "hp_linealidad.parquet", index=False
+    )
+    corte = pd.read_parquet(zona / "hp_corte.parquet")
+    pd.concat(
+        [corte.assign(corte=20), corte.assign(corte=30)], ignore_index=True
+    ).to_parquet(zona / "hp_corte.parquet", index=False)
+    monkeypatch.setenv("SINCA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DASH_PAGE", "dmd_linealidad")
+
+    at = AppTest.from_file(str(RUNNER), default_timeout=120)
+    at.run()
+
+    assert not at.exception
+    assert at.selectbox(key="lin_corte").value == 30
+    tabla = at.dataframe[0].value
+    assert set(tabla["corte"]) == {30}
+
+
 def _campana_x5(root: Path) -> Path:
     folder = _campana_lin(root, "khp-x5-20260101-0000")
     filas = [

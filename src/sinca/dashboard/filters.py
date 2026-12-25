@@ -842,7 +842,7 @@ def linealidad_sidebar() -> LinealidadSeleccion | None:
         corte = None
         if len(cortes) > 1:
             if st.session_state.get("lin_corte") not in cortes:
-                st.session_state["lin_corte"] = cortes[0]
+                st.session_state["lin_corte"] = cortes[-1]
             corte = int(st.selectbox("Corte", cortes, key="lin_corte"))
         elif cortes:
             corte = cortes[0]
