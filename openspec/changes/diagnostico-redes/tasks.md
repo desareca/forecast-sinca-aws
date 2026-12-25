@@ -24,13 +24,13 @@ Solo cálculo local en Docker y dashboard. Sin entrenar, sin S3, sin tocar las s
 
 ## Tramo 3 — Precálculo real, cobertura y lectores
 
-- [ ] 3.1 Correr `make precalc-redes` real sobre los 7 visibles (local, Docker) en **segundo plano, sin timeout**, con la salida a `data/tmp/precalc_redes.log`; no relanzar si se corta (ver AGENTS). Verificar artefactos, `fuentes.json`, completitud/reconstrucción guardadas y `data/precalc/` < 2 GB; poner en el traspaso el resumen (tiempos, completitud y reconstrucción por modelo). Si una guardia falla, anotar y consultar.
+- [x] 3.1 Correr `make precalc-redes` real sobre los 7 visibles (local, Docker) en **segundo plano, sin timeout**, con la salida a `data/tmp/precalc_redes.log`; no relanzar si se corta (ver AGENTS). Verificar artefactos, `fuentes.json`, completitud/reconstrucción guardadas y `data/precalc/` < 2 GB; poner en el traspaso el resumen (tiempos, completitud y reconstrucción por modelo). Si una guardia falla, anotar y consultar.
 - [x] 3.2 `campaigns.zona_info`: leer `h`, `m`, `entradas`, `meteo` y `retardos_meteo` de `zona/params.json` de los `rl-*` (`params.h`, `params.m`, campos de arriba) cuando falten arriba. Tests sintéticos y `real`.
 - [x] 3.3 `calc/cobertura.py`: secciones `FAMILIAS` (DMD/DMDc; Koopman con precálculo; AE excluido con motivo `AE: sin V_r, sin Φ por serie`) y `ENERGIA` (DMD/DMDc, Koopman y AE); `DIAGNOSTICO` incluye Koopman y AE con redes. Tests.
 - [x] 3.4 `models.py`: claves y `load_*` de `atribucion.parquet/json`, `energia`, `reparto`, `condicion`, `ventanas`, `pares`, `formas` en `data/precalc/<campaña>/` (con `@x5`), `avisar_precalc` con el comando. Tests sintéticos y test `real` de los 7.
 - [x] 3.5 `make test` en verde y commit.
 
-> Traspaso:
+> Traspaso: Tramo 3 listo: precálculo real de los 7 en `data/precalc/` (925,8 MB), `zona_info` lee `params.h/m` de los `rl-*`, cobertura con `FAMILIAS`/`ENERGIA` y `DIAGNOSTICO` con redes, y `models.py` con `load_atribucion*`/`ventanas`/`pares` y `comando_precalc`. Precalc real: `rl-ae-mlp` 327 s, `rl-ae-mlp-cal` 457 s, `rl-ae-conv` 262 s, `rl-khp-modal` 82 s y `@x5` 83 s, `rl-khp-ridge` 89 s y `@x5` 83 s; recon ≤ 2,7e-4 µg/m³ y completitud media ≤ 0,235 / máx ≤ 1,801 en los 7, `fuentes.json` presente. `make test` (docker compose run --rm dev pytest -q): 1930 passed, 284 deselected. Sigue Tramo 4: Diagnóstico › Redes.
 
 ## Tramo 4 — Dashboard: Diagnóstico › Redes
 
