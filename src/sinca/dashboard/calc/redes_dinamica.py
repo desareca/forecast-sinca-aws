@@ -12,10 +12,13 @@ Los artefactos conservan el formato del precálculo DMD y se leen con
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import torch
 
+from ...ingest.store import Store
 from ...train import config, dmdc, koopman_hp, partition, zona_frame
 from ...train import modos as train_modos
 from . import atribucion, campaigns, familias, modes, precalc
@@ -194,3 +197,113 @@ def energia_reparto(
         tabla_energia(frame, temporada),
         modes.reparto_ventanas(frame, temporada),
     )
+
+
+# --- Cálculo completo (design 3) ----------------------------------------------
+def _frame(directory: Path, campana: atribucion.Campana, frames: dict | None):
+    """`ZonaFrame` de la campaña, compartido entre modelos con las mismas entradas."""
+    clave = ("redes", tuple(campana.entradas))
+    frame = None if frames is None else frames.get(clave)
+    if frame is None:
+        frame = zona_frame.load(
+            Store(str(directory)), entradas=list(campana.entradas)
+        )
+        if frames is not None:
+            frames[clave] = frame
+    return frame
+
+
+def _meteo_test(campana: atribucion.Campana) -> pd.DataFrame | None:
+    """Meteo guardada del test por el job, si existe y la campaña usa meteo."""
+    if "meteo" not in campana.entradas:
+        return None
+    camino = (
+        campana.carpeta / campaigns.ZONA_DIR / campaigns.METEO_TEST_FILE
+    )
+    if not camino.is_file():
+        return None
+    return pd.read_parquet(camino)
+
+
+def _ventana_datos(frame, nombre: str, meteo_test: pd.DataFrame | None):
+    if nombre == campaigns.VENTANA_TEST and meteo_test is not None:
+        return zona_frame.ventana_data(frame, nombre, meteo=meteo_test)
+    return zona_frame.ventana_data(frame, nombre)
+
+
+def calcular(
+    directory: str | Path,
+    clave: str,
+    frames: dict | None = None,
+    ventanas_lista: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, object]:
+    """Artefactos de dinámica de una clave visible, en el formato DMD.
+
+    Koopman HP escribe `ventanas`, `pares`, `formas`, `energia`, `reparto` y
+    `condicion`; AE solo `energia`, `reparto` y `condicion`. Las amplitudes
+    salen de los pares de `train` de cada ventana (sin quitar bloques de D65) y
+    `z0 = encode(x0)` de la red de la semilla 0.
+    """
+    directory = Path(directory)
+    campana = atribucion.info_campana(directory, clave)
+    nombres = ventanas() if ventanas_lista is None else list(ventanas_lista)
+    frame = _frame(directory, campana, frames)
+    meteo_test = _meteo_test(campana)
+    es_koopman = campana.modelo == "koopman_hp"
+    ventanas_obj: list[familias.Ventana] = []
+    partes_modos: list[pd.DataFrame] = []
+    partes_temporada: list[pd.DataFrame] = []
+    condicion: dict[str, float] = {}
+    for nombre in nombres:
+        ventana = _ventana_datos(frame, nombre, meteo_test)
+        red = atribucion.cargar_semilla(campana, nombre, semilla=SEMILLA)
+        A = red["A"]
+        if es_koopman:
+            obj, lambdas, W = koopman(A, red["V"], nombre)
+            ventanas_obj.append(obj)
+            mascara = lambdas.imag >= 0
+            partes_modos.append(
+                filas_modos(nombre, lambdas[mascara], obj.k, obj.pesos)
+            )
+        else:
+            lambdas, W = eigen_ordenados(A)
+            mascara = lambdas.imag >= 0
+            k_modos = np.arange(len(lambdas))[mascara]
+            partes_modos.append(
+                filas_modos(nombre, lambdas[mascara], k_modos)
+            )
+        pares = dmdc.train_pairs(ventana, campana.h, m=campana.m)
+        if len(pares.pos):
+            horario = ventana.index[pares.pos - 1]
+        else:
+            horario = ventana.index[:0]
+        z0 = codificar(red["red"], pares.x0)
+        k, gec, resto = amplitudes(lambdas, W, z0, horario)
+        partes_temporada.append(filas_temporada(nombre, k, gec, resto))
+        condicion[nombre] = float(modes.condicion(A))
+    frame_modos = pd.concat(partes_modos, ignore_index=True)
+    temporada = pd.concat(partes_temporada, ignore_index=True)
+    energia, reparto = energia_reparto(frame_modos, temporada)
+    salida: dict[str, object] = {
+        precalc.ENERGIA_FILE: energia,
+        precalc.REPARTO_FILE: reparto,
+        precalc.CONDICION_FILE: condicion,
+    }
+    if es_koopman:
+        salida[precalc.VENTANAS_FILE] = familias.tabla_ventanas(ventanas_obj)
+        salida[precalc.PARES_FILE] = familias.emparejamientos(ventanas_obj)
+        salida[precalc.FORMAS_FILE] = familias.formas_npz(ventanas_obj)
+    return salida
+
+
+def fuentes(directory: str | Path, clave: str) -> dict:
+    """Huellas de las redes usadas por la dinámica (semilla 0 por ventana)."""
+    directory = Path(directory)
+    campana = atribucion.info_campana(directory, clave)
+    zona = campana.carpeta / campaigns.ZONA_DIR
+    rutas: dict[str, Path] = {}
+    for nombre in ventanas():
+        archivo = atribucion.archivo_red(campana, nombre, SEMILLA)
+        rutas[f"red_{nombre}_{SEMILLA}"] = zona / "redes" / archivo
+    rutas["operadores"] = zona / campaigns.OPERADORES_FILE
+    return precalc.fuentes(directory, rutas)

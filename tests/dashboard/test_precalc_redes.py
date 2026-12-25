@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sinca.dashboard.calc import atribucion, dmd_shap, precalc
+from sinca.dashboard.calc import atribucion, dmd_shap, precalc, redes_dinamica
 from sinca.train import config
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -81,6 +81,22 @@ def _shap_falso() -> dmd_shap.Shap:
     )
 
 
+def _dinamica_falsa() -> dict:
+    """Artefactos de dinámica de mentira, solo para la escritura del script."""
+    vacio = pd.DataFrame({"x": [1]})
+    return {
+        precalc.VENTANAS_FILE: vacio,
+        precalc.PARES_FILE: vacio,
+        precalc.FORMAS_FILE: {"2023-01": np.zeros((2, 1), dtype=np.complex64)},
+        precalc.ENERGIA_FILE: vacio,
+        precalc.REPARTO_FILE: vacio,
+        precalc.CONDICION_FILE: {"2023-01": 1.0},
+    }
+
+
+DINAMICA = list(redes_dinamica.ARCHIVOS_KOOPMAN)
+
+
 def test_claves_sin_argumentos_son_los_rl_visibles(copia):
     claves = precalc_redes.claves(copia)
     base = "rl-khp-modal-20260101-0005"
@@ -91,6 +107,7 @@ def test_claves_sin_argumentos_son_los_rl_visibles(copia):
 def test_solo_si_falta_forzar_y_fuentes(copia, monkeypatch):
     nombre = _preparar_campana(copia, "rl-khp-modal-20260101-0005")
     llamadas: list[str] = []
+    llamadas_din: list[str] = []
     shap = _shap_falso()
     meta = {
         "metodo": atribucion.METODO,
@@ -107,14 +124,21 @@ def test_solo_si_falta_forzar_y_fuentes(copia, monkeypatch):
         llamadas.append(clave)
         return shap, meta
 
+    def calcular_dinamica(directory, clave, frames=None, ventanas_lista=None):
+        llamadas_din.append(clave)
+        return _dinamica_falsa()
+
     monkeypatch.setattr(atribucion, "calcular", calcular)
+    monkeypatch.setattr(redes_dinamica, "calcular", calcular_dinamica)
 
     primero = precalc_redes.procesar(copia, nombre)
     assert primero["errores"] == []
-    assert primero["hechos"] == list(atribucion.ARCHIVOS)
+    assert primero["hechos"] == [*atribucion.ARCHIVOS, *DINAMICA]
     parquet = precalc.ruta(copia, nombre, atribucion.ATRIBUCION_FILE)
     doc_json = precalc.ruta(copia, nombre, atribucion.META_FILE)
     assert parquet.is_file() and doc_json.is_file()
+    for archivo in DINAMICA:
+        assert precalc.ruta(copia, nombre, archivo).is_file()
     tabla = pd.read_parquet(parquet)
     assert list(tabla.columns) == list(dmd_shap.APORTES_COLUMNS)
     assert json.loads(doc_json.read_text(encoding="utf-8")) == meta
@@ -126,21 +150,21 @@ def test_solo_si_falta_forzar_y_fuentes(copia, monkeypatch):
     for semilla in atribucion.SEMILLAS:
         assert f"{base}/redes/test_x1_sigmoide_s{semilla}_c30.pt" in fuentes
     assert any(nombre.startswith("validated/") for nombre in fuentes)
-    assert len(llamadas) == 1
+    assert len(llamadas) == 1 and len(llamadas_din) == 1
 
     mtime = parquet.stat().st_mtime_ns
     segundo = precalc_redes.procesar(copia, nombre)
     assert segundo["hechos"] == []
-    assert segundo["omitidos"] == list(atribucion.ARCHIVOS)
+    assert segundo["omitidos"] == [*atribucion.ARCHIVOS, *DINAMICA]
     assert parquet.stat().st_mtime_ns == mtime
-    assert len(llamadas) == 1
+    assert len(llamadas) == 1 and len(llamadas_din) == 1
 
     viejo = 1_000_000_000
     os.utime(parquet, ns=(viejo, viejo))
     tercero = precalc_redes.procesar(copia, nombre, forzar=True)
-    assert tercero["hechos"] == list(atribucion.ARCHIVOS)
+    assert tercero["hechos"] == [*atribucion.ARCHIVOS, *DINAMICA]
     assert parquet.stat().st_mtime_ns != viejo
-    assert len(llamadas) == 2
+    assert len(llamadas) == 2 and len(llamadas_din) == 2
 
 
 def test_error_de_un_modelo_no_corta_al_resto(copia, monkeypatch):
@@ -155,7 +179,13 @@ def test_error_de_un_modelo_no_corta_al_resto(copia, monkeypatch):
             raise RuntimeError("red rota")
         return shap, meta
 
+    def calcular_dinamica(directory, clave, frames=None, ventanas_lista=None):
+        if clave == base:
+            raise RuntimeError("red rota")
+        return _dinamica_falsa()
+
     monkeypatch.setattr(atribucion, "calcular", calcular)
+    monkeypatch.setattr(redes_dinamica, "calcular", calcular_dinamica)
 
     codigo = precalc_redes.main([base, f"{base}@x5"])
 
@@ -171,7 +201,11 @@ def test_guardia_falla_no_escribe_el_artefacto(copia, monkeypatch):
     def calcular(directory, clave, frames=None):
         raise atribucion.GuardiaError("reconstrucción del test difiere")
 
+    def calcular_dinamica(directory, clave, frames=None, ventanas_lista=None):
+        raise RuntimeError("sin red")
+
     monkeypatch.setattr(atribucion, "calcular", calcular)
+    monkeypatch.setattr(redes_dinamica, "calcular", calcular_dinamica)
 
     resultado = precalc_redes.procesar(copia, nombre)
 

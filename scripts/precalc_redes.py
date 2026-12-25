@@ -19,7 +19,16 @@ import sys
 import time
 from pathlib import Path
 
-from sinca.dashboard.calc import atribucion, campaigns, dmd_shap, precalc, visibles
+import numpy as np
+
+from sinca.dashboard.calc import (
+    atribucion,
+    campaigns,
+    dmd_shap,
+    precalc,
+    redes_dinamica,
+    visibles,
+)
 from sinca.dashboard.data import data_dir
 
 
@@ -50,13 +59,28 @@ def _escribir(directory: Path, clave: str, shap, meta: dict) -> None:
         tmp.write_text(json.dumps(meta, indent=2, sort_keys=True), encoding="utf-8")
 
 
+def _escribir_dinamica(
+    directory: Path, clave: str, nombre: str, objeto
+) -> None:
+    """Escribe un artefacto de dinámica (parquet, npz o json) de forma atómica."""
+    with precalc.temporal(precalc.ruta(directory, clave, nombre)) as tmp:
+        if nombre.endswith(".parquet"):
+            objeto.to_parquet(tmp, index=False)
+        elif nombre.endswith(".npz"):
+            np.savez(tmp, **objeto)
+        else:
+            tmp.write_text(
+                json.dumps(objeto, indent=2, sort_keys=True), encoding="utf-8"
+            )
+
+
 def procesar(
     directory: str | Path,
     clave: str,
     forzar: bool = False,
     frames: dict | None = None,
 ) -> dict:
-    """Calcula la atribución de una clave si falta (o siempre con `forzar`)."""
+    """Calcula los artefactos que faltan de una clave (o todos con `forzar`)."""
     directory = Path(directory)
     resultado: dict = {
         "clave": clave,
@@ -70,27 +94,61 @@ def procesar(
         for nombre in atribucion.ARCHIVOS
         if forzar or not precalc.existe(directory, clave, nombre)
     ]
-    if not pendientes:
-        resultado["omitidos"] = list(atribucion.ARCHIVOS)
-        return resultado
-    inicio = time.perf_counter()
+    resultado["omitidos"] += [
+        nombre for nombre in atribucion.ARCHIVOS if nombre not in pendientes
+    ]
+    if pendientes:
+        inicio = time.perf_counter()
+        try:
+            shap, meta = atribucion.calcular(directory, clave, frames=frames)
+            _escribir(directory, clave, shap, meta)
+        except Exception as exc:  # noqa: BLE001 - se informa y se sigue
+            resultado["errores"].append(str(exc))
+        else:
+            resultado["hechos"] += list(atribucion.ARCHIVOS)
+        segundos = time.perf_counter() - inicio
+        for nombre in pendientes:
+            resultado["tiempos"][nombre] = segundos
+
     try:
-        shap, meta = atribucion.calcular(directory, clave, frames=frames)
-        _escribir(directory, clave, shap, meta)
+        nombres_din = redes_dinamica.archivos(directory, clave)
     except Exception as exc:  # noqa: BLE001 - se informa y se sigue
         resultado["errores"].append(str(exc))
-        resultado["tiempos"]["atribucion"] = time.perf_counter() - inicio
-        return resultado
-    segundos = time.perf_counter() - inicio
-    resultado["hechos"] = list(atribucion.ARCHIVOS)
-    for nombre in atribucion.ARCHIVOS:
-        resultado["tiempos"][nombre] = segundos
-    try:
-        precalc.escribir_fuentes(
-            directory, clave, atribucion.fuentes(directory, clave)
-        )
-    except Exception as exc:  # noqa: BLE001 - se informa y se sigue
-        resultado["errores"].append(f"{precalc.FUENTES_FILE}: {exc}")
+        nombres_din = ()
+    pendientes_din = [
+        nombre
+        for nombre in nombres_din
+        if forzar or not precalc.existe(directory, clave, nombre)
+    ]
+    resultado["omitidos"] += [
+        nombre for nombre in nombres_din if nombre not in pendientes_din
+    ]
+    if pendientes_din:
+        inicio = time.perf_counter()
+        try:
+            artefactos = redes_dinamica.calcular(
+                directory, clave, frames=frames
+            )
+            for nombre in pendientes_din:
+                _escribir_dinamica(
+                    directory, clave, nombre, artefactos[nombre]
+                )
+                resultado["hechos"].append(nombre)
+        except Exception as exc:  # noqa: BLE001 - se informa y se sigue
+            resultado["errores"].append(str(exc))
+        segundos = time.perf_counter() - inicio
+        for nombre in pendientes_din:
+            resultado["tiempos"][nombre] = segundos
+
+    if resultado["hechos"]:
+        try:
+            doc = {
+                **atribucion.fuentes(directory, clave),
+                **redes_dinamica.fuentes(directory, clave),
+            }
+            precalc.escribir_fuentes(directory, clave, doc)
+        except Exception as exc:  # noqa: BLE001 - se informa y se sigue
+            resultado["errores"].append(f"{precalc.FUENTES_FILE}: {exc}")
     return resultado
 
 
