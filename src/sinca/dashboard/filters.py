@@ -333,13 +333,6 @@ def memorizar_calibracion(modelo_id: str, calibracion: str) -> None:
     state[MEMORIA_CALIBRACION] = guardadas
 
 
-def _al_cambiar_calibracion(modelo_id: str) -> None:
-    """Callback del selector de calibración: guarda el valor en la memoria."""
-    valor = st.session_state.get(f"modelos_cal_{modelo_id}")
-    if valor in calc_visibles.CALIBRACIONES:
-        memorizar_calibracion(modelo_id, valor)
-
-
 def models_sidebar() -> Seleccion | None:
     """Selector global de Modelos: familia, visibles, calibración y horas.
 
@@ -383,33 +376,35 @@ def models_sidebar() -> Seleccion | None:
             for modelo in modelos
             if grupo == calc_campaigns.TODOS or modelo.familia == grupo
         ]
+        etiquetas = {
+            modelo.id: opcion_modelo(
+                directory,
+                modelo,
+                calibracion_previa(st.session_state, modelo.id),
+            )
+            for modelo in modelos
+        }
         elegidos = st.multiselect(
             "Modelos",
             visibles,
             default=campanas_previas(st.session_state, grupo, visibles),
-            format_func=lambda modelo_id: opcion_modelo(
-                directory,
-                por_id[modelo_id],
-                calibracion_previa(st.session_state, modelo_id),
-            ),
+            format_func=etiquetas.get,
         )
         memorizar(grupo, elegidos)
         calibraciones: dict[str, str] = {}
         for modelo in (por_id[nombre] for nombre in elegidos if nombre in por_id):
             if not modelo.con_selector:
                 continue
-            clave_widget = f"modelos_cal_{modelo.id}"
             previa = calibracion_previa(st.session_state, modelo.id)
-            if st.session_state.get(clave_widget) != previa:
-                st.session_state[clave_widget] = previa
+            opciones = list(calc_visibles.CALIBRACIONES)
             calibracion = st.selectbox(
                 f"Calibración · {modelo.id}",
-                list(calc_visibles.CALIBRACIONES),
-                key=clave_widget,
-                on_change=_al_cambiar_calibracion,
-                args=(modelo.id,),
+                opciones,
+                index=opciones.index(previa),
             )
-            memorizar_calibracion(modelo.id, calibracion)
+            if calibracion != previa:
+                memorizar_calibracion(modelo.id, calibracion)
+                st.rerun()
             calibraciones[modelo.id] = calibracion
         etiqueta = st.radio(
             "Horas",

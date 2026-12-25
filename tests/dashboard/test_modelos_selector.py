@@ -36,6 +36,15 @@ def _run(page: str, *, estado: dict | None = None, timeout: int = 180) -> AppTes
     return at
 
 
+def _calibracion(at: AppTest, modelo: str = "sel-lgbm"):
+    """Selector de calibración de un modelo (sin clave de widget)."""
+    return next(
+        item
+        for item in at.selectbox
+        if item.label == f"Calibración · {modelo}"
+    )
+
+
 def test_selector_abre_en_comunes_y_sin_selectores_en_baseline(monkeypatch, datos_sinteticos):
     monkeypatch.setenv("DASH_PAGE", "modelos_resumen")
 
@@ -78,7 +87,7 @@ def test_selector_de_calibracion_y_memoria_entre_paginas(monkeypatch, datos_sint
     at.multiselect[0].set_value(["sel-lgbm"]).run()
 
     assert not at.exception
-    selector = at.selectbox(key="modelos_cal_sel-lgbm")
+    selector = _calibracion(at)
     assert selector.options == list(visibles.CALIBRACIONES)
     assert selector.value == visibles.SIN_CALIBRAR
     assert any(
@@ -104,7 +113,7 @@ def test_selector_de_calibracion_y_memoria_entre_paginas(monkeypatch, datos_sint
     )
 
     assert not otra.exception
-    assert otra.selectbox(key="modelos_cal_sel-lgbm").value == "V0"
+    assert _calibracion(otra).value == "V0"
     assert otra.multiselect[0].value == ["sel-lgbm"]
 
 
@@ -151,6 +160,25 @@ def test_paginas_modelos_con_sufijos(
         assert etiqueta in [item.label for item in at.metric]
 
 
+def test_calibracion_se_recuerda_entre_paginas(monkeypatch, datos_sinteticos):
+    """Resumen → Ventanas → Test → Época conserva la calibración elegida."""
+    monkeypatch.setenv("DASH_PAGE", "modelos_resumen")
+    at = AppTest.from_file(str(RUNNER), default_timeout=180)
+    at.run()
+    at.multiselect[0].set_value(["sel-lgbm"]).run()
+    _calibracion(at).set_value("V2+V4+V1").run()
+
+    for page in ("modelos_ventanas", "modelos_test", "modelos_epoca"):
+        monkeypatch.setenv("DASH_PAGE", page)
+        at.run()
+        assert not at.exception
+        assert _calibracion(at).value == "V2+V4+V1"
+        assert at.multiselect[0].value == ["sel-lgbm"]
+        assert at.session_state[filters.MEMORIA_CALIBRACION] == {
+            "sel-lgbm": "V2+V4+V1"
+        }
+
+
 def test_memoria_calibracion_gana_a_un_widget_viejo(monkeypatch, datos_sinteticos):
     """Al pasar de Ventanas a Test un widget viejo no pisa la memoria."""
     monkeypatch.setenv("DASH_PAGE", "modelos_test")
@@ -166,8 +194,10 @@ def test_memoria_calibracion_gana_a_un_widget_viejo(monkeypatch, datos_sintetico
     )
 
     assert not at.exception
-    assert at.selectbox(key="modelos_cal_sel-lgbm").value == "V2+V4+V1"
+    assert _calibracion(at).value == "V2+V4+V1"
     assert any(
         "sel-lgbm · V2+V4+V1" in opcion
         for opcion in at.multiselect[0].options
     )
+
+
