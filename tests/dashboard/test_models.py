@@ -1,8 +1,10 @@
 """Tests de `dashboard/models.py`: tabla, predicciones y diagnóstico (design 3)."""
 from __future__ import annotations
 
+import json
 import os
 
+import numpy as np
 import pandas as pd
 import pytest
 import streamlit as st
@@ -280,3 +282,55 @@ def test_load_gec_una_campana_usa_todas_sus_horas(datos_sinteticos):
     assert result.error is None
     assert result.campanas == (campana,)
     assert result.comunes == len(cargada.predictions)
+
+
+# --- Precálculo de redes `rl-*` (change diagnostico-redes, tarea 3.4) ---------
+def test_comando_precalc_redes_en_rl():
+    assert models.comando_precalc("rl-khp-modal-20261219-2354@x5").endswith(
+        "scripts/precalc_redes.py rl-khp-modal-20261219-2354@x5"
+    )
+    assert "scripts/precalc_dmd.py" in models.comando_precalc("dmd-20260101-0000")
+
+
+def test_loads_de_redes_leen_carpeta_con_x5(tmp_path, monkeypatch):
+    monkeypatch.setenv("SINCA_DATA_DIR", str(tmp_path))
+    clave = "rl-khp-modal-20261219-2354@x5"
+    base = tmp_path / "precalc" / "rl-khp-modal-20261219-2354"
+    folder = tmp_path / "precalc" / clave
+    base.mkdir(parents=True)
+    folder.mkdir(parents=True)
+    pd.DataFrame({"salida": ["base"], "pct": [100.0]}).to_parquet(
+        base / "atribucion.parquet", index=False
+    )
+    pd.DataFrame({"salida": ["x5"], "pct": [100.0]}).to_parquet(
+        folder / "atribucion.parquet", index=False
+    )
+    (folder / "atribucion.json").write_text(
+        json.dumps({"metodo": "gradientes integrados", "pasos": 32}),
+        encoding="utf-8",
+    )
+    pd.DataFrame({"ventana": ["test"]}).to_parquet(
+        folder / "ventanas.parquet", index=False
+    )
+    pd.DataFrame({"ventana": ["test"], "i": [1], "j": [2]}).to_parquet(
+        folder / "pares.parquet", index=False
+    )
+    pd.DataFrame({"banda": ["diario"], "modo": [1]}).to_parquet(
+        folder / "energia.parquet", index=False
+    )
+    pd.DataFrame({"ventana": ["test"], "banda": ["diario"], "pct": [100.0]}).to_parquet(
+        folder / "reparto.parquet", index=False
+    )
+    (folder / "condicion.json").write_text(
+        json.dumps({"test": 1.5}), encoding="utf-8"
+    )
+    np.savez(folder / "formas.npz", test=np.ones((6, 1), dtype=np.complex64))
+
+    assert list(models.load_atribucion(clave)["salida"]) == ["x5"]
+    assert models.load_atribucion_meta(clave)["pasos"] == 32
+    assert list(models.load_ventanas(clave)["ventana"]) == ["test"]
+    assert list(models.load_pares(clave)["i"]) == [1]
+    assert list(models.load_energia(clave)["banda"]) == ["diario"]
+    assert list(models.load_reparto(clave)["pct"]) == [100.0]
+    assert models.load_condicion(clave) == {"test": 1.5}
+    assert models.load_forma(clave, "test").shape == (6, 1)

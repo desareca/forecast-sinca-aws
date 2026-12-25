@@ -20,7 +20,7 @@ from .calc import calibracion as calc_calibracion
 from .calc import coeficientes as calc_coeficientes
 from .calc import series_calibracion as calc_series_calibracion
 from .calc import visibles as calc_visibles
-from .calc import ae_modos, dmd_shap, familias, precalc
+from .calc import ae_modos, atribucion, dmd_shap, familias, precalc
 from .calc.campaigns import (
     COMPARACION_DIR,
     CONFIGS_FILE,
@@ -42,6 +42,7 @@ from .data import data_dir
 
 NOMBRE = "dashboard"
 ZONA_FILES = (MODOS_FILE, TEMPORADA_FILE, CONFIGS_FILE, OPERADORES_FILE)
+COMANDO_REDES = "docker compose run --rm dev python scripts/precalc_redes.py"
 
 
 class Tabla(NamedTuple):
@@ -411,6 +412,14 @@ def precalc_key(campana: str, archivo: str) -> str:
     return f"{campana}/{archivo}:{_mtime(precalc.ruta(data_dir(), campana, archivo))}"
 
 
+def comando_precalc(campana: str) -> str:
+    """Comando del precálculo: `precalc_redes.py` en `rl-*`, si no DMD."""
+    clave = str(campana)
+    if base_campana(clave).startswith("rl-"):
+        return f"{COMANDO_REDES} {clave}"
+    return precalc.comando(clave)
+
+
 def avisar_precalc(campana: str, archivos) -> bool:
     """Avisa en la página si falta el precálculo o si cambió una fuente.
 
@@ -421,7 +430,7 @@ def avisar_precalc(campana: str, archivos) -> bool:
     if faltan:
         st.error(
             f"Falta el precálculo de {campana}: {', '.join(faltan)}. "
-            f"Corre: `{precalc.comando(campana)}`"
+            f"Corre: `{comando_precalc(campana)}`"
         )
         return False
     cambiadas = precalc.cambiadas(data_dir(), campana)
@@ -429,7 +438,7 @@ def avisar_precalc(campana: str, archivos) -> bool:
         st.warning(
             "Cambiaron fuentes desde que se escribió el precálculo: "
             + ", ".join(cambiadas)
-            + f". Recalcula con `{precalc.comando(campana)} --forzar`; "
+            + f". Recalcula con `{comando_precalc(campana)} --forzar`; "
             "se muestra lo guardado."
         )
     return True
@@ -470,6 +479,26 @@ def load_espectro(campana: str) -> pd.DataFrame:
 def load_estabilidad(campana: str) -> pd.DataFrame:
     """Modo elegido por (banda, modo) y ventana, con similitud (`estabilidad.parquet`)."""
     return load_precalc_parquet(campana, precalc.ESTABILIDAD_FILE)
+
+
+def load_atribucion(campana: str) -> pd.DataFrame:
+    """Atribución de las redes del test (`atribucion.parquet`)."""
+    return load_precalc_parquet(campana, atribucion.ATRIBUCION_FILE)
+
+
+def load_atribucion_meta(campana: str) -> dict:
+    """Método y guardias de la atribución (`atribucion.json`)."""
+    return load_precalc_json(campana, atribucion.META_FILE)
+
+
+def load_ventanas(campana: str) -> pd.DataFrame:
+    """Ventanas y modos de la dinámica de redes (`ventanas.parquet`)."""
+    return load_precalc_parquet(campana, precalc.VENTANAS_FILE)
+
+
+def load_pares(campana: str) -> pd.DataFrame:
+    """Emparejamientos de modos de la dinámica de redes (`pares.parquet`)."""
+    return load_precalc_parquet(campana, precalc.PARES_FILE)
 
 
 def load_energia(campana: str) -> pd.DataFrame:
