@@ -69,25 +69,35 @@ def _tabla(resumen: pd.DataFrame, metrica: str) -> pd.DataFrame:
     )
 
 
-def _muestra(resumen: pd.DataFrame, metrica: str) -> None:
-    display = _tabla(resumen, metrica)
-    mejores = model_summary.mejor(resumen, metrica)
-    columnas = list(display.columns)
-    out = display.reset_index()
-    out.columns = ["Campaña"] + [
-        f"{tramo} {serie}" for tramo, serie in columnas
-    ]
-
+def _resaltar(mejores: dict[tuple[str, str], str]):
     def estilo(fila: pd.Series) -> list[str]:
-        campana = fila["Campaña"]
-        marcas = [""]
-        for tramo, etiqueta in columnas:
+        campana = fila.name
+        marcas = []
+        for tramo, etiqueta in fila.index:
             serie = SERIE_DE.get(etiqueta, etiqueta)
             mejor = mejores.get((str(serie), str(tramo))) == str(campana)
             marcas.append(RESALTADO if mejor else "")
         return marcas
 
-    st.dataframe(out.style.apply(estilo, axis=1), use_container_width=True)
+    return estilo
+
+
+# Ancho fijo de la columna de campaña: el nombre entra completo.
+ANCHO_CAMPANA = 280
+
+
+def _muestra(resumen: pd.DataFrame, metrica: str) -> None:
+    display = _tabla(resumen, metrica)
+    mejores = model_summary.mejor(resumen, metrica)
+    st.dataframe(
+        display.style.apply(_resaltar(mejores), axis=1),
+        use_container_width=True,
+        column_config={
+            "_index": st.column_config.TextColumn(
+                "Campaña", width=ANCHO_CAMPANA
+            )
+        },
+    )
 
 
 def _fila(resumen: pd.DataFrame, campana: str, serie: str = model_summary.PROMEDIO) -> pd.Series:

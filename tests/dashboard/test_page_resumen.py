@@ -41,15 +41,18 @@ def test_resumen_con_el_fixture(pagina, datos_sinteticos):
     assert [item.label for item in at.metric] == cortas
     assert {item.value for item in at.subheader} >= SUBHEADERS
     assert len(at.dataframe) == 7  # rmse_pond, 5 métricas de la grilla e ICAP_zona
-    # Campaña es una columna; tramo y serie, columnas planas.
+    # Campaña es la columna de filas (sin índice 0, 1, 2); tramo y serie en
+    # encabezado de dos niveles.
     tabla = at.dataframe[0].value
-    assert "Campaña" in tabla.columns
-    assert set(tabla["Campaña"]) == set(cortas)
-    assert ftest(tabla.columns) == [
-        *[f"test {serie}" for serie in model_summary.SERIES[:-1]],
-        "test promedio",
-        *[f"valid {serie}" for serie in model_summary.SERIES[:-1]],
-        "valid promedio",
+    assert tabla.index.name == "Campaña"
+    assert set(tabla.index) == set(cortas)
+    etiquetas_serie = [
+        resumen.SERIE_LABEL.get(serie, serie)
+        for serie in model_summary.SERIES
+    ]
+    assert list(tabla.columns) == [
+        *(("test", serie) for serie in etiquetas_serie),
+        *(("valid", serie) for serie in etiquetas_serie),
     ]
     icap = at.dataframe[6].value
     assert list(icap.columns) == [
@@ -119,10 +122,6 @@ def test_resumen_con_datos_reales(pagina, monkeypatch):
     assert list(at.selectbox[0].options) == grupos
 
 
-def ftest(columnas):
-    return [col for col in columnas if col != "Campaña"]
-
-
 def test_resumen_tablas_con_campana_completa_x5_y_calibracion(
     monkeypatch, datos_sinteticos
 ):
@@ -140,8 +139,10 @@ def test_resumen_tablas_con_campana_completa_x5_y_calibracion(
     tablas = [item.value for item in at.dataframe]
     assert tablas
     for tabla in tablas:
-        assert "Campaña" in tabla.columns
-        assert etiqueta in set(tabla["Campaña"])
+        if tabla.index.name == "Campaña":
+            assert etiqueta in set(tabla.index)
+        else:
+            assert etiqueta in set(tabla["Campaña"])
 
 
 def test_tarjeta_de_alterna_muestra_estado_de_la_base(monkeypatch, datos_sinteticos):
@@ -170,3 +171,4 @@ def test_icap_zona_trae_f1_fn_y_fp(pagina, datos_sinteticos):
         valor == "-" or valor.lstrip("-").isdigit()
         for valor in icap["fp"]
     )
+
