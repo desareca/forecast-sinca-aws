@@ -28,7 +28,7 @@ Solo cálculo local en Docker y dashboard. Sin entrenar, sin S3, sin tocar las s
 - [x] 3.2 `campaigns.zona_info`: leer `h`, `m`, `entradas`, `meteo` y `retardos_meteo` de `zona/params.json` de los `rl-*` (`params.h`, `params.m`, campos de arriba) cuando falten arriba. Tests sintéticos y `real`.
 - [x] 3.3 `calc/cobertura.py`: secciones `FAMILIAS` (DMD/DMDc; Koopman con precálculo; AE excluido con motivo `AE: sin V_r, sin Φ por serie`) y `ENERGIA` (DMD/DMDc, Koopman y AE); `DIAGNOSTICO` incluye Koopman y AE con redes. Tests.
 - [x] 3.4 `models.py`: claves y `load_*` de `atribucion.parquet/json`, `energia`, `reparto`, `condicion`, `ventanas`, `pares`, `formas` en `data/precalc/<campaña>/` (con `@x5`), `avisar_precalc` con el comando. Tests sintéticos y test `real` de los 7.
-- [ ] 3.5 `make test` en verde y commit.
+- [x] 3.5 `make test` en verde y commit.
 
 > Traspaso:
 
