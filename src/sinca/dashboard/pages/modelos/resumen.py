@@ -162,7 +162,7 @@ def _celda_icap(metrica: str, valor, desvio) -> str:
         return str(int(round(float(valor))))
     texto = f"{float(valor):.2f}"
     if not pd.isna(desvio):
-        texto += f" · {float(desvio):.2f}"
+        texto += f" ± {float(desvio):.2f}"
     return texto
 
 

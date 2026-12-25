@@ -171,4 +171,6 @@ def test_icap_zona_trae_f1_fn_y_fp(pagina, datos_sinteticos):
         valor == "-" or valor.lstrip("-").isdigit()
         for valor in icap["fp"]
     )
+    rmse_valid = list(icap[icap["Tramo"] == "valid"]["rmse"])
+    assert rmse_valid and all(" ± " in valor for valor in rmse_valid)
 
