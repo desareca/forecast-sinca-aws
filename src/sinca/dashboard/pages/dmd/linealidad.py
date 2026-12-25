@@ -16,7 +16,7 @@ from ...calc import linealidad as calc_linealidad
 TITLE = "Linealidad"
 RANGO = "completo"
 
-# Paleta cualitativa: un color por modelo, no por variante.
+# Paleta cualitativa: un color por modelo y variante/versión.
 COLORES: tuple[str, ...] = tuple(px.colors.qualitative.Alphabet)
 
 
@@ -33,27 +33,26 @@ def _etiquetas_traza(datos: pd.DataFrame, columna: str) -> pd.Series:
 
 
 def figura_rho(datos: pd.DataFrame, columna: str = "variante") -> go.Figure:
-    """ρ(k) contra k, una curva por variante o versión y modelo."""
+    """ρ(k) contra k, una curva por modelo y variante/versión."""
     fig = go.Figure()
-    con_den = "den_lin" in datos.columns
     etiquetas = _etiquetas_traza(datos, columna)
-    modelos: list[str] = []
-    for nombre in list(dict.fromkeys(etiquetas)):
+    nombres = list(dict.fromkeys(etiquetas))
+    colores = {nombre: _color(pos) for pos, nombre in enumerate(nombres)}
+    for nombre in nombres:
         parte = datos[etiquetas == nombre]
-        modelo = (
-            str(parte["modelo"].astype(str).iloc[0])
-            if "modelo" in datos.columns
-            else str(nombre)
+        color = colores[nombre]
+        con_den = "den_lin" in datos.columns and bool(
+            parte["den_lin"].notna().any()
         )
-        if modelo not in modelos:
-            modelos.append(modelo)
-        color = _color(modelos.index(modelo))
         if con_den:
+            detalle = parte["den_lin"]
             plantilla = (
                 "k %{x}<br>ρ %{y:.3f}<br>"
                 "den_lin %{customdata:.3g}<extra>" + nombre + "</extra>"
             )
         else:
+            campo = "num" if "num" in datos.columns else "num_lin"
+            detalle = parte[campo] if campo in datos.columns else None
             plantilla = (
                 "k %{x}<br>ρ %{y:.3f}<br>"
                 "num %{customdata:.3g}<extra>" + nombre + "</extra>"
@@ -65,7 +64,7 @@ def figura_rho(datos: pd.DataFrame, columna: str = "variante") -> go.Figure:
             name=nombre,
             line=dict(color=color),
             marker=dict(color=color),
-            customdata=parte["den_lin"] if con_den else parte["num"],
+            customdata=detalle,
             hovertemplate=plantilla,
         )
     fig.update_layout(
@@ -218,17 +217,26 @@ def render() -> None:
             st.info("Sin filas de linealidad para la selección.")
         else:
             if datos_hp:
-                juntos = pd.concat(datos_hp, ignore_index=True)
-                st.plotly_chart(
-                    figura_rho(juntos, "variante"), use_container_width=True
-                )
-                st.plotly_chart(
-                    figura_referencia(juntos), use_container_width=True
-                )
+                juntos_hp = pd.concat(datos_hp, ignore_index=True)
             if datos_dmd:
-                juntos = pd.concat(datos_dmd, ignore_index=True)
+                juntos_dmd = pd.concat(datos_dmd, ignore_index=True).rename(
+                    columns={"version": "variante"}
+                )
+            partes = [
+                frame
+                for frame in (
+                    juntos_hp if datos_hp else None,
+                    juntos_dmd if datos_dmd else None,
+                )
+                if frame is not None
+            ]
+            st.plotly_chart(
+                figura_rho(pd.concat(partes, ignore_index=True), "variante"),
+                use_container_width=True,
+            )
+            if datos_hp:
                 st.plotly_chart(
-                    figura_rho(juntos, "version"), use_container_width=True
+                    figura_referencia(juntos_hp), use_container_width=True
                 )
 
     st.subheader("Brecha train/test")

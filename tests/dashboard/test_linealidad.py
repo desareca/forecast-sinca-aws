@@ -400,6 +400,61 @@ def test_pagina_linealidad_abre_en_corte_final(tmp_path, monkeypatch):
     assert set(tabla["corte"]) == {30}
 
 
+def _campana_dmd(root: Path) -> Path:
+    nombre = "dmd-x-20260101-0000"
+    folder = root / "training" / nombre
+    (folder / "zona").mkdir(parents=True)
+    (folder / "metricas.parquet").write_bytes(
+        pd.DataFrame({"campana": [], "serie": []}).to_parquet(index=False)
+    )
+    (folder / "resumen.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "estado": "COMPLETA",
+                "corridas": [{"run": "zona", "estado": "SUCCEEDED"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (folder / "descartes.json").write_text(
+        json.dumps({"campana": None, "runs": {}}), encoding="utf-8"
+    )
+    (folder / "campaign.json").write_text(
+        json.dumps(
+            {
+                "campana": nombre,
+                "nombre": "dmd-x",
+                "modelo": "dmd",
+                "params": {},
+                "series": "zona",
+            }
+        ),
+        encoding="utf-8",
+    )
+    path = root / "dashboard-modelos.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if "dmd-x" not in doc["visibles"]:
+        doc["visibles"].append("dmd-x")
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    filas = [
+        _fila_dmd(
+            version=version,
+            k=k,
+            num=float(k),
+            quieto=1.0,
+        )
+        for version in ("completo", "mp")
+        for k in (1, 2)
+    ]
+    comparacion = root / "comparacion"
+    comparacion.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(filas).to_parquet(
+        comparacion / "rho-dmd-offline.parquet", index=False
+    )
+    return folder
+
+
 def _campana_x5(root: Path) -> Path:
     folder = _campana_lin(root, "khp-x5-20260101-0000")
     filas = [
@@ -478,8 +533,55 @@ def test_figura_rho_superpone_varios_modelos():
     ]
     assert [traza.y[0] for traza in fig.data] == pytest.approx([0.5, 0.6, 0.7])
     colores = [traza.line.color for traza in fig.data]
-    assert colores[0] == colores[1]
-    assert colores[0] != colores[2]
+    assert len(set(colores)) == 3
+
+
+def test_figura_rho_junta_hp_y_dmd_con_color_por_modelo_y_version():
+    datos = pd.DataFrame(
+        [
+            {
+                "k": 1, "variante": "aprendida", "rho": 0.5,
+                "den_lin": 10.0, "modelo": "khp",
+            },
+            {
+                "k": 1, "variante": "completo", "rho": 0.4,
+                "num": 2.0, "modelo": "dmd",
+            },
+            {
+                "k": 1, "variante": "mp", "rho": 0.6,
+                "num": 3.0, "modelo": "dmd",
+            },
+        ]
+    )
+
+    fig = pagina_linealidad.figura_rho(datos, "variante")
+
+    assert [traza.name for traza in fig.data] == [
+        "khp · aprendida",
+        "dmd · completo",
+        "dmd · mp",
+    ]
+    assert [traza.y[0] for traza in fig.data] == pytest.approx([0.5, 0.4, 0.6])
+    colores = [traza.line.color for traza in fig.data]
+    assert len(set(colores)) == 3
+    assert list(fig.data[0].customdata) == pytest.approx([10.0])
+    assert list(fig.data[1].customdata) == pytest.approx([2.0])
+    assert len({traza.yaxis for traza in fig.data}) == 1
+
+
+def test_pagina_linealidad_junta_dmd_con_hp_en_un_grafico(tmp_path, monkeypatch):
+    khp = _campana_lin(tmp_path)
+    dmd = _campana_dmd(tmp_path)
+    monkeypatch.setenv("SINCA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DASH_PAGE", "dmd_linealidad")
+
+    at = AppTest.from_file(str(RUNNER), default_timeout=120)
+    at.run()
+    at.multiselect(key="lin_modelos").set_value([khp.name, dmd.name]).run()
+
+    assert not at.exception
+    # rho (HP y DMD juntos), referencia y brecha.
+    assert len(at.get("plotly_chart")) == 3
 
 
 @pytest.mark.real
