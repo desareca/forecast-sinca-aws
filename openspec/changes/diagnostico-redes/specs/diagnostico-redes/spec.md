@@ -43,6 +43,11 @@ La atribución de `rl-khp-*` (incluido `@x5`) y `rl-ae-*` SHALL usar gradientes 
 - **WHEN** se calcula su atribución
 - **THEN** la tabla trae las 6 salidas y los grupos de MP, meteo y no tiene calendario
 
+#### Scenario: AE con calendario
+- **GIVEN** `rl-ae-mlp-cal` (`entradas = ["meteo", "calendario"]`, `m = 48`, con `B`)
+- **WHEN** se calcula su atribución
+- **THEN** usa el estado de `6·h + 5·m` (1104), `B·c` y los grupos de calendario de su `control`
+
 ### Requirement: Controles de la atribución
 
 El precálculo de atribución SHALL verificar dos guardias y NO SHALL escribir `atribucion.parquet` si alguna falla: (a) la predicción del ensamble en el test SHALL reproducir `predictions.parquet` (x1) o `predictions_x5.parquet` (x5) dentro de 1e-3 µg/m³; (b) la completitud `|Σ grupos + f(0, 0) − f(x)|` SHALL tener error medio ≤ 1 µg/m³ y máximo ≤ 3 µg/m³. Además, SHALL haber un test con una función lineal conocida en que la atribución reproduce el aporte exacto (`w·x`) y la suma `f(x) − f(base)` con error ≤ 1e-6 µg/m³.
