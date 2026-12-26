@@ -3,6 +3,7 @@ services:
     build:
       context: .
       dockerfile: docker/dev.Dockerfile
+    image: sinca-local
     env_file:
       - path: .env
         required: false
@@ -14,6 +15,7 @@ services:
     build:
       context: .
       dockerfile: docker/dev.Dockerfile
+    image: sinca-local
     env_file:
       - path: .env
         required: false
