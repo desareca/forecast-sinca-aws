@@ -107,6 +107,7 @@ openspec/        # changes propuestos y archivados
 - Koopman con dinámica (A) entrenable junto a la red; GRU, también como autoencoder.
 - Dinámica por régimen (GEC / fuera de GEC o por nivel) y corrección del residuo con árboles para los picos.
 - Producción (inferencia diaria): pendiente de resolver la ingesta automática, ya que SINCA bloquea las IPs de nube.
+- Antes de producción: unificar la versión exacta de `torch` entre dev (hoy 2.15) y train (hoy 2.16), y relajar `test_regresion_defaults_busqueda_igual_a_antes` a comparación por tolerancia (hoy compara hashes, frágil ante cambios de torch/CPU).
 
 ---
 
@@ -142,6 +143,13 @@ docker compose run --rm dev python scripts/precalc_dmd.py [campaña …] [--forz
 ```
 
 Si falta un artefacto, la página muestra el `st.error` con el comando; si cambió una fuente (`fuentes.json`), avisa y se recalcula con `--forzar`.
+
+Las páginas Diagnóstico › Redes y Dinámica › Familias / Energía de los modelos `rl-*` (`rl-khp-*` y `rl-ae-*`) leen otro precálculo, también en `data/precalc/` y fuera de git y de S3 (~926 MB con los 7). Igual: calcula solo lo que falta y acepta `--forzar`:
+
+```bash
+make precalc-redes
+# o: docker compose run --rm dev python scripts/precalc_redes.py [clave …] [--forzar]
+```
 
 ### Ingesta (manual)
 

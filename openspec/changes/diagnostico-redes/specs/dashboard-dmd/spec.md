@@ -68,6 +68,59 @@ Resumen, Espectro y Estabilidad con `modos.parquet` SHALL leer SHAP, empuje, con
 - **WHEN** se abre Espectro, Estabilidad o Linealidad
 - **THEN** la página carga desde `zona/hp_*.parquet`, sin error de precálculo
 
+### Requirement: Familias de modos
+
+La página Familias SHALL seguir cada modo entre ventanas por su forma Φ: en DMD/DMDc, `Φ = U_r·W` de `eig(K)` (`operadores.npz`, alineada con `ordered_indices`, solo Im ≥ 0, cada columna a norma 1) y Φ SHALL ser la del estado completo (incluida la meteo si la hay); en `rl-khp-*`, `Φ = V_r·W[:64]` de `eig(A)` (las 64 primeras coordenadas de cada autovector son el bloque `V_rᵀ x` del estado aumentado y `V_r` las proyecta a las series; semilla 0 y corte final, desde el precálculo de redes). NO SHALL usarse el orden por |λ|. Entre ventanas consecutivas (2023-01 … 2025-12, `test`) SHALL calcular la similitud `|⟨Φa,Φb⟩|` de todos contra todos y emparejar 1 a 1 maximizando la similitud (`linear_sum_assignment`); un par con similitud ≥ umbral SHALL continuar la familia y uno bajo el umbral SHALL empezar otra. La persistencia de una familia SHALL ser su nº de ventanas. Filtros: campaña (barra lateral), umbral 0,8 / 0,9 / 0,95 (defecto 0,9), persistencia mínima 3 / 5 / 10 / 20 / 30 / 37 (defecto 30) y |λ| medio ≥ 0,85 (defecto). Si ninguna familia supera los filtros, SHALL mostrarse un aviso con la persistencia máxima encontrada (la mayor persistencia antes de aplicar la persistencia mínima), sin error. Mapa: familias en filas, de la más lenta a la más rápida, ventanas en columnas, color |λ| y vacío si no existe, con el período en el hover. Detalle: selector de familia con etiqueta `F<n> · período · serie dominante`, donde `n` SHALL asignarse sobre la lista completa del umbral elegido (antes de los filtros), ordenada por persistencia descendente y luego |λ| medio descendente, de modo que no cambie al mover persistencia ni |λ| medio; |λ| y período por ventana; peso por serie (|Φ|² de las 6 filas de MP en `t`; la meteo no tiene peso); y forma (parte real de Φ con la fase alineada a su mayor componente, escala relativa común). La forma SHALL separar el bloque de MP (reshape (`h`, 6), bloque de `t` primero, 6 curvas de 0 a `h−1` h atrás) y, si la campaña tiene meteo, el bloque de meteo (reshape (24, 5), 5 curvas de 0 a 23 h atrás); sin meteo SHALL quedar igual que antes. Solo lectura, con caché; scipy se declara en el extra `dashboard` (ya está en la imagen).
+
+#### Scenario: Modo que se mantiene
+- **GIVEN** un modo con la misma forma en todas las ventanas
+- **WHEN** se arman las familias con cualquier umbral
+- **THEN** es una sola familia con persistencia igual al nº de ventanas
+
+#### Scenario: Modo que cambia de forma
+- **GIVEN** un modo cuya forma cambia en una ventana con similitud 0,85 respecto de la anterior
+- **WHEN** el umbral es 0,8 y luego 0,9
+- **THEN** con 0,8 sigue la misma familia y con 0,9 la familia se corta y empieza otra
+
+#### Scenario: Emparejamiento 1 a 1
+- **GIVEN** dos ventanas consecutivas
+- **WHEN** se emparejan sus modos
+- **THEN** cada modo de una ventana tiene a lo más un par en la otra
+
+#### Scenario: Fase de la forma
+- **GIVEN** un modo y el mismo modo multiplicado por `e^{iθ}`
+- **WHEN** se calcula la forma
+- **THEN** las curvas son iguales
+
+#### Scenario: Etiqueta estable
+- **GIVEN** una familia con etiqueta `F2` bajo un umbral
+- **WHEN** se mueven la persistencia mínima o el |λ| medio mínimo
+- **THEN** la familia, si sigue visible, conserva `F2`
+
+#### Scenario: Sin familias tras los filtros
+- **WHEN** ninguna familia cumple persistencia y |λ| medio
+- **THEN** la página muestra un aviso con la persistencia máxima encontrada, sin error
+
+#### Scenario: Forma con meteo
+- **GIVEN** una campaña con `h = 96` y 5 series de meteo (`dim_estado` = 696)
+- **WHEN** se calcula la forma de un modo
+- **THEN** hay 6 curvas de MP de 96 puntos y 5 de meteo de 24 puntos, con la misma escala relativa
+
+#### Scenario: Forma sin meteo
+- **GIVEN** una campaña 009 con `h = 72`
+- **WHEN** se calcula la forma
+- **THEN** hay 6 curvas de 72 puntos, como antes
+
+#### Scenario: Koopman HP en Familias
+- **GIVEN** `rl-khp-ridge` precalculado (semilla 0, corte final)
+- **WHEN** se abre Familias
+- **THEN** los pares, ventanas y formas se leen del precálculo (`Φ = V_r·W[:64]` de `eig(A)`) y se muestran las cadenas de familias con peso por serie
+
+#### Scenario: Familia corta visible con persistencia 3
+- **GIVEN** una familia con persistencia 3 y |λ| medio ≥ 0,85
+- **WHEN** la persistencia mínima es 3
+- **THEN** la familia aparece en el mapa; con persistencia mínima 5 o más, no supera el filtro
+
 ### Requirement: Energía y método
 
 Energía y método SHALL mostrar, por ventana, la energía GEC y la del resto del modo elegido, el número de condición de la matriz de modos y el reparto de energía por banda (%). La condición SHALL leerse del precálculo (`condicion.json`, calculada con `eig(K)` de cada ventana de `operadores.npz`, alineada con `modos.parquet` mediante `sinca.train.modos.ordered_indices`; en `rl-khp-*` con `eig(A)` de la ventana y semilla 0, y en `rl-ae-*` con la `A` latente y semilla 0). NO SHALL haber bootstrap de energía ni de importancia. En las campañas DMD/DMDc con calendario SHALL mostrar además el empuje del calendario, leído del precálculo (`empuje.parquet`): por ventana (36 valid y `test`), la razón `‖B̃·c_t‖ / ‖Ã·x̃_t‖` en el estado reducido, con mediana y p5–p95 sobre las horas usables del tramo `valid` (el `test` en la 37ª), con `c_t` en z-score y la meteo reimputada con el `fit` de cada ventana. En `rl-khp-*` y `rl-ae-*` NO SHALL ofrecerse empuje del calendario. Sin calendario en DMD/DMDc SHALL mostrar un aviso. Una ventana sin horas usables SHALL quedar vacía, sin error.
