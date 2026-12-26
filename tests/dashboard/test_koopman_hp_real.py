@@ -88,9 +88,7 @@ def test_reajuste_y_busqueda_en_modelos():
         assert cobertura.motivo(cobertura.DMD, modelo) == (
             "sin modos DMD: modelo koopman_hp"
         )
-        assert cobertura.motivo(cobertura.DIAGNOSTICO, modelo) == (
-            cobertura.MOTIVO_NO_DMD
-        )
+        assert cobertura.motivo(cobertura.DIAGNOSTICO, modelo) is None
 
 
 @pytest.mark.real

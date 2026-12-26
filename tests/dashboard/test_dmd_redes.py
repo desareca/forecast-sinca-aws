@@ -12,10 +12,29 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from sinca.dashboard import filters, models
-from sinca.dashboard.calc import cobertura, familias, modes, precalc
+from sinca.dashboard.calc import cobertura, familias, modes, precalc, visibles
 from sinca.train import config, partition
 
 RUNNER = Path(__file__).with_name("_page_runner.py")
+RAIZ = Path(__file__).resolve().parents[2]
+DATA = RAIZ / "data"
+IDS_REDES = (
+    "rl-ae-mlp",
+    "rl-ae-mlp-cal",
+    "rl-ae-conv",
+    "rl-khp-modal",
+    "rl-khp-modal@x5",
+    "rl-khp-ridge",
+    "rl-khp-ridge@x5",
+)
+CLAVES_REDES = {
+    modelo.id: visibles.clave(modelo, visibles.SIN_CALIBRAR)
+    for modelo in visibles.cargar(DATA).modelos
+    if modelo.id in IDS_REDES
+}
+HAY_REDES_REALES = len(CLAVES_REDES) == len(IDS_REDES) and all(
+    (DATA / "precalc" / clave).is_dir() for clave in CLAVES_REDES.values()
+)
 KHP = "rl-khp-modal-20260101-0005"
 KHP_ID = "rl-khp-modal"
 AE_NOMBRE = "rl-ae-mlp-20260101-0100"
@@ -344,3 +363,61 @@ def test_sin_precalculo_de_redes_muestra_el_comando(
         for item in at.error
     )
     assert not models.es_redes("dmd-20260101-0000")
+
+
+@pytest.mark.real
+@pytest.mark.skipif(
+    not HAY_REDES_REALES, reason="sin el precálculo de redes real en data/"
+)
+def test_familias_y_energia_smoke_real_los_siete(monkeypatch):
+    """Familias carga 4 Koopman y excluye AE; Energía carga 4 + 3 AE."""
+    st.cache_data.clear()
+    monkeypatch.setenv("SINCA_DATA_DIR", str(DATA))
+
+    monkeypatch.setenv("DASH_PAGE", "dmd_familias")
+    familias_page = AppTest.from_file(str(RUNNER), default_timeout=600)
+    familias_page.run()
+    assert not familias_page.exception
+    assert "AE" not in familias_page.selectbox(key="dmd_grupo").options
+    captions = [item.value for item in familias_page.caption]
+    assert any(cobertura.MOTIVO_AE_SIN_PHI in texto for texto in captions)
+    familias_page.selectbox(key="dmd_grupo").set_value("Koopman").run()
+    assert not familias_page.exception
+    assert len(familias_page.selectbox(key="dmd_campana").options) == 4
+    for item in IDS_REDES:
+        if not item.startswith("rl-khp-"):
+            continue
+        familias_page.selectbox(key="dmd_campana").set_value(
+            CLAVES_REDES[item]
+        ).run()
+        assert not familias_page.exception, item
+        assert any(
+            AVISO_SEMILLA in caption.value
+            for caption in familias_page.caption
+        ), item
+
+    monkeypatch.setenv("DASH_PAGE", "dmd_energia")
+    energia_page = AppTest.from_file(str(RUNNER), default_timeout=600)
+    energia_page.run()
+    assert not energia_page.exception
+    for grupo, prefijo, esperados in (
+        ("Koopman", "rl-khp-", 4),
+        ("AE", "rl-ae-", 3),
+    ):
+        energia_page.selectbox(key="dmd_grupo").set_value(grupo).run()
+        assert not energia_page.exception
+        assert len(energia_page.selectbox(key="dmd_campana").options) == esperados
+        for item in IDS_REDES:
+            if not item.startswith(prefijo):
+                continue
+            energia_page.selectbox(key="dmd_campana").set_value(
+                CLAVES_REDES[item]
+            ).run()
+            assert not energia_page.exception, item
+            subheaders = {entry.value for entry in energia_page.subheader}
+            assert "Empuje del calendario" not in subheaders, item
+            textos = [caption.value for caption in energia_page.caption]
+            assert any(AVISO_SEMILLA in texto for texto in textos), item
+            if prefijo == "rl-ae-":
+                assert any("latente" in texto for texto in textos), item
+    st.cache_data.clear()
