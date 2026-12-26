@@ -5,6 +5,7 @@
 data/
 mlruns/
 mlartifacts/
+Claude outputs/
 
 # python
 __pycache__/
