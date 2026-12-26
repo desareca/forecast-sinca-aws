@@ -280,7 +280,6 @@ def render() -> None:
         "forma de Φ (no por su posición en |λ|): un par con similitud menor al "
         "umbral empieza otra familia."
     )
-    filters.aviso_koopman_sin_peso()
 
     seleccion = filters.dmd_sidebar(
         con_modo=False, seccion=calc_cobertura.FAMILIAS

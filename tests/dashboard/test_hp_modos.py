@@ -499,13 +499,4 @@ def test_espectro_hp_avisa_sin_peso_por_serie(tmp_path, monkeypatch):
     assert any("no guarda peso por serie" in item.value for item in at.info)
 
 
-def test_energia_y_familias_avisan_koopman_sin_peso(tmp_path, monkeypatch):
-    _campana_hp(tmp_path)
-    monkeypatch.setenv("SINCA_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("DASH_PAGE", "dmd_energia")
 
-    at = AppTest.from_file(str(RUNNER), default_timeout=120)
-    at.run()
-
-    assert not at.exception
-    assert any("no trae peso por serie ni Φ" in item.value for item in at.caption)

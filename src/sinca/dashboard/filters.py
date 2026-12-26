@@ -241,32 +241,6 @@ def aviso_log_dmd(campana: str) -> None:
         st.warning(AVISO_LOG_DMD)
 
 
-AVISO_KOOPMAN_SIN_PESO = (
-    "Koopman HP no trae peso por serie ni Φ: sus campañas se ven en "
-    "Espectro y Estabilidad."
-)
-
-
-def hay_koopman_hp(directory=None) -> bool:
-    """Hay alguna campaña con `zona/hp_modos.parquet` en `data/training/`."""
-    base = data_dir() if directory is None else directory
-    training = Path(base) / calc_campaigns.TRAINING_DIR
-    try:
-        return any(
-            (folder / calc_campaigns.ZONA_DIR / calc_campaigns.HP_MODOS_FILE).is_file()
-            for folder in training.iterdir()
-            if folder.is_dir()
-        )
-    except OSError:
-        return False
-
-
-def aviso_koopman_sin_peso() -> None:
-    """Aviso de Energía y Familias: Koopman HP no trae peso ni Φ."""
-    if hay_koopman_hp():
-        st.caption(AVISO_KOOPMAN_SIN_PESO)
-
-
 def _estado(state=None):
     """Estado de sesión de Streamlit, o el mapa que pase el test."""
     return st.session_state if state is None else state

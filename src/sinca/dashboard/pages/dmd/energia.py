@@ -170,7 +170,6 @@ def render() -> None:
         "¿Dónde vive la energía del modo y qué tan frágil es el ajuste? Energía "
         "GEC/resto, condición de la matriz de modos y reparto por banda."
     )
-    filters.aviso_koopman_sin_peso()
 
     seleccion = filters.dmd_sidebar(seccion=calc_cobertura.ENERGIA)
     if seleccion is None:
