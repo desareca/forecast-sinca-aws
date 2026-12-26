@@ -169,10 +169,19 @@ def _retardos(tabla: pd.DataFrame) -> None:
     st.plotly_chart(fig, use_container_width=True)
 
 
+PROPIA_ETIQUETAS = {
+    "salida": "Salida",
+    "propia": "µg/m³ propia",
+    "otras": "µg/m³ otras",
+    "pct_propia": "% propia",
+    "pct_otras": "% otras",
+}
+
+
 def _propias(tabla: pd.DataFrame) -> None:
     out = dmd_shap.propia_vs_otras(tabla)
     out = out.assign(salida=[_label(salida) for salida in out["salida"]])
-    out.columns = ["Salida", "% propia", "% otras", "µg/m³ propia", "µg/m³ otras"]
+    out = out.rename(columns=PROPIA_ETIQUETAS)[list(PROPIA_ETIQUETAS.values())]
     st.dataframe(out.round(1), use_container_width=True, hide_index=True)
 
 

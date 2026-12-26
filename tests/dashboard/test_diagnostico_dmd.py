@@ -178,6 +178,38 @@ def test_dmd_muestra_los_graficos(datos_sinteticos, monkeypatch):
     assert len(propias[0]) == 6
 
 
+def test_propias_etiquetas_calzan_con_sus_valores(datos_sinteticos, monkeypatch):
+    from sinca.dashboard.pages.modelos import diagnostico
+
+    monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
+    at = _run()
+    at.selectbox(key="diagnostico_campana").set_value("dmd").run()
+
+    assert not at.exception
+    frame = next(
+        f.value for f in at.dataframe if "µg/m³ propia" in f.value.columns
+    )
+    campana = datos_sinteticos["training"]["dmd"]
+    esperado = dmd_shap.propia_vs_otras(
+        dmd_shap.aportes(models.load_shap(campana))
+    )
+    por_salida = frame.set_index("Salida")
+    for fila in esperado.itertuples(index=False):
+        etiqueta = diagnostico.SERIE_LABEL[fila.salida]
+        assert por_salida.loc[etiqueta, "µg/m³ propia"] == pytest.approx(
+            round(fila.propia, 1)
+        )
+        assert por_salida.loc[etiqueta, "µg/m³ otras"] == pytest.approx(
+            round(fila.otras, 1)
+        )
+        assert por_salida.loc[etiqueta, "% propia"] == pytest.approx(
+            round(fila.pct_propia, 1)
+        )
+        assert por_salida.loc[etiqueta, "% otras"] == pytest.approx(
+            round(fila.pct_otras, 1)
+        )
+
+
 def test_dmd_con_h_96_muestra_los_cinco_retardos(datos_sinteticos, monkeypatch):
     monkeypatch.setenv("DASH_PAGE", "modelos_diagnostico")
     at = _run()
