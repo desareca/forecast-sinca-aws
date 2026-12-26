@@ -21,7 +21,7 @@ TITLE = "Familias"
 RANGO = "completo"
 
 UMBRALES = (0.8, 0.9, 0.95)
-PERSISTENCIAS = (10, 20, 30, 37)
+PERSISTENCIAS = (3, 5, 10, 20, 30, 37)
 COLORES = dict(zip(config.ALL_SERIES, px.colors.qualitative.Plotly))
 COLORES_METEO = px.colors.qualitative.Set2
 CLAVE_DETALLE = "familias_detalle"
@@ -313,9 +313,16 @@ def render() -> None:
         modulo_min=modulo,
     )
     if not cadenas:
+        con_umbral = calc.familias(
+            preparado.ventanas, preparado.pares, umbral, persistencia_min=1
+        )
+        persistencia_max = max(
+            (cadena.persistencia for cadena in con_umbral), default=0
+        )
         st.info(
-            "Sin familias tras los filtros: baja la persistencia mínima o el "
-            "|λ| medio mínimo."
+            f"Sin familias tras los filtros: la persistencia máxima con umbral "
+            f"{umbral:g} es {persistencia_max}. Baja la persistencia mínima o "
+            "el |λ| medio mínimo."
         )
         return
 

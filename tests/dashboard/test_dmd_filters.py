@@ -10,7 +10,7 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-from sinca.dashboard import filters
+from sinca.dashboard import filters, models
 from sinca.dashboard.calc import campaigns
 from sinca.dashboard.calc import cobertura
 from sinca.dashboard.calc import familias as calc_familias
@@ -273,8 +273,29 @@ def test_familias_filtros_y_vistas(datos_sinteticos, monkeypatch):
     assert not at.exception
     assert at.radio(key="familias_umbral").value == 0.9
     assert at.selectbox(key="familias_persistencia").value == 30
+    assert at.selectbox(key="familias_persistencia").options == [
+        "3",
+        "5",
+        "10",
+        "20",
+        "30",
+        "37",
+    ]
     assert at.slider(key="familias_modulo").value == pytest.approx(0.85)
     assert any("Sin familias tras los filtros" in item.value for item in at.info)
+    campana = at.selectbox(key="dmd_campana").value
+    preparado = models.load_familias(campana)
+    con_umbral = calc_familias.familias(
+        preparado.ventanas,
+        preparado.pares,
+        0.9,
+        persistencia_min=1,
+    )
+    maxima = max(cadena.persistencia for cadena in con_umbral)
+    assert any(
+        f"persistencia máxima con umbral 0.9 es {maxima}" in item.value
+        for item in at.info
+    )
 
     # El fixture trae 4 ventanas: ningún umbral de persistencia (10 a 37) deja
     # familias visibles, así que el aviso se mantiene.
@@ -282,6 +303,10 @@ def test_familias_filtros_y_vistas(datos_sinteticos, monkeypatch):
 
     assert not at.exception
     assert any("Sin familias tras los filtros" in item.value for item in at.info)
+    assert any(
+        f"persistencia máxima con umbral 0.9 es {maxima}" in item.value
+        for item in at.info
+    )
 
 
 def test_resumen_compara_campanas(datos_sinteticos, monkeypatch):

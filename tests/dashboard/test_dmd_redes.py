@@ -384,6 +384,8 @@ def test_familias_y_energia_smoke_real_los_siete(monkeypatch):
     familias_page.selectbox(key="dmd_grupo").set_value("Koopman").run()
     assert not familias_page.exception
     assert len(familias_page.selectbox(key="dmd_campana").options) == 4
+    familias_page.radio(key="familias_umbral").set_value(0.8).run()
+    familias_page.selectbox(key="familias_persistencia").set_value(3).run()
     for item in IDS_REDES:
         if not item.startswith("rl-khp-"):
             continue
@@ -395,6 +397,8 @@ def test_familias_y_energia_smoke_real_los_siete(monkeypatch):
             AVISO_SEMILLA in caption.value
             for caption in familias_page.caption
         ), item
+        assert "Mapa" in {entry.value for entry in familias_page.subheader}, item
+        assert familias_page.get("plotly_chart"), item
 
     monkeypatch.setenv("DASH_PAGE", "dmd_energia")
     energia_page = AppTest.from_file(str(RUNNER), default_timeout=600)
