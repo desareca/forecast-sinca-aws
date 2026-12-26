@@ -51,11 +51,11 @@ Solo cálculo local en Docker y dashboard. Sin entrenar, sin S3, sin tocar las s
 
 ## Cierre
 
-- [ ] C.1 `make test-real` en segundo plano (salida a `data/tmp/test_real_diagnostico_redes.log`, sin relanzar si corta) y smoke `real` de las páginas con los 7; anotar completitud y reconstrucción de los 7 en el traspaso.
+- [x] C.1 `make test-real` en segundo plano (salida a `data/tmp/test_real_diagnostico_redes.log`, sin relanzar si corta) y smoke `real` de las páginas con los 7; anotar completitud y reconstrucción de los 7 en el traspaso.
 - [ ] C.2 [OPERADOR] Revisar en pantalla (`make dashboard`): Diagnóstico › Redes (7), Dinámica › Familias (4 Koopman) y Energía (4 Koopman + 3 AE en latente), y el criterio de cierre.
 - [ ] C.3 Con la orden: `/opsx-archive diagnostico-redes`, tag `diagnostico-redes` y push.
 - [ ] C.4 Arquitecto: actualizar `decisions.md` (D69) y `README.md` con `make precalc-redes`.
 
-> Traspaso:
+> Traspaso: C.1 listo: `make test-real` en segundo plano 286 passed, 1940 deselected (log `data/tmp/test_real_diagnostico_redes.log`); smoke real de Familias (4 Koopman, AE fuera con motivo) y Energía (4 Koopman + 3 AE en latente) en verde, más Diagnóstico › Redes de los 7; actualicé dos tests reales viejos de cobertura (Koopman en Diagnóstico, commit `99a6ec8`). Completitud medio/máx y recon máx (µg/m³): `rl-ae-conv` 0,042/0,527/3,7e-5; `rl-ae-mlp` 0,065/0,820/5,1e-5; `rl-ae-mlp-cal` 0,065/0,836/4,3e-5; `rl-khp-modal` 0,136/1,157/1,6e-4; `rl-khp-modal@x5` 0,041/0,712/2,7e-4; `rl-khp-ridge` 0,120/0,906/5,8e-5; `rl-khp-ridge@x5` 0,235/1,801/4,4e-5. Sigue C.2 [OPERADOR]: revisar en pantalla y confirmar criterio de cierre.
 
 ## Notas de implementación
