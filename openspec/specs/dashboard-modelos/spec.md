@@ -92,7 +92,8 @@ Episodios SHALL calcular, por modelo y tramo (`valid` | `test`), la matriz de co
 - **THEN** la página avisa que esa campaña no tiene `icap_zona`
 
 ### Requirement: Diagnóstico
-Diagnóstico SHALL tener dos pestañas: LightGBM y DMD. LightGBM SHALL conservar sin cambios su comportamiento: listar solo las campañas con `diagnostico.json` y mostrar cada bloque solo si el json lo trae (importancia de variables en % por serie con campañas lado a lado, features excluidas con su cobertura y la tabla de configuraciones ordenada por puntaje con la elegida marcada, filtrable por serie). DMD SHALL listar solo las campañas con `zona/operadores.npz` y mostrar la importancia por SHAP lineal (requirement `Importancia DMD` de `dashboard-dmd`). Una pestaña sin campañas aplicables SHALL avisarlo sin error.
+
+Diagnóstico SHALL tener tres pestañas: LightGBM, DMD y Redes. LightGBM SHALL conservar sin cambios su comportamiento: listar solo las campañas con `diagnostico.json` y mostrar cada bloque solo si el json lo trae (importancia de variables en % por serie con campañas lado a lado, features excluidas con su cobertura y la tabla de configuraciones ordenada por puntaje con la elegida marcada, filtrable por serie). DMD SHALL listar solo las campañas DMD/DMDc con `zona/operadores.npz` y mostrar la importancia por SHAP lineal (requirement `Importancia DMD` de `dashboard-dmd`). Redes SHALL listar los modelos `rl-khp-*` (con `@x5`) y `rl-ae-*` visibles y mostrar su atribución por gradientes integrados (requirement `Diagnóstico › Redes` de `diagnostico-redes`). Una pestaña sin campañas aplicables SHALL avisarlo sin error.
 
 #### Scenario: Persistencia
 - **GIVEN** la persistencia seleccionada sin `diagnostico.json`
@@ -113,6 +114,11 @@ Diagnóstico SHALL tener dos pestañas: LightGBM y DMD. LightGBM SHALL conservar
 - **GIVEN** solo campañas LightGBM seleccionadas
 - **WHEN** se abre la pestaña DMD
 - **THEN** avisa que no hay campañas DMD y no lanza excepción
+
+#### Scenario: Pestaña Redes
+- **GIVEN** `rl-khp-ridge@x5` seleccionado
+- **WHEN** se abre la pestaña Redes
+- **THEN** muestra su atribución desde el precálculo y las otras dos pestañas no cambian
 
 ### Requirement: Descriptivo de campañas y grupos
 
